@@ -94,6 +94,7 @@
       "count": "{n, plural, one {{count} card} other {{count} cards}}",
       "none": "No cards yet. Add one on a student’s page or from the staff list, or upload a CSV.",
       "noneFound": "No card matches.",
+      "pastEnd": "Nothing on this page: the list ends at page {pages}.",
       "clear": "Clear the search",
       "staff": "Staff",
       "active": "Active",

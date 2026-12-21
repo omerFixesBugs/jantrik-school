@@ -26,7 +26,7 @@ import {
   cardKeys,
   cardsListPath,
   DEFAULT_CARDS_FILTER,
-  pageCount,
+  pager as listPager,
   type CardsFilter,
 } from '@/lib/devices/cards';
 import { idPart } from '@/lib/documents/ids';
@@ -85,7 +85,7 @@ export function CardsList({
   const filtered =
     filter.q !== '' || filter.status !== DEFAULT_CARDS_FILTER.status || filter.kind !== '';
   const data = list.data;
-  const pages = data ? pageCount(data.total, data.pageSize) : 1;
+  const paging = data ? listPager(filter.page, data.total, data.pageSize) : null;
 
   return (
     <section className="flex flex-col gap-4" aria-labelledby="cards-list-title">
@@ -185,7 +185,11 @@ export function CardsList({
           </div>
           {data!.cards.length === 0 ? (
             <p className="text-muted-foreground rounded-lg border border-dashed p-6 text-center text-sm">
-              {filtered ? t('noneFound') : t('none')}
+              {paging?.pastEnd
+                ? t('pastEnd', { pages: formatCount(paging.pages, locale) })
+                : filtered
+                  ? t('noneFound')
+                  : t('none')}
             </p>
           ) : (
             <ul
@@ -197,13 +201,13 @@ export function CardsList({
               ))}
             </ul>
           )}
-          {pages > 1 && (
+          {paging && (
             <nav className="flex items-center justify-between gap-2">
               <Button
                 variant="outline"
                 size="sm"
-                disabled={filter.page <= 1}
-                onClick={() => onFilterChange({ ...filter, page: filter.page - 1 })}
+                disabled={paging.prev === null}
+                onClick={() => paging.prev && onFilterChange({ ...filter, page: paging.prev })}
               >
                 <ChevronLeftIcon aria-hidden className="rtl:rotate-180" />
                 {t('prev')}
@@ -211,14 +215,14 @@ export function CardsList({
               <span className="text-muted-foreground text-sm">
                 {t('pageOf', {
                   page: formatCount(filter.page, locale),
-                  pages: formatCount(pages, locale),
+                  pages: formatCount(paging.pages, locale),
                 })}
               </span>
               <Button
                 variant="outline"
                 size="sm"
-                disabled={filter.page >= pages}
-                onClick={() => onFilterChange({ ...filter, page: filter.page + 1 })}
+                disabled={paging.next === null}
+                onClick={() => paging.next && onFilterChange({ ...filter, page: paging.next })}
               >
                 {t('next')}
                 <ChevronRightIcon aria-hidden className="rtl:rotate-180" />

@@ -128,6 +128,30 @@ export function cardsListPath(f: CardsFilter): string {
 export const pageCount = (total: number, pageSize: number) =>
   Math.max(1, Math.ceil(total / pageSize));
 
+/**
+ * The list's pager: none on a single page. Past the last page (an old link, or the last card there
+ * just ended) the list is empty, and Previous goes to the last page.
+ */
+export type Pager = {
+  page: number;
+  pages: number;
+  prev: number | null;
+  next: number | null;
+  pastEnd: boolean;
+};
+
+export function pager(page: number, total: number, pageSize: number): Pager | null {
+  const pages = pageCount(total, pageSize);
+  if (page <= 1 && pages <= 1) return null;
+  return {
+    page,
+    pages,
+    prev: page > 1 ? Math.min(page - 1, pages) : null,
+    next: page < pages ? page + 1 : null,
+    pastEnd: page > pages,
+  };
+}
+
 // ─────────────────────────── The CSV preview ───────────────────────────
 
 /** Rows the preview draws (errors first, then OK; unchanged ones are only counted). */
