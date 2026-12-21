@@ -26,22 +26,32 @@ export interface Shown {
 export const blocking = (unplaced: ExamRoutineUnplaced[]) =>
   unplaced.filter((u) => u.reason !== 'NOT_IN_PATTERN');
 
-/** Why apply stays off for a preview (a key under `applyBlocked`), or null. */
+/**
+ * Why apply stays off for a preview (a key under `applyBlocked`), or null. A last exam's date
+ * sheet that holds none of this exam's papers places nothing: there is nothing to apply.
+ */
 export function applyBlock(
   preview: Pick<ExamRoutinePreview, 'unplaced' | 'withMarks' | 'slots'>,
-  _kind: StartFrom,
+  kind: StartFrom,
 ): 'unplaced' | 'withMarks' | 'nothingInPattern' | null {
   if (blocking(preview.unplaced).length > 0) return 'unplaced';
   if (preview.withMarks.length > 0) return 'withMarks';
+  if (kind === 'pattern' && preview.slots.length === 0) return 'nothingInPattern';
   return null;
 }
 
-/** The message key that explains why a paper was left out of a draft. */
-export function unplacedReasonKey(reason: ExamRoutineUnplacedReason, _kind: StartFrom): string {
-  return `reason.${reason}`;
+/**
+ * The message key that explains why a paper was left out of a draft. Out of days under the last
+ * exam's pattern has its own advice: its days come from that sheet, so only more days in this
+ * exam's window, or rules, can help.
+ */
+export function unplacedReasonKey(reason: ExamRoutineUnplacedReason, kind: StartFrom): string {
+  return kind === 'pattern' && reason === 'WINDOW_FULL'
+    ? 'reasonPattern.WINDOW_FULL'
+    : `reason.${reason}`;
 }
 
-/** The preview to show for the sheet's current start. */
-export function previewFor(shown: Shown | null, _mode: StartFrom): Shown | null {
-  return shown;
+/** The preview to show for the sheet's current start: never one drafted from the other. */
+export function previewFor(shown: Shown | null, mode: StartFrom): Shown | null {
+  return shown?.ask.kind === mode ? shown : null;
 }

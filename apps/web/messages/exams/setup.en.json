@@ -374,7 +374,8 @@
       "withMarksHint": "These subjects already have marks, so this routine cannot be applied. Keep their dates by hand or change the rules.",
       "applyBlocked": {
         "unplaced": "Not every subject was placed, so the routine cannot be applied.",
-        "withMarks": "Subjects with marks would move, so the routine cannot be applied."
+        "withMarks": "Subjects with marks would move, so the routine cannot be applied.",
+        "nothingInPattern": "No subject of this exam is in that date sheet, so there is nothing to apply. Choose another exam or start from rules."
       },
       "summary": "{placed} of {total} subjects placed over {n, plural, one {{days} exam day} other {{days} exam days}}.",
       "unplacedTitle": "Subjects that could not be placed",
@@ -385,6 +386,9 @@
         "GAP_TOO_LONG": "With the free days, no day is left in the exam's dates.",
         "WINDOW_FULL": "Out of days: add exam days, another start time or more papers a day.",
         "NOT_IN_PATTERN": "That date sheet has no date for this subject."
+      },
+      "reasonPattern": {
+        "WINDOW_FULL": "Out of days: give the exam more days, or start from rules instead."
       },
       "applied": "Routine applied",
       "errors": {

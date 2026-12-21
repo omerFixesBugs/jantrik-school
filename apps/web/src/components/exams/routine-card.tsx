@@ -924,7 +924,8 @@ function PatternSource({
             type="button"
             variant="outline"
             aria-expanded={picking}
-            aria-controls="routine-source-pick"
+            // The picker exists only while open, so the button points at it only then.
+            aria-controls={picking ? 'routine-source-pick' : undefined}
             onClick={() => onPicking(!picking)}
             data-testid="routine-source-change"
           >
