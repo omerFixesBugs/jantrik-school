@@ -10,6 +10,8 @@ decisions are [decisions-pending.md](decisions-pending.md) #39 onwards, later wo
 No real device has been tested yet: everything was built against the simulator. See
 "Verify on the real device" at the end.
 
+Which devices work, and what to check before buying one: [devices-supported.md](devices-supported.md).
+
 ## How it fits together
 
 ```
