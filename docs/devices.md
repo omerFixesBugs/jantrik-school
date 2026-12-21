@@ -779,36 +779,21 @@ punches at retention leaves the batch rows. Its audit entity is not on the two-y
 
 ## Kiosk punches
 
-The card-punch kiosk ([plans/phase2.md](plans/phase2.md) → Item 9: a USB card reader on an
-office PC or tablet and a full-screen Jantrik page) records taps as punches of its own device.
-9a (Tier C, migration `20261221073803_kiosk_punch_store`) is the database's way in; the page,
-its API and the cards come with 9b.
+The card-punch kiosk ([plans/phase2.md](plans/phase2.md) → Item 9: a USB card reader and a
+full-screen Jantrik page) records taps as punches of its own device. 9a (Tier C, migration
+`20261221073803_kiosk_punch_store`) is the database's way in; the page, its API and the cards
+come with 9b.
 
-- **A kiosk is a device of kind `KIOSK`** (`attendance_devices.kind`, `TERMINAL` for every other
-  device). The kind is set when the device is added and never changes (the app has no UPDATE on
-  it). A kiosk has no serial number (a CHECK), so the receiver, which finds devices by serial
-  number only, can never reach one; the log import refuses one too (`IMPORT_DEVICE_NOT_FOUND`).
-- **How a tap is stored.** The kiosk's API (9b-2) calls
-  `kiosk_store_punches(device, now, rows)` in the operator's request (the institute and the
-  person from the signed context; up to 50 `{u, t, d}`: the person's device ID, the tap's time
-  in the institute's zone, IN or OUT). It stores each as a punch of the kiosk: verify type 4
-  (card), state 0 (IN) or 1 (OUT), received "now" (the API's clock), `OUTSIDE_HOURS` by the
-  device hours and the per-minute cap (`BURST`, dropped over 5 ×) as for a device's upload, once
-  per ID and second (the dedupe key), and records the kiosk's `last_seen_at` and `last_punch_at`.
-  A tap more than 12 hours old or more than a minute ahead, an ID not in the device ID format, or
-  a missing direction refuses the call. The API checks that the ID is held in `device_people`
-  (the card's holder's ID): the function's owner has no grant on that table; an ID nobody holds
-  would be processed as `UNMAPPED`. `kiosk_seen(device, now)` is the page's heartbeat
-  (`last_seen_at` only), so an open kiosk counts as a device seen at the cutoff. Rules and
-  refusals: [database.md](database.md) → Devices → Card-punch kiosk.
-- **Processed as a live punch.** A kiosk's punch has no `import_id`, so the `process-punches` job
-  treats it exactly as a received one (the kiosk's API queues that job after storing taps, as the
-  import does): the outcome, the arrival and LATE, the register at the cutoff, the entry and exit
-  SMS within the real-time window, staff days, the live feed and review. Nothing in processing
-  reads the device's kind (`devices-processing.e2e-spec.ts` runs a kiosk tap to its arrival and
-  entry SMS).
-- **Still to come (9b-2):** the kiosk page and its API, adding a kiosk on the device form, and
-  the places that read "no serial number" as "file import" reading `kind` instead (P2-9.14).
+- A kiosk is a device of kind `KIOSK` with no serial number (a CHECK), so neither the receiver nor
+  the log import can reach it.
+- 9b-2's API will store taps with `kiosk_store_punches(device, now, rows)` in the operator's
+  request, after checking that each ID is held in `device_people`, then queue `process-punches`;
+  `kiosk_seen(device, now)` will be the page's heartbeat. A kiosk punch has no `import_id`, and
+  processing never reads the kind, so it is processed as a received punch
+  (`devices-processing.e2e-spec.ts`). 9b-2 will also read `kind` where a missing serial number
+  now means "file import" (P2-9.14).
+
+Rules, refusals and tests: [database.md](database.md) → Devices → Card-punch kiosk.
 
 ## Development
 

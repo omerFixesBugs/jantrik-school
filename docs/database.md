@@ -729,19 +729,22 @@ composite keys, every foreign key `ON UPDATE RESTRICT`), migration `202610290000
   `jantrik_ingest`, pinned, EXECUTE for `jantrik_app` only; the institute and the person only
   from the signed context (42501 `KIOSK_NO_CONTEXT` without both); the device an active `KIOSK`
   device of that institute (P0002 `KIOSK_DEVICE_NOT_FOUND` for anything else, another
-  institute's included); "now" (the API's clock) not more than a minute ahead of `now()`
-  (22023 `KIOSK_BAD_NOW`). No new grant or policy: they use the receiver's.
+  institute's included); "now" (the API's clock) given, finite and not more than a minute ahead
+  of `now()` (22023 `KIOSK_BAD_NOW`). The institute's status and its ATTENDANCE module are the
+  request's checks, as for the import. No new grant or policy: they use the receiver's.
   - **`kiosk_store_punches(device_id, now, rows)`** → per row, in order, `u, t, stored, flags`.
     Locks the kiosk (`FOR NO KEY UPDATE`, as the receiver and the import lock a device). At most
-    50 rows (22023 `KIOSK_TOO_MANY_ROWS`; not an array or no "now": 22023 `KIOSK_BAD_ROWS`) of
-    `{u, t, d}`; any row without a device ID in the `device_people` format, with a time outside
-    now − 12 hours to now + 1 minute (in the institute's zone) or a direction other than IN or
-    OUT refuses the call (22023 `KIOSK_BAD_ROW`). That the ID is held in `device_people` is the
-    API's check: `jantrik_ingest` has no grant on that table (`devices-rls.test.ts`). Stores
-    verify type 4, state 0 or 1, `received_at` = now, `import_id` NULL (live), `OUTSIDE_HOURS`
-    from the settings' device hours and the per-minute cap (`BURST`, dropped from 5 × the cap)
-    decided in one statement as `ingest_store_punches` does, `ON CONFLICT DO NOTHING` on the
-    dedupe key; then the kiosk's `last_seen_at`, `last_punch_at` and, after a drop,
+    50 rows (22023 `KIOSK_TOO_MANY_ROWS`; not an array: 22023 `KIOSK_BAD_ROWS`), each an object
+    `{u, t, d}` of three strings, checked before any cast; any row that is not, or without a
+    device ID in the `device_people` format, a time written exactly `YYYY-MM-DD hh:mm:ss` (no
+    zone, no fraction) that is a real date within now − 12 hours to now + 1 minute (in the
+    institute's zone), or a direction of IN or OUT, refuses the call and writes nothing (22023
+    `KIOSK_BAD_ROW`). That the ID is held in `device_people` will be the API's check (9b-2):
+    `jantrik_ingest` has no grant on that table (`devices-rls.test.ts`). Stores verify type 4,
+    state 0 or 1, `received_at` = now, `import_id` NULL (live), `OUTSIDE_HOURS` from the device
+    hours (05:00–20:00 without a settings row) and the per-minute cap (`BURST`, dropped from 5 ×
+    the cap) decided in one statement as `ingest_store_punches` does, `ON CONFLICT DO NOTHING` on
+    the dedupe key; then the kiosk's `last_seen_at`, `last_punch_at` and, after a drop,
     `last_flood_at`/`last_flood_dropped`. `stored` is true for the rows this call stored;
     `flags` is the stored punch's (this call's or an earlier one's), NULL for a dropped row.
   - **`kiosk_seen(device_id, now)`**: the kiosk page's heartbeat; sets `last_seen_at` only.
