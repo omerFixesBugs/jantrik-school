@@ -117,11 +117,12 @@ export class TransportRidersService {
   /**
    * GET /transport/routes/:id (every staff role, P2-5.7): stops in order with their students
    * (enrolled this year) and counts; open assignments of students who left, apart; the guardians'
-   * phones for OWNER/ADMIN only (P2-5.2).
+   * phones for OWNER/ADMIN only (P2-5.2). A deactivated student is listed apart for OWNER/ADMIN
+   * only (they end the ride), as on the student's page; the counts keep their seat until then.
    */
   async detail(routeId: string): Promise<TransportRouteDetail> {
     const route = await this.fleet.route(routeId);
-    const phones = await this.access.manages();
+    const manages = await this.access.manages();
     const yearId = await this.yearId();
     // At most `rosterRows` (the first to ride kept); `truncated` when more ride (review round 1 N2).
     const open = await this.db.tx.transportAssignment.findMany({
@@ -140,22 +141,23 @@ export class TransportRidersService {
     const riders = open.map((a) => ({
       stopId: a.stopId,
       enrolled: isEnrolled(a.student),
+      deactivated: a.student.deletedAt !== null,
       sort: sortKey(a.student),
-      rider: rider(a.id, dateFromDb(a.fromDate), a.student, phones),
+      rider: rider(a.id, dateFromDb(a.fromDate), a.student, manages),
     }));
     riders.sort((x, y) => (x.sort < y.sort ? -1 : x.sort > y.sort ? 1 : 0));
     const stopNames = new Map(route.stops.map((s) => [s.id, s.name]));
     return {
       ...route,
       today: await this.access.today(),
-      phones,
+      phones: manages,
       truncated,
       stops: route.stops.map((s) => ({
         ...s,
         students: riders.filter((r) => r.enrolled && r.stopId === s.id).map((r) => r.rider),
       })),
       left: riders
-        .filter((r) => !r.enrolled)
+        .filter((r) => !r.enrolled && (manages || !r.deactivated))
         .map((r) => ({ ...r.rider, stop: { id: r.stopId, name: stopNames.get(r.stopId) ?? '' } })),
     };
   }
@@ -574,11 +576,20 @@ export class TransportRidersService {
 
   // ─────────────────────────── A student's transport ───────────────────────────
 
-  /** GET /transport/students/:id (every staff role, P2-5.8): the current stop and the earlier. */
+  /**
+   * GET /transport/students/:id (every staff role, P2-5.8): the current stop and the earlier. A
+   * deactivated student is OWNER/ADMIN's alone, as on the student's page (they end the ride):
+   * 404 for anyone else.
+   */
   async student(studentId: string): Promise<StudentTransport> {
     const tx = this.db.tx;
-    const exists = await tx.student.findUnique({ where: { id: studentId }, select: { id: true } });
-    if (!exists) throw new NotFoundException('Student not found');
+    const s = await tx.student.findUnique({
+      where: { id: studentId },
+      select: { deletedAt: true },
+    });
+    if (!s || (s.deletedAt && !(await this.access.manages()))) {
+      throw new NotFoundException('Student not found');
+    }
     // One query after another: the request's transaction is one connection (review round 1 N5).
     const current = await tx.transportAssignment.findFirst({
       where: { studentId, endedAt: null },
