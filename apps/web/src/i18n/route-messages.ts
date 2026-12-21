@@ -104,6 +104,8 @@ export const ROUTE_MESSAGES = {
     'setup',
     // The student's route and stop (phase 2 item 5).
     'transport.student',
+    // The Cards panel (phase 2 item 9b-1), loaded on demand for owners and admins.
+    'devices.cards',
   ],
   studentImport: ['import', 'setup'],
   /** The government lists (workload item 4). */
@@ -123,6 +125,8 @@ export const ROUTE_MESSAGES = {
   devices: ['devices.devices', 'fees.common.period', 'fees.common.status', 'fees.reports', 'setup'],
   devicePeople: ['devices.people'],
   deviceImport: ['devices.import'],
+  /** RFID cards (phase 2 item 9b-1): the list, the CSV, the Test reader. */
+  deviceCards: ['devices.cards', 'setup'],
 
   fees: ['fees.common', 'fees.counter', 'setup'],
   feeLedger: ['dashboard'],
@@ -336,7 +340,8 @@ export const ROUTE_MESSAGES = {
   /** The new-year wizard and a promotion run (P5). */
   newYear: ['promotion'],
   setupWelcome: ['attendanceSettings', 'dashboard', 'onboarding', 'staff'],
-  staff: ['setup', 'staff'],
+  // The Cards panel opens from a staff member's card (phase 2 item 9b-1).
+  staff: ['devices.cards', 'setup', 'staff'],
   /**
    * Admission for staff (sprint 1 P3a): cycles, applications, approval; the enquiries and their
    * follow-ups (phase 2 item 3).

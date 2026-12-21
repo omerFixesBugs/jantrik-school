@@ -105,6 +105,8 @@ describe('schema safety net', () => {
         'device_punches',
         'device_source_ips',
         'device_log_imports',
+        // Phase 2 item 9b-1: RFID cards.
+        'person_cards',
         'staff_attendance_days',
         'stored_files',
         'stored_file_usage',

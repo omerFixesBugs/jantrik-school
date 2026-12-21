@@ -2528,6 +2528,33 @@ kind = 'PROBLEM' AND closed_at IS NULL` (the problems list). Grants `SELECT, INS
   Tests: `assets-rls.test.ts` (isolation, composite keys, grants, the one-resolution index, every
   CHECK); `schema-safety.test.ts` lists the five tables.
 
+### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
+
+One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and
+`card_end_reason` (LOST, REPLACED, RETURNED, MISTAKE, OTHER), one tenant table and three plain
+columns on `attendance_settings`. No policy, grant or function of an existing table changes.
+
+- **`person_cards`**: a card a student (`(tenant_id, student_id)` → `students`) or a staff member
+  (`(tenant_id, staff_user_id)` → `staff_profiles (tenant_id, user_id)`, so only this
+  institute's staff) holds, exactly one of the two (`person_cards_one_holder`); `card_no`, the
+  number as `normalizeCardNo` leaves it (`^[1-9][0-9]{2,19}$`); `note` (one plain line, ≤ 200);
+  `created_by_id`; and the ending columns `ended_at`, `ended_by_id`, `end_reason` (all or none,
+  `person_cards_ended`). Forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE
+(tenant_id, id)`, every key `ON DELETE RESTRICT ON UPDATE RESTRICT`. The partial unique index
+  `person_cards_active_no (tenant_id, card_no) WHERE ended_at IS NULL` keeps one active holder
+  per number per institute (another institute may use the same number); indexes on the tenant
+  with the student, the staff member and `created_at`. Grants `SELECT, INSERT` and `UPDATE
+(ended_at, ended_by_id, end_reason, updated_at)` only; **no DELETE**: an ended card keeps its
+  row, so who held a number on a day stays answerable.
+- **`attendance_settings`** gained `kiosk_repeat_minutes` (SMALLINT, default 5, CHECK 1–60),
+  `kiosk_out_from` (TIME, default 12:00) and `kiosk_card_format` (default DECIMAL): plain
+  columns under the table's existing grants (the app's is on the whole table; the receiver's
+  column SELECT does not name them).
+- Exit: INSTITUTE (`src/exit/tables.ts`). Audit entities `person_card` and `person_cards_batch`,
+  NOT_YET_LISTED in the retention list. Tests: `person-cards-rls.test.ts` (isolation, composite
+  keys, grants, the active-number index, every CHECK, the settings' defaults and range);
+  `schema-safety.test.ts` lists the table.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

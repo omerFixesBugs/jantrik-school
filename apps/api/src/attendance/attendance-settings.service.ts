@@ -3,6 +3,7 @@ import {
   ATTENTION_PERCENT_DEFAULT,
   DEFAULT_ABSENT_SMS_TEMPLATE,
   DEVICE_SETTINGS_DEFAULTS,
+  KIOSK_SETTINGS_DEFAULTS,
   addDays,
   dateToDb,
   isoWeekday,
@@ -12,6 +13,7 @@ import {
   type AttendanceSettingsUpdate,
   type DeviceAttendanceSettings,
   type IsoDate,
+  type KioskSettings,
   type NonWorkingDay,
 } from '@jantrik/shared';
 import type { Redis } from 'ioredis';
@@ -27,7 +29,7 @@ export const timeToDb = (t: string): Date => new Date(`1970-01-01T${t}:00Z`);
 export const timeFromDb = (d: Date): string => d.toISOString().slice(11, 16);
 
 /** The stored settings (or the institute type's defaults) without derived values. */
-export interface StoredSettings extends DeviceAttendanceSettings {
+export interface StoredSettings extends DeviceAttendanceSettings, KioskSettings {
   mode: AttendanceMode;
   weeklyOffDays: number[];
   editWindowDays: number;
@@ -100,6 +102,9 @@ export class AttendanceSettingsService {
           staffDeviceIdStart: row.staffDeviceIdStart,
           punchRetentionDays: row.punchRetentionDays,
           attentionAttendancePercent: row.attentionAttendancePercent,
+          kioskRepeatMinutes: row.kioskRepeatMinutes,
+          kioskOutFrom: timeFromDb(row.kioskOutFrom),
+          kioskCardFormat: row.kioskCardFormat,
         }
       : {
           mode: tenant.instituteType.attendanceMode,
@@ -112,6 +117,7 @@ export class AttendanceSettingsService {
           dailySmsCap: null,
           attentionAttendancePercent: ATTENTION_PERCENT_DEFAULT,
           ...DEVICE_SETTINGS_DEFAULTS,
+          ...KIOSK_SETTINGS_DEFAULTS,
         };
     return {
       id: tenant.id,
@@ -158,6 +164,9 @@ export class AttendanceSettingsService {
       // Left out by a client built before it: unchanged.
       attentionAttendancePercent:
         input.attentionAttendancePercent ?? before.attentionAttendancePercent,
+      kioskRepeatMinutes: input.kioskRepeatMinutes ?? before.kioskRepeatMinutes,
+      kioskOutFrom: input.kioskOutFrom ?? before.kioskOutFrom,
+      kioskCardFormat: input.kioskCardFormat ?? before.kioskCardFormat,
     };
     const data = {
       ...settings,
@@ -166,6 +175,7 @@ export class AttendanceSettingsService {
       staffOfficeEnd: timeToDb(settings.staffOfficeEnd),
       deviceHoursStart: timeToDb(settings.deviceHoursStart),
       deviceHoursEnd: timeToDb(settings.deviceHoursEnd),
+      kioskOutFrom: timeToDb(settings.kioskOutFrom),
     };
     const row = await tx.attendanceSettings.upsert({
       where: { tenantId },

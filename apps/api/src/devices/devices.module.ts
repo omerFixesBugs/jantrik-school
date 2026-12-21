@@ -17,8 +17,11 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
+  CARD_IMPORT_MAX_BYTES,
   DEVICE_IMPORT_MAX_BYTES,
   DEVICE_LOG_MAX_BYTES,
+  addPersonCardSchema,
+  cardPersonQuerySchema,
   createDeviceSchema,
   deviceCommandsQuerySchema,
   deviceDefaultsSchema,
@@ -26,12 +29,17 @@ import {
   deviceLogQuerySchema,
   devicePeopleCsvQuerySchema,
   devicePeopleQuerySchema,
+  endPersonCardSchema,
+  personCardsCsvQuerySchema,
+  personCardsQuerySchema,
   punchFeedQuerySchema,
   removeFromDevicesSchema,
   reviewPunchSchema,
   setDeviceUserIdSchema,
   staffRangeCheckQuerySchema,
   updateDeviceSchema,
+  type AddCardResult,
+  type CardImportResult,
   type CloseFromDeviceResult,
   type DeviceAddress,
   type DeviceAlert,
@@ -46,6 +54,9 @@ import {
   type DeviceSyncResult,
   type DeviceView,
   type FeedPunch,
+  type PersonCards,
+  type PersonCardsList,
+  type PersonCardView,
   type PunchFeed,
   type RemoveFromDevicesResult,
   type SetDeviceIdResult,
@@ -70,6 +81,8 @@ import { DeviceRetentionService } from './device-retention.service.js';
 import { DEVICES_QUEUE } from './devices.constants.js';
 import { DevicesProcessor } from './devices.processor.js';
 import { DevicesService } from './devices.service.js';
+import { PersonCardsCsvService } from './person-cards-csv.service.js';
+import { PersonCardsService } from './person-cards.service.js';
 import { PunchProcessingService } from './punch-processing.service.js';
 import { PunchReviewEffects } from './punch-review-effects.js';
 
@@ -86,6 +99,11 @@ export class DeviceImportQueryDto extends zodDto(deviceImportQuerySchema) {}
 export class RemoveFromDevicesDto extends zodDto(removeFromDevicesSchema) {}
 export class StaffRangeCheckQueryDto extends zodDto(staffRangeCheckQuerySchema) {}
 export class DeviceLogQueryDto extends zodDto(deviceLogQuerySchema) {}
+export class PersonCardsQueryDto extends zodDto(personCardsQuerySchema) {}
+export class CardPersonQueryDto extends zodDto(cardPersonQuerySchema) {}
+export class AddPersonCardDto extends zodDto(addPersonCardSchema) {}
+export class EndPersonCardDto extends zodDto(endPersonCardSchema) {}
+export class PersonCardsCsvQueryDto extends zodDto(personCardsCsvQuerySchema) {}
 
 /**
  * One file, no other fields; the device and the mapping travel in the query. Browsers send the
@@ -318,6 +336,85 @@ export class DeviceLogImportsController {
   }
 }
 
+/** One CSV file, no other fields (more than 1 MB is a plain 413). */
+const cardsUpload = () =>
+  FileInterceptor('file', { limits: { fileSize: CARD_IMPORT_MAX_BYTES, files: 1, fields: 0 } });
+
+/**
+ * RFID cards for students and staff (phase 2 item 9b-1, docs/devices.md → Cards): OWNER/ADMIN,
+ * module ATTENDANCE. Card numbers are read only through these routes.
+ */
+@Controller('attendance')
+@RequireModule('ATTENDANCE')
+@Roles('OWNER', 'ADMIN')
+export class PersonCardsController {
+  constructor(
+    private readonly cards: PersonCardsService,
+    private readonly csv: PersonCardsCsvService,
+  ) {}
+
+  /** Find a card number, a name or a code; active, ended or all; students or staff; paged. */
+  @Get('cards')
+  list(@Query() query: PersonCardsQueryDto): Promise<PersonCardsList> {
+    return this.cards.list(query);
+  }
+
+  /** One student's or staff member's cards (`?studentId=` or `?staffUserId=`). */
+  @Get('cards/person')
+  person(@Query() query: CardPersonQueryDto): Promise<PersonCards> {
+    return this.cards.person(query);
+  }
+
+  /** Everyone with their active cards: UTF-8 with a BOM, ASCII digits. */
+  @Get('cards.csv')
+  async exportCsv(
+    @Query() query: PersonCardsCsvQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
+    const { filename, csv } = await this.csv.exportCsv(query.locale);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    return csv;
+  }
+
+  /** Add a card; someone without a device ID gets the default one. */
+  @Post('cards')
+  add(@Body() dto: AddPersonCardDto): Promise<AddCardResult> {
+    return this.cards.add(dto);
+  }
+
+  /** End a card with a reason, from the copy last read (`updatedAt`). */
+  @Post('cards/:id/end')
+  @HttpCode(200)
+  end(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: EndPersonCardDto,
+  ): Promise<PersonCardView> {
+    return this.cards.end(id, dto);
+  }
+
+  /** multipart/form-data with `file` (.csv, at most 1 MB): what each row would do. */
+  @Post('cards/import/preview')
+  @HttpCode(200)
+  @UseInterceptors(cardsUpload())
+  preview(
+    @UploadedFile() file: { buffer: Buffer; originalname: string } | undefined,
+  ): Promise<CardImportResult> {
+    return this.csv.importCsv(file, false);
+  }
+
+  /** The same file again: its OK rows are written (checked again under the lock). */
+  @Post('cards/import/apply')
+  @HttpCode(200)
+  @UseInterceptors(cardsUpload())
+  apply(
+    @UploadedFile() file: { buffer: Buffer; originalname: string } | undefined,
+  ): Promise<CardImportResult> {
+    return this.csv.importCsv(file, true);
+  }
+}
+
 @Module({
   // AttendanceSettingsService: the timezone, the device settings and working days.
   // AbsentSmsService: the absent SMS of device registers and the guardians' phones.
@@ -329,6 +426,7 @@ export class DeviceLogImportsController {
     DeviceRegistersController,
     DevicePeopleController,
     DeviceLogImportsController,
+    PersonCardsController,
   ],
   providers: [
     DevicesService,
@@ -338,6 +436,8 @@ export class DeviceLogImportsController {
     DevicePeopleRoster,
     DevicePeopleService,
     DevicePeopleCsvService,
+    PersonCardsService,
+    PersonCardsCsvService,
     DeviceAttendanceService,
     DeviceLogImportService,
     DeviceRegistersService,

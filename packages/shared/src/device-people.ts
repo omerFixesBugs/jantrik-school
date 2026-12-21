@@ -1,7 +1,7 @@
 import { defaultStudentDeviceId, nextStaffDeviceId } from './devices.js';
 import { deviceUserIdSchema } from './devices-schema.js';
 import { toAsciiDigits } from './digits.js';
-import { parseImportPhone } from './import.js';
+import { importStudentCode, parseImportPhone } from './import.js';
 
 /**
  * People ↔ device IDs: which ID "assign default IDs" gives each person, and what a CSV of IDs
@@ -135,9 +135,6 @@ export interface DeviceImportCheck {
   status: DeviceImportStatus;
   error?: DeviceImportError;
 }
-
-/** A student code as typed: trimmed, upper case, ASCII digits. */
-export const importStudentCode = (code: string): string => toAsciiDigits(code).trim().toUpperCase();
 
 /**
  * What each row would do. Per row, the first of: NO_PERSON_KEY / BOTH_KEYS, UNKNOWN_STUDENT /

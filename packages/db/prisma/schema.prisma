@@ -831,6 +831,10 @@ model User {
   assetProblemsClosed AssetLogEntry[] @relation("AssetProblemClosedBy")
   assetSettingsSaved  AssetSettings[] @relation("AssetSettingsUpdatedBy")
 
+  // RFID cards (phase 2 item 9b-1).
+  personCardsCreated PersonCard[] @relation("PersonCardCreatedBy")
+  personCardsEnded   PersonCard[] @relation("PersonCardEndedBy")
+
   @@map("users")
 }
 
@@ -1102,6 +1106,9 @@ model Tenant {
   assetLocations  AssetLocation[]
   assets          Asset[]
   assetLogEntries AssetLogEntry[]
+
+  // RFID cards (phase 2 item 9b-1).
+  personCards PersonCard[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -1587,6 +1594,8 @@ model Student {
   libraryLoans            LibraryLoan[]
   /// Phase 2 item 5: the stops they ride from (history).
   transportAssignments    TransportAssignment[]
+  /// Phase 2 item 9b-1: their RFID cards (history).
+  personCards             PersonCard[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, studentCode])
@@ -1833,6 +1842,8 @@ model StaffProfile {
   libraryLoans      LibraryLoan[]
   /// Phase 2 item 6: the assets this person looks after.
   assetsInCare      Asset[]
+  /// Phase 2 item 9b-1: their RFID cards (history).
+  personCards       PersonCard[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -1913,6 +1924,14 @@ model AttendanceSettings {
   /// Students needing attention (workload item d): below this present % over the last 30 school
   /// days. CHECK 1–100.
   attentionAttendancePercent Int      @default(75) @map("attention_attendance_percent") @db.SmallInt
+
+  // The card kiosk (phase 2 item 9, P2-9.3, P2-9.7, P2-9.8). DDL defaults, no backfill.
+  /// A tap within this many minutes of the same person's last punch that way repeats (CHECK 1–60).
+  kioskRepeatMinutes Int             @default(5) @map("kiosk_repeat_minutes") @db.SmallInt
+  /// A BOTH kiosk records IN before this time and OUT from it.
+  kioskOutFrom       DateTime        @default(dbgenerated("'12:00:00'::time without time zone")) @map("kiosk_out_from") @db.Time(0)
+  /// How the institute's USB readers type a card.
+  kioskCardFormat    KioskCardFormat @default(DECIMAL) @map("kiosk_card_format")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -4045,6 +4064,63 @@ model DevicePerson {
   @@unique([tenantId, studentId], map: "device_people_one_per_student", where: raw("student_id IS NOT NULL"))
   @@unique([tenantId, staffUserId], map: "device_people_one_per_staff", where: raw("staff_user_id IS NOT NULL"))
   @@map("device_people")
+}
+
+/// How the institute's USB card readers type a number (phase 2 item 9, P2-9.3).
+enum KioskCardFormat {
+  DECIMAL
+  HEX
+
+  @@map("kiosk_card_format")
+}
+
+/// Why a card stopped being used.
+enum CardEndReason {
+  LOST
+  REPLACED
+  RETURNED
+  MISTAKE
+  OTHER
+
+  @@map("card_end_reason")
+}
+
+/// An RFID card held by a student or a staff member (phase 2 item 9b-1, P2-9.2). Never deleted:
+/// an ended card keeps its row, so who held a number on a day stays answerable.
+model PersonCard {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  tenantId    String         @map("tenant_id") @db.Uuid
+  /// Exactly one of student_id and staff_user_id is set (CHECK).
+  studentId   String?        @map("student_id") @db.Uuid
+  /// Composite to staff_profiles (tenant_id, user_id): only this institute's staff.
+  staffUserId String?        @map("staff_user_id") @db.Uuid
+  /// The normalised number: 3–20 digits, no leading zero (CHECK).
+  cardNo      String         @map("card_no")
+  /// One plain line, at most 200 characters (CHECK).
+  note        String?
+  createdById String         @map("created_by_id") @db.Uuid
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Ended: all three or none (CHECK).
+  endedAt     DateTime?      @map("ended_at") @db.Timestamptz(3)
+  endedById   String?        @map("ended_by_id") @db.Uuid
+  endReason   CardEndReason? @map("end_reason")
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student      Student?      @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  staffProfile StaffProfile? @relation(fields: [tenantId, staffUserId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
+  createdBy    User          @relation("PersonCardCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  endedBy      User?         @relation("PersonCardEndedBy", fields: [endedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  /// One active holder per number per institute (another institute may use the same number).
+  @@unique([tenantId, cardNo], map: "person_cards_active_no", where: raw("ended_at IS NULL"))
+  @@index([tenantId, studentId])
+  @@index([tenantId, staffUserId])
+  @@index([tenantId, createdAt])
+  @@index([createdById])
+  @@index([endedById])
+  @@map("person_cards")
 }
 
 /// A command waiting for, or sent to, one device: add or remove a person (PIN and name only).
