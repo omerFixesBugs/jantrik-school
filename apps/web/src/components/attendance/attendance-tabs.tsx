@@ -6,7 +6,8 @@ import { useTranslations } from 'next-intl';
 import { useMeContext } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 
-export type AttendanceTab = 'take' | 'today' | 'register' | 'staff' | 'devices' | 'settings';
+export type AttendanceTab =
+  'take' | 'today' | 'register' | 'staff' | 'devices' | 'cards' | 'settings';
 
 const TABS: { key: AttendanceTab; href: string; label: string; adminOnly?: boolean }[] = [
   { key: 'take', href: '/attendance', label: 'tabTake' },
@@ -14,6 +15,8 @@ const TABS: { key: AttendanceTab; href: string; label: string; adminOnly?: boole
   { key: 'register', href: '/attendance/register', label: 'tabRegister' },
   { key: 'staff', href: '/attendance/staff', label: 'tabStaff', adminOnly: true },
   { key: 'devices', href: '/attendance/devices', label: 'tabDevices', adminOnly: true },
+  // RFID cards (phase 2 item 9b-1): owners and admins only, like the numbers themselves.
+  { key: 'cards', href: '/attendance/cards', label: 'tabCards', adminOnly: true },
   { key: 'settings', href: '/attendance/settings', label: 'tabSettings', adminOnly: true },
 ];
 

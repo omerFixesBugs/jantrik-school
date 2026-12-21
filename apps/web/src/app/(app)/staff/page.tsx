@@ -14,6 +14,7 @@ import {
   CircleMinusIcon,
   EllipsisVerticalIcon,
   HandCoinsIcon,
+  IdCardIcon,
   PhoneIcon,
   PlusIcon,
   PowerIcon,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { Field, SectionCard } from '@/components/form-kit';
 import { PageGate } from '@/components/page-gate';
 import { PersonAvatar } from '@/components/person-avatar';
@@ -52,6 +54,7 @@ import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
 import { displayName, displayUserName } from '@/lib/names';
+import { onDemand } from '@/lib/on-demand';
 import { cn } from '@/lib/utils';
 
 const TEACHING: StaffRole[] = ['OWNER', 'ADMIN', 'TEACHER'];
@@ -63,23 +66,41 @@ type Dialog =
   | { kind: 'status'; member: StaffMember }
   | { kind: 'cancel'; member: StaffMember }
   | { kind: 'feeCollection'; member: StaffMember; give: boolean }
+  | { kind: 'cards'; member: StaffMember }
   | null;
+
+// A staff member's RFID cards (phase 2 item 9b-1; staff have no page of their own): a dialog for
+// owners and admins, its own part loaded with plain import() on the first tap (lib/on-demand.ts).
+// If it cannot load, a message says so and the next tap tries again; the list keeps working.
+const staffCards = onDemand(() =>
+  import('@/components/devices/cards-panel').then((m) => m.StaffCardsDialog),
+);
 
 /** Staff: who works here, with which roles; add by phone, change roles, deactivate. */
 export default function StaffPage() {
   const t = useTranslations('staff');
+  const locale = useLocale() as Locale;
   const describe = useErrorMessage();
   const { client, session } = useAuth();
   const { data: context } = useMeContext();
   const callerIsOwner = context?.roles.includes('OWNER') ?? false;
   // Fee collection is a role (ACCOUNTANT); offered in one step only when fees are switched on.
   const feesOn = context?.modules.includes('FEES') ?? false;
+  const cardsOn =
+    (context?.modules.includes('ATTENDANCE') ?? false) &&
+    (context?.roles.some((r) => r === 'OWNER' || r === 'ADMIN') ?? false);
   const staff = useQuery({
     queryKey: ['staff', session?.tenant?.id],
     queryFn: () => client.api<StaffMember[]>('/staff'),
   });
   const [dialog, setDialog] = useState<Dialog>(null);
   const close = () => setDialog(null);
+  const openCards = (member: StaffMember) =>
+    void staffCards.load().then(
+      () => setDialog({ kind: 'cards', member }),
+      () => toast.error(t('cardsFailed')),
+    );
+  const StaffCardsDialog = staffCards.value;
 
   return (
     <PageGate page="staff">
@@ -116,6 +137,7 @@ export default function StaffPage() {
                     ? (give) => setDialog({ kind: 'feeCollection', member: m, give })
                     : undefined
                 }
+                onCards={cardsOn ? () => openCards(m) : undefined}
               />
             ))}
           </ul>
@@ -131,6 +153,13 @@ export default function StaffPage() {
       {dialog?.kind === 'feeCollection' && (
         <FeeCollectionDialog member={dialog.member} give={dialog.give} onClose={close} />
       )}
+      {dialog?.kind === 'cards' && StaffCardsDialog && (
+        <StaffCardsDialog
+          userId={dialog.member.userId}
+          name={displayUserName(dialog.member, locale)}
+          onClose={close}
+        />
+      )}
     </PageGate>
   );
 }
@@ -143,6 +172,7 @@ function StaffCard({
   onStatus,
   onCancel,
   onFeeCollection,
+  onCards,
 }: {
   member: StaffMember;
   callerIsOwner: boolean;
@@ -152,6 +182,8 @@ function StaffCard({
   onCancel: () => void;
   /** Give (true) or take away (false) fee collection; absent when fees are off. */
   onFeeCollection?: (give: boolean) => void;
+  /** Their RFID cards (owners and admins, attendance on); absent otherwise. */
+  onCards?: () => void;
 }) {
   const t = useTranslations('staff');
   const tRoles = useTranslations('roles');
@@ -203,6 +235,20 @@ function StaffCard({
               {formatBdPhone(m.phone)}
             </a>
           </div>
+          {onCards && member && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('cardsLabel', { name })}
+              title={t('cards')}
+              onClick={onCards}
+              onPointerEnter={staffCards.preload}
+              onFocus={staffCards.preload}
+              data-testid="staff-cards-open"
+            >
+              <IdCardIcon aria-hidden />
+            </Button>
+          )}
           {canManage && (
             <DropdownMenu>
               <DropdownMenuTrigger

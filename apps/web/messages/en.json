@@ -603,6 +603,7 @@
     "tabRegister": "Monthly register",
     "tabSettings": "Settings",
     "tabDevices": "Devices",
+    "tabCards": "Cards",
     "todayTitle": "Today's attendance",
     "totalsTaken": "Taken for {taken} of {total} {section}",
     "percentPresent": "{percent}% present",
@@ -746,6 +747,12 @@
     "remove": "Remove {name}",
     "deviceTitle": "Attendance from devices",
     "deviceHint": "Students' attendance from the fingerprint devices' punches.",
+    "cardsTitle": "Card readers",
+    "cardsHint": "RFID cards that students and staff tap. Give cards on a student's page, from the staff list, or on Attendance → Cards.",
+    "cardFormat": "Card number format",
+    "cardFormatDECIMAL": "Decimal (most readers)",
+    "cardFormatHEX": "Hexadecimal",
+    "cardFormatHint": "How the readers here type a card's number; Test reader on the Cards page shows it. Numbers are always kept as decimal, so cards already given keep working.",
     "autoMark": "Take attendance from the devices at the cutoff",
     "autoMarkHint": "At the cutoff, students with a punch are marked present or late and those without absent, and the absent SMS rules apply. A register a teacher took first stays. Not for attendance by period (coaching batches).",
     "autoMarkPerSession": "Attendance is taken every period now, so it is not taken from the devices.",
@@ -967,6 +974,9 @@
     "tabHifz": "Hifz"
   },
   "staff": {
+    "cards": "Cards",
+    "cardsLabel": "Cards of {name}",
+    "cardsFailed": "The cards could not be loaded. Try again.",
     "title": "Staff",
     "hint": "Who works here and in which roles. Add someone by their mobile number.",
     "add": "Add staff",
@@ -1096,6 +1106,7 @@
     "matchNewHint": "Guardians on one number share one login: whoever has this phone sees all their children in the app."
   },
   "profile": {
+    "cardsFailed": "The cards could not be loaded.",
     "saved": "Saved",
     "save": "Save",
     "edit": "Edit",
