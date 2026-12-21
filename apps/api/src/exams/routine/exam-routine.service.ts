@@ -8,12 +8,20 @@ import {
   EXAM_ROUTINE_MAX_WINDOW_DAYS,
   examRoutineConflicts,
   examRoutineDays,
+  examRoutineFromPattern,
+  examRoutinePatternKey,
+  examRoutinePatternStartTimes,
   examRoutineRulesProblem,
   examRoutineWindowTooLong,
   type ExamDetail,
   type ExamRoutineConflicts,
+  type ExamRoutineDraft,
   type ExamRoutineInput,
   type ExamRoutinePaper,
+  type ExamRoutinePattern,
+  type ExamRoutinePatternPaper,
+  type ExamRoutinePatternSource,
+  type ExamRoutinePatternSources,
   type ExamRoutinePreview,
   type ExamRoutineRules,
   type ExamRoutineSlot,
@@ -53,10 +61,27 @@ interface Change {
   after: { examDate: IsoDate; startTime: string };
 }
 
+/** What a preview or apply drafts from: the rules, or another exam's date sheet (ET-6). */
+interface Plan {
+  /** Hashed with what was read into the version. */
+  ask: Record<string, unknown>;
+  draft: () => ExamRoutineDraft;
+  /** Papers left out that apply leaves as they are (the pattern's `NOT_IN_PATTERN`). */
+  keeps: (u: ExamRoutineDraft['unplaced'][number]) => boolean;
+  /** What each audit row adds to the new values. */
+  audit: Record<string, unknown>;
+}
+
+/** The most exams the pattern picker lists (ET-6). */
+const PATTERN_SOURCES_MAX = 20;
+/** Any uuid's shape, as Postgres reads one (other text: not found, never a 500). */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * The exam routine generator (exam tools part 4, docs/exams.md → Routine generator): a date sheet
- * drafted from rules the office sends (never kept, ET-6), previewed, then applied to the papers'
- * `exam_date` and `start_time`; and the conflicts of the routine as saved, hand changes included.
+ * drafted from rules the office sends (never kept, ET-6) or from another exam's date sheet (ET-6's
+ * "the last exam's pattern"), previewed, then applied to the papers' `exam_date` and `start_time`;
+ * and the conflicts of the routine as saved, hand changes included.
  * Who sits which paper: the roster (an open or archived exam) or the year's enrolments (an exam
  * in setup), with their group and elective choices. Off days and holidays come through the
  * attendance settings; the invigilator pool is the active TEACHER members, as invigilation draws.
@@ -75,12 +100,169 @@ export class ExamRoutineService {
     const exam = await this.exam(examId);
     checkWindow(exam);
     const loaded = await this.load(exam);
-    this.checkRules(loaded.input, rules);
-    const draft = draftExamRoutine(loaded.input, rules);
-    const { conflicts, unscheduled } = examRoutineConflicts(loaded.input, draft.slots);
+    return this.previewOf(loaded, this.rulesPlan(loaded, rules));
+  }
+
+  /**
+   * ET-6: the exams whose date sheet this one can start from: those dating at least one of its
+   * papers (class level, subject and group) over at most 120 days, newest first by their last
+   * dated paper; the default (the latest whose last paper is before this exam's first day) first.
+   */
+  async patternSources(examId: string): Promise<ExamRoutinePatternSources> {
+    const tx = this.db.tx;
+    const exam = await this.exam(examId);
+    const own = new Set(
+      (
+        await tx.examSubject.findMany({
+          where: { examId },
+          select: { classLevelId: true, subjectId: true, studyGroupId: true },
+        })
+      ).map(examRoutinePatternKey),
+    );
+    if (own.size === 0) return { defaultId: null, sources: [] };
+    const rows = await tx.examSubject.findMany({
+      where: { examId: { not: examId }, examDate: { not: null } },
+      select: {
+        examId: true,
+        classLevelId: true,
+        subjectId: true,
+        studyGroupId: true,
+        examDate: true,
+        startTime: true,
+      },
+    });
+    const byExam = new Map<
+      string,
+      {
+        firstDay: IsoDate;
+        lastDay: IsoDate;
+        papers: number;
+        matched: number;
+        times: { startTime: string | null }[];
+      }
+    >();
+    for (const r of rows) {
+      const date = dateFromDb(r.examDate!);
+      const e = byExam.get(r.examId) ?? {
+        firstDay: date,
+        lastDay: date,
+        papers: 0,
+        matched: 0,
+        times: [],
+      };
+      if (date < e.firstDay) e.firstDay = date;
+      if (date > e.lastDay) e.lastDay = date;
+      e.papers += 1;
+      if (own.has(examRoutinePatternKey(r))) e.matched += 1;
+      e.times.push({ startTime: r.startTime });
+      byExam.set(r.examId, e);
+    }
+    const newest = [...byExam.entries()]
+      .filter(([, e]) => e.matched > 0 && !examRoutineWindowTooLong(e.firstDay, e.lastDay))
+      .sort(
+        ([a, x], [b, y]) =>
+          y.lastDay.localeCompare(x.lastDay) ||
+          y.firstDay.localeCompare(x.firstDay) ||
+          (a < b ? 1 : a > b ? -1 : 0),
+      );
+    const startsOn = dateFromDb(exam.startsOn);
+    const fallback = newest.find(([, e]) => e.lastDay < startsOn);
+    const listed = (fallback ? [fallback, ...newest.filter((x) => x !== fallback)] : newest).slice(
+      0,
+      PATTERN_SOURCES_MAX,
+    );
+    const names = new Map(
+      (
+        await tx.exam.findMany({
+          where: { id: { in: listed.map(([id]) => id) } },
+          select: {
+            id: true,
+            nameBn: true,
+            nameEn: true,
+            academicYear: { select: { id: true, name: true } },
+          },
+        })
+      ).map((x) => [x.id, x]),
+    );
+    const sources: ExamRoutinePatternSource[] = listed.map(([id, e]) => {
+      const x = names.get(id)!;
+      return {
+        id,
+        nameBn: x.nameBn,
+        nameEn: x.nameEn,
+        academicYear: x.academicYear,
+        firstDay: e.firstDay,
+        lastDay: e.lastDay,
+        papers: e.papers,
+        matched: e.matched,
+        startTimes: examRoutinePatternStartTimes(e.times),
+      };
+    });
+    return { defaultId: fallback?.[0] ?? null, sources };
+  }
+
+  /** ET-6: the draft from another exam's date sheet, previewed like the generator's. */
+  async patternPreview(
+    examId: string,
+    input: { sourceExamId: string },
+  ): Promise<ExamRoutinePreview> {
+    const exam = await this.exam(examId);
+    checkWindow(exam);
+    const pattern = await this.pattern(exam, input.sourceExamId);
+    const loaded = await this.load(exam);
+    return this.previewOf(loaded, patternPlan(loaded, pattern));
+  }
+
+  /**
+   * ET-6: write the previewed draft from another exam's date sheet, with the generator's guards in
+   * its order. Papers the source does not date keep their date and time; a paper past the window
+   * still refuses (422 ROUTINE_INCOMPLETE).
+   */
+  async patternApply(
+    examId: string,
+    input: { sourceExamId: string; version: string },
+  ): Promise<ExamDetail> {
+    return this.write(examId, input.version, async (exam) => {
+      const pattern = await this.pattern(exam, input.sourceExamId);
+      const loaded = await this.load(exam);
+      return { loaded, plan: patternPlan(loaded, pattern) };
+    });
+  }
+
+  /**
+   * Write the previewed draft from the same rules (see `write`): every paper must be placed (422
+   * ROUTINE_INCOMPLETE); a paper that would move must have no marks (409 MARKS_EXIST, as a hand
+   * edit, naming them). One audit row per paper changed.
+   */
+  async apply(
+    examId: string,
+    input: { rules: ExamRoutineRules; version: string },
+  ): Promise<ExamDetail> {
+    return this.write(examId, input.version, async (exam) => {
+      const loaded = await this.load(exam);
+      return { loaded, plan: this.rulesPlan(loaded, input.rules) };
+    });
+  }
+
+  /** The saved routine's conflicts (hand changes included) and the papers with no date yet. */
+  async conflicts(examId: string): Promise<ExamRoutineConflicts> {
+    const loaded = await this.load(await this.exam(examId));
+    return examRoutineConflicts(loaded.input, loaded.saved);
+  }
+
+  // ─────────────────────────── Helpers ───────────────────────────
+
+  /** The draft's preview: its conflicts with the papers it leaves as they are, what it moves. */
+  private async previewOf(loaded: Loaded, plan: Plan): Promise<ExamRoutinePreview> {
+    const draft = plan.draft();
+    const kept = new Set(draft.unplaced.filter(plan.keeps).map((u) => u.paperId));
+    const { conflicts, unscheduled } = examRoutineConflicts(loaded.input, [
+      ...draft.slots,
+      ...loaded.saved.filter((s) => kept.has(s.paperId)),
+    ]);
     const changed = changes(draft.slots, loaded.current);
     return {
-      version: routineVersion(loaded, rules),
+      version: routineVersion(loaded, plan.ask),
       examDays: examRoutineDays(loaded.input),
       slots: draft.slots,
       unplaced: draft.unplaced,
@@ -93,30 +275,31 @@ export class ExamRoutineService {
   }
 
   /**
-   * Write the previewed draft: computed again under the exam's lock from the same rules, so it is
-   * exactly what was shown, or refused when anything it read or the rules differ (409
-   * PREVIEW_CHANGED). Every paper must be placed (422 ROUTINE_INCOMPLETE); a paper that would
-   * move must have no marks (409 MARKS_EXIST, as a hand edit, naming them). One audit row per
-   * paper changed.
+   * Write a previewed draft: computed again under the exam's lock from what was asked, so it is
+   * exactly what was shown, or refused: archived (409), a window too long (422), the plan's own
+   * checks, anything read or asked differing from the preview (409 PREVIEW_CHANGED), a paper left
+   * out that apply does not keep (422 ROUTINE_INCOMPLETE), a paper that would move with marks
+   * (409 MARKS_EXIST). One audit row per paper changed.
    */
-  async apply(
+  private async write(
     examId: string,
-    input: { rules: ExamRoutineRules; version: string },
+    version: string,
+    prepare: (exam: ExamRow) => Promise<{ loaded: Loaded; plan: Plan }>,
   ): Promise<ExamDetail> {
     const tx = this.db.tx;
     // Sheet writes hold the exam row FOR SHARE: no mark lands between the check and the writes.
     const exam = await this.exams.lockExam(examId);
     if (exam.status === 'ARCHIVED') throw apiError(409, 'ARCHIVED', 'The exam is archived');
     checkWindow(exam);
-    const loaded = await this.load(exam);
-    this.checkRules(loaded.input, input.rules);
-    if (routineVersion(loaded, input.rules) !== input.version) {
+    const { loaded, plan } = await prepare(exam);
+    if (routineVersion(loaded, plan.ask) !== version) {
       throw apiError(409, 'PREVIEW_CHANGED', 'The exam changed since the preview; preview again');
     }
-    const draft = draftExamRoutine(loaded.input, input.rules);
-    if (draft.unplaced.length > 0) {
+    const draft = plan.draft();
+    const left = draft.unplaced.filter((u) => !plan.keeps(u));
+    if (left.length > 0) {
       throw apiError(422, 'ROUTINE_INCOMPLETE', 'Some papers have no place in the routine', {
-        unplaced: draft.unplaced,
+        unplaced: left,
       });
     }
     const changed = changes(draft.slots, loaded.current);
@@ -142,19 +325,86 @@ export class ExamRoutineService {
         entityId: c.paperId,
         action: 'UPDATE' as const,
         oldValues: { ...c.before },
-        newValues: { ...c.after, source: 'routine-generator' },
+        newValues: { ...c.after, ...plan.audit },
       })),
     );
     return this.exams.detail(examId);
   }
 
-  /** The saved routine's conflicts (hand changes included) and the papers with no date yet. */
-  async conflicts(examId: string): Promise<ExamRoutineConflicts> {
-    const loaded = await this.load(await this.exam(examId));
-    return examRoutineConflicts(loaded.input, loaded.saved);
+  /** The generator's plan: the rules checked against the exam's papers, the draft from them. */
+  private rulesPlan(loaded: Loaded, rules: ExamRoutineRules): Plan {
+    this.checkRules(loaded.input, rules);
+    const { startTimes, papersPerDay, gaps, together } = rules;
+    return {
+      ask: { rules: { startTimes, papersPerDay, gaps, together } },
+      draft: () => draftExamRoutine(loaded.input, rules),
+      keeps: () => false,
+      audit: { source: 'routine-generator' },
+    };
   }
 
-  // ─────────────────────────── Helpers ───────────────────────────
+  /**
+   * ET-6: the source exam's dated papers and its days off by today's calendar. Not found (404
+   * SOURCE_NOT_FOUND): an id that is not a uuid, or no such exam of this institute; this exam
+   * itself: 422 SAME_EXAM; no dated paper: 422 NO_PATTERN; dated papers over more than 120 days
+   * (a mistyped year): 422 PATTERN_TOO_LONG.
+   */
+  private async pattern(
+    exam: ExamRow,
+    sourceExamId: string,
+  ): Promise<{ id: string; pattern: ExamRoutinePattern }> {
+    const tx = this.db.tx;
+    const id = sourceExamId.toLowerCase();
+    if (id === exam.id) {
+      throw apiError(422, 'SAME_EXAM', 'Start from another exam than this one');
+    }
+    const source = UUID.test(id)
+      ? await tx.exam.findUnique({ where: { id }, select: { id: true } })
+      : null;
+    if (!source) throw apiError(404, 'SOURCE_NOT_FOUND', 'The exam to start from was not found');
+    const papers: ExamRoutinePatternPaper[] = (
+      await tx.examSubject.findMany({
+        where: { examId: id, examDate: { not: null } },
+        select: {
+          classLevelId: true,
+          subjectId: true,
+          studyGroupId: true,
+          examDate: true,
+          startTime: true,
+        },
+      })
+    )
+      .map((r) => ({
+        classLevelId: r.classLevelId,
+        subjectId: r.subjectId,
+        studyGroupId: r.studyGroupId,
+        date: dateFromDb(r.examDate!),
+        startTime: r.startTime,
+      }))
+      // A fixed order for the version.
+      .sort(
+        (a, b) =>
+          a.date.localeCompare(b.date) ||
+          (a.startTime ?? '').localeCompare(b.startTime ?? '') ||
+          examRoutinePatternKey(a).localeCompare(examRoutinePatternKey(b)),
+      );
+    if (papers.length === 0) {
+      throw apiError(422, 'NO_PATTERN', 'That exam has no paper with a date');
+    }
+    const firstDay = papers[0]!.date;
+    const lastDay = papers[papers.length - 1]!.date;
+    if (examRoutineWindowTooLong(firstDay, lastDay)) {
+      throw apiError(
+        422,
+        'PATTERN_TOO_LONG',
+        `That exam's papers run over more than ${EXAM_ROUTINE_MAX_WINDOW_DAYS} days`,
+        { maxDays: EXAM_ROUTINE_MAX_WINDOW_DAYS },
+      );
+    }
+    const { settings } = await this.attendance.load();
+    const nonWorkingDays = await this.attendance.nonWorkingDays(firstDay, lastDay, settings);
+    return { id, pattern: { papers, nonWorkingDays } };
+  }
 
   private async exam(id: string): Promise<ExamRow> {
     const exam = await this.db.tx.exam.findUnique({ where: { id } });
@@ -314,17 +564,25 @@ export class ExamRoutineService {
 }
 
 /**
- * The preview's version: everything the generator read and the rules (as parsed, defaults
- * included), hashed. Apply recomputes it, so it writes exactly what was shown or nothing.
+ * The preview's version: everything the generator read and what was asked (the rules as parsed,
+ * defaults included; or the source exam's dated papers and days off), hashed. Apply recomputes it,
+ * so it writes exactly what was shown or nothing.
  */
-function routineVersion(loaded: Loaded, rules: ExamRoutineRules): string {
-  const { startTimes, papersPerDay, gaps, together } = rules;
+function routineVersion(loaded: Loaded, ask: Record<string, unknown>): string {
   return createHash('sha256')
-    .update(
-      canonicalJson({ basis: loaded.basis, rules: { startTimes, papersPerDay, gaps, together } }),
-    )
+    .update(canonicalJson({ basis: loaded.basis, ...ask }))
     .digest('hex')
     .slice(0, 32);
+}
+
+/** ET-6's plan: the draft from the source's date sheet; papers it does not date stay as they are. */
+function patternPlan(loaded: Loaded, source: { id: string; pattern: ExamRoutinePattern }): Plan {
+  return {
+    ask: { pattern: { sourceExamId: source.id, ...source.pattern } },
+    draft: () => examRoutineFromPattern(loaded.input, source.pattern),
+    keeps: (u) => u.reason === 'NOT_IN_PATTERN',
+    audit: { source: 'routine-pattern', sourceExamId: source.id },
+  };
 }
 
 /** A window longer than the generator drafts for (a mistyped year): 422 WINDOW_TOO_LONG. */
