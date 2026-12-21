@@ -463,15 +463,16 @@ the institute's screenshots (below).
     on the ticket, is 422 `SCREENSHOT_LIMIT` (`limit`, and `attached` on the ticket). Nothing is
     written then.
   - **Stored** as `SUPPORT_SCREENSHOT` files ([files.md](files.md): re-encoded as PNG, or JPEG
-    when that will not fit, at most 2400 px and 1 MB), on the institute's storage total (413
-    `STORAGE_FULL`), bound to the message by `support_ticket_screenshots` (append-only; positions
+    when that will not fit, at most 2400 px and 1 MB, within 8 s each, else 422 `IMAGE_TIMEOUT`),
+    on the institute's storage total (413 `STORAGE_FULL`), bound to the message by `support_ticket_screenshots` (append-only; positions
     1 to 3 a ticket, so the database holds the limit too).
   - **The limit under a lock:** the routes are `@OwnTransaction` (the images are decoded holding
     no database connection; a multipart request weighs 3 upload slots). A short transaction first
     refuses a ticket that is not the institute's (404), closed (409) or full (422); the reply's
     own transaction counts again under the ticket's row lock, so two replies at once never pass 3
     together (race test in `support-screenshots.e2e-spec.ts`). A new ticket checks the day's
-    limit first the same way.
+    limit first the same way. The role is checked again in the writing transaction, with
+    screenshots or without (a multipart body may take a minute to arrive).
   - **Private:** `GET /support/tickets/:id/screenshots/:fileId` (OWNER and ADMIN) serves one only
     when it is attached to that ticket (else 404), with its own type, `nosniff` and
     `Cache-Control: private, no-cache`; no public address exists. A read-only institute's owners
@@ -479,7 +480,8 @@ the institute's screenshots (below).
   - **Jantrik reads, never attaches:** `platform_get_support_ticket` lists each message's
     screenshot ids; `GET /platform/support/tickets/:id/screenshots/:fileId` reads one through
     `platform_get_support_screenshot` (the file must be attached to a message of that ticket:
-    any other id, of that institute or another, is 404), `Cache-Control: private, no-store`, and
+    any other id, of that institute or another, is 404; it reads the ticket first, then the file
+    by that institute's keys), `Cache-Control: private, no-store`, and
     each view is written to the platform's audit log (`SUPPORT_SCREENSHOT_VIEW`, with the ticket)
     before the bytes are sent. The platform page loads none by itself: each opens on a click.
     Jantrik's replies stay text (`/platform/*` takes JSON only: 415 `JSON_REQUIRED`).

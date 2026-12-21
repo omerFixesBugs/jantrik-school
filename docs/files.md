@@ -30,8 +30,14 @@ Never the uploaded file. `ImageService` (`apps/api/src/files/image.service.ts`, 
 4. never copies metadata: EXIF (with GPS), ICC, XMP and comments are gone.
 
 At most two images are processed at once per API process; at most 8 more wait (more get 503
-`IMAGE_BUSY`), and a freed slot goes straight to the next one. sharp's own timer stops a decode or
-an encode after 10 s (422 `IMAGE_TIMEOUT`).
+`IMAGE_BUSY`), and a freed slot goes straight to the next one. sharp's own timer stops a decode
+after 10 s (422 `IMAGE_TIMEOUT`); it cannot stop an encode of pixels already decoded. A support
+screenshot (the largest box) also has a total deadline of 8 s (`SCREENSHOT_DEADLINE_MS`, review
+round 3 of #169): no encode starts once it is spent, nor one that the same format's last try says
+would end past it (then 422 `IMAGE_TIMEOUT`, nothing stored); its JPEG steps are 85, 65 and 45, and
+a smaller try whose bytes would still be 1.25 times the cap is skipped. A 2400 × 2400 noise JPEG
+took 15–18 s before and now gets 422 in 6–7.5 s; a photo of a screen still fits (about 4 s), a
+phone screenshot stays a PNG (0.2 s).
 
 **Uploads in flight** (`UploadGuard`, before multer reads a byte): at most 16 per API process and
 2 per person; more get 503 `IMAGE_BUSY` at once. A support ticket's multipart request

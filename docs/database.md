@@ -2564,7 +2564,9 @@ bytes)` and the policy `platform_support_screenshot` (FOR SELECT: `kind = 'SUPPO
 - **Functions:** `platform_get_support_screenshot(ticket_id, file_id, ip)` returns
   `(mime, bytes)` only for a file attached to a message of that ticket (`PLATFORM_NOT_FOUND`
   otherwise, writing nothing) and writes `SUPPORT_SCREENSHOT_VIEW` to `platform_audit_logs`
-  (the file, the ticket's id and number); as every platform function: owned by
+  (the file, the ticket's id and number). It reads the ticket by its id first, then the file by
+  that institute's `(tenant_id, …)` keys, so a view never scans all institutes' screenshots
+  (review round 3); as every platform function: owned by
   `jantrik_platform`, `(SELECT app_current_platform_admin_id())` first, `search_path` pinned,
   REVOKE/GRANT (EXECUTE for `jantrik_platform_app` only) before OWNER TO.
   `platform_get_support_ticket` is redefined as its owner (grants kept) to give each message its
