@@ -265,18 +265,7 @@ export class DevicePeopleService {
         }),
       queued: 0,
     };
-    if (input.dryRun || assigned.length === 0) return result;
-    await this.roster.insert(assigned);
-    await this.audit.record({
-      entity: DEVICE_PEOPLE_BATCH,
-      entityId: randomUUID(),
-      action: 'CREATE',
-      newValues: {
-        source: 'DEFAULTS',
-        changes: assigned.map((a) => ({ ...personColumns(a.key), from: null, to: a.deviceUserId })),
-      },
-    });
-    result.queued = await this.roster.queueUpserts(assigned.map((a) => a.deviceUserId));
+    if (!input.dryRun) result.queued = await this.giveDefaults(assigned);
     return result;
   }
 
