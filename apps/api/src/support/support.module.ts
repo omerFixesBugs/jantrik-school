@@ -61,14 +61,21 @@ const ticketLimit = () =>
   apiError(429, 'TICKET_LIMIT', `At most ${L.perDay} new tickets a day: try tomorrow`, {
     limit: L.perDay,
   });
-/** 422 with how many the ticket has (the owner's decision of 20 Dec 2026: 3 a ticket in all). */
-const screenshotLimit = (attached: number) =>
-  apiError(
-    422,
-    'SCREENSHOT_LIMIT',
-    `At most ${L.screenshots} screenshots a ticket; this one has ${attached}`,
-    { limit: L.screenshots, attached },
-  );
+/**
+ * 422 (the owner's decision of 20 Dec 2026: 3 a ticket in all), with how many the ticket has when
+ * it is the ticket that is full; more than 3 in one request says only the limit, as multer does.
+ */
+const screenshotLimit = (attached?: number) =>
+  attached === undefined
+    ? apiError(422, 'SCREENSHOT_LIMIT', `At most ${L.screenshots} screenshots a ticket`, {
+        limit: L.screenshots,
+      })
+    : apiError(
+        422,
+        'SCREENSHOT_LIMIT',
+        `At most ${L.screenshots} screenshots a ticket; this one has ${attached}`,
+        { limit: L.screenshots, attached },
+      );
 
 /** Who may write to a ticket, re-checked in the transaction after a slow upload. */
 const SUPPORT_ROLES: readonly Role[] = ['OWNER', 'ADMIN'];
@@ -153,8 +160,10 @@ export class SupportService {
     input: CreateSupportTicketInput,
     uploads: readonly UploadedImage[],
   ): Promise<SupportTicketDetail> {
-    if (uploads.length === 0) return this.transaction.run(() => this.open(input, []));
+    // The role again in the transaction even without screenshots: a multipart body may have taken
+    // up to a minute to arrive (review round 3).
     const roles = { roles: SUPPORT_ROLES };
+    if (uploads.length === 0) return this.transaction.run(() => this.open(input, []), roles);
     await this.transaction.run(async () => {
       if ((await this.day()).today >= L.perDay) throw ticketLimit();
     }, roles);
@@ -243,7 +252,7 @@ export class SupportService {
    */
   private async prepare(uploads: readonly UploadedImage[]): Promise<PreparedImage[]> {
     // multer stops a 4th file already (ScreenshotUploads); this holds without it.
-    if (uploads.length > L.screenshots) throw screenshotLimit(0);
+    if (uploads.length > L.screenshots) throw screenshotLimit();
     const images: PreparedImage[] = [];
     for (const upload of uploads) {
       if (!upload.buffer?.length) {
@@ -418,8 +427,8 @@ export class SupportService {
     body: string,
     uploads: readonly UploadedImage[],
   ): Promise<SupportTicketDetail> {
-    if (uploads.length === 0) return this.transaction.run(() => this.reply(id, body, []));
     const roles = { roles: SUPPORT_ROLES };
+    if (uploads.length === 0) return this.transaction.run(() => this.reply(id, body, []), roles);
     await this.transaction.run(async () => {
       const ticket = await this.db.tx.supportTicket.findFirst({
         where: { id },
