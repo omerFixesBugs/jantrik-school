@@ -68,7 +68,8 @@
       "FILE_TYPE": "Upload a .csv file.",
       "FILE_INVALID": "The file could not be read as CSV.",
       "FILE_EMPTY": "The file is empty.",
-      "MISSING_COLUMNS": "The first row needs card_no and student_code or staff_phone.",
+      "MISSING_COLUMNS": "The first row needs {column} and student_code or staff_phone.",
+      "CARD_FORMAT_MISMATCH": "This file’s card numbers are {file, select, HEX {hexadecimal (card_no_hex)} other {decimal (card_no)}}, but the readers here now type {format, select, HEX {hexadecimal} other {decimal}}. Download a new file and fill that in.",
       "NO_DATA_ROWS": "The file has only a header row.",
       "TOO_MANY_ROWS": "At most {max} rows in one file.",
       "FILE_TOO_LARGE": "The file is over 1 MB.",
@@ -124,7 +125,7 @@
       "upload": "Upload cards",
       "import": {
         "title": "Upload cards",
-        "description": "A CSV with student_code or staff_phone, and card_no, as the download has it. Each row adds a card; nothing is ended. The file is checked first; nothing changes until you apply.",
+        "description": "A CSV with student_code or staff_phone, and card_no (card_no_hex when the readers type hexadecimal), as the download has it. Each row adds a card; nothing is ended. The file is checked first; nothing changes until you apply.",
         "choose": "Choose a CSV file",
         "limits": "At most 5000 rows and 1 MB",
         "tooBig": "The file is over 1 MB.",

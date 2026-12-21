@@ -37,7 +37,8 @@ import { CardNo, HolderText, holderName, useCardsError, useInvalidateCards } fro
 
 /*
  * The cards CSV (phase 2 item 9b-1, P2-9.16): download everyone with their active cards (Bangla or
- * English names), fill in card_no, upload. The upload is checked first and shows what each row
+ * English names), fill in card_no (card_no_hex under HEX), upload; a file of the other format is
+ * refused whole (CARD_FORMAT_MISMATCH). The upload is checked first and shows what each row
  * would do; applying adds only the OK rows (the server checks again). It never ends a card.
  */
 

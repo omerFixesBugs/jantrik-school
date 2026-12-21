@@ -73,7 +73,15 @@ export function useCardsError() {
   return useCallback(
     (error: unknown, opts: { format?: KioskCardFormat; self?: DevicePersonRef } = {}): string => {
       if (error instanceof ApiError) {
-        const body = error.body as { holder?: DevicePersonRef | null; max?: number } | undefined;
+        const body = error.body as
+          | {
+              holder?: DevicePersonRef | null;
+              max?: number;
+              column?: string;
+              fileFormat?: KioskCardFormat;
+              format?: KioskCardFormat;
+            }
+          | undefined;
         switch (error.code) {
           case 'CARD_FORMAT':
             return t('CARD_FORMAT', { format: formatWords(opts.format ?? 'DECIMAL') });
@@ -88,6 +96,13 @@ export function useCardsError() {
             return t('CARD_LIMIT', { max: formatCount(body?.max ?? CARD_MAX_ACTIVE, locale) });
           case 'TOO_MANY_ROWS':
             return t('TOO_MANY_ROWS', { max: formatCount(CARD_IMPORT_MAX_ROWS, locale) });
+          case 'CARD_FORMAT_MISMATCH':
+            return t('CARD_FORMAT_MISMATCH', {
+              file: body?.fileFormat ?? 'DECIMAL',
+              format: body?.format ?? 'HEX',
+            });
+          case 'MISSING_COLUMNS':
+            return t('MISSING_COLUMNS', { column: body?.column ?? 'card_no' });
           case 'DEVICE_ID_NEEDED':
           case 'NOT_IN_ROSTER':
           case 'CARD_ENDED':
@@ -97,7 +112,6 @@ export function useCardsError() {
           case 'FILE_TYPE':
           case 'FILE_INVALID':
           case 'FILE_EMPTY':
-          case 'MISSING_COLUMNS':
           case 'NO_DATA_ROWS':
             return t(error.code);
         }
