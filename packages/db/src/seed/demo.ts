@@ -36,6 +36,7 @@ import {
   seedStaffLeaveTypes,
   type StaffLeaveSeedResult,
 } from './demo-staff-leave.js';
+import { seedShaplaAssets, type AssetSeedResult } from './demo-assets.js';
 import { seedShaplaLibrary, type LibrarySeedResult } from './demo-library.js';
 import { seedShaplaTransport, type TransportSeedResult } from './demo-transport.js';
 import { seedPastAttendance } from './past-attendance.js';
@@ -143,6 +144,8 @@ interface DemoTenant {
   library?: (tx: TenantTx, ctx: DemoContext) => Promise<LibrarySeedResult>;
   /** Vehicles, routes with their stops and students riding (phase 2 item 5): docs/transport.md. */
   transport?: (tx: TenantTx, ctx: DemoContext) => Promise<TransportSeedResult>;
+  /** The asset register: locations, assets and a few log entries (phase 2 item 6): docs/assets.md. */
+  assets?: (tx: TenantTx, ctx: DemoContext) => Promise<AssetSeedResult>;
 }
 
 /** National holidays (same for every demo tenant). */
@@ -335,6 +338,7 @@ const DEMO_TENANTS: DemoTenant[] = [
     staffLeave: seedShaplaStaffLeave,
     library: seedShaplaLibrary,
     transport: seedShaplaTransport,
+    assets: seedShaplaAssets,
     sectionTeachers: [
       { phone: '01711000002', section: 'CLASS_6/ক', classTeacher: true },
       { phone: '01911000999', section: 'CLASS_9/ক', classTeacher: true },
@@ -906,6 +910,10 @@ async function seedTenantData(
     notes.push(
       `transport: ${tr.vehicles} vehicles, ${tr.routes} routes, ${tr.stops} stops and ${tr.riders} students riding`,
     );
+  }
+  if (def.assets) {
+    const a = await def.assets(tx, ctx);
+    notes.push(`${a.assets} assets in ${a.locations} locations, with ${a.entries} log entries`);
   }
   const punches = def.devices
     ? await seedDemoDevices(tx, {

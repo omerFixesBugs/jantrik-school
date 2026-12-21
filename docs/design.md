@@ -562,6 +562,16 @@ builds side by side, each against its own API on one database (for example the e
 `node apps/web/perf/measure.mjs --side A=<web>,<api> --side B=<web>,<api> --pairs 6`. It also
 records the bytes per type and every API call's start and end.
 
+**Parts loaded on demand that a page must survive without** load through
+`apps/web/src/lib/on-demand.ts` (plain `import()`), not `next/dynamic`. An example is the marks
+sheet's Excel panel and office actions (19 Dec 2026).
+
+`next/dynamic` is `React.lazy`. A chunk that fails to load (no connection, or a deploy while the
+page is open) throws during render, and the root error page replaces the whole screen until a full
+reload. With `onDemand`, a failure shows a note with "Try again" in the part's place, and the retry
+imports again. Preload such a part when the page is idle, or when a pointer or focus reaches its
+button, so a later tap opens it at once, offline too.
+
 ### Step 12 (2026-11-14): main against the step 12 branch
 
 Time to interactive, medians with the range over six interleaved pairs:

@@ -19,6 +19,7 @@ import {
   MegaphoneIcon,
   MessageSquareTextIcon,
   NotebookPenIcon,
+  PackageIcon,
   PhoneForwardedIcon,
   Settings2Icon,
   TreePalmIcon,
@@ -50,6 +51,7 @@ export type NavKey =
   | 'diary'
   | 'library'
   | 'transport'
+  | 'assets'
   | 'documents'
   | 'setup'
   | 'plan'
@@ -292,6 +294,16 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'academic',
     module: 'CORE',
     roles: ['OWNER', 'ADMIN'],
+  },
+  {
+    // The asset register (phase 2 item 6, docs/assets.md): CORE; every staff role finds an asset
+    // and reports a problem, OWNER/ADMIN keep the register (the API narrows).
+    key: 'assets',
+    href: '/assets',
+    icon: PackageIcon,
+    group: 'admin',
+    module: 'CORE',
+    roles: STAFF_ROLES,
   },
   {
     key: 'setup',

@@ -237,6 +237,9 @@ export const ROUTE_MESSAGES = {
   /** Transport (phase 2 item 5): routes, vehicles, a route's stops and students, assign, print. */
   transport: ['transport', 'setup'],
 
+  /** The asset register (phase 2 item 6): the list, an asset, labels, summary, settings. */
+  assets: ['assets', 'setup'],
+
   /** Daily lesson evaluation (build program item 2): the sheet and its print. */
   lessonEval: ['lessonEval.common', 'lessonEval.print', 'lessonEval.sheet'],
 

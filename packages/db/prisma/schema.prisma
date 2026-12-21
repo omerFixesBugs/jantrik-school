@@ -825,6 +825,12 @@ model User {
   transportAssignmentsMade  TransportAssignment[] @relation("TransportAssignmentStartedBy")
   transportAssignmentsEnded TransportAssignment[] @relation("TransportAssignmentEndedBy")
 
+  // The asset register (phase 2 item 6).
+  assetsCreated       Asset[]         @relation("AssetCreatedBy")
+  assetLogEntries     AssetLogEntry[] @relation("AssetLogEntryBy")
+  assetProblemsClosed AssetLogEntry[] @relation("AssetProblemClosedBy")
+  assetSettingsSaved  AssetSettings[] @relation("AssetSettingsUpdatedBy")
+
   @@map("users")
 }
 
@@ -1089,6 +1095,13 @@ model Tenant {
   transportRoutes      TransportRoute[]
   transportStops       TransportStop[]
   transportAssignments TransportAssignment[]
+
+  // The asset register (phase 2 item 6).
+  assetSettings   AssetSettings?
+  assetCategories AssetCategory[]
+  assetLocations  AssetLocation[]
+  assets          Asset[]
+  assetLogEntries AssetLogEntry[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -1818,6 +1831,8 @@ model StaffProfile {
   /// Phase 2 item 4: a library keeper, and the books this person borrowed.
   libraryKeeper     LibraryKeeper?
   libraryLoans      LibraryLoan[]
+  /// Phase 2 item 6: the assets this person looks after.
+  assetsInCare      Asset[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -5079,6 +5094,189 @@ model TransportAssignment {
   @@index([startedById])
   @@index([endedById])
   @@map("transport_assignments")
+}
+
+// ───────────────────────────── The asset register (phase 2 item 6) ─────────────────────────────
+// The institute's furniture, equipment and other things it owns, each with a tag code printed as a
+// QR label, where it is, its condition and status, who looks after it, and a log of notes,
+// problems and service (docs/assets.md, docs/plans/phase2.md → P2-6). No money. Nothing here is
+// deleted: an asset is LOST or DISPOSED, a category or location turned off, a problem closed.
+
+/// An asset's condition (P2-6.3).
+enum AssetCondition {
+  GOOD
+  FAIR
+  POOR
+  BROKEN
+
+  @@map("asset_condition")
+}
+
+/// An asset's status (P2-6.3): LOST and DISPOSED are kept, never deleted.
+enum AssetStatus {
+  IN_USE
+  IN_STORE
+  IN_REPAIR
+  LOST
+  DISPOSED
+
+  @@map("asset_status")
+}
+
+/// A log entry's kind (P2-6.6): the first five are written by people; CHANGE by an edit of the
+/// location, condition, status or custodian; RESOLVED by closing a problem.
+enum AssetLogKind {
+  NOTE
+  PROBLEM
+  INSPECTION
+  SERVICE
+  REPAIR
+  CHANGE
+  RESOLVED
+
+  @@map("asset_log_kind")
+}
+
+/// The register's tag prefix and its counter (P2-6.4): one row, made on the first write (reads
+/// fall back to the defaults).
+model AssetSettings {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @unique @map("tenant_id") @db.Uuid
+  /// Auto tags are `<prefix>-<6 digits>` (just the digits with no prefix).
+  tagPrefix   String   @default("A") @map("tag_prefix")
+  /// The last number the counter gave (typed-in tags are skipped, not counted).
+  lastTagNo   Int      @default(0) @map("last_tag_no")
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?  @relation("AssetSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([updatedById])
+  @@map("asset_settings")
+}
+
+/// The institute's own list of asset categories (P2-6.3): turned off, never deleted.
+model AssetCategory {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  nameBn    String   @map("name_bn")
+  nameEn    String?  @map("name_en")
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assets Asset[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, nameBn])
+  @@map("asset_categories")
+}
+
+/// The institute's own list of rooms and places (P2-6.3): turned off, never deleted.
+model AssetLocation {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  nameBn    String   @map("name_bn")
+  nameEn    String?  @map("name_en")
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assets Asset[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, nameBn])
+  @@map("asset_locations")
+}
+
+/// One thing the institute owns (P2-6.3), with its printed tag (P2-6.4). Never deleted.
+model Asset {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  tenantId        String         @map("tenant_id") @db.Uuid
+  /// ASCII, upper case, no `/`: unique in the institute; what the QR label's address holds.
+  tagCode         String         @map("tag_code")
+  name            String
+  categoryId      String?        @map("category_id") @db.Uuid
+  locationId      String?        @map("location_id") @db.Uuid
+  brandModel      String?        @map("brand_model")
+  /// Printable ASCII as typed (Bangla digits converted).
+  serialNo        String?        @map("serial_no")
+  acquiredOn      DateTime?      @map("acquired_on") @db.Date
+  /// Composite to staff_profiles (tenant_id, user_id): this institute's staff.
+  custodianUserId String?        @map("custodian_user_id") @db.Uuid
+  note            String?
+  condition       AssetCondition @default(GOOD)
+  status          AssetStatus    @default(IN_USE)
+  /// The next service or inspection day (P2-6.6), the institute's calendar.
+  nextServiceOn   DateTime?      @map("next_service_on") @db.Date
+  createdById     String         @map("created_by_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  category   AssetCategory?  @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  location   AssetLocation?  @relation(fields: [tenantId, locationId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  custodian  StaffProfile?   @relation(fields: [tenantId, custodianUserId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
+  createdBy  User            @relation("AssetCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  logEntries AssetLogEntry[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, tagCode])
+  @@index([tenantId, name])
+  @@index([tenantId, categoryId])
+  @@index([tenantId, locationId])
+  @@index([tenantId, custodianUserId])
+  @@index([tenantId, status])
+  @@index([tenantId, nextServiceOn])
+  @@index([createdById])
+  @@map("assets")
+}
+
+/// One line of an asset's story (P2-6.6): append-only, except a problem's closing columns.
+model AssetLogEntry {
+  id         String       @id @default(uuid(7)) @db.Uuid
+  tenantId   String       @map("tenant_id") @db.Uuid
+  assetId    String       @map("asset_id") @db.Uuid
+  kind       AssetLogKind
+  /// The day it happened (the institute's calendar): today, or up to 60 days back.
+  happenedOn DateTime     @map("happened_on") @db.Date
+  byUserId   String       @map("by_user_id") @db.Uuid
+  note       String?
+  /// CHANGE only: `{ field: { from, to } }` for location, condition, status, custodian.
+  changes    Json?
+  /// RESOLVED only: the PROBLEM entry it closes (of the same asset).
+  problemId  String?      @map("problem_id") @db.Uuid
+  /// PROBLEM only: closed by OWNER/ADMIN (both or neither).
+  closedAt   DateTime?    @map("closed_at") @db.Timestamptz(3)
+  closedById String?      @map("closed_by_id") @db.Uuid
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  asset      Asset           @relation(fields: [tenantId, assetId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  by         User            @relation("AssetLogEntryBy", fields: [byUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  closedBy   User?           @relation("AssetProblemClosedBy", fields: [closedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  problem    AssetLogEntry?  @relation("AssetProblemResolved", fields: [tenantId, assetId, problemId], references: [tenantId, assetId, id], onDelete: Restrict, onUpdate: Restrict)
+  resolvedBy AssetLogEntry[] @relation("AssetProblemResolved")
+
+  @@unique([tenantId, id])
+  /// So a RESOLVED entry's problem is always of its own asset.
+  @@unique([tenantId, assetId, id])
+  /// A problem is closed once (P2-6.6).
+  @@unique([tenantId, problemId], map: "asset_log_entries_one_resolution", where: raw("problem_id IS NOT NULL"))
+  @@index([tenantId, assetId, createdAt])
+  /// The open problems (P2-6.6).
+  @@index([tenantId, createdAt], map: "asset_log_entries_open_problems_idx", where: raw("kind = 'PROBLEM' AND closed_at IS NULL"))
+  @@index([byUserId])
+  @@index([closedById])
+  @@map("asset_log_entries")
 }
 
 // ───────────────────────────── Promotion and new session (sprint 1 P5) ─────────────────────────────

@@ -52,6 +52,12 @@ describe('schema safety net', () => {
         'transport_routes',
         'transport_stops',
         'transport_assignments',
+        // Phase 2 item 6: the asset register.
+        'asset_settings',
+        'asset_categories',
+        'asset_locations',
+        'assets',
+        'asset_log_entries',
         'appearance_settings',
         'fee_settings',
         'fee_heads',

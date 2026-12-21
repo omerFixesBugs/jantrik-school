@@ -24,6 +24,10 @@ export function useExamQuery<T>(
   });
 }
 
+/** One sheet's view for the office's actions (the sheet page starts it while they load). */
+export const sheetViewPath = (examSubjectId: string, sectionId: string): string =>
+  `/exams/sheets?examSubjectId=${examSubjectId}&sectionId=${sectionId}`;
+
 /** After an exams write every exams query is stale (lists, grids, results, the dashboard card). */
 export function useInvalidateExams() {
   const queryClient = useQueryClient();

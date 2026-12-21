@@ -10,18 +10,20 @@ transport … yet". The owner asked for item 5 (transport) on 18 Dec 2026. Its P
 merges only after the owner confirms that transport is in scope. Updating CLAUDE.md is the
 owner's (Tier C).
 
-| #   | Item                                                                        | Tier             |
-| --- | --------------------------------------------------------------------------- | ---------------- |
-| 1   | Self-serve UX: setup checklist, trial banner, locked-module page            | B                |
-| 2   | Exam tools part 1: question bank and paper builder                          | B                |
-| 3   | Admission CRM: leads, sources, stages, follow-ups, convert                  | B                |
-| 4   | Library: books with barcodes, members, issue and return, overdue list       | B                |
-| 5   | Transport: vehicles, routes, stops, students per route, driver contact      | B (see the note) |
-| 6   | Asset register: QR labels, location, condition, maintenance notes           | B                |
-| 7a  | Recycle bin with a 30-day restore                                           | C (draft)        |
-| 7b  | Support tickets from an institute to the platform                           | C (draft)        |
-| 7c  | Balance sheet and cash flow from the existing ledger                        | C (draft)        |
-| 8   | Plans only: SMS recharge and voice SMS; government reports; website builder | A                |
+| #   | Item                                                                   | Tier             |
+| --- | ---------------------------------------------------------------------- | ---------------- |
+| 1   | Self-serve UX: setup checklist, trial banner, locked-module page       | B                |
+| 2   | Exam tools part 1: question bank and paper builder                     | B                |
+| 3   | Admission CRM: leads, sources, stages, follow-ups, convert             | B                |
+| 4   | Library: books with barcodes, members, issue and return, overdue list  | B                |
+| 5   | Transport: vehicles, routes, stops, students per route, driver contact | B (see the note) |
+| 6   | Asset register: QR labels, location, condition, maintenance notes      | B                |
+| 7a  | Recycle bin with a 30-day restore                                      | C (draft)        |
+| 7b  | Support tickets from an institute to the platform                      | C (draft)        |
+| 7c  | Balance sheet and cash flow from the existing ledger                   | C (draft)        |
+| 8a  | Plan only: SMS recharge and voice SMS (the build: C, a small B part)   | A                |
+| 8b  | Plan only: government reports, BANBEIS, EMIS, stipend (the build: B)   | A                |
+| 8c  | Plan only: institute website builder (the build: B, then C)            | A                |
 
 ## Rules every item follows
 
@@ -540,3 +542,808 @@ stop_id, route_id)`), from date, who; the closing columns (to date, when, who, M
   with a link to the route.
 - **P2-5.9 Left.** Default: the fees link (money), GPS or live tracking, SMS to guardians, bus
   attendance, trips with dates, fuel and maintenance (money), driver accounts.
+
+## Item 6. Asset register: QR labels, location, condition, maintenance notes
+
+**Tier B, size M.** The institute's furniture, equipment and other things it owns: each asset with
+a tag code printed as a QR label, where it is, its condition and status, who looks after it, and
+a log of notes, problems and service. Module CORE; no money (no price, no costs, no depreciation),
+no SMS, no queue; no table, policy, grant or function of an existing table changes.
+
+**Screens** (v3 kit, bn and en; one sidebar item "সম্পদ" / "Assets", module CORE, every staff role):
+`/assets` (the register: filters by category, location, condition, status and custodian, search
+by tag, name or serial with Bangla digits, CSV, select for labels); `/assets/new` (OWNER/ADMIN: one
+asset or N alike); `/assets/[id]` (details, the log, add a note or problem, edit, close a
+problem); `/assets/tag/[code]` (what a scanned QR opens: the asset, or "not in this institute");
+`/assets/labels?ids=` (A4 sheets of QR labels); `/assets/summary` (counts, with links to
+`/assets/service` and `/assets/problems`); `/assets/locations/[id]` (a room's inventory and its
+print); `/assets/settings` (OWNER/ADMIN: the tag prefix, categories, locations).
+
+**API** (all `@RequireModule('CORE')`, every staff role; the service narrows): every staff role:
+`GET /assets/access`, `GET /assets` (filters, at most 500 rows with `truncated`), `GET
+/assets/:id`, `GET /assets/tag/:code`, `GET /assets/summary`, `GET /assets/service-due`, `GET
+/assets/problems`, `GET /assets/categories`, `GET /assets/locations`, `GET /assets/custodians`,
+`POST /assets/:id/log` (NOTE or PROBLEM; OWNER/ADMIN also INSPECTION, SERVICE, REPAIR).
+OWNER/ADMIN: `POST /assets` (with `count` or a typed `tagCode`), `PATCH /assets/:id`, `GET
+/assets/export.csv`, `POST /assets/problems/:entryId/close`, `GET|PUT /assets/settings`,
+`POST|PATCH /assets/categories[/:id]`, `PUT …/categories/order`, the same for `locations`.
+
+**Tables** (one migration; enums `asset_condition`, `asset_status`, `asset_log_kind`). Each:
+`tenant_id` NOT NULL, RLS enabled and forced, wrapped `tenant_isolation`, `UNIQUE (tenant_id,
+id)`, indexes leading with `tenant_id`, composite keys, no DELETE grant (nothing is deleted), exit
+class `INSTITUTE`, isolation test `packages/db/test/assets-rls.test.ts`, listed in
+`schema-safety.test.ts`:
+
+- `asset_settings`: one row per institute: `tag_prefix` and the counter `last_tag_no`. Grants
+  `SELECT, INSERT`, UPDATE of those, `updated_by_id`, `updated_at`.
+- `asset_categories`, `asset_locations`: names (bn, en), order, on or off; `UNIQUE (tenant_id,
+name_bn)`. Grants `SELECT, INSERT`, UPDATE (names, order, on, `updated_at`).
+- `assets`: `tag_code` (unique per institute, ASCII CHECK), name, category and location
+  (composite), brand or model, serial (ASCII), acquired on, custodian (composite to
+  `staff_profiles (tenant_id, user_id)`), note, condition, status, next service date, creator.
+  Grants `SELECT, INSERT`, UPDATE of the editable columns (never the tag or the creator).
+- `asset_log_entries`: the asset (composite), kind, the day, who, note, `changes` (CHANGE only),
+  the problem it closes (RESOLVED only; composite with the asset), and a problem's `closed_at`,
+  `closed_by_id`. Grants `SELECT, INSERT`, `UPDATE (closed_at, closed_by_id, updated_at)` only.
+- Audit entities `asset`, `asset_log_entry`, `asset_settings`, `asset_category`,
+  `asset_location` (NOT_YET_LISTED).
+
+**Decisions** (pre-approved defaults; refinements say why):
+
+- **P2-6.1 Module.** Default: CORE. An ASSETS module key would be a `module_key` value and the
+  platform's switch: Tier C, so moving the register to its own module later is the owner's.
+- **P2-6.2 Who.** Default: OWNER/ADMIN manage everything. Every other staff role finds and views
+  assets (search, the list, the summary, a location's page, the asset page a scanned QR opens)
+  and adds a NOTE or a PROBLEM to an asset's log (a teacher scanning a broken projector); not
+  INSPECTION, SERVICE or REPAIR, edits, labels or the CSV (403 `ASSETS_ADMIN_ONLY`). Guardians and
+  students see nothing (the routes' roles refuse them).
+- **P2-6.3 An asset.** Default: a tag code (the label), name, category (a per-institute list like
+  the library's: add, rename, reorder, turn off, never delete; seeded on OWNER/ADMIN's first read
+  or change with furniture, electronics, lab equipment, sports, other), location (a per-institute
+  list of rooms and places, managed the same way, not seeded), brand or model, serial number
+  (ASCII), acquired on (optional, no price), a custodian (optional; an ACTIVE staff member with a
+  staff profile, 422 `CUSTODIAN_NOT_STAFF`, as the library's keepers), a note. Condition GOOD,
+  FAIR, POOR or BROKEN; status IN_USE, IN_STORE, IN_REPAIR, LOST or DISPOSED. Nothing is deleted
+  (deleting data is Tier C); every change is audited. Every edit sends only the fields changed and
+  the `updatedAt` it opened on (409 `STALE`).
+- **P2-6.4 Tags and QR labels.** Default: ASCII, unique per institute, auto-numbered
+  `<prefix>-<6 digits>` (prefix `A`, `A-000123`) from the settings' counter under its row lock,
+  skipping codes already typed in; or an existing code typed in, at most 18 characters, unique
+  (409 `TAG_TAKEN`). The QR holds the app's own address `/assets/tag/<code>`, no tenant id and no
+  secret; the page resolves it in the signed-in institute. Labels: the QR, the code in text, the
+  name shortened and the institute's short name, on A4 sheets (the library's print CSS). Refined:
+  a tag has no `/` (it sits in the QR's path; upper-case letters, digits, `-` and `.`), and it
+  never changes once printed (as a library copy's number).
+- **P2-6.5 Bulk add.** Default: a new asset may be N alike at once (1–200), each with its own auto
+  tag (40 chairs); a typed tag is for one. CSV import is left.
+- **P2-6.6 Maintenance log.** Default: append-only. An entry has a day (today by default, up to 60
+  days back, the institute's calendar), a kind (NOTE, PROBLEM, INSPECTION, SERVICE, REPAIR), the
+  person and a note. A change of location, condition, status or custodian writes a CHANGE entry
+  (from → to). The optional next service date feeds "service due" (within 7 days or overdue, not
+  for LOST or DISPOSED); "problems" lists open PROBLEM entries. OWNER/ADMIN close a problem with a
+  note: a RESOLVED entry pointing at it, and the problem's own `closed_at`, `closed_by_id` (the only
+  UPDATE grant; 409 `PROBLEM_CLOSED` when already closed, under the row lock). No costs.
+- **P2-6.7 Lists and reports.** Default: the list's filters and search (Bangla digits), at most
+  500 rows on screen and 5000 in the CSV (BOM, formula-safe `toCsv`), each saying when it was
+  cut. The summary counts assets on hand (not LOST or DISPOSED) by category, location and
+  condition, every asset by status, plus service due and open problems. Each location's page is
+  its room inventory, with a print view.
+- **P2-6.8 Left.** Default: purchase price and depreciation (money, Tier C), CSV import,
+  check-out or lending of assets, photos of assets, stock of consumables.
+
+## Item 7a. Recycle bin: deleted work kept 30 days, then purged
+
+**Tier C (draft; the owner merges), size L.** Tier C because it is **deleting data** (the purge,
+and a restrictive DELETE policy that decides when a row may go), it adds a step to the **log
+retention job** (X3, docs/exit.md → Retention) and it sets how the bin behaves in **read-only and
+the exit's purge** (X2.2, X2b), all written into **docs/exit.md**. No auth, money, platform, `.env`
+or new queue; the exams and routine deletes it changes are ordinary module code.
+
+**What deletes today** (read on 19 Dec 2026): `jantrik_app` has DELETE on 71 tables. Most of it is
+no person's "delete" click: lists rewritten by an edit (section and subject teachers, notice and
+broadcast targets, subject choices, components, pass groups, routine cells), retention (device
+punches and commands; the SMS and audit logs through X3's functions), memberships (roles and
+invitations: auth), replaced files, recomputed rows (exam results, assessment uses), promotion
+undo. The 36 `@Delete` routes are hard deletes of institute data, each already guarded: setup rows
+(years, classes, sections, subjects, shifts, departments, study groups) and chart accounts only
+while unused (409 `IN_USE`); an exam only in SETUP; an assessment column only without marks; a
+routine version only before it starts; a question only while no paper uses it; a draft paper;
+holidays, rooms, substitutes, invigilation duties, meal absences, payslip lines, fee terms, board
+years and candidates, a student's photo or guardian link. **Soft delete exists once:**
+`students.deleted_at`, set by "Deactivate" (with INACTIVE, the current rolls released), which has
+no way back today. Elsewhere history is kept by state (archived, void, `removed_at`, withdrawn).
+
+**First scope** (deletes that lose more than a minute of typing and come back cleanly):
+
+| Kind              | The snapshot holds                                | Deleted by (unchanged)    |
+| ----------------- | ------------------------------------------------- | ------------------------- |
+| `QUESTION`        | the question; its picture's file held             | its teachers, OWNER/ADMIN |
+| `QUESTION_PAPER`  | a draft paper and its items                       | its editors (P2-2.21)     |
+| `ROUTINE_VERSION` | a version not in force yet, its periods and cells | OWNER/ADMIN               |
+
+**Out of scope, and why:** money (accounts and groups, fee terms and amounts, payslips and lines,
+document request fees, meal absences, which make dues: Tier C and the books' own rules); history
+and system rows (device retention, recomputed results, promotion runs and their undo, lists
+rewritten by an edit); auth (memberships; a guardian's link to a child, whose restore re-grants
+access); files alone (photos, logos, diary pictures: uploaded again); setup rows deletable only
+while unused (one line to type again); exams in setup, assessment columns, board registrations,
+holidays and rooms (a second step once this has run: an exam's delete cascades through several
+tables); students (P2-7a.8); anything the exits code deletes (X2b's purge, X3's logs).
+
+**Screens** (v3 kit, bn and en): `/recycle-bin` ("রিসাইকেল বিন", OWNER/ADMIN, module CORE, the
+sidebar's admin group): the items newest first with kind, name (a question's first line, a paper's
+title, a routine's start date), who deleted it and when, "can be restored until <date>"; a filter by
+kind; a preview (counts and first lines, never raw JSON); Restore, answered with a link to the
+restored item or the conflict in words. The three delete dialogs say "It stays in the recycle bin
+for 30 days; an owner or admin can restore it".
+
+**API** (`@RequireModule('CORE')`, `@Roles('OWNER', 'ADMIN')`): `GET /recycle-bin?kind&before`
+(keyset, 50 a page), `GET /recycle-bin/:id` (the preview), `POST /recycle-bin/:id/restore`. The
+three DELETE routes keep their paths, roles and guards; each writes its bin item first, in the same
+transaction, and its module's DELETE audit entry gains `binItemId`.
+
+**Table** (one migration; enum `recycle_bin_kind`):
+
+- `recycle_bin_items`: kind, `entity_id` (the deleted root row), `label`, `summary` (the list's
+  counts), `snapshot` (jsonb: each table's rows as `to_jsonb`, parents first, with each table's
+  column list), `held_file_ids` (uuid[]), `deleted_by_id`, `deleted_at`, `purge_after` (CHECK:
+  `deleted_at` + 30 days), `restored_at`, `restored_by_id` (both or neither, CHECK). Partial unique
+  `(tenant_id, kind, entity_id) WHERE restored_at IS NULL`; index `(tenant_id, purge_after)`. RLS
+  checklist: `tenant_id` NOT NULL, RLS enabled and forced, wrapped `tenant_isolation`,
+  `UNIQUE (tenant_id, id)`, indexes leading with `tenant_id`; grants `SELECT, INSERT`,
+  `UPDATE (restored_at, restored_by_id)` and DELETE, held by the restrictive policy
+  `recycle_bin_purge_only` (`purge_after <= now()`, or the institute DELETED, for X2b); exit class
+  `INSTITUTE` (the owners' deleted work is still theirs for 30 days); isolation test
+  `packages/db/test/recycle-bin-rls.test.ts`; listed in `schema-safety.test.ts`; audit entity
+  `recycle_bin_item` (NOT_YET_LISTED).
+
+**Decisions** (defaults; the owner confirms them with the draft):
+
+- **P2-7a.1 Mechanism.** Default: one snapshot table, not `deleted_at` columns. Each delete in scope
+  is already a guarded hard delete in one service transaction. A `deleted_at` on questions, papers,
+  routine versions and their child tables would need every read in exams and the routine (lists,
+  counts, the paper builder, "the routine in force", the export) to filter it, and unique keys such
+  as a routine's `(year, valid_from)` to become partial: one missed filter shows deleted work. The
+  snapshot leaves those reads alone and frees the unique key at once (the work can be made again).
+  Each module owns its kind's adapter (`snapshot(tx, id)`, `restore(tx, snapshot)`), registered with
+  the bin, so no module reads another's tables (rule 4).
+- **P2-7a.2 Nothing lost silently.** Default: a DB test lists every foreign key that cascades or
+  sets NULL from a table in scope and fails unless that kind's snapshot holds the child table, so a
+  table added later cannot vanish on restore; another fails if a snapshot table has a column that
+  `EXIT_TABLES` excludes from the export (the bin is exported).
+- **P2-7a.3 Restore.** Default: OWNER/ADMIN, one transaction under the item's row lock: every row
+  back under its own id with every column as it was (`updated_at` now), parents first, held files
+  linked again, the item marked restored; audited (`recycle_bin_item` UPDATE, and the entity's own
+  CREATE with `restoredFrom`). Refused with nothing changed: 409 `RESTORE_TAKEN` (a unique key now
+  used: another routine from that day), `RESTORE_PARENT_GONE` naming it (a subject, chapter, exam
+  subject, section, room; a question a paper needs that is itself in the bin says "restore it
+  first"), `RESTORE_TOO_LATE` (a routine version whose start day has come: it would rewrite days
+  already past), `RESTORE_SCHEMA_CHANGED` (a table's columns changed since the delete),
+  `ALREADY_RESTORED`; 403 while the kind's module is off (EXAMS for questions and papers). A paper
+  comes back as a DRAFT under the checks of making a new one in that exam subject.
+- **P2-7a.4 The 30 days.** Default: `purge_after` is the database's time of the delete plus 30
+  days; the list shows the last day in Dhaka. No "delete forever" and no "empty the bin": the policy
+  lets no item go earlier, so any delete can be undone for 30 days. A restored item stays listed,
+  marked restored, until its day.
+- **P2-7a.5 The purge, without a new queue.** Default: a step of the daily log retention job (queue
+  `log-retention`, job `expire-logs`, 01:00 Dhaka, already in `KEPT_QUEUES`): per institute in its
+  own signed context, items past `purge_after` in batches of 500; each item's held files deleted
+  through the file store (the institute's total kept in step) unless it was restored, then the item;
+  one audit entry per item (no actor, `purged: true`); counted in the run's log line. Read-only
+  institutes are skipped (X2.2: nothing is deleted in read-only, and the bin is in their export);
+  deleted ones are never listed.
+- **P2-7a.6 Files.** Default: a deleted question's picture stays in `stored_files`, held by the
+  item, and goes at the purge. It still counts in the institute's total, so for 30 days a bin of
+  pictures can bring the upload cap nearer.
+- **P2-7a.7 Exits and logs.** Default: restore in read-only is refused like every write (403
+  `INSTITUTE_READ_ONLY`); X2b's purge deletes the bin by its class (the policy lets a DELETED
+  institute's rows go). The snapshot is never copied into the audit log, so log retention needs no
+  change for it; after the purge only the audit entries remain (who deleted what, when, the label),
+  kept for their entities' periods.
+- **P2-7a.8 Students.** Default: not in the bin. "Deactivate" says "Nothing is deleted": it is a
+  state, and bringing a student back is a students-module change (rolls, dues again, the student
+  limit), asked below.
+- **P2-7a.9 Who.** Default: deleting stays as each module has it; only OWNER/ADMIN see the bin and
+  restore.
+
+**Tests:** the isolation test (grants, the policy at 29 and 31 days on rows made old, X3-g's way),
+the two tests of P2-7a.2, API e2e per kind (delete, list, restore equal to the row before, every
+409, roles, module off, read-only, the purge with its file, a restored item's file kept), one
+Playwright spec (a question deleted and restored).
+
+**Open questions for the owner:**
+
+- May a teacher see and restore the questions and papers they deleted themselves? Default: no,
+  OWNER/ADMIN only.
+- Should a deactivated student get "Activate again" (the students module: rolls, dues, the student
+  limit), and for how long after?
+
+## Item 7b. Support tickets: an institute asks, Jantrik answers
+
+**Tier C (draft; the owner merges), size L.** Tier C because of the **platform super-admin**
+(`apps/api/src/platform`, new `platform_*` definer functions, `/platform` pages), **grants and RLS
+policies for a database role** (`jantrik_platform` on the new tables, and on the existing
+`module_trial_requests`) and the exits' **read-only allow-list** (P2-7b.7, docs/exit.md). No money,
+no SMS, no `.env`, no queue.
+
+**How the platform reads today** (docs/platform.md → Database access): the platform module connects
+as `jantrik_platform_app`, which may only run `platform_*` functions. They are `SECURITY DEFINER`,
+owned by `jantrik_platform` (NOLOGIN, NOBYPASSRLS), each calls `app_current_platform_admin_id()`,
+and they read tenant tables through `platform_read` policies (`USING (true)`) and column grants:
+metadata and counts, never a student's name or an SMS text. P2-1.7 left the trial-request inbox to
+this item: `module_trial_requests` has no grant or policy for `jantrik_platform`, and nothing
+closes a request.
+
+**Screens.** Institute (v3 kit, bn and en; OWNER/ADMIN; sidebar "সহায়তা" / "Support", admin group,
+module CORE): `/support` (the institute's tickets: number, subject, category, status, last reply, a
+"new reply" mark; "New ticket"); `/support/new` (subject, category, message); `/support/[id]` (the
+thread, reply, close); a dashboard notice while a Jantrik reply is unread (the billing notice's
+pattern). Platform: `/platform/support` (every institute's tickets; filters status, category,
+institute; waiting longest first; a count on the platform nav), `/platform/support/[id]` (the
+institute and its status, the thread, reply with a status, change the status),
+`/platform/trial-requests` (open requests with institute, module, who asked and when, "module
+switched since" flagged; close with a note; a link to the institute page's module switch).
+
+**API.** Institute (`@RequireModule('CORE')`, OWNER/ADMIN): `GET /support/tickets?status`,
+`POST /support/tickets {subject, category, body}`, `GET /support/tickets/:id` (marks replies seen),
+`POST /support/tickets/:id/messages {body}`, `POST /support/tickets/:id/close`,
+`GET /support/unread`. Platform (the platform guard; one function each):
+`GET /platform/support/tickets?status&category&institute&before`,
+`GET /platform/support/tickets/:id`, `POST /platform/support/tickets/:id/messages {body, status}`,
+`POST /platform/support/tickets/:id/status {status}`, `GET /platform/trial-requests?status`,
+`POST /platform/trial-requests/:id/close {note}`.
+
+**Tables** (one migration; enums `support_ticket_category`, `support_ticket_status`,
+`support_message_author`):
+
+- `support_tickets`: `number` (per institute from 1, under the institute's advisory lock; unique),
+  subject (3–150), category (QUESTION, PROBLEM, DATA_FIX, BILLING, IDEA, OTHER), status,
+  `opened_by_id` (the signed-in person), `last_message_at`, `last_message_by` (INSTITUTE or
+  PLATFORM), `institute_seen_at`, `closed_at`. RLS checklist: `tenant_id` NOT NULL, RLS enabled and
+  forced, wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)`, indexes leading with `tenant_id`;
+  `jantrik_app`: `SELECT, INSERT`, UPDATE of status and the last-message, seen and closed columns,
+  no DELETE; `jantrik_platform`: `platform_read`, `platform_update` with UPDATE of status and the
+  last-message and closed columns; exit class `INSTITUTE`.
+- `support_ticket_messages`: the ticket (composite), author INSTITUTE (`author_user_id`) or
+  PLATFORM (`platform_admin_id`; CHECK exactly one), body (1–5000), `created_at`. Same checklist;
+  append-only: `jantrik_app` `SELECT, INSERT` with a policy holding its rows to INSTITUTE,
+  `jantrik_platform` `platform_read` and `platform_insert` held to PLATFORM, no UPDATE or DELETE for
+  anyone; exit class `INSTITUTE`, `platform_admin_id` excluded (Jantrik's staff, not the
+  institute's data).
+- `module_trial_requests` (existing): `platform_read` and `platform_update` policies, SELECT of its
+  columns and `UPDATE (status, updated_at)` for `jantrik_platform`. No new column: who closed it and
+  the note are in both audit logs.
+- Isolation test `packages/db/test/support-rls.test.ts` (two institutes; `jantrik_platform_app`
+  reads no table, only the functions); `schema-safety.test.ts` (each new function calls
+  `app_current_platform_admin_id()`); `platform-institutes.test.ts` (what the platform may read);
+  audit entities `support_ticket`, `support_message` (NOT_YET_LISTED); platform audit actions
+  `SUPPORT_REPLY`, `SUPPORT_STATUS`, `TRIAL_REQUEST_CLOSED`, each written on both sides.
+
+**Decisions** (defaults; the owner confirms them with the draft):
+
+- **P2-7b.1 Where the tables live.** Default: tenant tables (the institute's own record: RLS, its
+  export) with a platform read path, not platform tables the institute reaches through functions.
+  The institute side is then ordinary module code under RLS; only the platform side is definer
+  functions.
+- **P2-7b.2 Reading across institutes.** Default: new `platform_*` definer functions owned by
+  `jantrik_platform` (list and get tickets, reply, set a status, list and close trial requests),
+  each calling `app_current_platform_admin_id()`, keyset paging; the platform module still never
+  opens an institute's context (`platform-isolation.spec.ts`). That is Tier C three ways: definer
+  functions, grants and policies for a role, the platform super-admin.
+- **P2-7b.3 What the platform may read now.** Default: a ticket's subject and messages, which the
+  institute wrote to Jantrik on purpose; docs/platform.md's "never a student's name" becomes "never
+  one the institute did not write in a ticket". Nothing else widens.
+- **P2-7b.4 Status.** Default: OPEN (new, or the institute replied: Jantrik's turn), WAITING
+  (Jantrik replied: the institute's turn), RESOLVED (Jantrik says done; an institute reply reopens
+  it to OPEN), CLOSED (by either side; final: a reply is 409 `TICKET_CLOSED`, open a new ticket).
+  Jantrik's reply sets WAITING unless it chooses RESOLVED. Nothing closes a ticket by itself (no
+  job).
+- **P2-7b.5 Who.** Default: the institute's OWNER and ADMIN open, read and reply to all its tickets
+  (one shared thread, each message with its writer's name); no other role. Jantrik's messages say
+  "Jantrik support", never the admin's name. At most 10 new tickets per institute a day (429
+  `TICKET_LIMIT`).
+- **P2-7b.6 Notifications.** Default: in-app only, no SMS or email: the institute's dashboard notice
+  and "new reply" mark (`last_message_by` PLATFORM after `institute_seen_at`); the platform nav's
+  count of OPEN tickets.
+- **P2-7b.7 Read-only and suspended.** Default: the owners of a read-only institute (exit, X2.2) may
+  still open and reply (`@AllowedWhenReadOnly()` on those two routes, added to docs/exit.md's
+  allowed writes: the export window is when they most need help); a suspended institute reaches no
+  route at all, so Jantrik calls it.
+- **P2-7b.8 Trial requests.** Default: the inbox lists OPEN requests (closed ones under a filter);
+  closing takes a note and is audited on both sides; it never switches the module (the institute
+  page's switch stays the way, audited as today). A closed request frees its module for a new one
+  (the one-open index); `/plan` shows open requests only, as today.
+
+**Tests:** the isolation test (both roles, both directions, the author policies), API e2e (the
+institute's routes, roles, the limit, read-only; the platform's routes through a platform session,
+status rules, both audit logs, closing a trial request), one Playwright spec (an owner opens a
+ticket, a platform admin replies, the owner sees the reply).
+
+**Open question for the owner:**
+
+- Attachments (screenshots)? The files module fits (a new file kind and its CHECKs), but the
+  platform would then read an institute's files, which it never does today, and a screenshot of a
+  list shows students' names. Default: none in the draft; the institute writes what it sees.
+
+## Item 7c. Balance sheet and cash flow from the books
+
+**Tier C (draft; the owner merges), size M.** Tier C because it is **money**: two reports of the
+books (module ACCOUNTS) and one new column on the existing `accounts` table with its UPDATE grant.
+Otherwise read-only: no voucher, posting, fund rule or existing report changes. The balance sheet
+alone needs no schema change; only cash flow's classification does.
+
+**What the books carry** (docs/accounts.md, `apps/api/src/accounts`): accounts of five kinds (ASSET,
+LIABILITY, EQUITY "funds and opening balances", INCOME, EXPENSE), each in an optional group of its
+kind; `book` (CASH or BANK, mobile money included) marks the money accounts; `system_key` names the
+default chart's 26 (`packages/db/src/reference-data/accounts-chart.ts`: no fixed assets or loans,
+"later" in plans/accounts.md). Every line names a fund and every voucher balances per fund (a
+database trigger), so each fund's books stand alone. No year-end closing (a July–June year is later
+work, AC-5): income and expense add up from the books' start. Reports today: ledger with the cash
+and bank books, day book, trial balance (as of, one fund or all), income and expense (a column per
+fund), fund statement, overview; each runs the short posting first and carries the posting banner.
+
+**Screens** (v3 kit, bn and en; in the reports list; print and CSV like the others):
+`/accounts/reports/balance-sheet?asOf[&fund]` and `/accounts/reports/cash-flow?from&to[&fund]`.
+The chart in setup gains a "Cash flow" choice on each account without a book (OWNER/ADMIN):
+"Default (…)", Operating, Investing, Financing.
+
+**API** (`@RequireModule('ACCOUNTS')`, OWNER/ADMIN/ACCOUNTANT as every report, the posting-first
+guard): `GET /accounts/reports/balance-sheet?asOf[&fundId]` and its `/csv`,
+`GET /accounts/reports/cash-flow?from&to[&fundId]` and its `/csv`; `PATCH /accounts/chart/:id`
+(OWNER/ADMIN, as today) takes `cashFlowClass` (a class, or null for the default), audited
+(`account`).
+
+**Table change** (one migration): `accounts.cash_flow_class` (enum `cash_flow_class`: OPERATING,
+INVESTING, FINANCING; NULL is the default rule), CHECK NULL for a book account and for the opening
+balance and fund transfers accounts; `GRANT UPDATE (cash_flow_class) ON accounts TO jantrik_app`.
+RLS, policies and every other grant unchanged; exported with its table (already `INSTITUTE`; the
+name trips no secret check). `accounts-rls.test.ts`: the CHECK and the grant.
+
+**Decisions** (defaults; the owner confirms them with the draft):
+
+- **P2-7c.1 Balance sheet.** Default: as of a day from the books' start to today, each account's
+  balance on live vouchers to that day, the opening journal included. **Assets** (ASSET, debit
+  balances, by group, cash and bank first); **liabilities** (LIABILITY, credit balances); **funds**
+  (EQUITY: opening balances, fund transfers, any other) plus the **surplus (deficit) to date**
+  (INCOME less EXPENSE from the books' start, linked to the income and expense report). Assets =
+  liabilities + funds + surplus, in total and in each fund: a column per fund and the total, as
+  income and expense does; one fund with `fundId`.
+- **P2-7c.2 Odd balances.** Default: each account stays where its kind puts it, never moved or
+  hidden: an asset with a credit balance (an overdrawn bank, AC-27) or a liability with a debit
+  balance shows negative and marked; an account with no group sits under "Other assets" ("Other
+  liabilities", …); zero balances are left out (a closed asset, liability or equity account is
+  always zero). If the two sides ever differ, the report shows the difference in red and the API
+  logs an error: never a balancing figure.
+- **P2-7c.3 Cash flow.** Default: for a period of at most 366 days (as the others): opening cash
+  (the book accounts before `from`, the opening journal folded in), the flows, closing cash.
+  Direct, by counter-account: in each live voucher with cash lines, each non-cash line's amount,
+  sign reversed, is cash in or out for that line's account, so a voucher's flows add up exactly to
+  its cash change. A contra (cash to bank) and the opening journal are no flow; a fund transfer
+  nets to zero in total and shows as "transfers between funds" in one fund's view. Flows by class,
+  then by account.
+- **P2-7c.4 Classification.** Default for NULL: INCOME and EXPENSE operating; the default chart's
+  ADVANCES and PAYABLES groups (staff advances, payables, salaries payable) operating; any other
+  ASSET without a book (land, building, furniture, a fixed deposit) investing; any other LIABILITY
+  (a loan) and EQUITY financing. The chart cannot tell these apart by itself (a furniture account
+  and a receivable are both an ASSET without a book), hence the column, set per account by
+  OWNER/ADMIN. The report marks a non-operating line classified by default, so a wrong default
+  shows.
+- **P2-7c.5 Format.** Default: OWNER, ADMIN and ACCOUNTANT read both; Bangla digits, dates and taka
+  through the shared formatters (`formatTaka`, `formatDate`); A4 print with the income and expense
+  report's signature lines; CSV with BOM, taka with two decimals, formula-safe `toCsv`.
+- **P2-7c.6 The proofs.** Default: pure functions in `packages/shared` (`balanceSheet`, `cashFlow`)
+  with unit tests and the existing property test extended (random balanced vouchers: the sheet
+  balances in total and per fund; opening cash + flows = closing cash, in total and per fund; a
+  contra and the opening journal give no flow); `accounts.e2e-spec.ts` with both reports' numbers
+  typed for its known data set, the CSVs, roles (TEACHER 403) and the module off; on the demo
+  madrasa's books (opening balances, receipts, payments, a contra, salaries owed) the Playwright
+  accounts spec sees the sheet balance and the cash flow's closing equal the cash and bank books'.
+
+**Open questions for the owner:**
+
+- Direct method (the default: receipts and payments by account, what a committee reads), or the
+  indirect one (the surplus adjusted for changes in advances and payables) that an auditor's format
+  may ask for, or both?
+- The surplus as one line from the books' start (the default), or split at a financial year
+  (July–June, or the academic year), which needs a year-end the books do not have yet?
+
+## Item 8a. SMS recharge and voice SMS
+
+**Plan only (this PR is Tier A). The build is Tier C, size L (recharge M, voice L), with a small
+Tier B part.** Recharge waits for the real SMS gateway (already the go-live blocker,
+plans/self-serve-saas.md); voice waits for a provider.
+
+- **Tier C, recharge (all of it):** money (a prepaid balance, top-ups, charges); the platform
+  super-admin (recording top-ups: `platform_*` definer functions, grants and policies for
+  `jantrik_platform`, `/platform` pages); a grant on an existing table (`platform_settings`: the
+  app reads the new list prices); and `TenantSmsService`, which every module's SMS goes through.
+- **Tier C, voice sending:** the provider's contract and its new `.env` lines, a public status
+  webhook (an unauthenticated route, as the gateway signals are) and a call log under log
+  retention (X3, docs/exit.md).
+- **Tier B, voice preparation:** the recordings library and the guardians' voice consent list (new
+  tables, a new file kind), built only once the provider's audio rules are known.
+
+**How SMS works today** (read on 20 Dec 2026): every institute SMS is a `sms_logs` row (purpose,
+segments, status) put on the `sms` queue after commit. A per-institute advisory lock guards the
+dedupe key and the daily cap: the institute's own (attendance settings; by default 2 × active
+students), never above the platform's ceiling `tenant_subscriptions.sms_daily_cap`. Over the cap an
+SMS is held (`HELD_OVER_LIMIT`: the dashboard banner, "Send held SMS", expired at the day's end);
+fee reminders are held the same way, result SMS that do not fit are skipped (sent another day),
+and broadcasts and the evening diary SMS go whole or not at all (`OVER_CAP`). Providers:
+`console`, `memory`, `outbox`, `demo-inbox`, `none` (production has no gateway yet). When sent,
+`cost_paisa` = segments × `platform_settings.sms_cost_per_segment_paisa` (Jantrik's cost, ৳0.30),
+read by `/platform/usage`. **SMS is not billed today:** `invoice_line_kind` has only modules, the
+flat price and the discount; SMS is Jantrik's cost, bounded by the ceiling. Login codes are
+Jantrik's own (`platform_sms_logs`).
+
+**Screens.** Institute (v3 kit, bn and en, module CORE): `/sms-balance` ("এসএমএস ব্যালান্স",
+OWNER/ADMIN): the balance in taka and about how many Bangla SMS it buys, today's use, the statement
+(top-ups, adjustments, each day's use), the low-balance level (OWNER), and for the OWNER how to
+recharge (Jantrik's bKash number, the reference to write); "balance after" on every SMS preview
+(broadcasts, result SMS, fee reminders); the dashboard's held-SMS banner also for SMS held for
+balance, with "Recharge". Platform: an "SMS balance" card on the institute page (mode, price, record
+a top-up or an adjustment), the list prices on `/platform/settings`, charged beside cost on
+`/platform/usage`. Voice (after the provider): `/voice/recordings`, a voice choice in the broadcast
+composer, voice consent on the guardian's page, each voice broadcast's call report.
+
+**API.** Institute: `GET /sms-wallet`, `GET /sms-wallet/entries?before` (OWNER, ADMIN), `PUT
+/sms-wallet/low-balance` (OWNER). Platform (one function each): `POST
+/platform/institutes/:id/sms-wallet/top-ups {amountPaisa, method, reference, paidOn}`, `POST
+…/adjustments {amountPaisa, reason}`, `PUT …/sms-billing {mode, pricePerSegmentPaisa?}`; `PUT
+/platform/settings` gains the list prices. Voice: `GET|POST|PATCH /voice/recordings[/:id]`, `PUT
+/voice/consents/:phone {on}`, the broadcast routes with `channel: VOICE`, and the provider's `POST
+/public/voice/status`.
+
+**Tables** (recharge in one migration):
+
+- `sms_wallets`: one row per institute (unique `tenant_id`): `balance_paisa`, `low_balance_paisa`,
+  `low_noticed_at`. RLS checklist: `tenant_id` NOT NULL, RLS enabled and forced, wrapped
+  `tenant_isolation`, `UNIQUE (tenant_id, id)`; `jantrik_app` `SELECT` and UPDATE of the balance,
+  the level, `low_noticed_at` and `updated_at`; `jantrik_platform` `platform_read`,
+  `platform_insert`, `platform_update`; no DELETE; exit class `JANTRIK_ACCOUNTS` (as the invoices).
+- `sms_wallet_entries`: append-only. Kind TOP_UP (method, reference, paid on, the platform admin),
+  ADJUSTMENT (a reason) or DAY_USAGE (the local date, SMS, segments, voice calls, the net charge);
+  `amount_paisa` (CHECK its sign per kind) and `balance_after_paisa`. Same checklist; `jantrik_app`
+  `SELECT, INSERT` with a policy holding its rows to DAY_USAGE; `jantrik_platform` `platform_read`
+  and `platform_insert` held to TOP_UP and ADJUSTMENT; no UPDATE or DELETE for anyone; exit class
+  `JANTRIK_ACCOUNTS`, the platform admin's id excluded.
+- Existing tables: `sms_logs.charge_paisa` (set on insert, so no new UPDATE grant); `sms_status`
+  gains `HELD_NO_BALANCE`; `tenant_subscriptions` gains `sms_billing` (INCLUDED, PREPAID) and the
+  institute's own prices (NULL: the list's); `platform_settings` gains the list prices, with the
+  app's read grant on them. Isolation test `packages/db/test/sms-wallet-rls.test.ts`.
+- Voice: `voice_recordings` and `voice_consents` (Tier B; the checklist above, exit class
+  `INSTITUTE`), `voice_call_logs` (Tier C; the shape of `sms_logs`, kept 13 months under X3);
+  `stored_file_kind` gains `VOICE_AUDIO`.
+
+**Decisions** (defaults; the owner confirms them with the draft):
+
+- **P2-8a.1 Prepaid, beside the invoice.** Default: SMS is paid in advance from a balance, and the
+  monthly invoice stays as it is (modules only). Each institute has a mode: INCLUDED (today: no
+  balance, Jantrik pays, the ceiling limits) or PREPAID. Existing institutes stay INCLUDED until the
+  platform switches them. Self-serve institutes become PREPAID when they activate; a trial stays
+  INCLUDED at SS-8's 30 a day.
+- **P2-8a.2 The ledger.** Default: paisa (CLAUDE.md rule 8), one balance for SMS and voice. Every
+  charge and refund moves `sms_wallets.balance_paisa` under the institute's SMS advisory lock (the
+  one `queue()` takes), so two sends cannot spend the same taka. The append-only entries explain
+  the balance: top-ups and adjustments when they happen, and each day's use once (DAY_USAGE, written
+  for the day before by the 00:05 run that already expires held SMS, for the institutes that were
+  charged that day, kept in a Redis set like the held one). The same run checks that the last
+  balance plus the new entries equals the balance; a difference logs an error, never a correcting
+  entry. Not one entry per SMS: an SMS row goes after 13 months (X3), while a money entry is kept
+  for the legal period.
+- **P2-8a.3 Price and charge.** Default: the price per segment (and per voice call) is the list's
+  or the institute's own, copied onto the SMS as `charge_paisa`. It is taken when the SMS is queued
+  (a held one when it is released) and given back when it fails, is cancelled or expires.
+  `cost_paisa` stays Jantrik's cost, as today. Login and admission codes are never charged (an
+  applicant cannot wait for a recharge); they keep their own ceilings.
+- **P2-8a.4 At zero.** Default: a single SMS the balance cannot pay is stored `HELD_NO_BALANCE`,
+  shown on the dashboard banner with "Recharge", sent after a top-up by "Send held SMS" (relevance,
+  cap and balance checked again) and expired at the day's end, like the cap's. Each sender treats
+  the balance as it treats the cap: fee reminders are held, result SMS skipped, and a broadcast or
+  the evening diary SMS that does not fit is refused whole (422 `NO_BALANCE` with what it needs
+  and what is left). The balance never goes below zero.
+- **P2-8a.5 The cap stays.** Default: the daily cap and the ceiling still guard against a runaway
+  (a wrong broadcast cannot empty a month's balance in a day); the balance is a second check after
+  the cap.
+- **P2-8a.6 Low balance.** Default: the OWNER sets the level (default ৳200); below it, a dashboard
+  notice to OWNER and ADMIN until a top-up. In the app only, no SMS.
+- **P2-8a.7 Buying.** Default: the OWNER pays Jantrik by bKash or bank, with the institute's link
+  name as the reference, and tells Jantrik; a platform admin checks the statement and records the
+  top-up (method, reference, paid on), audited on both sides. Once self-serve 4d's bKash claims are
+  built, the owner types the TrxID there instead. A balance never expires; money goes back only as a
+  platform adjustment made by hand.
+- **P2-8a.8 Voice: what is sent.** Default: a recording made by the institute (MP3 or WAV, at most
+  60 s and 1 MB, stored through the files module as `VOICE_AUDIO`, never served publicly). No
+  recording in the browser in the first build: that needs transcoding in the API's image, a deploy
+  change. It is called only to guardians who consented (recorded by staff on the guardian's page,
+  per phone number; opt-out by asking the institute, or by a key press if the provider supports it).
+  First use: voice broadcasts (a notice to chosen guardians, with the SMS broadcast's recipient
+  rules, a preview with the cost, all or nothing). Then one fixed recording each for absent and for
+  fees due, sent instead of the SMS to consenting guardians. A fixed recording cannot name the
+  child, so a guardian of two absent children hears it twice.
+- **P2-8a.9 Voice: hours, retries, report.** Default: calls only 09:00–19:00 Dhaka (outside, they
+  wait, like broadcasts in quiet hours); no answer or busy: two more tries, 30 minutes apart, inside
+  those hours; a voice daily cap of its own (default 0, off until the owner sets it). Each call's
+  state (queued, ringing, answered with its seconds, no answer, busy, failed) comes from the
+  provider's report; a broadcast shows the counts. The calls are `voice-call` jobs on the existing
+  `sms` queue (already in `DROPPED_QUEUES`), so no new queue.
+
+**Open questions for the owner:**
+
+- Prices: the list price per SMS segment (a Bangla SMS is one segment up to 70 characters, then one
+  per 67) and per voice call, and whether a plan includes some free SMS each month.
+- Voice, what to get from a provider: who (none is chosen); the price per call or per minute and
+  its pulse, and whether an unanswered call is charged; the caller number guardians see; what BTRC
+  requires (registering the number or the content, calling hours); the audio format and length;
+  whether each recording needs the provider's approval; how call status is reported (a webhook or
+  polling); a test account.
+
+## Item 8b. Government reports: BANBEIS, EMIS, stipend
+
+**Plan only (this PR is Tier A). The build is Tier B, size S–M per report, and starts only when the
+owner hands over real samples.** No money, no auth, no platform. Nothing submits to a government
+system: there is no official API to submit to. New fields are ordinary migrations with the RLS
+checklist and an exit class.
+
+**Already built** (workload item 4, docs/students.md): `/students/exports` ("সরকারি তালিকা",
+OWNER/ADMIN, CORE) downloads three `.xlsx` drafts from `GET /roster-exports/:kind`:
+`board-registration`, `stipend` (one class: names, gender, birth date, birth registration, parents,
+the primary guardian's name and mobile, the year's attendance %, address) and `banbeis` (per class:
+sections, boys, girls, other, each religion). The columns live in
+`packages/shared/src/roster-exports.ts`; every file opens on a README sheet that says "draft:
+verify against a real sample". This item turns those drafts into the real forms.
+
+**Real samples needed.** For each report the owner collects: the blank form or upload template as
+the institute gets it (Excel, CSV, PDF, or screenshots of the portal's entry screens); one filled
+copy with personal data blacked out; the channel (a portal upload, typed into a portal, Excel by
+email, paper to the upazila office); the deadline and cycle; which institute types file it; who
+files it at the institute today; and any rule the institute checks first (stipend eligibility).
+What public pages say is unverified until a sample confirms it:
+
+- **BANBEIS Education Institution Annual Survey** (শিক্ষা প্রতিষ্ঠান বার্ষিক জরিপ). Believed: one
+  questionnaire per institute kind, yearly, among them school (form 1), madrasah (form 2),
+  technical and vocational (form 5) and English medium (form 9); the institute is known by its
+  EIIN. Filed by general schools, Aliya madrasas, English-medium and technical institutes. To
+  confirm with the sample: this year's form for each kind we serve, the date its counts are taken
+  on, online or paper, the deadline.
+- **BANBEIS IEIMS student data (the student unique ID).** Believed: entered per student on
+  BANBEIS's server, the head signing in with the EIIN; birth registration number and date of birth
+  first. To confirm: the entry screens or the paper form, any bulk upload template, which classes
+  this year, whether Aliya madrasas use it too.
+- **DSHE EMIS / IMS.** Believed: the directorate's institution, teacher and student data, and the
+  institute's website address. Filed by secondary and higher secondary institutions (Aliya
+  madrasas: possibly the madrasa directorate's own system). To confirm: which screens the institute
+  fills itself, any Excel template, the cycle.
+- **Secondary stipend** (the Prime Minister's Education Assistance Trust, HSP-MIS). Believed:
+  classes 6–10 and equivalent; students apply online with the head's certificate; paid by mobile
+  money (Nagad); the 2026 window ran around June. Filed by general schools and Aliya madrasas. To
+  confirm: the institute's own HSP-MIS screens or template, the head's certificate, the eligibility
+  rules, the next window.
+- **Primary stipend** (DPE). Believed: pre-primary and primary; birth registration, a guardian's
+  mobile and NID; paid by mobile money. Mostly government primary schools, probably not Jantrik's
+  customers. To confirm: whether any customer files it (a school's primary section, a
+  kindergarten).
+- **Nothing to file, probably:** coaching centres; Qawmi and Hifz madrasas (not government; their
+  boards' registration is the board-registration list, already built).
+
+**What Jantrik already holds** (`schema.prisma`):
+
+- **Institute:** names bn and en, EIIN (6 digits), address, phone, email, website, the head's name
+  and title, year established (`institute_profiles`); its type; each year's classes, sections,
+  groups and shifts.
+- **Students:** names bn and en, date of birth, gender (male, female, other), religion (five), the
+  17-digit birth registration number (unique per institute), parents' names bn and en, blood
+  group, present and permanent address (free text), status with the day and reason of leaving
+  (dropouts, transfers), each year's class, section, group and roll (repeaters: two years'
+  enrolments in one class).
+- **Guardians:** name, mobile, relation, occupation, address; the primary one. **Attendance** per
+  day; **results** per published exam; **board registrations**.
+- **Staff:** name and login phone (`staff_profiles`), roles; with PAYROLL, designation, joining day
+  and pay account (`payroll_employees`).
+
+**Likely gaps** (each a sensitive personal field; only the samples decide which are needed): a
+student's disability (health data) and ethnic group; the stipend's mobile-money number and whose it
+is; a parent's NID number; the address as division, district, upazila and union codes (needed, not
+sensitive); for teachers, gender, date of birth, qualifications, training, subject, MPO index and
+NID.
+
+**The build once samples arrive:**
+
+- **8b-1 (Tier B), read-only:** each report a new `roster-exports` kind made from its sample (its
+  sheet, column order, headers and code lists); BANBEIS's count tables on screen as well; a "missing
+  data" list per report (students without a birth registration number, say), each linking to the
+  student. No table changes.
+- **8b-2 (Tier B), new fields:** what the samples need, in `student_gov_details` and
+  `staff_gov_details` (one row per person; composite keys to `students` and to `staff_profiles
+(tenant_id, user_id)`), not as columns on `students`, so no grant of an existing table changes.
+  RLS checklist: `tenant_id` NOT NULL, RLS enabled and forced, wrapped `tenant_isolation`,
+  `UNIQUE (tenant_id, id)`, unique per person; grants `SELECT, INSERT`, UPDATE of the fields, no
+  DELETE; exit class `INSTITUTE`; isolation test `packages/db/test/gov-details-rls.test.ts`; audit
+  entities `student_gov_details`, `staff_gov_details` (NOT_YET_LISTED).
+- **Out of scope:** submitting to a portal, filling one by script, keeping a portal password,
+  paying stipends through Jantrik.
+
+**Decisions** (defaults; refinements come with the samples):
+
+- **P2-8b.1 Samples first.** Default: no report changes without its sample. A sample becomes a
+  mapping in `packages/shared` with a unit test that rebuilds the sample's header row exactly.
+- **P2-8b.2 A form per year.** Default: forms change yearly, so a kind carries its year
+  (`banbeis-school-2026`); last year's stays downloadable for late filing, and the README sheet
+  names the sample it follows.
+- **P2-8b.3 Sensitive fields.** Default: in the separate tables above, read and written by OWNER
+  and ADMIN only (never teachers; never guardians through the app); never in SMS, notices, report
+  cards or anything the platform reads; masked in lists (an NID's or a wallet number's last 4
+  digits); every change audited without the value.
+- **P2-8b.4 Code lists from the sample.** Default: disability kinds, ethnic groups and address
+  codes are the sample's own lists, stored as its codes; none is made up in advance.
+- **P2-8b.5 Downloads audited.** Default: each download writes an audit entry (kind, year, class,
+  row count; never the rows), the three existing lists included, since a stipend list carries
+  birth registration numbers and phones.
+- **P2-8b.6 Counts on the form's date.** Default: BANBEIS's counts are taken on the reference date
+  the form names (the students on the register that day), not today.
+- **P2-8b.7 Module and who.** Default: CORE, OWNER and ADMIN, as the existing lists.
+
+**Open question for the owner:**
+
+- Should Jantrik hold stipend mobile-money numbers and parents' NID numbers at all, or leave those
+  columns blank in the sheet for the office to fill in by hand? Default: hold them only if a sample
+  requires them, under P2-8b.3.
+
+## Item 8c. Institute website builder
+
+**Plan only (this PR is Tier A). The build is Tier B, then Tier C, size L.**
+
+- **Tier B, the editor:** OWNER/ADMIN write the site inside the app (pages, public notices,
+  people, a gallery, settings), from templates kept as data, with a preview in the app. Tenant
+  tables with the full RLS checklist and exit classes, and a new image kind. Nothing is public.
+- **Tier C, going public:** an unauthenticated read of tenant data (a new NOLOGIN role and definer
+  functions, as `jantrik_admission` and `jantrik_verify` have); the first file ever served without
+  a login; the sites' hostnames and TLS (DNS, Caddy, new `.env` lines: deploy files); caching; a
+  WEBSITE module key (the platform's switch); and docs/exit.md (a site goes offline when access
+  ends).
+
+**What is public today** (read on 20 Dec 2026): `/apply/<slug>` and its status page (online
+admission: three definer functions owned by `jantrik_admission`, no institute context), `/v/<code>`
+(document verification, `document_verify`), `/demo`, the login, `GET /health`, the payment
+gateways' signals and the full export's download (by its token). No notice, result, teacher list
+or page is public. The files module serves no file without a login (entity routes only,
+`Cache-Control: private`) and holds only images. Public pages render in the browser (client
+components); the app reaches the API on its own origin under `/api` (Caddy). Institute links are
+slugs of 3–40 characters; the reserved names do not yet include the deploy's `device` host, `demo`
+or `staging`. DSHE reportedly asked secondary institutions in
+July 2025 to publish on their websites: profile, recognition, students by class and gender,
+sections, the routine with teachers' names, syllabus, notices, MPO details, contacts, the
+information and complaints officers, the head, teachers and staff, and the managing committee
+(unverified; a copy of the circular confirms it).
+
+**Screens** (Tier B; v3 kit, bn and en; sidebar "ওয়েবসাইট", OWNER/ADMIN, the admin group):
+`/website` (off, draft changes, or published on a date at its address; publish, take offline);
+`/website/pages` and `…/[id]` (home, about, admission, notices, teachers and staff, gallery,
+contact, and up to 10 pages of the institute's own; each a list of blocks with bn and en side by
+side); `/website/posts` (notices for the public, "copy from a notice"); `/website/people` (teachers,
+staff, committee: name, designation, photo, order; "add from staff"); `/website/gallery` (albums);
+`/website/settings` (template, theme, menu, contact, a map link, social links, the search
+description); `/website/preview` (the draft at 390 px and on a desktop, as the public will see it).
+Tier C: the public site at `https://<slug>.<domain>/` (`/`, `/about`, `/admission`,
+`/notices[/<id>]`, `/people`, `/gallery`, `/contact`, `/p/<page>`, `?lang=en`, `sitemap.xml`,
+`robots.txt`).
+
+**API.** Tier B (`@RequireModule('CORE')`, OWNER/ADMIN; publishing OWNER): `GET|PUT
+/website/settings`; `GET|POST|PATCH|DELETE /website/pages[/:id]`, the same for `posts`, `people` and
+`gallery`; `PUT|DELETE /website/images[/:id]`; `GET /website/preview` (the draft as one snapshot);
+`POST /website/publish {version}`, `POST /website/unpublish`, `GET /website/publications`. Tier C:
+`GET /public/website/:slug` (the published snapshot) and `GET /public/website/:slug/images/:id`,
+rate-limited like `/public/verify`.
+
+**Tables** (Tier B, one migration). Each: `tenant_id` NOT NULL, RLS enabled and forced, wrapped
+`tenant_isolation`, `UNIQUE (tenant_id, id)`, indexes leading with `tenant_id`, composite keys, exit
+class `INSTITUTE`, audit entities (NOT_YET_LISTED), isolation test
+`packages/db/test/website-rls.test.ts`, listed in `schema-safety.test.ts`:
+
+- `website_settings`: one row per institute: template, theme, menu, contact overrides, the search
+  description, `published_version`, `published_at`, `offline_at`. Grants `SELECT, INSERT`, UPDATE
+  of those.
+- `website_pages`: kind (a fixed page or OWN), path (ASCII, unique), titles, `blocks` (jsonb,
+  checked by a zod schema: heading, text, image, list, link, contact, posts, people, gallery),
+  order, in the menu. Grants `SELECT, INSERT, DELETE` (own pages only, in the service), UPDATE of
+  the editable columns.
+- `website_posts` (title and body bn and en, the day, pinned, the notice it was copied from: a
+  composite key), `website_people` (group TEACHER, STAFF or COMMITTEE; names, designation, photo,
+  order, an optional staff link), `website_gallery_items` (album, image, caption, order). Grants
+  `SELECT, INSERT, DELETE`, UPDATE of the editable columns.
+- `website_publications`: append-only: version, the snapshot (jsonb: every page, post, person and
+  picture id, and the profile's name, address, phone and logo as they were at publish), who and
+  when. Grants `SELECT, INSERT` only.
+- `stored_file_kind` gains `WEBSITE_IMAGE` (JPEG or WebP, 1600 px, 250 KB); the files CHECKs are
+  re-made, as item 2a did.
+- Tier C adds the role `jantrik_website` (NOLOGIN) with `website_public(slug)` and
+  `website_public_image(slug, id)`: they read only the latest publication of an ACTIVE or TRIAL
+  institute and the `WEBSITE_IMAGE` files it names (policies `TO jantrik_website`, column grants,
+  pinned in `schema-safety.test.ts`).
+
+**Decisions** (defaults; the owner confirms them with the draft):
+
+- **P2-8c.1 Address.** Default: `<slug>.<Jantrik's domain>` first. Refined: the reserved names gain
+  the deploy's hosts (`device`, `demo`, `staging`), checked against existing slugs first. One
+  wildcard certificate by DNS challenge (the DNS provider's token is an `.env` line; Caddy needs
+  that DNS module: a deploy change). Custom domains later: a `website_domains` row proved by a TXT
+  record, then Caddy's on-demand TLS asking the API whether a name is a proved domain.
+- **P2-8c.2 Published on purpose.** Default: nothing is public until the OWNER presses Publish.
+  Publishing copies the draft into a new publication, and the public reads only that; later edits
+  stay a draft until the next publish; "take offline" hides the site at once. Past publications are
+  kept (restoring one comes later). Audited.
+- **P2-8c.3 No personal data by default.** Default: a student's personal data appears only where
+  the institute writes it into a page on purpose. No student list, result or photo is pulled from
+  the app; teachers and staff appear only as added to `website_people` (photo optional, never their
+  phones: the office's number only). "Students by class and gender" is an opt-in block of counts,
+  made at publish. The editor reminds that children's photos need their guardians' consent.
+  Results by roll: not in the first build (asked below).
+- **P2-8c.4 Content is data, not HTML.** Default: blocks of plain text with line breaks, pictures
+  and links (clickable only to http and https); no HTML, scripts, embeds or custom CSS, so a site
+  never carries script and needs no sanitiser. A map is a link.
+- **P2-8c.5 Templates as data.** Default: two or three layouts in `packages/shared` (the pages and
+  blocks to start with, texts in bn and en), chosen by the owner, never by institute type; the
+  general school's follows the DSHE list once confirmed. Words like class or batch come from
+  `tenant_labels`; colours from the institute's v3 theme.
+- **P2-8c.6 Language.** Default: bn first, en as a switch (`?lang=en`, `hreflang` alternates); an
+  English text left empty shows the Bangla one, marked `lang="bn"`.
+- **P2-8c.7 Fast and found.** Default: the web app renders each page on the server from the
+  snapshot (the site chosen by host in `proxy.ts`), cached until the next publish (revalidated on
+  publish; `Cache-Control: public`); almost no JavaScript (a menu toggle); WebP images with sizes;
+  light-first (follows the visitor's system, light by default, never forced dark). Each page has a
+  title, a description and the logo as its preview image; `sitemap.xml`, `robots.txt` and
+  canonical links. Budget: ≤ 3 s to interactive on a 390 px phone, 4× CPU, slow 4G, measured with
+  `apps/web/perf/measure.mjs`. Rendering on the server needs the API's internal address, an `.env`
+  line (Tier C). No CDN at first.
+- **P2-8c.8 Admission.** Default: the admission page is the institute's text and a button to
+  `/apply/<slug>`, which already says whether applications are open.
+- **P2-8c.9 Who.** Default: OWNER and ADMIN edit; only the OWNER publishes and takes the site
+  offline.
+- **P2-8c.10 Off with the institute.** Default: served only while the institute is ACTIVE or
+  TRIAL; suspended or read-only, a plain "not available" page; deleted, 404. The website tables are
+  in the export (`INSTITUTE`).
+- **P2-8c.11 Module.** Default: the editor under CORE (Tier B); a WEBSITE module key, with its
+  price, comes with the public part (Tier C), so a site goes live only where the platform switches
+  it on.
+- **P2-8c.12 Pictures.** Default: `WEBSITE_IMAGE` through the files module, counted in the
+  institute's total, at most 300 per site; public only through `website_public_image`, and only
+  while the latest publication names it.
+
+**Open questions for the owner:**
+
+- Sites on Jantrik's own domain (the default), or on a separate one (as github.io beside
+  github.com), which keeps institutes' pages away from the app's address, cookies and reputation?
+- Results by roll on the public site, as the boards publish them (roll and GPA, no name)? Default:
+  no; results stay in the guardian app.
+
+## The owner's decisions of 20 Dec 2026
+
+These answer the open questions above. Where a decision differs from a default, the decision wins;
+the drafts and later builds follow it.
+
+- **Transport (item 5):** approved. CLAUDE.md drops transport from its "do not build yet" line
+  (a Tier C PR the owner merges); #165 merges after it.
+- **Module keys:** admission CRM, library, transport and assets each get their own module key in
+  place of CORE (the `module_key` enum and the platform's switch: a Tier C draft).
+- **Exit tables:** adding a new table's class to `EXIT_TABLES` is Tier B; any change to the exit
+  or deletion logic stays Tier C.
+- **7a, recycle bin:** a teacher may see and restore only the items they deleted themselves,
+  within the 30 days (replaces P2-7a.9's OWNER/ADMIN only). Students join the bin: a deactivated
+  student is restored by OWNER/ADMIN only, back to the status they had before (replaces P2-7a.8).
+- **7b, support tickets:** up to 3 screenshots a ticket, images only, 5 MB each, in private
+  storage (replaces "no attachments"). The platform admin's id stays in the institute's audit log.
+- **7c, balance sheet and cash flow:** the direct method stays. The surplus is split by financial
+  year, July–June by default (replaces one line from the books' start). Every report's CSV keeps
+  negative numbers as numbers. The chart's account edit gets an optimistic version check, so two
+  admins cannot overwrite each other (a separate Tier B PR).
+- **8a, SMS:** no free SMS in any plan. Institutes buy SMS packs in the app, priced at Jantrik's
+  cost plus a margin the owner sets (P2-8a.3 and P2-8a.7 follow this). Voice SMS waits until the
+  SMS provider is chosen.
+- **8b, government reports:** nothing is built until the owner sends the real forms (P2-8b.1).
+  Stipend mobile numbers and parents' NID numbers: off by default, an opt-in per institute,
+  encrypted, OWNER/ADMIN only, every view logged (P2-8b.3).
+- **8c, website builder:** a free subdomain on the product domain; a custom domain is paid
+  (P2-8c.1). Public results by roll: off by default; when an institute turns them on, a visitor
+  gives the roll and the date of birth or the registration number (P2-8c.3).
+- **Flaky tests:** fix the three: the admission bulk-approve count, the exam-routine 2.5 s limit
+  and the admission-leads 10 000-row cap.

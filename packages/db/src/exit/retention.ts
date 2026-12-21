@@ -228,6 +228,13 @@ export const AUDIT_ENTITIES = {
   transport_route: 'NOT_YET_LISTED',
   transport_stop: 'NOT_YET_LISTED',
   transport_assignment: 'NOT_YET_LISTED',
+  // Phase 2 item 6: the asset register (assets, their log entries and problems closed, the tag
+  // prefix, categories and locations; 2 years once listed: no money and no marks).
+  asset: 'NOT_YET_LISTED',
+  asset_log_entry: 'NOT_YET_LISTED',
+  asset_settings: 'NOT_YET_LISTED',
+  asset_category: 'NOT_YET_LISTED',
+  asset_location: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

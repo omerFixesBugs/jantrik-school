@@ -145,6 +145,11 @@ preview shows each student's total and grade. Drafts follow the attendance regis
    in the draft at once (`MarkSheetController.setValues`): one autosave, then submit as usual.
    No API change.
 
+The panel is not in the sheet's first load. It loads when the sheet is idle, or when a pointer or
+focus reaches the button (`lib/on-demand.ts`). If it cannot load, a note with "Try again" shows,
+and the sheet keeps working. The office's actions on the sheet (return, lock, correct, history)
+load the same way, only for OWNER/ADMIN, together with the sheet view they read.
+
 ## Results
 
 - **Subject result** (`subjectResult`): any absent part → F; under `PER_COMPONENT` any part under
