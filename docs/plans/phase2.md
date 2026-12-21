@@ -1559,12 +1559,19 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
   - `GET /attendance/cards`: 50 a page, newest first; `q` finds a card number (its digits), a
     name or a student code; filters `status` (ACTIVE, ENDED, ALL) and `kind` (STUDENT, STAFF).
   - The CSV export lists the device-ID roster (this year's active students, then active staff)
-    and anyone else holding an active card: a row per active card, or one row with an empty
-    `card_no` for someone without a card, so the file can be filled in and uploaded. An upload
-    row adds a card (it never ends one); an empty `card_no` or a card the person already holds
-    is UNCHANGED; errors per row: `NO_PERSON_KEY`, `BOTH_KEYS`, `UNKNOWN_STUDENT`,
-    `UNKNOWN_STAFF`, `CARD_FORMAT`, `DUPLICATE_CARD` (one number on two rows), `CARD_TAKEN`,
-    `CARD_LIMIT` (rows past a person's third active card), `DEVICE_ID_NEEDED`.
+    and other students (not deleted) holding an active card: a row per active card, or one row
+    with an empty `card_no` for someone without a card, so the file can be filled in and
+    uploaded. `card_no` is written in the institute's format (HEX: upper-case hex), so a file
+    just downloaded uploads unchanged; deleted students' and former staff's cards are left out
+    (they can hold none). An upload row adds a card (it never ends one); an empty `card_no` or a
+    card the person already holds (on any number of rows) is UNCHANGED; errors per row:
+    `NO_PERSON_KEY`, `BOTH_KEYS`, `UNKNOWN_STUDENT`, `UNKNOWN_STAFF`, `CARD_FORMAT`,
+    `DUPLICATE_CARD` (a new number on two rows), `CARD_TAKEN`, `NOT_IN_ROSTER`,
+    `DEVICE_ID_NEEDED`, `CARD_LIMIT` (rows past a person's third active card).
+  - A student can hold a card when not deleted and with a device ID or on this year's roster;
+    otherwise 409 `NOT_IN_ROSTER` ("enrol them first"), which the panel shows.
+  - Changing `kiosk_card_format` keeps the stored numbers right only when the readers' own mode
+    changes with it; the settings hint says so and points to **Test reader**.
   - Default device IDs given while assigning cards are audited as one `device_people_batch`
     (source `DEFAULTS`), as the "assign default IDs" button does, and sent to the active devices.
   - An ended card is 409 `CARD_ENDED`; a stale `updatedAt` is 409 `STALE`.
