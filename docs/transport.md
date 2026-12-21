@@ -1,6 +1,6 @@
 # Transport (phase 2 item 5)
 
-**Merge waits for the owner's confirmation that transport is in scope (CLAUDE.md).**
+**In scope:** the owner approved transport on 20 Dec 2026 (CLAUDE.md, #172).
 
 Module `CORE` (no new module key: that would be Tier C, P2-5.1). Plan and decisions P2-5.1 to
 P2-5.9: [plans/phase2.md](plans/phase2.md) → "Item 5. Transport". API:

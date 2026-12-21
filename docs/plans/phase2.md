@@ -5,10 +5,8 @@ written in its section. Each item adds its section here (screens, API, tables wi
 checklist, tier, decisions with defaults) in the same PR that builds it, so this file grows one
 section per PR.
 
-**Scope note:** CLAUDE.md still names Phase 1 as the current phase and says "Do NOT build
-transport … yet". The owner asked for item 5 (transport) on 18 Dec 2026. Its PR is built, but it
-merges only after the owner confirms that transport is in scope. Updating CLAUDE.md is the
-owner's (Tier C).
+**Scope note:** the owner asked for item 5 (transport) on 18 Dec 2026 and approved it on 20 Dec
+2026; CLAUDE.md no longer lists transport as "do not build yet" (#172).
 
 | #   | Item                                                                   | Tier             |
 | --- | ---------------------------------------------------------------------- | ---------------- |
@@ -452,7 +450,7 @@ closed_at IS NULL`. Grants `SELECT, INSERT`, UPDATE of the due date, the renewal
 
 ## Item 5. Transport: vehicles, routes, stops, students per route, driver contact
 
-**Merge waits for the owner's confirmation that transport is in scope (CLAUDE.md).**
+**In scope:** the owner approved transport on 20 Dec 2026 (CLAUDE.md, #172).
 
 **Tier B, size M.** The institute's vehicles with their drivers' contacts, routes of ordered stops
 with pickup and drop times, which student rides which stop (history kept), capacity, the route's
