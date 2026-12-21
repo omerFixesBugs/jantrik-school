@@ -28,7 +28,10 @@ import {
   type IsoDate,
   type SavedExamRoutineSlot,
 } from '@jantrik/shared';
-import { AttendanceSettingsService } from '../../attendance/attendance-settings.service.js';
+import {
+  AttendanceSettingsService,
+  type StoredSettings,
+} from '../../attendance/attendance-settings.service.js';
 import { AuditService } from '../../audit/audit.module.js';
 import { apiError } from '../../common/api-error.js';
 import { Db } from '../../tenancy/db.service.js';
@@ -111,70 +114,38 @@ export class ExamRoutineService {
   async patternSources(examId: string): Promise<ExamRoutinePatternSources> {
     const tx = this.db.tx;
     const exam = await this.exam(examId);
-    const own = new Set(
-      (
-        await tx.examSubject.findMany({
-          where: { examId },
-          select: { classLevelId: true, subjectId: true, studyGroupId: true },
-        })
-      ).map(examRoutinePatternKey),
-    );
-    if (own.size === 0) return { defaultId: null, sources: [] };
-    const rows = await tx.examSubject.findMany({
-      where: { examId: { not: examId }, examDate: { not: null } },
-      select: {
-        examId: true,
-        classLevelId: true,
-        subjectId: true,
-        studyGroupId: true,
-        examDate: true,
-        startTime: true,
-      },
+    const own = await tx.examSubject.findMany({
+      where: { examId },
+      select: { classLevelId: true, subjectId: true, studyGroupId: true },
     });
-    const byExam = new Map<
-      string,
-      {
-        firstDay: IsoDate;
-        lastDay: IsoDate;
-        papers: number;
-        matched: number;
-        times: { startTime: string | null }[];
-      }
-    >();
-    for (const r of rows) {
-      const date = dateFromDb(r.examDate!);
-      const e = byExam.get(r.examId) ?? {
-        firstDay: date,
-        lastDay: date,
-        papers: 0,
-        matched: 0,
-        times: [],
-      };
-      if (date < e.firstDay) e.firstDay = date;
-      if (date > e.lastDay) e.lastDay = date;
-      e.papers += 1;
-      if (own.has(examRoutinePatternKey(r))) e.matched += 1;
-      e.times.push({ startTime: r.startTime });
-      byExam.set(r.examId, e);
-    }
-    const newest = [...byExam.entries()]
-      .filter(([, e]) => e.matched > 0 && !examRoutineWindowTooLong(e.firstDay, e.lastDay))
-      .sort(
-        ([a, x], [b, y]) =>
-          y.lastDay.localeCompare(x.lastDay) ||
-          y.firstDay.localeCompare(x.firstDay) ||
-          (a < b ? 1 : a > b ? -1 : 0),
-      );
-    const startsOn = dateFromDb(exam.startsOn);
-    const fallback = newest.find(([, e]) => e.lastDay < startsOn);
-    const listed = (fallback ? [fallback, ...newest.filter((x) => x !== fallback)] : newest).slice(
-      0,
-      PATTERN_SOURCES_MAX,
+    if (own.length === 0) return { defaultId: null, sources: [] };
+    // The other exams dating one of this exam's papers, and how many: read within its class
+    // levels and subjects (review of #181), one row per exam.
+    const matched = new Map(
+      (
+        await tx.examSubject.groupBy({
+          by: ['examId'],
+          where: {
+            examId: { not: examId },
+            examDate: { not: null },
+            classLevelId: { in: [...new Set(own.map((o) => o.classLevelId))] },
+            subjectId: { in: [...new Set(own.map((o) => o.subjectId))] },
+            OR: own.map((o) => ({
+              classLevelId: o.classLevelId,
+              subjectId: o.subjectId,
+              studyGroupId: o.studyGroupId,
+            })),
+          },
+          _count: { _all: true },
+        })
+      ).map((m) => [m.examId, m._count._all]),
     );
+    if (matched.size === 0) return { defaultId: null, sources: [] };
+    // Their names: an exam deleted since is left out (never a 500).
     const names = new Map(
       (
         await tx.exam.findMany({
-          where: { id: { in: listed.map(([id]) => id) } },
+          where: { id: { in: [...matched.keys()] } },
           select: {
             id: true,
             nameBn: true,
@@ -184,10 +155,47 @@ export class ExamRoutineService {
         })
       ).map((x) => [x.id, x]),
     );
-    const sources: ExamRoutinePatternSource[] = listed.map(([id, e]) => {
-      const x = names.get(id)!;
+    // Each one's first and last dated day and dated papers, over all its classes.
+    const spans = await tx.examSubject.groupBy({
+      by: ['examId'],
+      where: { examId: { in: [...names.keys()] }, examDate: { not: null } },
+      _count: { _all: true },
+      _min: { examDate: true },
+      _max: { examDate: true },
+    });
+    const newest = spans
+      .map((x) => ({
+        id: x.examId,
+        firstDay: dateFromDb(x._min.examDate!),
+        lastDay: dateFromDb(x._max.examDate!),
+        papers: x._count._all,
+        matched: matched.get(x.examId) ?? 0,
+      }))
+      .filter((e) => e.matched > 0 && !examRoutineWindowTooLong(e.firstDay, e.lastDay))
+      .sort(
+        (x, y) =>
+          y.lastDay.localeCompare(x.lastDay) ||
+          y.firstDay.localeCompare(x.firstDay) ||
+          (x.id < y.id ? 1 : x.id > y.id ? -1 : 0),
+      );
+    const startsOn = dateFromDb(exam.startsOn);
+    const fallback = newest.find((e) => e.lastDay < startsOn);
+    const listed = (fallback ? [fallback, ...newest.filter((x) => x !== fallback)] : newest).slice(
+      0,
+      PATTERN_SOURCES_MAX,
+    );
+    // The start times of the listed exams only.
+    const times = new Map<string, { startTime: string | null }[]>();
+    for (const r of await tx.examSubject.findMany({
+      where: { examId: { in: listed.map((e) => e.id) }, examDate: { not: null } },
+      select: { examId: true, startTime: true },
+    })) {
+      times.set(r.examId, [...(times.get(r.examId) ?? []), { startTime: r.startTime }]);
+    }
+    const sources: ExamRoutinePatternSource[] = listed.map((e) => {
+      const x = names.get(e.id)!;
       return {
-        id,
+        id: e.id,
         nameBn: x.nameBn,
         nameEn: x.nameEn,
         academicYear: x.academicYear,
@@ -195,10 +203,10 @@ export class ExamRoutineService {
         lastDay: e.lastDay,
         papers: e.papers,
         matched: e.matched,
-        startTimes: examRoutinePatternStartTimes(e.times),
+        startTimes: examRoutinePatternStartTimes(times.get(e.id) ?? []),
       };
     });
-    return { defaultId: fallback?.[0] ?? null, sources };
+    return { defaultId: fallback?.id ?? null, sources };
   }
 
   /** ET-6: the draft from another exam's date sheet, previewed like the generator's. */
@@ -208,8 +216,10 @@ export class ExamRoutineService {
   ): Promise<ExamRoutinePreview> {
     const exam = await this.exam(examId);
     checkWindow(exam);
-    const pattern = await this.pattern(exam, input.sourceExamId);
-    const loaded = await this.load(exam);
+    // The calendar settings once, for both exams' days off.
+    const { settings } = await this.attendance.load();
+    const pattern = await this.pattern(exam, input.sourceExamId, settings);
+    const loaded = await this.load(exam, settings);
     return this.previewOf(loaded, patternPlan(loaded, pattern));
   }
 
@@ -223,8 +233,9 @@ export class ExamRoutineService {
     input: { sourceExamId: string; version: string },
   ): Promise<ExamDetail> {
     return this.write(examId, input.version, async (exam) => {
-      const pattern = await this.pattern(exam, input.sourceExamId);
-      const loaded = await this.load(exam);
+      const { settings } = await this.attendance.load();
+      const pattern = await this.pattern(exam, input.sourceExamId, settings);
+      const loaded = await this.load(exam, settings);
       return { loaded, plan: patternPlan(loaded, pattern) };
     });
   }
@@ -352,6 +363,7 @@ export class ExamRoutineService {
   private async pattern(
     exam: ExamRow,
     sourceExamId: string,
+    settings: StoredSettings,
   ): Promise<{ id: string; pattern: ExamRoutinePattern }> {
     const tx = this.db.tx;
     const id = sourceExamId.toLowerCase();
@@ -401,7 +413,6 @@ export class ExamRoutineService {
         { maxDays: EXAM_ROUTINE_MAX_WINDOW_DAYS },
       );
     }
-    const { settings } = await this.attendance.load();
     const nonWorkingDays = await this.attendance.nonWorkingDays(firstDay, lastDay, settings);
     return { id, pattern: { papers, nonWorkingDays } };
   }
@@ -434,8 +445,11 @@ export class ExamRoutineService {
     }
   }
 
-  /** Everything the generator reads, in a fixed order (the basis of the preview's version). */
-  private async load(exam: ExamRow): Promise<Loaded> {
+  /**
+   * Everything the generator reads, in a fixed order (the basis of the preview's version);
+   * `settings`: the calendar settings when the caller has them already.
+   */
+  private async load(exam: ExamRow, settings?: StoredSettings): Promise<Loaded> {
     const tx = this.db.tx;
     const classes = (
       await tx.examClass.findMany({
@@ -522,7 +536,7 @@ export class ExamRoutineService {
 
     const startsOn = dateFromDb(exam.startsOn);
     const endsOn = dateFromDb(exam.endsOn);
-    const { settings } = await this.attendance.load();
+    settings ??= (await this.attendance.load()).settings;
     const nonWorkingDays = await this.attendance.nonWorkingDays(startsOn, endsOn, settings);
     // A paper saved outside the exam's days: its day is checked too.
     for (const date of [...new Set(saved.map((s) => s.date))].sort()) {
