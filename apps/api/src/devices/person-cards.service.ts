@@ -53,6 +53,7 @@ export const CARD_SELECT = {
       nameBn: true,
       nameEn: true,
       studentCode: true,
+      deletedAt: true,
       enrolments: {
         where: { academicYear: { isCurrent: true } },
         take: 1,

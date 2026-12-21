@@ -5,6 +5,7 @@ import {
   CARD_IMPORT_MAX_ROWS,
   PERSON_CARDS_CSV_COLUMNS,
   checkCardImport,
+  formatCardNo,
   importStudentCode,
   localDateOf,
   toCsv,
@@ -56,14 +57,17 @@ export class PersonCardsCsvService {
 
   /**
    * The device-ID roster (this year's active students by class, section and roll, then active
-   * staff), then anyone else holding an active card: a row per active card, or one row with an
-   * empty `card_no` for someone without one, so the file can be filled in and uploaded. The header
-   * is the upload format in both languages; names, classes and roles follow `locale`; numbers,
-   * codes and phones are ASCII.
+   * staff), then other students (not deleted) holding an active card: a row per active card, or
+   * one row with an empty `card_no` for someone without one, so the file can be filled in and
+   * uploaded. Card numbers as the institute's readers type them (`formatCardNo`), so the file
+   * uploads unchanged. Deleted students and former staff are left out: they hold no new card, and
+   * the cards page lists their active ones to end. The header is the upload format in both
+   * languages; names, classes and roles follow `locale`; numbers, codes and phones are ASCII.
    */
   async exportCsv(locale: 'bn' | 'en'): Promise<{ filename: string; csv: string }> {
     const tx = this.db.tx;
-    const { timezone } = await this.settings.load();
+    const { timezone, settings } = await this.settings.load();
+    const format = settings.kioskCardFormat;
     const r = await this.roster.load();
     const cards = await tx.personCard.findMany({
       where: { endedAt: null },
@@ -82,8 +86,11 @@ export class PersonCardsCsvService {
       const mine = byKey.get(key) ?? [];
       byKey.delete(key);
       if (mine.length === 0) rows.push(withCard(person, '', ''));
-      for (const c of mine)
-        rows.push(withCard(person, c.cardNo, localDateOf(c.createdAt, timezone)));
+      for (const c of mine) {
+        rows.push(
+          withCard(person, formatCardNo(c.cardNo, format), localDateOf(c.createdAt, timezone)),
+        );
+      }
     };
     for (const s of r.students) {
       push(s.key, [
@@ -105,33 +112,20 @@ export class PersonCardsCsvService {
         s.roles.map((role) => ROLE_LABELS[locale][role]).join('; '),
       ]);
     }
-    // Holders outside the roster (a student not active this year, someone who left the staff).
-    const phones = await this.staffPhones([...byKey.values()].flat());
+    // Students outside the roster (not active, or not enrolled this year). Staff holders not on
+    // the roster have left the staff: left out, as are deleted students.
     for (const [key, mine] of [...byKey]) {
-      const c = mine[0]!;
-      const enrolment = c.student?.enrolments[0];
-      push(
-        key,
-        c.student
-          ? [
-              c.student.studentCode,
-              '',
-              (bn
-                ? (c.student.nameBn ?? c.student.nameEn)
-                : (c.student.nameEn ?? c.student.nameBn)) ?? '',
-              enrolment ? (bn ? enrolment.classLevel.nameBn : enrolment.classLevel.nameEn) : '',
-              enrolment?.section?.name ?? '',
-              '',
-            ]
-          : [
-              '',
-              localPhone(phones.get(c.staffUserId!) ?? ''),
-              bn ? (c.staffProfile!.nameBn ?? c.staffProfile!.name) : c.staffProfile!.name,
-              '',
-              '',
-              '',
-            ],
-      );
+      const student = mine[0]!.student;
+      if (!student || student.deletedAt !== null) continue;
+      const enrolment = student.enrolments[0];
+      push(key, [
+        student.studentCode,
+        '',
+        (bn ? (student.nameBn ?? student.nameEn) : (student.nameEn ?? student.nameBn)) ?? '',
+        enrolment ? (bn ? enrolment.classLevel.nameBn : enrolment.classLevel.nameEn) : '',
+        enrolment?.section?.name ?? '',
+        '',
+      ]);
     }
     return { filename: 'cards.csv', csv: toCsv(rows) };
   }
@@ -265,17 +259,6 @@ export class PersonCardsCsvService {
       },
       refs,
     };
-  }
-
-  /** Card holders' phones (staff no longer on the roster), from their profiles. */
-  private async staffPhones(cards: CardRow[]): Promise<Map<string, string>> {
-    const ids = [...new Set(cards.flatMap((c) => (c.staffUserId ? [c.staffUserId] : [])))];
-    if (ids.length === 0) return new Map();
-    const rows = await this.db.tx.staffProfile.findMany({
-      where: { userId: { in: ids } },
-      select: { userId: true, phone: true },
-    });
-    return new Map(rows.map((p) => [p.userId, p.phone]));
   }
 }
 
