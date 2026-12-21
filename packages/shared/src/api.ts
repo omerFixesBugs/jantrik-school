@@ -27,7 +27,7 @@ export type ModuleKey =
   | 'ADMISSION_CRM'
   /** The library (phase 2 item 4): free (P2-MK.2). */
   | 'LIBRARY'
-  /** Transport (phase 2 item 5): the key and the platform's switch; its routes come with #165. */
+  /** Transport (phase 2 item 5, docs/transport.md): its routes, pages and the guardian's card. */
   | 'TRANSPORT'
   /** The asset register (phase 2 item 6): free (P2-MK.2). */
   | 'ASSETS';

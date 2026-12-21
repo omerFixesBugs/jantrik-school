@@ -458,6 +458,7 @@
       "DIARY": "Homework and the class diary, with photos and an evening SMS to guardians.",
       "ADMISSION_CRM": "Families who asked about admission: where they heard of you, follow-up calls and visits, and turning an enquiry into an application.",
       "LIBRARY": "The catalogue with barcode labels, lending to students and staff, returns, renewals and the overdue list.",
+      "TRANSPORT": "Routes, stops and vehicles, which student rides from which stop, the driver’s list to print, and the route and driver’s number for guardians.",
       "ASSETS": "The institute's furniture and equipment with QR labels: where each is, its condition, problems and service."
     }
   },

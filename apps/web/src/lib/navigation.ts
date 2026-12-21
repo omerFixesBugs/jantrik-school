@@ -278,13 +278,13 @@ export const NAV_ITEMS: NavItem[] = [
     roles: STAFF_ROLES,
   },
   {
-    // Transport (phase 2 item 5, docs/transport.md): CORE; every staff role reads the routes and
-    // their students, OWNER/ADMIN change them (the API narrows).
+    // Transport (phase 2 item 5, docs/transport.md): module TRANSPORT (P2-MK.5); every staff role
+    // reads the routes and their students, OWNER/ADMIN change them (the API narrows).
     key: 'transport',
     href: '/transport',
     icon: BusIcon,
     group: 'academic',
-    module: 'CORE',
+    module: 'TRANSPORT',
     roles: STAFF_ROLES,
   },
   {

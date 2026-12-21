@@ -21,6 +21,7 @@ export const MODULE_NAV: Record<LockableModule, NavKey> = {
   DIARY: 'diary',
   ADMISSION_CRM: 'admissionFollowUps',
   LIBRARY: 'library',
+  TRANSPORT: 'transport',
   ASSETS: 'assets',
 };
 
