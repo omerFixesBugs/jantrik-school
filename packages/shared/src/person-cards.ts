@@ -50,28 +50,43 @@ export const KIOSK_SETTINGS_DEFAULTS: KioskSettings = {
 export const KIOSK_REPEAT_MINUTES_MIN = 1;
 export const KIOSK_REPEAT_MINUTES_MAX = 60;
 
-/** At most this many hex digits (64 bits; 2^64 − 1 has 20 decimal digits). */
-const HEX_MAX = 16;
+/**
+ * At most this many hex digits once leading zeros are gone: a reader types at most 16 (64 bits),
+ * and 17 read back any stored number (20 decimal digits), e.g. one typed in decimal before the
+ * institute switched to HEX, so a downloaded CSV always uploads unchanged.
+ */
+const HEX_MAX = 17;
 
 /**
  * A card number as a reader typed it or a person wrote it → the stored number, or null when it
  * cannot be one (CARD_FORMAT). Trimmed; Bangla digits made ASCII; spaces, `-` and `:` dropped;
- * DECIMAL: digits only; HEX: 0-9 and a-f (either case), at most 16, turned into decimal; leading
- * zeros dropped (some readers pad to 10 digits, others do not); then 3 to 20 digits. Anything
- * else is refused, e.g. the Wiegand-26 print form `078,22016` (facility, card).
+ * DECIMAL: digits only; HEX: 0-9 and a-f (either case), turned into decimal; leading zeros
+ * dropped (some readers pad to 10 digits, others do not); then 3 to 20 digits. Anything else is
+ * refused, e.g. the Wiegand-26 print form `078,22016` (facility, card).
  */
 export function normalizeCardNo(raw: string, format: KioskCardFormat): string | null {
   const s = toAsciiDigits(raw).replace(/[\s:-]/g, '');
   let digits: string;
   if (format === 'HEX') {
-    if (!/^[0-9a-fA-F]+$/.test(s) || s.length > HEX_MAX) return null;
-    digits = BigInt(`0x${s}`).toString(10);
+    if (!/^[0-9a-fA-F]+$/.test(s)) return null;
+    const significant = s.replace(/^0+/, '');
+    if (significant.length > HEX_MAX) return null;
+    digits = BigInt(`0x${significant || '0'}`).toString(10);
   } else {
     if (!/^[0-9]+$/.test(s)) return null;
     digits = s;
   }
   const n = digits.replace(/^0+/, '');
   return CARD_NO_RE.test(n) ? n : null;
+}
+
+/**
+ * A stored number as the institute's readers type it, for the CSV download: DECIMAL as stored;
+ * HEX in upper case without leading zeros. `normalizeCardNo` reads it back as the same number, so
+ * a downloaded file uploads unchanged.
+ */
+export function formatCardNo(cardNo: string, format: KioskCardFormat): string {
+  return format === 'HEX' ? BigInt(cardNo).toString(16).toUpperCase() : cardNo;
 }
 
 // ─────────────────────────── Views ───────────────────────────
@@ -217,9 +232,10 @@ export interface CardImportCheck {
 
 /**
  * What each row would do. Per row, the first of: NO_PERSON_KEY / BOTH_KEYS, UNKNOWN_STUDENT /
- * UNKNOWN_STAFF; an empty card cell is UNCHANGED; CARD_FORMAT. Across rows: DUPLICATE_CARD (one
- * number on two rows) marks every such row. Then a card the person holds already is UNCHANGED,
- * one someone else holds is CARD_TAKEN, someone without a device ID and no free default is
+ * UNKNOWN_STAFF; an empty card cell is UNCHANGED; CARD_FORMAT. Then a card the person holds
+ * already is UNCHANGED, on every row that names it (so a downloaded file uploads unchanged).
+ * Across the other rows: DUPLICATE_CARD (one number on two rows) marks every such row; then one
+ * someone else holds is CARD_TAKEN, someone without a device ID and no free default is
  * DEVICE_ID_NEEDED, and rows past a person's CARD_MAX_ACTIVE active cards (in file order) are
  * CARD_LIMIT. A row adds a card; it never ends one.
  */
@@ -257,6 +273,7 @@ export function checkCardImport(
   });
 
   const ok = () => out.filter((r) => r.status === 'OK');
+  for (const r of ok()) if (lookup.active.get(r.cardNo!) === r.key) r.status = 'UNCHANGED';
   const perCard = new Map<string, number>();
   for (const r of ok()) perCard.set(r.cardNo!, (perCard.get(r.cardNo!) ?? 0) + 1);
   const added = new Map<string, number>();
@@ -264,7 +281,6 @@ export function checkCardImport(
     const key = r.key!;
     const holder = lookup.active.get(r.cardNo!);
     if (perCard.get(r.cardNo!)! > 1) Object.assign(r, { status: 'ERROR', error: 'DUPLICATE_CARD' });
-    else if (holder === key) r.status = 'UNCHANGED';
     else if (holder !== undefined)
       Object.assign(r, { status: 'ERROR', error: 'CARD_TAKEN', holder });
     else if (!lookup.hasDeviceId.has(key) && !lookup.defaults.has(key))
