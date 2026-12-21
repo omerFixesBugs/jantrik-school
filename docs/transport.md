@@ -39,9 +39,10 @@ route, driver contact. No fees link yet."
 - **A guardian**: their own child's current route, stop, times, vehicle number, and the driver's
   and helper's names and phones (tap to call) on the child's card on the dashboard. Nothing for a
   child who left; 404 for anyone else's child.
-- **A deactivated student** (as on the student's page): only OWNER/ADMIN see their stop and rides
-  (404 for everyone else) and find them on the route page among students who left, to end the
-  ride; their open ride still counts in the seats until it ends; the guardian's card is 404.
+- **A deactivated student**: only OWNER/ADMIN see their stop and rides (404 for everyone else;
+  stricter than the student's page, which still shows other staff their basics) and find them on
+  the route page among students who left, to end the ride; their open ride still counts in the
+  seats until it ends; the guardian's card is 404.
 - Students see nothing new.
 
 ## The rules
@@ -139,7 +140,8 @@ transport: the Playwright spec assigns him.
   override (audited), lowering seats, giving a route a vehicle, what is not turned off, the roster
   (order, phones for the office only, students who left apart and removed), the CSV (labels,
   formula-safe), the picker, the guardian's card (own child, another's, one who left), a
-  deactivated student (OWNER/ADMIN only, the ride ended), institutes apart, and the races (one student to two stops at once, the last seat).
+  deactivated student (OWNER/ADMIN only, the ride ended), institutes apart, and the races (one
+  student to two stops at once, the last seat).
 - `apps/web/e2e/transport.spec.ts`: a vehicle (its phone typed in Bangla digits) → a route with
   two stops → Rafi assigned by search → the roster, his page and the driver's print → his
   guardian's card (one sign-in each).

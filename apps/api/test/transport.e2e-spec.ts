@@ -660,8 +660,8 @@ describe('transport', () => {
   });
 
   /**
-   * A deactivated student is the office's alone (the student's page and list hide them from
-   * everyone else): their stop and rides are 404 for staff who do not manage, and they are not on
+   * A deactivated student's transport is the office's alone (stricter than the student's page,
+   * which still shows other staff their basics): their stop and rides are 404 for staff who do not manage, and they are not on
    * those staff's route page; OWNER/ADMIN still read them and end the ride.
    */
   describe('a deactivated student', () => {
