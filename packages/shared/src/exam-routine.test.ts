@@ -756,6 +756,41 @@ describe('examRoutineFromPattern (ET-6: the last exam’s date sheet)', () => {
     expect(new Set(friday.unplaced.map((u) => u.reason))).toEqual(new Set(['NO_EXAM_DAYS']));
   });
 
+  it('counts from the first day of a paper this exam matches, not the source’s first day', () => {
+    // The source sat class 6 on 1 to 3 March and class 9 on 4 and 5 March; a class 9 exam starts
+    // with class 9's first paper on its first exam day, its gaps kept (review of #181).
+    const nineOnly = input({ endsOn: '2026-06-04', classes: ['c9'], papers: NINE, paperSets: [] });
+    const draft = examRoutineFromPattern(nineOnly, {
+      papers: [
+        at(ban6, '2026-03-01'),
+        at(eng6, '2026-03-02'),
+        at(math6, '2026-03-03'),
+        at(ban9, '2026-03-04'),
+        at(phy9, '2026-03-05'),
+        at(acc9, '2026-03-05'),
+        // A free day (Friday the 6th off, Saturday the 7th free) before Biology on the 8th.
+        at(bio9, '2026-03-08'),
+      ],
+      nonWorkingDays: { '2026-03-06': { reason: 'OFF_DAY' } },
+    });
+    expect(slots(draft)).toEqual({
+      ban9: '2026-06-01 10:00',
+      phy9: '2026-06-02 10:00',
+      acc9: '2026-06-02 10:00',
+    });
+    // Exam days 1, 2 and 4 June (the 3rd a holiday): Biology's free day takes the 4th, so it is
+    // past the window; Higher Maths is not in the pattern.
+    expect(draft.unplaced).toEqual([
+      { paperId: 'bio9', reason: 'WINDOW_FULL' },
+      { paperId: 'hm9', reason: 'NOT_IN_PATTERN' },
+    ]);
+    const longer = examRoutineFromPattern(input({ classes: ['c9'], papers: NINE }), {
+      papers: [at(ban6, '2026-03-01'), at(ban9, '2026-03-04'), at(bio9, '2026-03-08')],
+      nonWorkingDays: { '2026-03-06': { reason: 'OFF_DAY' } },
+    });
+    expect(slots(longer)).toEqual({ ban9: '2026-06-01 10:00', bio9: '2026-06-06 10:00' });
+  });
+
   it('never merges two days: a source paper on a day off by today’s calendar keeps its own day', () => {
     // A holiday was added on 2 March after English sat that day.
     const draft = examRoutineFromPattern(input(), {
