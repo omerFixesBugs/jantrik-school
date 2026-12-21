@@ -36,7 +36,7 @@
     },
     "format": {
       "DECIMAL": "3 to 20 digits",
-      "HEX": "up to 16 hexadecimal characters (0–9, A–F)"
+      "HEX": "hexadecimal characters (0–9, A–F)"
     },
     "reason": {
       "LOST": "Lost",
