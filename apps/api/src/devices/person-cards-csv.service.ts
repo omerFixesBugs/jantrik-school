@@ -3,16 +3,18 @@ import { Injectable } from '@nestjs/common';
 import { parse as parseCsv } from 'csv-parse/sync';
 import {
   CARD_IMPORT_MAX_ROWS,
-  PERSON_CARDS_CSV_COLUMNS,
   checkCardImport,
   formatCardNo,
   importStudentCode,
   localDateOf,
+  personCardsCsvColumns,
+  readCardCsvHeader,
   toCsv,
   type CardImportLine,
   type CardImportLookup,
   type CardImportResult,
   type DevicePersonRef,
+  type KioskCardFormat,
 } from '@jantrik/shared';
 import { AttendanceSettingsService } from '../attendance/attendance-settings.service.js';
 import { AuditService } from '../audit/audit.module.js';
@@ -59,8 +61,9 @@ export class PersonCardsCsvService {
    * The device-ID roster (this year's active students by class, section and roll, then active
    * staff), then other students (not deleted) holding an active card: a row per active card, or
    * one row with an empty `card_no` for someone without one, so the file can be filled in and
-   * uploaded. Card numbers as the institute's readers type them (`formatCardNo`), so the file
-   * uploads unchanged. Deleted students and former staff are left out: they hold no new card, and
+   * uploaded. Card numbers as the institute's readers type them (`formatCardNo`), under a column
+   * named by the format (`card_no` or `card_no_hex`), so the file uploads unchanged, and not at
+   * all once the format has changed. Deleted students and former staff are left out: they hold no new card, and
    * the cards page lists their active ones to end. The header is the upload format in both
    * languages; names, classes and roles follow `locale`; numbers, codes and phones are ASCII.
    */
@@ -80,7 +83,7 @@ export class PersonCardsCsvService {
       byKey.set(key, [...(byKey.get(key) ?? []), c]);
     }
     const bn = locale === 'bn';
-    const rows: string[][] = [[...PERSON_CARDS_CSV_COLUMNS]];
+    const rows: string[][] = [personCardsCsvColumns(format)];
     /** One row per card, or one empty row; `person` holds the other columns. */
     const push = (key: string, person: string[]) => {
       const mine = byKey.get(key) ?? [];
@@ -131,7 +134,9 @@ export class PersonCardsCsvService {
   }
 
   /**
-   * A CSV of `student_code` or `staff_phone` with `card_no` per row. The preview writes nothing.
+   * A CSV of `student_code` or `staff_phone` with the card column of the institute's format
+   * (`card_no`, or `card_no_hex` under HEX; the other one is 422 CARD_FORMAT_MISMATCH) per row.
+   * The preview writes nothing.
    * The apply takes the device-people lock, checks the file again against the database as it is
    * now, and writes only the OK rows: their cards, default device IDs for people without one
    * (sent to the active devices), audited as one batch.
@@ -141,9 +146,9 @@ export class PersonCardsCsvService {
     apply: boolean,
   ): Promise<CardImportResult> {
     if (!file) throw apiError(422, 'FILE_MISSING', 'Choose a file');
-    const lines = readCardCsv(file.buffer, file.originalname);
-    if (apply) await this.roster.lock();
     const format = (await this.settings.load()).settings.kioskCardFormat;
+    const lines = readCardCsv(file.buffer, file.originalname, format);
+    if (apply) await this.roster.lock();
     const { lookup, refs } = await this.lookup();
     const checks = checkCardImport(lines, lookup, format);
     const counts = { ok: 0, unchanged: 0, error: 0 };
@@ -269,15 +274,13 @@ function withCard(person: string[], cardNo: string, since: string): string[] {
   return [code!, phone!, cardNo, name!, cls!, section!, role!, since];
 }
 
-const IMPORT_COLUMNS = ['student_code', 'staff_phone', 'card_no'] as const;
-
 /**
  * The uploaded file → its data rows. CSV only (the interceptor refuses more than 1 MB), a header
- * row naming the columns (any order and case; others ignored), at most CARD_IMPORT_MAX_ROWS data
- * rows. Blank rows are skipped but counted, so row numbers match the spreadsheet's. (The same
- * reading as the device-ID CSV's.)
+ * row naming the columns (`readCardCsvHeader`: any order and case, others ignored, the card column
+ * of `format`), at most CARD_IMPORT_MAX_ROWS data rows. Blank rows are skipped but counted, so row
+ * numbers match the spreadsheet's. (The same reading as the device-ID CSV's.)
  */
-function readCardCsv(buffer: Buffer, fileName: string): CardImportLine[] {
+function readCardCsv(buffer: Buffer, fileName: string, format: KioskCardFormat): CardImportLine[] {
   if (buffer.length === 0) throw apiError(422, 'FILE_EMPTY', 'The file is empty');
   const isZip = buffer.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
   if (!fileName.toLowerCase().endsWith('.csv') || isZip) {
@@ -292,20 +295,24 @@ function readCardCsv(buffer: Buffer, fileName: string): CardImportLine[] {
   const blank = (r: string[]) => r.every((c) => c.trim() === '');
   const at = grid.findIndex((r) => !blank(r));
   if (at < 0) throw apiError(422, 'FILE_EMPTY', 'No rows in the file');
-  const header = grid[at]!.map((h) => h.trim().toLowerCase());
-  const [code, phone, card] = IMPORT_COLUMNS.map((c) => header.indexOf(c)) as [
-    number,
-    number,
-    number,
-  ];
-  if (card < 0 || (code < 0 && phone < 0)) {
+  const header = readCardCsvHeader(grid[at]!, format);
+  if (!header.ok && header.code === 'CARD_FORMAT_MISMATCH') {
+    throw apiError(
+      422,
+      'CARD_FORMAT_MISMATCH',
+      `This file's card numbers are ${header.fileFormat === 'HEX' ? 'hexadecimal' : 'decimal'}; the readers here now type ${format === 'HEX' ? 'hexadecimal' : 'decimal'}: download a new file`,
+      { fileFormat: header.fileFormat, format },
+    );
+  }
+  if (!header.ok) {
     throw apiError(
       422,
       'MISSING_COLUMNS',
-      'The header needs card_no and student_code or staff_phone',
-      { missing: IMPORT_COLUMNS.filter((c) => !header.includes(c)) },
+      `The header needs ${header.column} and student_code or staff_phone`,
+      { column: header.column, missing: header.missing },
     );
   }
+  const { studentCode: code, staffPhone: phone, cardNo: card } = header;
   const cell = (r: string[], i: number) => (i < 0 ? '' : (r[i] ?? ''));
   const lines: CardImportLine[] = [];
   for (let i = at + 1; i < grid.length; i += 1) {

@@ -173,21 +173,69 @@ export type PersonCardsErrorCode =
   | 'CARD_ENDED'
   | 'STALE'
   /** 422: the user has no active staff role (or no profile) here. */
-  | 'NOT_STAFF';
+  | 'NOT_STAFF'
+  /** 422: the CSV has the other format's card column (`fileFormat`, `format`): download anew. */
+  | 'CARD_FORMAT_MISMATCH';
 
 // ─────────────────────────── CSV ───────────────────────────
 
+/**
+ * The CSV's card column, named by the format its numbers are in: `card_no` (DECIMAL) or
+ * `card_no_hex` (HEX). A file downloaded before the format changed would read every held number
+ * as a new, wrong one, so the upload refuses the other format's column (`readCardCsvHeader`).
+ */
+export const cardNoColumn = (format: KioskCardFormat): 'card_no' | 'card_no_hex' =>
+  format === 'HEX' ? 'card_no_hex' : 'card_no';
+
 /** The CSV's columns: the header in both languages (the upload reads the first three). */
-export const PERSON_CARDS_CSV_COLUMNS = [
+export const personCardsCsvColumns = (format: KioskCardFormat): string[] => [
   'student_code',
   'staff_phone',
-  'card_no',
+  cardNoColumn(format),
   'name',
   'class',
   'section',
   'role',
   'since',
-] as const;
+];
+
+/** Where the upload's columns are (-1: absent), or why the file is refused whole. */
+export type CardCsvHeader =
+  | { ok: true; studentCode: number; staffPhone: number; cardNo: number }
+  /** The file has the other format's card column: download a new file. */
+  | {
+      ok: false;
+      code: 'CARD_FORMAT_MISMATCH';
+      fileFormat: KioskCardFormat;
+      format: KioskCardFormat;
+    }
+  /** No card column for this format, or neither student_code nor staff_phone. */
+  | { ok: false; code: 'MISSING_COLUMNS'; column: string; missing: string[] };
+
+/**
+ * The upload's header row (any order and case; other columns ignored). It needs the card column
+ * of the institute's format now and student_code or staff_phone. A file with only the other
+ * format's card column is CARD_FORMAT_MISMATCH; with both, this format's is read.
+ */
+export function readCardCsvHeader(
+  cells: readonly string[],
+  format: KioskCardFormat,
+): CardCsvHeader {
+  const header = cells.map((h) => h.trim().toLowerCase());
+  const column = cardNoColumn(format);
+  const other: KioskCardFormat = format === 'HEX' ? 'DECIMAL' : 'HEX';
+  const cardNo = header.indexOf(column);
+  if (cardNo < 0 && header.includes(cardNoColumn(other))) {
+    return { ok: false, code: 'CARD_FORMAT_MISMATCH', fileFormat: other, format };
+  }
+  const studentCode = header.indexOf('student_code');
+  const staffPhone = header.indexOf('staff_phone');
+  if (cardNo < 0 || (studentCode < 0 && staffPhone < 0)) {
+    const missing = ['student_code', 'staff_phone', column].filter((c) => !header.includes(c));
+    return { ok: false, code: 'MISSING_COLUMNS', column, missing };
+  }
+  return { ok: true, studentCode, staffPhone, cardNo };
+}
 
 export const CARD_IMPORT_ERRORS = [
   'NO_PERSON_KEY',
