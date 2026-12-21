@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { findOrCreateUser, withContext, withTenant, type PrismaClient } from '../src/index.js';
 import { appClient, createTenant, ingestClient, ownerClient, randomPhone } from './helpers.js';
 
@@ -34,7 +34,7 @@ interface Result {
   flags: string[] | null;
 }
 
-const store = (tx: Tx, deviceId: string, rows: Tap[], now: Date = NOON) =>
+const store = (tx: Tx, deviceId: string, rows: readonly (Tap | unknown)[], now: Date = NOON) =>
   tx.$queryRaw<Result[]>`
     SELECT * FROM kiosk_store_punches(${deviceId}::uuid, ${now}::timestamptz,
       ${JSON.stringify(rows)}::jsonb)`;
@@ -218,6 +218,26 @@ describe('kiosk_store_punches and kiosk_seen', () => {
     ]);
   });
 
+  it('without a settings row: the receiver’s default hours, 05:00 to 20:00', async () => {
+    const c = await institute(app);
+    // Only the schema owner may remove the row (the app has no DELETE on the settings).
+    await withTenant(owner, c.tenantId, (tx) =>
+      tx.attendanceSettings.delete({ where: { tenantId: c.tenantId } }),
+    );
+    const taps = (times: string[]) =>
+      times.map((time, i) => ({ u: String(251 + i), t: wall(time), d: 'IN' }));
+    const morning = await as(c, (tx) => store(tx, c.kioskId, taps(['04:59:59', '05:00:00'])));
+    const evening = await as(c, (tx) =>
+      store(tx, c.kioskId, taps(['20:00:00', '20:00:01']), instant('20:10:00')),
+    );
+    expect([...morning, ...evening].map((r) => r.flags)).toEqual([
+      ['OUTSIDE_HOURS'],
+      [],
+      [],
+      ['OUTSIDE_HOURS'],
+    ]);
+  });
+
   it('caps punches per kiosk and minute: from N held as BURST, from 5 x N dropped (and recorded)', async () => {
     const c = await institute(app, { deviceMaxPunchesPerMinute: 10 });
     // 50 taps in one minute (the most one call takes): 10 plain, then 40 BURST.
@@ -317,6 +337,29 @@ describe('kiosk_store_punches and kiosk_seen', () => {
       { ...ok, d: 'BOTH' },
       { ...ok, d: null },
       { u: ok.u, t: ok.t },
+      // The time is exactly "YYYY-MM-DD hh:mm:ss", the institute's wall clock: anything a cast
+      // would read differently is refused (a UTC "Z" would be stored 6 hours early).
+      { ...ok, t: `${DAY}T04:00:00Z` },
+      { ...ok, t: `${DAY}T10:00:00` },
+      { ...ok, t: `${DAY} 10:00:00+06` },
+      { ...ok, t: `${DAY} 10:00:00+00:00` },
+      { ...ok, t: DAY },
+      { ...ok, t: `${DAY} 10:00` },
+      { ...ok, t: `${DAY} 09:59:59.6` },
+      { ...ok, t: `${DAY} 24:00:00` },
+      { ...ok, t: `${DAY} 10:00:60` },
+      { ...ok, t: `${DAY.slice(0, 4)}-13-01 10:00:00` },
+      { ...ok, t: `${DAY.slice(0, 7)}-32 10:00:00` },
+      { ...ok, t: ` ${ok.t}` },
+      { ...ok, t: 1_700_000_000 },
+      // Every element an object, with a string ID and direction.
+      1,
+      null,
+      'x',
+      [ok],
+      { ...ok, u: 601 },
+      { ...ok, d: true },
+      { ...ok, d: ['IN'] },
     ]) {
       await expect(
         as(a, (tx) => store(tx, kiosk, [{ ...ok, u: '602' }, bad])),
@@ -334,7 +377,7 @@ describe('kiosk_store_punches and kiosk_seen', () => {
     expect(row!.stored).toBe(true);
   });
 
-  it('refuses more than 50 rows, rows that are not an array, and no "now"', async () => {
+  it('refuses more than 50 rows and rows that are not an array', async () => {
     const kiosk = await newKiosk(a);
     const rows = Array.from({ length: 51 }, (_, i) => ({
       u: String(700 + i),
@@ -350,24 +393,33 @@ describe('kiosk_store_punches and kiosk_seen', () => {
             '{"u": "701"}'::jsonb)`,
       ),
     ).rejects.toThrow(BAD_ROWS);
-    await expect(
-      as(
-        a,
-        (tx) =>
-          tx.$queryRaw`SELECT * FROM kiosk_store_punches(${kiosk}::uuid, NULL::timestamptz,
-            '[]'::jsonb)`,
-      ),
-    ).rejects.toThrow(BAD_ROWS);
     expect(await punchesOf(a, kiosk)).toEqual([]);
   });
 
-  it('refuses a "now" more than a minute ahead of the database clock', async () => {
+  it('refuses a "now" more than a minute ahead of the database clock, missing or not finite', async () => {
     const ahead = new Date(Date.now() + 5 * 60_000);
     const t = new Date(ahead.getTime() + 6 * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
     await expect(
       as(a, (tx) => store(tx, a.kioskId, [{ u: '801', t, d: 'IN' }], ahead)),
     ).rejects.toThrow(BAD_NOW);
     await expect(as(a, (tx) => seen(tx, a.kioskId, ahead))).rejects.toThrow(BAD_NOW);
+    const kiosk = await newKiosk(a);
+    for (const now of ['-infinity', 'infinity', null]) {
+      await expect(
+        as(
+          a,
+          (tx) =>
+            tx.$queryRaw`SELECT * FROM kiosk_store_punches(${kiosk}::uuid,
+              ${now}::timestamptz, '[]'::jsonb)`,
+        ),
+        String(now),
+      ).rejects.toThrow(BAD_NOW);
+      await expect(
+        as(a, (tx) => tx.$executeRaw`SELECT kiosk_seen(${kiosk}::uuid, ${now}::timestamptz)`),
+        String(now),
+      ).rejects.toThrow(BAD_NOW);
+    }
+    expect(await deviceOf(a, kiosk)).toMatchObject({ lastSeenAt: null, lastPunchAt: null });
   });
 
   it('takes only an active kiosk of the context’s institute: anything else is not found', async () => {
@@ -422,6 +474,90 @@ describe('kiosk_store_punches and kiosk_seen', () => {
       lastFloodAt: null,
     });
     expect(await punchesOf(a, kiosk)).toEqual([]);
+  });
+
+  describe('the kiosk row lock', () => {
+    /**
+     * Runs `fn` in an institute transaction and keeps the transaction open, its locks held, until
+     * `release()`. Wait for `started` before acting on the lock.
+     */
+    const holdOpen = (fn: (tx: Tx) => Promise<unknown>) => {
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let ready!: () => void;
+      const done = as(a, async (tx) => {
+        await fn(tx);
+        ready();
+        await released;
+      });
+      const started = Promise.race([new Promise<void>((resolve) => (ready = resolve)), done]);
+      return { started, release, done };
+    };
+    /** In a transaction that gives up a lock wait after 200 ms (55P03). */
+    const impatient = <T>(fn: (tx: Tx) => Promise<T>) =>
+      as(a, async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '200ms'");
+        return fn(tx);
+      });
+    const LOCK_TIMEOUT = /Code: `55P03`/;
+
+    it('a heartbeat holding the kiosk makes a store wait for it', async () => {
+      const kiosk = await newKiosk(a);
+      const tap = [{ u: '821', t: wall('10:20:00'), d: 'IN' }];
+      const held = holdOpen((tx) => seen(tx, kiosk));
+      await held.started;
+      try {
+        await expect(impatient((tx) => store(tx, kiosk, tap))).rejects.toThrow(LOCK_TIMEOUT);
+      } finally {
+        held.release();
+        await held.done;
+      }
+      expect(await punchesOf(a, kiosk)).toEqual([]);
+      expect((await as(a, (tx) => store(tx, kiosk, tap)))[0]!.stored).toBe(true);
+    });
+
+    it('a store holds the kiosk until it commits: a heartbeat waits for it', async () => {
+      const kiosk = await newKiosk(a);
+      const held = holdOpen((tx) => store(tx, kiosk, [{ u: '822', t: wall('10:21:00'), d: 'IN' }]));
+      await held.started;
+      try {
+        await expect(impatient((tx) => seen(tx, kiosk, instant('12:05:00')))).rejects.toThrow(
+          LOCK_TIMEOUT,
+        );
+      } finally {
+        held.release();
+        await held.done;
+      }
+      expect((await deviceOf(a, kiosk)).lastSeenAt).toEqual(NOON);
+    });
+
+    it('a store waiting for the kiosk counts what the holder stored (it reads after the lock)', async () => {
+      const kiosk = await newKiosk(a);
+      const tap = [{ u: '823', t: wall('10:22:00'), d: 'IN' }];
+      const held = holdOpen((tx) => store(tx, kiosk, tap));
+      await held.started;
+      const waiting = as(a, (tx) => store(tx, kiosk, tap));
+      try {
+        // Until the second call waits on a lock (the app sees its own sessions).
+        await vi.waitFor(
+          async () => {
+            const [row] = await app.$queryRaw<{ n: bigint }[]>`
+              SELECT count(*) AS n FROM pg_stat_activity
+              WHERE usename = current_user AND wait_event_type = 'Lock'
+                AND query LIKE '%FROM kiosk_store_punches(%'`;
+            if (row!.n === 0n) throw new Error('not waiting yet');
+          },
+          { timeout: 5_000, interval: 20 },
+        );
+      } finally {
+        held.release();
+        await held.done;
+      }
+      // Without the lock first, it would have read before the holder's commit and could not say
+      // the tap was stored already (flags NULL), and its minute counts would miss the holder's.
+      expect(brief(await waiting)).toEqual([['823', wall('10:22:00'), false, []]]);
+      expect(await punchesOf(a, kiosk)).toHaveLength(1);
+    });
   });
 
   it('two calls of one kiosk at once: one stores, the other finds them stored, no error', async () => {
