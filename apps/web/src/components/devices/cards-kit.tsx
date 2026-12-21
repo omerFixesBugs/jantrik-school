@@ -55,7 +55,7 @@ export function HolderText({ person }: { person: DevicePersonRef }) {
   );
 }
 
-/** "3 to 20 digits" / "up to 16 hexadecimal characters": what a card number looks like here. */
+/** "3 to 20 digits" / "hexadecimal characters (0–9, A–F)": what a card number looks like here. */
 export function useFormatWords() {
   const t = useTranslations('devices.cards.format');
   return useCallback((format: KioskCardFormat) => t(format), [t]);

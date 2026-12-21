@@ -53,8 +53,9 @@ function CardsScreen() {
     if (q !== params.toString())
       router.replace(q ? `${pathname}?${q}` : pathname, { scroll: false });
   };
-  // The same query as the list (shared by its key): the institute's card format.
-  const format = useCardsList(filter).data?.cardFormat ?? 'DECIMAL';
+  // The same query as the list (shared by its key, kept across filters): the institute's card
+  // format, null until the first page loads.
+  const format = useCardsList(filter).data?.cardFormat ?? null;
   return (
     <div className="flex flex-col gap-5" data-testid="cards-page">
       <div className="flex flex-wrap items-end justify-between gap-3">

@@ -15,16 +15,17 @@ import { useFormatWords } from './cards-kit';
  * The Test reader box (P2-9.4): tap a card on the reader plugged into this computer, type the
  * number printed on it, and see whether the two agree as this institute reads numbers. When they
  * do, a CSV of printed numbers works; when they differ, those cards are added by tapping. Nothing
- * is sent to the server.
+ * is sent to the server. Until the institute's format is known (null) the boxes wait, disabled:
+ * a guess would compare the numbers the wrong way.
  */
-export function ReaderTest({ format }: { format: KioskCardFormat }) {
+export function ReaderTest({ format }: { format: KioskCardFormat | null }) {
   const t = useTranslations('devices.cards.reader');
   const formatWords = useFormatWords();
   const printedRef = useRef<HTMLInputElement>(null);
   const [tapped, setTapped] = useState('');
   const [printed, setPrinted] = useState('');
-  const check = checkReader(tapped, printed, format);
-  const words = formatWords(format);
+  const check: ReaderCheck = format ? checkReader(tapped, printed, format) : { kind: 'WAITING' };
+  const words = format ? formatWords(format) : '';
   const text = (c: ReaderCheck): string => {
     switch (c.kind) {
       case 'WAITING':
@@ -55,6 +56,7 @@ export function ReaderTest({ format }: { format: KioskCardFormat }) {
             id="reader-tap"
             value={tapped}
             onChange={(e) => setTapped(e.target.value)}
+            disabled={!format}
             onKeyDown={(e) => {
               // The reader presses Enter after the number: go on to the printed number.
               if (e.key !== 'Enter') return;
@@ -76,6 +78,7 @@ export function ReaderTest({ format }: { format: KioskCardFormat }) {
             id="reader-printed"
             value={printed}
             onChange={(e) => setPrinted(e.target.value)}
+            disabled={!format}
             autoComplete="off"
             spellCheck={false}
             inputMode={format === 'DECIMAL' ? 'numeric' : 'text'}
