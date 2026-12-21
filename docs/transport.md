@@ -73,7 +73,7 @@ route, driver contact. No fees link yet."
 
 ## Screens
 
-One sidebar item, "পরিবহন" / "Transport" (group Academic, CORE, every staff role).
+One sidebar item, "পরিবহন" / "Transport" (group Academic, module TRANSPORT, every staff role).
 
 - `/transport`: the routes with their vehicle, stops, riders and seats taken (in red when over);
   OWNER/ADMIN add a route (and land on its page).
