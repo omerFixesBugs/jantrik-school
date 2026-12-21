@@ -29,13 +29,16 @@ ALTER TABLE attendance_devices
 --   and the import lock a device (FOR NO KEY UPDATE), so one kiosk's calls run one at a time and the
 --   minute counts below are exact. Anything else, another institute's device included, is
 --   P0002 KIOSK_DEVICE_NOT_FOUND.
--- * p_now is the API's clock (tests move it), as for the other device functions; never more than
---   a minute ahead of the database's clock (22023 KIOSK_BAD_NOW). It is received_at.
+-- * p_now is the API's clock (tests move it), as for the other device functions; given, finite
+--   and never more than a minute ahead of the database's clock (22023 KIOSK_BAD_NOW). It is
+--   received_at.
 -- * p_rows: [{u, t, d}] = the device ID (3–9 digits, the device_people format), the tap's
---   wall-clock time in the institute's zone (seconds) and the direction (IN | OUT). Every row must
---   have an ID in that format, a time from p_now − 12 hours to p_now + 1 minute and a direction;
---   any other row refuses the whole call (22023 KIOSK_BAD_ROW). At most 50 rows (22023
---   KIOSK_TOO_MANY_ROWS); not an array, or no p_now: 22023 KIOSK_BAD_ROWS.
+--   wall-clock time in the institute's zone and the direction (IN | OUT). Every element must be an
+--   object of three strings: an ID in that format, a time written exactly "YYYY-MM-DD hh:mm:ss"
+--   (no zone, offset, "T" or fraction: a cast would read those differently or round them) that is
+--   a real date and lies from p_now − 12 hours to p_now + 1 minute, and IN or OUT. Any other
+--   element refuses the whole call (22023 KIOSK_BAD_ROW) before anything is cast or written. At
+--   most 50 rows (22023 KIOSK_TOO_MANY_ROWS); not an array: 22023 KIOSK_BAD_ROWS.
 --   That the ID is held in device_people is the API's check (it resolves a card to a person and
 --   their ID): jantrik_ingest has no grant on device_people (devices-rls.test.ts pins that), as
 --   for the import; an ID nobody holds is processed as UNMAPPED.
@@ -71,16 +74,42 @@ BEGIN
   IF v_tenant IS NULL OR v_user IS NULL THEN
     RAISE EXCEPTION 'KIOSK_NO_CONTEXT' USING ERRCODE = 'insufficient_privilege';
   END IF;
-  IF p_now IS NULL OR jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN
     RAISE EXCEPTION 'KIOSK_BAD_ROWS' USING ERRCODE = 'invalid_parameter_value';
   END IF;
-  IF p_now > now() + interval '1 minute' THEN
+  IF p_now IS NULL OR NOT isfinite(p_now) OR p_now > now() + interval '1 minute' THEN
     RAISE EXCEPTION 'KIOSK_BAD_NOW' USING ERRCODE = 'invalid_parameter_value';
   END IF;
   IF jsonb_array_length(p_rows) > 50 THEN
     RAISE EXCEPTION 'KIOSK_TOO_MANY_ROWS' USING ERRCODE = 'invalid_parameter_value';
   END IF;
 
+  -- Each element's shape, from the JSON itself, before any cast: a check that is not true (NULL
+  -- included) makes the element bad. Then its time must be a real date (2026-13-01 is not).
+  SELECT count(*) FILTER (
+           WHERE (jsonb_typeof(e.value) = 'object'
+                  AND jsonb_typeof(e.value -> 'u') = 'string'
+                  AND (e.value ->> 'u') ~ '^[1-9][0-9]{2,8}$'
+                  AND jsonb_typeof(e.value -> 't') = 'string'
+                  AND (e.value ->> 't')
+                        ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2} ([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$'
+                  AND jsonb_typeof(e.value -> 'd') = 'string'
+                  AND (e.value ->> 'd') IN ('IN', 'OUT')) IS NOT TRUE)
+    INTO v_bad
+  FROM jsonb_array_elements(p_rows) AS e(value);
+  IF v_bad = 0 THEN
+    BEGIN
+      PERFORM (e.value ->> 't')::timestamp FROM jsonb_array_elements(p_rows) AS e(value);
+    EXCEPTION WHEN datetime_field_overflow OR invalid_datetime_format THEN
+      v_bad := 1;
+    END;
+  END IF;
+  IF v_bad > 0 THEN
+    RAISE EXCEPTION 'KIOSK_BAD_ROW' USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+
+  -- The institute's status and its ATTENDANCE module are the request's checks, as for the import:
+  -- every request transaction (request-transaction.service.ts) and @RequireModule('ATTENDANCE').
   SELECT tn.timezone, coalesce(s.device_hours_start, '05:00'), coalesce(s.device_hours_end, '20:00'),
          coalesce(s.device_max_punches_per_minute, 60)
     INTO v_zone, v_start, v_end, v_cap
@@ -93,13 +122,12 @@ BEGIN
     RAISE EXCEPTION 'KIOSK_DEVICE_NOT_FOUND' USING ERRCODE = 'no_data_found';
   END IF;
 
+  -- The window, in the institute's zone (the shapes above make every cast below exact).
   SELECT count(*) FILTER (
-           WHERE x.u IS NULL OR x.u !~ '^[1-9][0-9]{2,8}$' OR x.t IS NULL
-              OR x.d IS NULL OR x.d NOT IN ('IN', 'OUT')
-              OR (x.t AT TIME ZONE v_zone) < p_now - interval '12 hours'
+           WHERE (x.t AT TIME ZONE v_zone) < p_now - interval '12 hours'
               OR (x.t AT TIME ZONE v_zone) > p_now + interval '1 minute')
     INTO v_bad
-  FROM jsonb_to_recordset(p_rows) AS x(u text, t timestamp(0), d text);
+  FROM jsonb_to_recordset(p_rows) AS x(t timestamp(0));
   IF v_bad > 0 THEN
     RAISE EXCEPTION 'KIOSK_BAD_ROW' USING ERRCODE = 'invalid_parameter_value';
   END IF;
@@ -199,7 +227,7 @@ BEGIN
   IF v_tenant IS NULL OR v_user IS NULL THEN
     RAISE EXCEPTION 'KIOSK_NO_CONTEXT' USING ERRCODE = 'insufficient_privilege';
   END IF;
-  IF p_now IS NULL OR p_now > now() + interval '1 minute' THEN
+  IF p_now IS NULL OR NOT isfinite(p_now) OR p_now > now() + interval '1 minute' THEN
     RAISE EXCEPTION 'KIOSK_BAD_NOW' USING ERRCODE = 'invalid_parameter_value';
   END IF;
   UPDATE public.attendance_devices d
