@@ -457,6 +457,9 @@ closed_at IS NULL`. Grants `SELECT, INSERT`, UPDATE of the due date, the renewal
 
 ## Item 5. Transport: vehicles, routes, stops, students per route, driver contact
 
+> Superseded by [P2-MK](#module-keys-admission-crm-library-transport-assets) (20 Dec 2026):
+> where this section says module CORE, read module `TRANSPORT`.
+
 **In scope:** the owner approved transport on 20 Dec 2026 (CLAUDE.md, #172).
 
 **Tier B, size M.** The institute's vehicles with their drivers' contacts, routes of ordered stops
@@ -504,7 +507,7 @@ stop_id, route_id)`), from date, who; the closing columns (to date, when, who, M
 
 - **P2-5.1 Module.** Default: CORE. A TRANSPORT module key (CLAUDE.md lists transport as a
   separately billed module) is a `module_key` value and the platform's switch: Tier C, the
-  owner's decision.
+  owner's decision. Superseded by P2-MK: module `TRANSPORT`.
 - **P2-5.2 Who.** Default: OWNER/ADMIN manage everything; every staff role reads routes, stops,
   rosters and vehicles (a teacher needs to know which bus a child takes); a guardian sees their
   own child's route, stop, times, vehicle number and the driver's and helper's name and phone
@@ -1406,6 +1409,11 @@ table, policy, grant, role, `.env`, auth, money or exit change.
 - **P2-MK.5 Transport.** Default: the key and its switch now; its routes and pages are in #165
   (not merged), so the swap to `@RequireModule('TRANSPORT')` comes with whichever of the two
   merges second. Until its pages exist, TRANSPORT is not on `/plan`, has no locked page and takes
-  no trial request (400), so nobody asks for a module they cannot open.
+  no trial request (400), so nobody asks for a module they cannot open. Resolved 21 Dec 2026:
+  #165 merged first, so this PR carries the swap. Both transport controllers (the guardian's card
+  too) require TRANSPORT; the nav item is TRANSPORT's, so its pages show the locked-module page
+  while it is off; TRANSPORT is in `LOCKABLE_MODULES` (on `/plan`, an owner may ask for a trial);
+  a student's page shows its transport card, and a guardian's child card its line, only while it
+  is on.
 - **P2-MK.6 Nav.** Default: as every switchable module: off hides the sidebar item; a page
   opened by a link shows the locked-module page to a role that could open it.

@@ -218,9 +218,8 @@ API returns nothing about an institute's students, guardians or attendance beyon
   (the class diary, item 10b, [diary.md](diary.md)), and the four keys of the owner's decision of
   20 Dec 2026 ([plans/phase2.md](plans/phase2.md) → Module keys): ADMISSION_CRM (the admission
   CRM's leads, phase 2 item 3, [admission.md](admission.md) → Leads), LIBRARY (item 4,
-  [library.md](library.md)), TRANSPORT (item 5; its routes and pages come with #165, and until
-  then it is not on the institute's `/plan` and takes no trial request) and ASSETS (the asset
-  register, item 6, [assets.md](assets.md)) have no price yet: they are never on an
+  [library.md](library.md)), TRANSPORT (item 5, [transport.md](transport.md)) and ASSETS (the
+  asset register, item 6, [assets.md](assets.md)) have no price yet: they are never on an
   invoice and the institute's module list says "free for now" (`UNPRICED_MODULES`, decisions
   MP-14, MD-2, MB-2, DL-1, AC-2, PB-1, HW-1, P2-MK.2) until the S3
   billing change in [backlog.md](backlog.md). An institute made before them has no row for them;
@@ -366,8 +365,8 @@ platform code, no money, no SMS. Tables: [database.md](database.md) → Self-ser
 - **Requesting a trial of a module** (`GET /plan/module-requests`, OWNER and ADMIN;
   `POST /plan/module-requests {module}`, OWNER): one OPEN row per module and off-period in
   `module_trial_requests`. 409 `MODULE_ALREADY_ON`; 409 `TRIAL_ALREADY_REQUESTED` (with
-  `requestedAt`, except when two requests race: the one that loses gets none); 400 for CORE,
-  TRANSPORT (until its pages exist, P2-MK.5) or an unknown key. Audited (`module_trial_request`,
+  `requestedAt`, except when two requests race: the one that loses gets none); 400 for CORE or
+  an unknown key. Audited (`module_trial_request`,
   CREATE). It only records the request: the institute's modules do not change, and the
   institute cannot edit or withdraw it. A request counts only while its module is off and has not
   been switched since it was made (`module_off_since` equals the module row's `updated_at`;
