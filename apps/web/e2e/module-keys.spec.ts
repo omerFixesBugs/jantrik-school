@@ -2,17 +2,18 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { PLATFORM_URL } from '../playwright.config';
-import { DEMO, passwordLogin, totpNow } from './helpers';
+import { API_URL, DEMO, passwordLogin, totpNow } from './helpers';
 
-// The module keys (docs/plans/phase2.md → Module keys, P2-MK): Jantrik switches the library and
-// the admission CRM off for the Alo coaching centre on the platform. Its owner's sidebar loses
-// both, /library and /admission/leads/new show the locked-module page (the CRM under the
-// platform's name for it), and /admission has no link to the enquiries; the asset register stays.
-// Switched on again, both come back. The owner signs in once, by password; the platform's switch
-// is its API, called as a platform admin of this spec's own (platform.spec enrols the seeded one
-// first). afterAll switches both on again, so a failure never leaves them off for later specs.
+// The module keys (docs/plans/phase2.md → Module keys, P2-MK): Jantrik switches the library, the
+// admission CRM and transport off for the Alo coaching centre on the platform. Its owner's sidebar
+// loses all three; /library, /admission/leads/new and /transport show the locked-module page (the
+// CRM under the platform's name for it); /admission has no link to the enquiries and a student's
+// page no transport card; the asset register stays. Switched on again, all three come back. The
+// owner signs in once, by password; the platform's switch is its API, called as a platform admin
+// of this spec's own (platform.spec enrols the seeded one first). afterAll switches all three on
+// again, so a failure never leaves them off for later specs.
 
-const MODULES = ['LIBRARY', 'ADMISSION_CRM'] as const;
+const MODULES = ['LIBRARY', 'ADMISSION_CRM', 'TRANSPORT'] as const;
 const ORIGIN = new URL(PLATFORM_URL).origin;
 
 /** The platform session (its cookie) and Alo's id, once beforeAll has them. */
@@ -91,17 +92,18 @@ test.afterAll(async () => {
   for (const m of MODULES) await setModule(m, true);
 });
 
-test('the library and the admission CRM switched off on the platform, then on again', async ({
+test('the library, the admission CRM and transport switched off on the platform, then on again', async ({
   page,
 }) => {
   await passwordLogin(page, DEMO.aloOwner);
   await expect(page).toHaveURL(/\/dashboard$/);
   const nav = page.getByRole('navigation', { name: 'নেভিগেশন' });
+  const link = (name: string) => nav.getByRole('link', { name, exact: true });
 
-  // Off: no sidebar item for either; the asset register (still on) keeps its own.
-  await expect(nav.getByRole('link', { name: 'সম্পদ', exact: true })).toBeVisible();
-  await expect(nav.getByRole('link', { name: 'লাইব্রেরি', exact: true })).toHaveCount(0);
-  await expect(nav.getByRole('link', { name: 'ভর্তি ফলো-আপ', exact: true })).toHaveCount(0);
+  // Off: no sidebar item for any of the three; the asset register (still on) keeps its own.
+  await expect(link('সম্পদ')).toBeVisible();
+  for (const name of ['লাইব্রেরি', 'ভর্তি ফলো-আপ', 'পরিবহন'])
+    await expect(link(name)).toHaveCount(0);
 
   // A deep link to the library: the locked-module page, not an error.
   await page.goto('/library');
@@ -119,13 +121,30 @@ test('the library and the admission CRM switched off on the platform, then on ag
   await expect(locked.getByRole('heading', { level: 2 })).toHaveText('ভর্তি জিজ্ঞাসা (CRM)');
   await expect(locked).toContainText('আপনার প্ল্যানে নেই');
 
-  // On again: the sidebar items, the link and the library's page are back.
+  // Transport: the locked page, and a student's page without its transport card.
+  await page.goto('/transport');
+  await expect(locked.getByRole('heading', { level: 2 })).toHaveText('পরিবহন');
+  await expect(locked).toContainText('আপনার প্ল্যানে নেই');
+  const list = page.waitForResponse(
+    (r) => r.url().startsWith(`${API_URL}/students?`) && r.status() === 200,
+  );
+  await page.goto('/students');
+  const student = ((await (await list).json()) as { items: { id: string }[] }).items[0]!;
+  await page.goto(`/students/${student.id}`);
+  await expect(page.getByTestId('edit-student')).toBeVisible();
+  await expect(page.getByTestId('profile-transport')).toHaveCount(0);
+
+  // On again: the sidebar items, the link, the card and the modules' pages are back.
   for (const m of MODULES) await setModule(m, true);
+  await page.reload();
+  await expect(page.getByTestId('profile-transport')).toBeVisible();
+  for (const name of ['লাইব্রেরি', 'ভর্তি ফলো-আপ', 'পরিবহন'])
+    await expect(link(name)).toBeVisible();
   await page.goto('/admission');
   await expect(page.getByTestId('leads-link')).toBeVisible();
-  await expect(nav.getByRole('link', { name: 'লাইব্রেরি', exact: true })).toBeVisible();
-  await expect(nav.getByRole('link', { name: 'ভর্তি ফলো-আপ', exact: true })).toBeVisible();
   await page.goto('/library');
   await expect(page.getByTestId('library-counts')).toBeVisible();
+  await page.goto('/transport');
+  await expect(page.getByTestId('open-vehicles')).toBeVisible();
   await expect(page.getByTestId('locked-module')).toHaveCount(0);
 });

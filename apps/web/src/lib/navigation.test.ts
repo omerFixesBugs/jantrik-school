@@ -6,9 +6,10 @@ import { canSee, lockedModule, managerGate, navItem, type NavKey } from './navig
 import { MODULE_NAV, moduleName, OWN_NAME } from './plan';
 
 // The module keys of the owner's decision of 20 Dec 2026 (docs/plans/phase2.md → Module keys):
-// the admission CRM, the library and the asset register leave CORE for their own modules, so an
-// institute without one has no sidebar item for it, and its pages show the locked-module page
-// (phase 2 item 1) to a role that could open them.
+// the admission CRM, the library, transport and the asset register leave CORE for their own
+// modules (transport since #165 merged, 21 Dec 2026), so an institute without one has no sidebar
+// item for it, and its pages show the locked-module page (phase 2 item 1) to a role that could
+// open them.
 
 const ctx = (modules: string[], roles: Role[]): Pick<MeContext, 'modules' | 'roles'> => ({
   modules: ['CORE', ...modules] as MeContext['modules'],
@@ -69,10 +70,11 @@ describe('every switchable module is named and described', () => {
   );
 });
 
-describe('the admission CRM, the library and the assets under their own modules', () => {
+describe('the admission CRM, the library, transport and the assets under their own modules', () => {
   it.each<[NavKey, string]>([
     ['admissionFollowUps', 'ADMISSION_CRM'],
     ['library', 'LIBRARY'],
+    ['transport', 'TRANSPORT'],
     ['assets', 'ASSETS'],
   ])('%s belongs to %s: off hides it and locks its pages; on shows it', (key, module) => {
     const item = navItem(key);

@@ -13,6 +13,9 @@ import {
   type ModuleTrialRequestView,
   type PlatformInstituteDetail,
   type SetupClassLevel,
+  type TransportRouteListItem,
+  type TransportStopView,
+  type TransportVehicleView,
 } from '@jantrik/shared';
 import type { Test } from 'supertest';
 import {
@@ -37,17 +40,17 @@ type Route = [Method, string, object?];
 
 /**
  * Module keys (the owner's decision of 20 Dec 2026, docs/plans/phase2.md → Module keys, Tier C):
- * the admission CRM, the library and the asset register leave CORE for ADMISSION_CRM, LIBRARY and
- * ASSETS. While one is off, every one of its routes answers the module guard's refusal (403
- * "Module not enabled") to every role, the scan desks included; on, they work. The platform
- * switches each (and TRANSPORT) past the modules cache; switching off deletes nothing, and what
- * lives in CORE (the applications made from leads, a class level's count of its leads) keeps
- * working.
+ * the admission CRM, the library, transport and the asset register leave CORE for ADMISSION_CRM,
+ * LIBRARY, TRANSPORT and ASSETS. While one is off, every one of its routes answers the module
+ * guard's refusal (403 "Module not enabled") to every role, the scan desks and the guardian's
+ * transport card included; on, they work. The platform switches each past the modules cache;
+ * switching off deletes nothing, and what lives in CORE (the applications made from leads, a class
+ * level's count of its leads) keeps working.
  */
 describe('module keys: ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS', () => {
   let h: Harness;
   let p: ReturnType<typeof platform>;
-  /** The three on at the start; OWNER, ADMIN, TEACHER and ACCOUNTANT, and a STAFF member. */
+  /** The four on at the start; OWNER, ADMIN, TEACHER and ACCOUNTANT, and a STAFF member. */
   let s: AdmissionSchool;
   let staff: string;
 
@@ -91,7 +94,7 @@ describe('module keys: ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS', () => {
 
   beforeAll(async () => {
     h = await createHarness();
-    s = await admissionSchool(h, { modules: ['ADMISSION_CRM', 'LIBRARY', 'ASSETS'] });
+    s = await admissionSchool(h, { modules: ['ADMISSION_CRM', 'LIBRARY', 'TRANSPORT', 'ASSETS'] });
     const m = await addMember(h, s.tenantId, { roles: ['STAFF'], name: 'Office Staff' });
     staff = (await otpLogin(h, m.phone)).accessToken;
     p = platform(h, await platformAdminCookie(h));
@@ -268,29 +271,89 @@ describe('module keys: ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS', () => {
     expect(scanned.id).toBe(asset.id);
   });
 
-  it('a new institute has none of the four unless chosen; the platform switches TRANSPORT too (its routes come with #165)', async () => {
+  it('TRANSPORT: off refuses every route, the guardian’s card included; on, the routes are back', async () => {
+    const admin = s.tokens.admin;
+    const v = (
+      await call(admin, 'post', '/transport/vehicles', {
+        registrationNo: 'ঢাকা মেট্রো-গ ১১-০০০১',
+        driverName: 'করিম মিয়া',
+        driverPhone: '01711000999',
+        seats: 40,
+      }).expect(201)
+    ).body as TransportVehicleView;
+    const r = (
+      await call(admin, 'post', '/transport/routes', {
+        name: 'Mirpur Route',
+        code: 'R-1',
+        vehicleId: v.id,
+      }).expect(201)
+    ).body as TransportRouteListItem;
+    const stop = (
+      await call(admin, 'post', `/transport/routes/${r.id}/stops`, { name: 'মিরপুর ১০' }).expect(
+        201,
+      )
+    ).body as TransportStopView;
+    const g = await addMember(h, s.tenantId, { roles: ['GUARDIAN'], name: 'অভিভাবক' });
+    const guardian = (await otpLogin(h, g.phone)).accessToken;
+
+    await switchModule('TRANSPORT', false);
+    expect(await modulesOf(admin)).not.toContain('TRANSPORT');
+    await expectOff([
+      ['get', '/transport/vehicles'],
+      ['post', '/transport/vehicles', { registrationNo: 'x' }],
+      ['patch', `/transport/vehicles/${v.id}`, { seats: 30 }],
+      ['get', '/transport/routes'],
+      ['post', '/transport/routes', { name: 'x' }],
+      ['get', `/transport/routes/${r.id}`],
+      ['patch', `/transport/routes/${r.id}`, { name: 'x' }],
+      ['get', `/transport/routes/${r.id}/roster.csv`],
+      ['post', `/transport/routes/${r.id}/stops`, { name: 'x' }],
+      ['put', `/transport/routes/${r.id}/stops/order`, { ids: [stop.id] }],
+      ['patch', `/transport/stops/${stop.id}`, { name: 'x' }],
+      ['get', '/transport/classes'],
+      ['get', `/transport/candidates?sectionId=${s.sectionThisYear}`],
+      ['post', '/transport/assignments', { routeId: r.id }],
+      ['post', `/transport/assignments/${randomUUID()}/end`, {}],
+      ['get', `/transport/students/${randomUUID()}`],
+    ]);
+    // A guardian's card of a child's route: the module's refusal too, not a 404.
+    const child = await call(guardian, 'get', `/me/children/${randomUUID()}/transport`);
+    expect([child.status, child.body.message]).toEqual([403, 'Module not enabled']);
+
+    // On again: nothing was deleted, and the guardian's route answers again (not their child: 404).
+    await switchModule('TRANSPORT', true);
+    expect(await modulesOf(admin)).toContain('TRANSPORT');
+    const routes = (await call(s.tokens.teacher, 'get', '/transport/routes').expect(200))
+      .body as TransportRouteListItem[];
+    expect(routes.map((x) => x.id)).toEqual([r.id]);
+    for (const token of tokens()) await call(token, 'get', '/transport/vehicles').expect(200);
+    await call(guardian, 'get', `/me/children/${randomUUID()}/transport`).expect(404);
+  });
+
+  it('a new institute has none of the four unless chosen; the platform switches each on', async () => {
     const t = await admissionSchool(h);
     expect((await modulesOf(t.tokens.owner)).sort()).toEqual(['CORE']);
     await call(t.tokens.owner, 'get', '/admission/leads').expect(403);
     await call(t.tokens.owner, 'get', '/library/titles').expect(403);
+    await call(t.tokens.owner, 'get', '/transport/routes').expect(403);
     await call(t.tokens.owner, 'get', '/assets').expect(403);
     const on = await switchModule('TRANSPORT', true, t.tenantId);
     expect(on.modules.find((m) => m.key === 'TRANSPORT')).toMatchObject({ enabled: true });
     expect(await modulesOf(t.tokens.owner)).toContain('TRANSPORT');
+    await call(t.tokens.owner, 'get', '/transport/routes').expect(200);
     const off = await switchModule('TRANSPORT', false, t.tenantId);
     expect(off.modules.find((m) => m.key === 'TRANSPORT')).toMatchObject({ enabled: false });
     expect(await modulesOf(t.tokens.owner)).not.toContain('TRANSPORT');
   });
 
-  it('an owner asks for a trial of the CRM, the library or the assets while off; not for TRANSPORT yet', async () => {
+  it('an owner asks for a trial of the CRM, the library, transport or the assets while off', async () => {
     const t = await admissionSchool(h, { modules: ['LIBRARY'] });
     const ask = (module: string) =>
       http(h).post('/plan/module-requests').set(bearer(t.tokens.owner)).send({ module });
-    for (const module of ['ADMISSION_CRM', 'ASSETS']) {
+    for (const module of ['ADMISSION_CRM', 'TRANSPORT', 'ASSETS']) {
       const made = (await ask(module).expect(201)).body as ModuleTrialRequestView;
       expect(made.module).toBe(module);
     }
     expect((await ask('LIBRARY').expect(409)).body).toMatchObject({ code: 'MODULE_ALREADY_ON' });
-    await ask('TRANSPORT').expect(400);
   });
 });

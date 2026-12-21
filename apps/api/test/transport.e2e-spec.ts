@@ -76,8 +76,8 @@ describe('transport', () => {
 
   beforeAll(async () => {
     h = await createHarness();
-    s = await admissionSchool(h);
-    other = await admissionSchool(h);
+    s = await admissionSchool(h, { modules: ['TRANSPORT'] });
+    other = await admissionSchool(h, { modules: ['TRANSPORT'] });
     today = testToday(h);
     guardianPhone = randomPhone();
     const made = await withTenant(h.prisma, s.tenantId, async (tx) => {
@@ -661,7 +661,7 @@ describe('transport', () => {
 
   describe('a long roster', () => {
     it('the route page and its CSV hold at most 2000 students and say when the list is cut', async () => {
-      const big = await admissionSchool(h);
+      const big = await admissionSchool(h, { modules: ['TRANSPORT'] });
       const office = api(h, big.tokens.admin);
       // A route without a vehicle has no seat limit: 2001 students ride from its one stop.
       const r = (await office.post('/transport/routes', { name: 'বড় রুট' }).expect(201))
