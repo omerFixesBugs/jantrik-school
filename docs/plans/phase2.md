@@ -1438,11 +1438,11 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
   staff with an active staff role and a profile). Card numbers are shown to OWNER/ADMIN only.
 - **P2-9.3 Normalising a number.** Default: `normalizeCardNo(raw, format)` in `packages/shared`,
   used by the page, the API and the CSV: trim; Bangla digits to ASCII; drop spaces, `-` and `:`;
-  DECIMAL: digits only; HEX: `0-9`, `a-f` up to 16, turned into decimal (BigInt); leading zeros
-  dropped (some readers pad to 10 digits, others do not); then 3 to 20 digits. Anything else is
-  refused (`CARD_FORMAT`), for example the Wiegand-26 print form `078,22016` (facility, card).
-  `kiosk_card_format` applies to every kiosk of the institute: DECIMAL, or HEX for a reader set to
-  hex.
+  DECIMAL: digits only; HEX: `0-9`, `a-f` up to 17 (P2-9.16), turned into decimal (BigInt);
+  leading zeros dropped (some readers pad to 10 digits, others do not); then 3 to 20 digits.
+  Anything else is refused (`CARD_FORMAT`), for example the Wiegand-26 print form `078,22016`
+  (facility, card). `kiosk_card_format` applies to every kiosk of the institute: DECIMAL, or HEX
+  for a reader set to hex.
 - **P2-9.4 Which number is stored.** Default: the number the kiosk's own reader types, normalised.
   There is no standard way to turn a card into a number (sources in devices-supported.md), so a
   ZKTeco device, a USB reader and the print on the card may disagree, and so may readers of
@@ -1560,14 +1560,19 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
     name or a student code; filters `status` (ACTIVE, ENDED, ALL) and `kind` (STUDENT, STAFF).
   - The CSV export lists the device-ID roster (this year's active students, then active staff)
     and other students (not deleted) holding an active card: a row per active card, or one row
-    with an empty `card_no` for someone without a card, so the file can be filled in and
-    uploaded. `card_no` is written in the institute's format (HEX: upper-case hex), so a file
-    just downloaded uploads unchanged; deleted students' and former staff's cards are left out
-    (they can hold none). An upload row adds a card (it never ends one); an empty `card_no` or a
+    with an empty card number for someone without a card, so the file can be filled in and
+    uploaded. The card column is named by the format, `card_no` (DECIMAL) or `card_no_hex`
+    (HEX: upper-case hex), so a file just downloaded uploads unchanged, and a file of the other
+    format (downloaded before the format changed) is refused whole with 422
+    `CARD_FORMAT_MISMATCH` rather than read as new, wrong numbers; deleted students' and former
+    staff's cards are left out (they can hold none). An upload row adds a card (it never ends one); an empty `card_no` or a
     card the person already holds (on any number of rows) is UNCHANGED; errors per row:
     `NO_PERSON_KEY`, `BOTH_KEYS`, `UNKNOWN_STUDENT`, `UNKNOWN_STAFF`, `CARD_FORMAT`,
     `DUPLICATE_CARD` (a new number on two rows), `CARD_TAKEN`, `NOT_IN_ROSTER`,
     `DEVICE_ID_NEEDED`, `CARD_LIMIT` (rows past a person's third active card).
+  - HEX reads up to 17 significant hex digits (after leading zeros), not 16: every stored number
+    of up to 20 decimal digits (up to 99999999999999999999, `56BC75E2D630FFFFF`) must read back
+    from a downloaded file.
   - A student can hold a card when not deleted and with a device ID or on this year's roster;
     otherwise 409 `NOT_IN_ROSTER` ("enrol them first"), which the panel shows.
   - Changing `kiosk_card_format` keeps the stored numbers right only when the readers' own mode

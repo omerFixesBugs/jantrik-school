@@ -465,8 +465,10 @@ Owners and admins only, module `ATTENDANCE`; card numbers are never shown to oth
   not in this year's roster, not staff).
 - **A card needs a device ID** (the kiosk will punch under it). Adding the first card to someone
   without one gives them their default ID (as "assign default IDs" would, above), audited as one
-  `device_people_batch` with source `DEFAULTS` and sent to every active device. If that default
-  is taken, the add is 409 `DEVICE_ID_NEEDED`: set an ID on the people page first.
+  `device_people_batch` with source `DEFAULTS` and sent to every active device. When there is
+  no default to give (someone holds it, it is still on a device, another student's code gives
+  the same number, or the student's code has no usable digits), the add is 409
+  `DEVICE_ID_NEEDED`: set an ID on the people page first.
 - **Ending** a card needs a reason and the card's `updatedAt`: an older copy is 409 `STALE`, an
   ended card 409 `CARD_ENDED`. Its number is free again at once.
 
@@ -489,16 +491,20 @@ Owners and admins only, module `ATTENDANCE`; card numbers are never shown to oth
 
 **CSV** (P2-9.16). The download lists this year's active students, then active staff, then other
 students who are not deleted and hold an active card: a row per active card, or one row with an
-empty `card_no` (`student_code`, `staff_phone`, `card_no`, then name, class, section, role and
-since; UTF-8 with a BOM, ASCII digits, Bangla or English names). `card_no` is written as the
-readers type it (DECIMAL: the stored number; HEX: upper-case hex, no leading zeros), so a file
-just downloaded uploads with every row unchanged. Cards of deleted students and former staff are
+empty card number (`student_code`, `staff_phone`, the card column, then name, class, section,
+role and since; UTF-8 with a BOM, ASCII digits, Bangla or English names). The card column is
+named by the format and written as the readers type it: `card_no` under DECIMAL (the stored
+number), `card_no_hex` under HEX (upper-case hex, no leading zeros), so a file just downloaded
+uploads with every row unchanged. A file of the other format (downloaded before the format
+changed) is refused whole, 422 `CARD_FORMAT_MISMATCH` (`fileFormat`, `format`): read in the new
+format, every held number would be a new, wrong card; download a new file. Cards of deleted students and former staff are
 left out: they can hold no card, so their rows could only come back as errors. In Excel, import
-the file with the `card_no` column as Text (Data → From Text/CSV): as a number, Excel drops
+the file with the card column as Text (Data → From Text/CSV): as a number, Excel drops
 leading zeros, rounds numbers of 16 digits or more, and reads hex such as `1E10` as `1E+10`.
-An upload needs `card_no` and `student_code` or `staff_phone` (found by header, any order and
-case; 422 `MISSING_COLUMNS`), at most 5000 rows and 1 MB. Each row adds a card; nothing is ever
-ended. An empty `card_no`, or a card the person already holds (even on several rows), is
+An upload needs the card column of the institute's format and `student_code` or `staff_phone`
+(found by header, any order and case; 422 `MISSING_COLUMNS` names the card column), at most 5000
+rows and 1 MB. Each row adds a card; nothing is ever ended. An empty card number, or a card the
+person already holds (even on several rows), is
 unchanged. Row errors: `NO_PERSON_KEY`, `BOTH_KEYS`, `UNKNOWN_STUDENT`, `UNKNOWN_STAFF`,
 `CARD_FORMAT`, `DUPLICATE_CARD` (a new number on two rows), `CARD_TAKEN`, `NOT_IN_ROSTER`,
 `DEVICE_ID_NEEDED`, `CARD_LIMIT`. The preview shows each row; apply checks again under the lock
