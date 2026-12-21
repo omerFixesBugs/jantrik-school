@@ -24,6 +24,7 @@
     "imageInvalid": "This file is not a JPEG, PNG or WebP image, or it is damaged. Choose another image.",
     "imageTooBig": "The image has too many pixels (at most 50 megapixels). Choose a smaller one.",
     "imageCannotShrink": "This image could not be made small enough. Choose another one.",
+    "imageTimeout": "This image took too long to prepare. Choose a simpler or smaller one.",
     "fileTooLarge": "The file is larger than 5 MB. Choose a smaller one.",
     "storageFull": "The institute's storage for images is full. Remove old images or contact Jantrik.",
     "imageBusy": "Many images are being prepared right now. Try again in a moment.",
