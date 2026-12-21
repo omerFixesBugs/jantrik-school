@@ -161,13 +161,15 @@ admit cards). The generator drafts them:
     pattern for classes 6 to 9). An exam whose dated papers span more than 120 days (a mistyped
     year) is not listed and is refused (422 `PATTERN_TOO_LONG`). None: the sheet is today's form.
   - **Matching and placing:** a paper matches the source's dated paper of the same class level,
-    subject and group; the rest are `NOT_IN_PATTERN`. Each source paper day gets an offset: its
-    index among the source's counted days, from its first paper day, where a counted day is an exam
-    day by today's calendar (off days and holidays skipped) or a day a source paper sat on (a
-    holiday added since never merges two days). A matched paper goes to the new window's exam day
-    of that offset at the source paper's time (a source paper with no time takes the source's most
-    used time, 10:00 when none); past the last exam day it is `WINDOW_FULL`, and a window with no
-    exam day is `NO_EXAM_DAYS`, as the generator says. Pure: `examRoutineFromPattern` in shared.
+    subject and group; the rest are `NOT_IN_PATTERN`. Each source day holding a matched paper gets
+    an offset: its index among the source's counted days from the first such day (review of #181:
+    not from the source's first paper day, so another class's earlier papers leave no empty days),
+    where a counted day is an exam day by today's calendar (off days and holidays skipped) or a day
+    a source paper sat on (a holiday added since never merges two days). A matched paper goes to
+    the new window's exam day of that offset at the source paper's time (a source paper with no
+    time takes the source's most used time, 10:00 when none); past the last exam day it is
+    `WINDOW_FULL`, and a window with no exam day is `NO_EXAM_DAYS`, as the generator says. Pure:
+    `examRoutineFromPattern` in shared.
   - **Preview and conflicts:** `examRoutineConflicts` runs on the draft plus the saved date of each
     `NOT_IN_PATTERN` paper (what apply leaves), so "no date yet" counts what stays undated.
   - **API** (OWNER/ADMIN, EXAMS): `GET /exams/:id/routine/pattern-sources` (`defaultId`, the list:

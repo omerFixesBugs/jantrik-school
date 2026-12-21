@@ -659,14 +659,15 @@ there is a default; with no exam to start from the sheet is the rules form alone
   last dated day, dated papers, this exam's papers it dates (`matched`), start times. `defaultId`
   is the latest whose last dated paper is before this exam's first day (null when none), listed
   first. An exam whose dated papers span more than 120 days (a mistyped year) is left out.
-- **Placing** (`examRoutineFromPattern`, pure): the source's paper days get offsets, their index
-  among the source's counted days from its first paper day (a counted day is not off by today's
-  calendar, or a source paper sat on it, so a holiday added since never merges two days). Each
-  paper goes to this window's exam day of its source paper's offset, at that paper's time (a paper
-  saved without a time takes the source's most used, 10:00 when none). So the order, the papers of
-  a day, the free days, the times and combined papers carry over. A paper the source does not date
-  is `NOT_IN_PATTERN`; past the last exam day `WINDOW_FULL`; a window with no exam day
-  `NO_EXAM_DAYS`.
+- **Placing** (`examRoutineFromPattern`, pure): the source's days holding a paper this exam
+  matches get offsets, their index among the source's counted days from the first such day (so
+  papers another class sat earlier leave no empty days at the start; a counted day is not off by
+  today's calendar, or a source paper sat on it, so a holiday added since never merges two days).
+  Each paper goes to this window's exam day of its source paper's offset, at that paper's time (a
+  paper saved without a time takes the source's most used, 10:00 when none). So the order, the
+  papers of a day, the free days, the times and combined papers carry over. A paper the source
+  does not date is `NOT_IN_PATTERN`; past the last exam day `WINDOW_FULL`; a window with no exam
+  day `NO_EXAM_DAYS`.
 - **Preview and apply:** `POST /exams/:id/routine/pattern/preview` (`{ sourceExamId }`) answers
   like the generator's preview; its conflicts check the draft with the saved dates of the
   `NOT_IN_PATTERN` papers, which apply leaves as they are. `POST …/pattern/apply`

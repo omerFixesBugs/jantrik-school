@@ -549,15 +549,16 @@ export function examRoutinePatternStartTimes(
 
 /**
  * Draft a routine from another exam's date sheet (ET-6). Each paper goes where the source's paper
- * of the same class level, subject and group sat, counted in exam days: the source's paper days
- * get an offset, their index among its counted days from its first paper day (a counted day is
- * one that is not off by today's calendar, or one a source paper sat on, so a holiday added since
- * never merges two days), and a paper goes to the new window's exam day of that offset at the
- * source paper's start time (its most used time, 10:00 when none, for a paper typed without one).
- * So the order, the papers sharing a day, the free days between them, the times and the combined
- * papers carry over. A paper the source does not date is `NOT_IN_PATTERN`; one whose offset is
- * past the window's last exam day is `WINDOW_FULL` (`NO_EXAM_DAYS` when the window has none). Pure
- * and deterministic.
+ * of the same class level, subject and group sat, counted in exam days. The source's days holding
+ * a paper this exam matches get an offset: their index among its counted days from the first of
+ * them, so papers another class sat earlier leave no empty days. A counted day is one that is not
+ * off by today's calendar, or one a source paper sat on (a holiday added since never merges two
+ * days). A paper goes to the new window's exam day of that offset, at the source paper's start
+ * time (its most used time, 10:00 when none, for a paper typed without one). So the order, the
+ * papers sharing a day, the free days between them, the times and the combined papers carry
+ * over. A paper the source does not date is `NOT_IN_PATTERN`; one whose offset is past the
+ * window's last exam day is `WINDOW_FULL` (`NO_EXAM_DAYS` when the window has none). Pure and
+ * deterministic.
  */
 export function examRoutineFromPattern(
   input: Pick<ExamRoutineInput, 'startsOn' | 'endsOn' | 'nonWorkingDays' | 'papers'>,
@@ -572,14 +573,20 @@ export function examRoutineFromPattern(
     const key = examRoutinePatternKey(p);
     if (!source.has(key)) source.set(key, p);
   }
-  // Each source paper day's offset among the counted days.
+  // The source days holding a paper this exam matches; the first of them is offset 0, so papers
+  // another class sat earlier leave no empty days at the start (review of #181).
+  const matched = [
+    ...new Set(input.papers.flatMap((p) => source.get(examRoutinePatternKey(p))?.date ?? [])),
+  ].sort();
+  // Each such day's offset among the counted days from the first.
   const offsets = new Map<IsoDate, number>();
-  if (sorted.length > 0) {
+  if (matched.length > 0) {
     const sat = new Set(sorted.map((p) => p.date));
-    const last = sorted[sorted.length - 1]!.date;
+    const wanted = new Set(matched);
+    const last = matched[matched.length - 1]!;
     let counted = 0;
-    for (let d = sorted[0]!.date; d <= last; d = addDays(d, 1)) {
-      if (sat.has(d)) offsets.set(d, counted);
+    for (let d = matched[0]!; d <= last; d = addDays(d, 1)) {
+      if (wanted.has(d)) offsets.set(d, counted);
       if (sat.has(d) || !pattern.nonWorkingDays[d]) counted += 1;
     }
   }
