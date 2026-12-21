@@ -22,7 +22,6 @@ import {
   type ExamRoutinePatternSources,
   type ExamRoutinePreview,
   type ExamRoutineRulesInput,
-  type ExamRoutineUnplaced,
   type IsoDate,
 } from '@jantrik/shared';
 import {
@@ -54,6 +53,15 @@ import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useExamError, useExamMutation, useExamQuery } from '@/lib/exams/api';
+import {
+  applyBlock,
+  blocking,
+  previewFor,
+  unplacedReasonKey,
+  type Ask,
+  type Shown,
+  type StartFrom,
+} from '@/lib/exams/routine-sheet';
 import { LoadError, useName } from './kit';
 
 // The exam routine (exam tools part 4, docs/exams.md → Routine generator): the saved routine's
@@ -302,17 +310,6 @@ function toRules(form: RulesForm): ExamRoutineRulesInput {
   };
 }
 
-/** Where a draft starts from: the last exam's date sheet (ET-6), or rules. */
-type StartFrom = 'pattern' | 'rules';
-
-/** What a preview drafted from, sent again with its version to apply it. */
-type Ask =
-  { kind: 'rules'; rules: ExamRoutineRulesInput } | { kind: 'pattern'; sourceExamId: string };
-
-/** Papers a preview could not place that block apply (not those the pattern leaves as they are). */
-const blocking = (unplaced: ExamRoutineUnplaced[]) =>
-  unplaced.filter((u) => u.reason !== 'NOT_IN_PATTERN');
-
 function RoutineSheet({
   exam,
   papers,
@@ -349,7 +346,8 @@ function RoutineSheet({
     ...INITIAL,
     startTimes: timesFrom?.startTimes.length ? timesFrom.startTimes : INITIAL.startTimes,
   };
-  const [shown, setShown] = useState<{ ask: Ask; preview: ExamRoutinePreview } | null>(null);
+  const [stored, setShown] = useState<Shown | null>(null);
+  const shown = previewFor(stored, mode);
   const [confirming, setConfirming] = useState(false);
   // Bumped by every change to the rules and by closing: a preview answered after that is dropped,
   // so what is shown (and applied) is always the current rules' draft.
@@ -459,13 +457,8 @@ function RoutineSheet({
   const tooLong = examRoutineWindowTooLong(exam.startsOn, exam.endsOn);
   const result = shown?.preview;
   // Why apply would be refused, as the preview already shows.
-  const blocked = !result
-    ? null
-    : blocking(result.unplaced).length > 0
-      ? t('applyBlocked.unplaced')
-      : result.withMarks.length > 0
-        ? t('applyBlocked.withMarks')
-        : null;
+  const block = shown ? applyBlock(shown.preview, shown.ask.kind) : null;
+  const blocked = block ? t(`applyBlocked.${block}`) : null;
   const canApply = !!result && !blocked && !apply.isPending;
   const doApply = () => {
     if (!shown) return;
@@ -786,7 +779,14 @@ function RoutineSheet({
             {t('preview')}
           </Button>
 
-          {result && <PreviewResult exam={exam} papers={papers} preview={result} />}
+          {shown && (
+            <PreviewResult
+              exam={exam}
+              papers={papers}
+              preview={shown.preview}
+              kind={shown.ask.kind}
+            />
+          )}
 
           {result && (
             <div className="flex flex-col gap-3 border-t pt-4">
@@ -954,10 +954,13 @@ function PreviewResult({
   exam,
   papers,
   preview,
+  kind,
 }: {
   exam: ExamDetail;
   papers: Map<string, PaperName>;
   preview: ExamRoutinePreview;
+  /** What it was drafted from: the reasons' advice differs. */
+  kind: StartFrom;
 }) {
   const t = useTranslations('exams.setupPanel.routine');
   const locale = useLocale() as Locale;
@@ -988,7 +991,7 @@ function PreviewResult({
                     {t('unplacedLine', {
                       class: p?.className ?? '',
                       subject: p?.subjectName ?? '',
-                      reason: t(`reason.${u.reason}`),
+                      reason: t(unplacedReasonKey(u.reason, kind)),
                     })}
                   </li>
                 );
