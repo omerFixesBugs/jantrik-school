@@ -112,12 +112,29 @@ const invalid = () =>
 /** Seconds a decode or an encode may take (sharp's own timer), well inside the queue's turn. */
 const SHARP_TIMEOUT = { seconds: 10 };
 
+const tooSlow = () =>
+  apiError(422, 'IMAGE_TIMEOUT', 'The image took too long to process; try a simpler one');
+
 /** sharp's error as the API's: its timeout → 422 IMAGE_TIMEOUT, anything else IMAGE_INVALID. */
 export function imageFailure(error: unknown) {
-  return /timeout/i.test((error as Error)?.message ?? '')
-    ? apiError(422, 'IMAGE_TIMEOUT', 'The image took too long to process; try a simpler one')
-    : invalid();
+  return /timeout/i.test((error as Error)?.message ?? '') ? tooSlow() : invalid();
 }
+
+/**
+ * A support screenshot's total time (review round 3): its decode and its encodes together. sharp's
+ * own timeout cannot stop an encode of pixels already in memory, so the deadline is kept between
+ * encodes: none starts once it is spent, nor one that the same format's last try says would end
+ * past it; then 422 IMAGE_TIMEOUT and nothing is stored. The worst is the deadline and one encode
+ * begun before it (a JPEG of 2400 × 2400 of noise, about 2 s).
+ */
+export const SCREENSHOT_DEADLINE_MS = 8_000;
+
+/**
+ * With a deadline, a try whose bytes would still be this many times the cap is skipped: the same
+ * encoder's last try, its bytes scaled by the area (a PNG of a photo far over the cap is not tried
+ * again smaller; the JPEG is).
+ */
+const HOPELESS = 1.25;
 
 /** sharp's types are an `export =` namespace; these are the shapes used here. */
 type Sharp = ReturnType<typeof sharp>;
@@ -145,8 +162,14 @@ const webp = (quality: number): Encoder => ({
   apply: (i) => i.webp({ quality, alphaQuality: 90, effort: 4 }),
 });
 
-/** Encoders per kind, best first; the first result under the cap wins. */
-function encodersFor(kind: StoredFileKind): { flatten: boolean; encoders: Encoder[] } {
+/** A kind's encoders, best first (the first result under the cap wins), and its deadline if any. */
+interface Ladder {
+  flatten: boolean;
+  encoders: Encoder[];
+  deadlineMs?: number;
+}
+
+function encodersFor(kind: StoredFileKind): Ladder {
   switch (kind) {
     case 'STUDENT_PHOTO':
     case 'APPLICANT_PHOTO':
@@ -167,17 +190,32 @@ function encodersFor(kind: StoredFileKind): { flatten: boolean; encoders: Encode
       return { flatten: true, encoders: [png(256), ...[85, 75, 65, 55, 45].map(jpeg)] };
     case 'SUPPORT_SCREENSHOT':
       // A screenshot for Jantrik's support (the owner's decision of 20 Dec 2026): a PNG keeps its
-      // text sharp; a photo-like screen that will not fit as one becomes a JPEG.
-      return { flatten: true, encoders: [png(256), ...[85, 75, 65, 55, 45].map(jpeg)] };
+      // text sharp; a photo-like screen that will not fit as one becomes a JPEG. Its box is the
+      // largest (2400 px), so fewer steps and a deadline (review round 3).
+      return {
+        flatten: true,
+        encoders: [png(256), ...[85, 65, 45].map(jpeg)],
+        deadlineMs: SCREENSHOT_DEADLINE_MS,
+      };
     case 'DOCUMENT_ASSET':
       // P8 (the document designer) decides how its assets are processed; nothing uploads one yet.
       throw new Error('DOCUMENT_ASSET uploads are not supported yet');
   }
 }
 
-export async function processImage(kind: StoredFileKind, input: Buffer): Promise<ProcessedImage> {
+/**
+ * `options.deadlineMs` replaces the kind's deadline (tests use one already spent); a kind without
+ * one tries every step, as before.
+ */
+export async function processImage(
+  kind: StoredFileKind,
+  input: Buffer,
+  options: { deadlineMs?: number } = {},
+): Promise<ProcessedImage> {
+  const started = Date.now();
   const limit = FILE_LIMITS[kind];
-  const { flatten, encoders } = encodersFor(kind);
+  const { flatten, encoders, ...ladder } = encodersFor(kind);
+  const deadlineMs = options.deadlineMs ?? ladder.deadlineMs;
   if (!sniffImage(input)) throw invalid();
 
   // The pixel count is checked before anything is decoded.
@@ -207,7 +245,12 @@ export async function processImage(kind: StoredFileKind, input: Buffer): Promise
       .rotate()
       .resize(box.width, box.height, { fit: 'inside', withoutEnlargement: true });
     if (flatten) pipeline = pipeline.flatten({ background: '#ffffff' });
-    raw = await pipeline.raw().timeout(SHARP_TIMEOUT).toBuffer({ resolveWithObject: true });
+    // The decode stops at the deadline too (sharp's timer works while it reads the input).
+    const timeout =
+      deadlineMs === undefined
+        ? SHARP_TIMEOUT
+        : { seconds: Math.max(1, Math.min(SHARP_TIMEOUT.seconds, Math.ceil(deadlineMs / 1000))) };
+    raw = await pipeline.raw().timeout(timeout).toBuffer({ resolveWithObject: true });
   } catch (error) {
     throw imageFailure(error);
   }
@@ -221,12 +264,26 @@ export async function processImage(kind: StoredFileKind, input: Buffer): Promise
       },
     });
 
+  // With a deadline: each encoder's last try, and each format's last time (both at a scale).
+  const tried = new Map<Encoder, { scale: number; bytes: number }>();
+  const took = new Map<StoredMime, { scale: number; ms: number }>();
+
   // Smaller dimensions only when no encoder fits at this size (a very detailed image).
   for (const scale of [1, 0.8, 0.64, 0.5]) {
     const width = Math.max(1, Math.round(raw.info.width * scale));
     const height = Math.max(1, Math.round(raw.info.height * scale));
     for (const encoder of encoders) {
+      if (deadlineMs !== undefined) {
+        const before = tried.get(encoder);
+        if (before && before.bytes * (scale / before.scale) ** 2 > limit.maxBytes * HOPELESS) {
+          continue;
+        }
+        const last = took.get(encoder.mime);
+        const guess = last ? last.ms * (scale / last.scale) ** 2 : 0;
+        if (Date.now() - started + guess >= deadlineMs) throw tooSlow();
+      }
       const sized = scale === 1 ? fromRaw() : fromRaw().resize(width, height, { fit: 'fill' });
+      const begun = Date.now();
       let encoded: RawImage;
       try {
         encoded = await encoder
@@ -240,6 +297,8 @@ export async function processImage(kind: StoredFileKind, input: Buffer): Promise
       if (data.length <= limit.maxBytes) {
         return { bytes: data, mime: encoder.mime, width: info.width, height: info.height };
       }
+      tried.set(encoder, { scale, bytes: data.length });
+      took.set(encoder.mime, { scale, ms: Date.now() - begun });
     }
   }
   throw apiError(
