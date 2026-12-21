@@ -253,7 +253,12 @@ function StaffCard({
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
-                  <Button variant="ghost" size="icon-sm" aria-label={t('actions', { name })}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t('actions', { name })}
+                    data-testid="staff-actions"
+                  >
                     <EllipsisVerticalIcon aria-hidden />
                   </Button>
                 }
