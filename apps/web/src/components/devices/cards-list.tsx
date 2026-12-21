@@ -38,7 +38,7 @@ import { EndCardDialog } from './cards-panel';
 /*
  * The cards page's list (phase 2 item 9b-1): find a card number (type it, or click the search and
  * tap the card on a reader), filter active or ended and students or staff, 50 a page, newest
- * first. Each card links to its holder; an active one can be ended here too.
+ * first. A student's card links to their page; an active card can be ended here too.
  */
 
 const KINDS = ['', 'STUDENT', 'STAFF'] as const;
