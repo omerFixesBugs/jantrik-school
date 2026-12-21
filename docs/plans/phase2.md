@@ -1548,6 +1548,26 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
   Enter; slow typing ignored; offline and back with `context.setOffline`; tap to assign). Budget:
   no new dependency; the kiosk route's own JavaScript at most 30 KB gzipped; ≤ 3 s to interactive
   at 390 px, 4× CPU, slow 4G (`apps/web/perf/measure.mjs`); light first.
+- **P2-9.16 Building 9b-1 (details the defaults above leave open).** Default:
+  - One number rule everywhere: the panel, the API, the CSV, the search and the **Test reader**
+    box all normalise with the institute's `kiosk_card_format`, so the box shows exactly what a
+    CSV of printed numbers would store beside what the reader gives.
+  - There is no staff member page, so the staff member's **Cards** panel opens from their card
+    on the staff list (OWNER/ADMIN, module ATTENDANCE); the student's is a card on their page.
+  - The settings PUT stays a whole object without a version (as today); the three kiosk fields
+    are optional there (left out = unchanged, as the attention percent), so older clients save.
+  - `GET /attendance/cards`: 50 a page, newest first; `q` finds a card number (its digits), a
+    name or a student code; filters `status` (ACTIVE, ENDED, ALL) and `kind` (STUDENT, STAFF).
+  - The CSV export lists the device-ID roster (this year's active students, then active staff)
+    and anyone else holding an active card: a row per active card, or one row with an empty
+    `card_no` for someone without a card, so the file can be filled in and uploaded. An upload
+    row adds a card (it never ends one); an empty `card_no` or a card the person already holds
+    is UNCHANGED; errors per row: `NO_PERSON_KEY`, `BOTH_KEYS`, `UNKNOWN_STUDENT`,
+    `UNKNOWN_STAFF`, `CARD_FORMAT`, `DUPLICATE_CARD` (one number on two rows), `CARD_TAKEN`,
+    `CARD_LIMIT` (rows past a person's third active card), `DEVICE_ID_NEEDED`.
+  - Default device IDs given while assigning cards are audited as one `device_people_batch`
+    (source `DEFAULTS`), as the "assign default IDs" button does, and sent to the active devices.
+  - An ended card is 409 `CARD_ENDED`; a stale `updatedAt` is 409 `STALE`.
 
 **Open questions for the owner:**
 
