@@ -760,6 +760,8 @@ describe('person cards API', () => {
           .trim()
           .split('\r\n')
           .map((l) => l.split(',')[2]);
+        // The card column says the format, so the file cannot be read in the other one.
+        expect(cells[0]).toBe(format === 'HEX' ? 'card_no_hex' : 'card_no');
         expect(cells).toContain(format === 'HEX' ? 'AB12CD' : '11211469');
         // The deleted student and the former staff member are left out (see docs/devices.md).
         expect(csv).not.toContain('C-1003');
@@ -771,6 +773,41 @@ describe('person cards API', () => {
         expect(applied.counts).toEqual({ ok: 0, unchanged: preview.rows.length, error: 0 });
         expect(await cards()).toEqual(before);
         expect(await audits(g.tenantId, 'person_cards_batch')).toHaveLength(0);
+      },
+    );
+
+    it.each([
+      ['DECIMAL', 'HEX'],
+      ['HEX', 'DECIMAL'],
+    ] as const)(
+      'a file downloaded under %s, uploaded after the switch to %s, is refused whole (CARD_FORMAT_MISMATCH)',
+      async (from, to) => {
+        const g = await fixture();
+        // Typed under DECIMAL (the default): stored as 11211469 whatever the format becomes.
+        await added(g.admin, { studentId: g.students[0], cardNo: '11211469' });
+        await putSettings(g.admin, { kioskCardFormat: from }).then((r) =>
+          expect(r.status).toBe(200),
+        );
+        const csv = await text(get(g.admin, '/attendance/cards.csv', { locale: 'en' }));
+        // Read as the other format, every number would be a new, wrong card.
+        expect(csv).toContain(from === 'HEX' ? ',AB12CD,' : ',11211469,');
+        await putSettings(g.admin, { kioskCardFormat: to }).then((r) => expect(r.status).toBe(200));
+        for (const apply of [false, true]) {
+          await upload(g.admin, csv, apply)
+            .expect(422)
+            .expect((r) =>
+              expect(r.body).toMatchObject({
+                code: 'CARD_FORMAT_MISMATCH',
+                fileFormat: from,
+                format: to,
+              }),
+            );
+        }
+        expect((await list(g.admin)).cards.map((c) => c.cardNo)).toEqual(['11211469']);
+        expect(await audits(g.tenantId, 'person_cards_batch')).toHaveLength(0);
+        // A new download uploads unchanged.
+        const fresh = await text(get(g.admin, '/attendance/cards.csv', { locale: 'en' }));
+        expect((await imported(g.admin, fresh, false)).counts.ok).toBe(0);
       },
     );
 
@@ -791,7 +828,13 @@ describe('person cards API', () => {
         .expect((r) => expect(r.body.code).toBe('FILE_TYPE'));
       await upload(g.admin, 'student_code,number\nC-1001,123\n', false)
         .expect(422)
-        .expect((r) => expect(r.body.code).toBe('MISSING_COLUMNS'));
+        .expect((r) =>
+          expect(r.body).toMatchObject({
+            code: 'MISSING_COLUMNS',
+            column: 'card_no',
+            missing: ['staff_phone', 'card_no'],
+          }),
+        );
       await upload(g.admin, 'student_code,card_no\n', false)
         .expect(422)
         .expect((r) => expect(r.body.code).toBe('NO_DATA_ROWS'));

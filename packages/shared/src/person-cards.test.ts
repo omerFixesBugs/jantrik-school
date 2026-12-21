@@ -3,9 +3,12 @@ import { attendanceSettingsSchema } from './attendance-schema.js';
 import { DEVICE_SETTINGS_DEFAULTS } from './attendance.js';
 import {
   CARD_MAX_ACTIVE,
+  cardNoColumn,
   checkCardImport,
   formatCardNo,
   normalizeCardNo,
+  personCardsCsvColumns,
+  readCardCsvHeader,
   type CardImportLine,
   type CardImportLookup,
 } from './person-cards.js';
@@ -94,6 +97,75 @@ describe("formatCardNo: a stored number as the institute's readers type it", () 
     for (const format of ['DECIMAL', 'HEX'] as const) {
       for (const n of stored) expect(normalizeCardNo(formatCardNo(n, format), format)).toBe(n);
     }
+  });
+});
+
+describe("the CSV's card column, named by the format", () => {
+  it('is card_no under DECIMAL and card_no_hex under HEX, in the download too', () => {
+    expect(cardNoColumn('DECIMAL')).toBe('card_no');
+    expect(cardNoColumn('HEX')).toBe('card_no_hex');
+    expect(personCardsCsvColumns('DECIMAL')).toEqual([
+      'student_code',
+      'staff_phone',
+      'card_no',
+      'name',
+      'class',
+      'section',
+      'role',
+      'since',
+    ]);
+    expect(personCardsCsvColumns('HEX')[2]).toBe('card_no_hex');
+  });
+
+  it('finds the columns in any order and case', () => {
+    expect(readCardCsvHeader([' Card_No ', 'name', 'STUDENT_CODE'], 'DECIMAL')).toEqual({
+      ok: true,
+      studentCode: 2,
+      staffPhone: -1,
+      cardNo: 0,
+    });
+    expect(readCardCsvHeader(['staff_phone', 'card_no_hex'], 'HEX')).toEqual({
+      ok: true,
+      studentCode: -1,
+      staffPhone: 0,
+      cardNo: 1,
+    });
+    // Both card columns: the institute's own is read.
+    expect(readCardCsvHeader(['student_code', 'card_no', 'card_no_hex'], 'HEX')).toMatchObject({
+      ok: true,
+      cardNo: 2,
+    });
+  });
+
+  it('refuses a file of the other format whole: its numbers would read wrong', () => {
+    // Downloaded under DECIMAL, uploaded after the switch to HEX: 11211469 would read as hex.
+    expect(readCardCsvHeader(['student_code', 'card_no'], 'HEX')).toEqual({
+      ok: false,
+      code: 'CARD_FORMAT_MISMATCH',
+      fileFormat: 'DECIMAL',
+      format: 'HEX',
+    });
+    expect(readCardCsvHeader(['staff_phone', 'Card_No_Hex'], 'DECIMAL')).toEqual({
+      ok: false,
+      code: 'CARD_FORMAT_MISMATCH',
+      fileFormat: 'HEX',
+      format: 'DECIMAL',
+    });
+  });
+
+  it('names what is missing', () => {
+    expect(readCardCsvHeader(['student_code', 'number'], 'HEX')).toEqual({
+      ok: false,
+      code: 'MISSING_COLUMNS',
+      column: 'card_no_hex',
+      missing: ['staff_phone', 'card_no_hex'],
+    });
+    expect(readCardCsvHeader(['card_no'], 'DECIMAL')).toEqual({
+      ok: false,
+      code: 'MISSING_COLUMNS',
+      column: 'card_no',
+      missing: ['student_code', 'staff_phone'],
+    });
   });
 });
 
