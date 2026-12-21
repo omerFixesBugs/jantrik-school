@@ -1318,8 +1318,9 @@ class `INSTITUTE`, audit entities (NOT_YET_LISTED), isolation test
 
 ## Item 9. Card-punch kiosk (USB RFID reader)
 
-**Plan only (this PR is Tier A). The build: 9a Tier C (small; the owner merges it first), 9b Tier
-B (size L), 9c Tier C (a later draft, only if asked).** An institute without a ZKTeco device
+**Plan only (this PR is Tier A). The build: 9a Tier C (small; a draft, the owner merges it
+first), 9b Tier B in two parts (9b-1 the cards now, 9b-2 the kiosk once 9a is on main), 9c Tier C
+(a draft after 9b-2; the owner asked for it on 20 Dec).** An institute without a ZKTeco device
 records arrivals and departures with RFID cards: a cheap USB reader on an office PC or a 10"
 tablet, and a full-screen Jantrik page. A tap shows the person's name, photo and class or role,
 and is stored as a punch that goes through the same processing as a device's: the arrival and
@@ -1373,9 +1374,12 @@ other uploads are drained and dropped).
 - Tests `packages/db/test/kiosk-punches.test.ts`; `schema-safety.test.ts` pins the functions'
   owner, grants and `search_path`.
 
-**9b (Tier B): the rest**, after 9a: the cards, the settings columns, the API, the pages, the
-cutoff change, demo data and tests below. **9c (Tier C, a draft only if asked):** a kiosk login
-without a person (P2-9.12).
+**9b (Tier B): the rest, in two parts.** **9b-1, now (needs nothing from 9a):** the cards
+(`person_cards`, the normalising, assigning on the student's and staff member's pages by typing or
+by tapping into the field, the CSV import) and the settings columns. **9b-2, after 9a is on main:**
+the kiosk page, its API (taps, heartbeat, config, the tapped person's panel), "tap to assign" on
+the kiosk, the cutoff change, demo data and the rest of the tests below. **9c (Tier C, a draft
+after 9b-2; the owner asked for it on 20 Dec):** a kiosk login without a person (P2-9.12).
 
 **Screens** (v3 kit, bn and en): the new-device form gains "How it connects: Card kiosk (USB
 reader on a PC or tablet)" (name, gate, direction; no serial number); `/attendance/kiosk` (pick an
@@ -1506,7 +1510,8 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
   the panel shows (name, class, section and roll or the role, a photo ticket). The photo comes
   through `GET …/photo/:ticket` (a Redis ticket for that one person, 120 seconds, bound to the user
   and the institute), since STAFF cannot read `GET /students/:id/photo`.
-- **P2-9.12 A kiosk login without a person (9c, Tier C, a draft only if asked).** Default spec:
+- **P2-9.12 A kiosk login without a person (9c, Tier C, a draft after 9b-2: the owner asked for
+  it on 20 Dec).** Default spec:
   `kiosk_credentials` (a tenant table: the kiosk device, composite; `token_hash` (SHA-256); a
   name; who made it; `last_used_at`, `last_ip`; `revoked_at`, `revoked_by_id`; exit class
   `WORKING`, the hash never exported). OWNER/ADMIN make a pairing code on the kiosk's device page
@@ -1555,7 +1560,8 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
   cutoff's hold-back.
 - Settings per kiosk (repeat minutes, out-from, card format) instead of per institute? Default:
   per institute.
-- Build 9c at all? Default: not until an institute finds a staff session on the kiosk awkward.
+- (Answered on 20 Dec: the owner asked for 9c as a Tier C draft; it follows 9b-2, since it
+  guards 9b-2's routes.)
 
 ## Item 10. Hikvision access-control terminals (ISAPI event push)
 
