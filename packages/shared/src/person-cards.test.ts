@@ -4,6 +4,7 @@ import { DEVICE_SETTINGS_DEFAULTS } from './attendance.js';
 import {
   CARD_MAX_ACTIVE,
   checkCardImport,
+  formatCardNo,
   normalizeCardNo,
   type CardImportLine,
   type CardImportLookup,
@@ -62,14 +63,37 @@ describe('normalizeCardNo (P2-9.3)', () => {
     expect(normalizeCardNo('1000', 'HEX')).toBe('4096');
   });
 
-  it('reads up to 16 hex digits exactly (BigInt, past 2^53)', () => {
+  it('reads hex exactly (BigInt, past 2^53) up to the 20 decimal digits a number may have', () => {
     expect(normalizeCardNo('FFFFFFFFFFFFFFFF', 'HEX')).toBe('18446744073709551615');
     expect(normalizeCardNo('0123456789ABCDEF', 'HEX')).toBe('81985529216486895');
-    expect(normalizeCardNo('1FFFFFFFFFFFFFFFF', 'HEX')).toBeNull();
+    // 17 hex digits: a number typed in decimal past 2^64 still reads back (the CSV round trip).
+    expect(normalizeCardNo('56BC75E2D630FFFFF', 'HEX')).toBe('99999999999999999999');
+    expect(normalizeCardNo('56BC75E2D63100000', 'HEX')).toBeNull(); // 10^20: 21 digits
+    expect(normalizeCardNo('0000056BC75E2D630FFFFF', 'HEX')).toBe('99999999999999999999');
     expect(normalizeCardNo('F', 'HEX')).toBeNull(); // 15: two digits
     expect(normalizeCardNo('0', 'HEX')).toBeNull();
     expect(normalizeCardNo('G12', 'HEX')).toBeNull();
     expect(normalizeCardNo('0x1A2B', 'HEX')).toBeNull();
+  });
+});
+
+describe("formatCardNo: a stored number as the institute's readers type it", () => {
+  const stored = ['100', '11211469', '2785713557', '18446744073709551615', '99999999999999999999'];
+
+  it('DECIMAL: as stored', () => {
+    for (const n of stored) expect(formatCardNo(n, 'DECIMAL')).toBe(n);
+  });
+
+  it('HEX: upper case hexadecimal without leading zeros', () => {
+    expect(formatCardNo('11211469', 'HEX')).toBe('AB12CD');
+    expect(formatCardNo(String(0xa60c1b15), 'HEX')).toBe('A60C1B15');
+    expect(formatCardNo('100', 'HEX')).toBe('64');
+  });
+
+  it('reads back as the same number in either format (download, then upload)', () => {
+    for (const format of ['DECIMAL', 'HEX'] as const) {
+      for (const n of stored) expect(normalizeCardNo(formatCardNo(n, format), format)).toBe(n);
+    }
   });
 });
 
@@ -218,6 +242,16 @@ describe('checkCardImport', () => {
       { key: 's2', cardNo: '5000', status: 'UNCHANGED' },
       { key: 's1', cardNo: '6000', status: 'ERROR', error: 'CARD_TAKEN', holder: 'x9' },
     ]);
+  });
+
+  it('a card the person holds stays unchanged on every row that repeats it (no DUPLICATE_CARD)', () => {
+    expect(check([line('SHS-2', '5000'), line('SHS-2', '0005000'), line('SHS-1', '5000')])).toEqual(
+      [
+        { key: 's2', cardNo: '5000', status: 'UNCHANGED' },
+        { key: 's2', cardNo: '5000', status: 'UNCHANGED' },
+        { key: 's1', cardNo: '5000', status: 'ERROR', error: 'CARD_TAKEN', holder: 's2' },
+      ],
+    );
   });
 
   it('someone without a device ID gets the default, or the row waits for one', () => {
