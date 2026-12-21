@@ -130,13 +130,24 @@ test('the library, the admission CRM and transport switched off on the platform,
   );
   await page.goto('/students');
   const student = ((await (await list).json()) as { items: { id: string }[] }).items[0]!;
+  // The card loads in its own chunk and then asks for the student's ride: once the profile is in
+  // and the page is idle, a card that was going to come would have asked. It never did.
+  const isRide = (url: string) => url.startsWith(`${API_URL}/transport/students/${student.id}`);
+  const rides: string[] = [];
+  page.on('request', (r) => {
+    if (isRide(r.url())) rides.push(r.url());
+  });
   await page.goto(`/students/${student.id}`);
   await expect(page.getByTestId('edit-student')).toBeVisible();
+  await page.waitForLoadState('networkidle');
   await expect(page.getByTestId('profile-transport')).toHaveCount(0);
+  expect(rides).toEqual([]);
 
   // On again: the sidebar items, the link, the card and the modules' pages are back.
   for (const m of MODULES) await setModule(m, true);
+  const ride = page.waitForResponse((r) => isRide(r.url()) && r.status() === 200);
   await page.reload();
+  await ride;
   await expect(page.getByTestId('profile-transport')).toBeVisible();
   for (const name of ['লাইব্রেরি', 'ভর্তি ফলো-আপ', 'পরিবহন'])
     await expect(link(name)).toBeVisible();
