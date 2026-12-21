@@ -401,6 +401,47 @@ describe('person cards API', () => {
       });
     });
 
+    it("a student outside this year's roster without a device ID cannot hold one (NOT_IN_ROSTER); a deleted one neither", async () => {
+      const g = await fixture();
+      await inTenant(g.tenantId, (tx) =>
+        tx.student.update({ where: { id: g.students[2] }, data: { status: 'INACTIVE' } }),
+      );
+      expect(await personCards(g.admin, { studentId: g.students[2]! })).toMatchObject({
+        canHold: false,
+        cannotHold: 'NOT_IN_ROSTER',
+        deviceUserId: null,
+      });
+      await addCard(g.admin, { studentId: g.students[2], cardNo: '5550101' })
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('NOT_IN_ROSTER'));
+      const preview = await imported(g.admin, 'student_code,card_no\nC-1003,5550101\n', false);
+      expect(preview.rows[0]).toMatchObject({ status: 'ERROR', error: 'NOT_IN_ROSTER' });
+      // With a device ID (one set ahead, say), they may hold a card.
+      await http(h)
+        .put('/attendance/device-people')
+        .set(bearer(g.admin))
+        .send({ studentId: g.students[2], deviceUserId: '7103' })
+        .expect(200);
+      expect(await personCards(g.admin, { studentId: g.students[2]! })).toMatchObject({
+        canHold: true,
+        cannotHold: null,
+      });
+      await added(g.admin, { studentId: g.students[2], cardNo: '5550101' });
+      // On the roster, someone without an ID can (the default is given): no reason.
+      expect(await personCards(g.admin, { studentId: g.students[0]! })).toMatchObject({
+        canHold: true,
+        cannotHold: null,
+        deviceUserId: null,
+      });
+      await inTenant(g.tenantId, (tx) =>
+        tx.student.update({ where: { id: g.students[1] }, data: { deletedAt: new Date() } }),
+      );
+      expect(await personCards(g.admin, { studentId: g.students[1]! })).toMatchObject({
+        canHold: false,
+        cannotHold: 'DELETED',
+      });
+    });
+
     it('staff: an active staff role and a profile; former staff keep their cards, read-only', async () => {
       const g = await fixture();
       const member = await login(g.tenantId, ['STAFF']);
@@ -415,7 +456,7 @@ describe('person cards API', () => {
         .expect(422)
         .expect((x) => expect(x.body.code).toBe('NOT_STAFF'));
       const theirs = await personCards(g.admin, { staffUserId: member.userId });
-      expect(theirs.canHold).toBe(false);
+      expect(theirs).toMatchObject({ canHold: false, cannotHold: 'NOT_STAFF' });
       expect(theirs.active.map((c) => c.id)).toEqual([r.card.id]);
       // A guardian is no staff member.
       const guardian = await login(g.tenantId, ['GUARDIAN']);

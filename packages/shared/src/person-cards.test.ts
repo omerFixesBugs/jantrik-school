@@ -184,6 +184,7 @@ describe('checkCardImport', () => {
     activeCount: new Map([['s2', 1]]),
     hasDeviceId: new Set(['s1', 's2', 't1']),
     defaults: new Map([['s3', '3']]),
+    inRoster: new Set(['s1', 's2', 's3', 't1']),
     ...over,
   });
   let n = 1;
@@ -261,6 +262,18 @@ describe('checkCardImport', () => {
     expect(check([line('SHS-3', '8000')], lookup({ defaults: new Map() }))).toEqual([
       { key: 's3', cardNo: '8000', status: 'ERROR', error: 'DEVICE_ID_NEEDED' },
     ]);
+  });
+
+  it("someone without a device ID outside this year's roster cannot get one here (NOT_IN_ROSTER)", () => {
+    const outside = lookup({ inRoster: new Set(['s1', 's2', 't1']), defaults: new Map() });
+    expect(check([line('SHS-3', '8000'), line('SHS-1', '8001')], outside)).toEqual([
+      { key: 's3', cardNo: '8000', status: 'ERROR', error: 'NOT_IN_ROSTER' },
+      { key: 's1', cardNo: '8001', status: 'OK' },
+    ]);
+    // With a device ID, someone outside the roster may hold a card.
+    expect(
+      check([line('SHS-1', '8001')], lookup({ inRoster: new Set(['s2', 's3', 't1']) })),
+    ).toEqual([{ key: 's1', cardNo: '8001', status: 'OK' }]);
   });
 
   it(`rows past a person's ${CARD_MAX_ACTIVE} active cards are refused, in file order`, () => {
