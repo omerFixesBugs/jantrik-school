@@ -104,6 +104,58 @@ describe('person cards API', () => {
         ]),
       ),
     );
+  /**
+   * Hold the institute's device-people lock in a transaction of our own until `release()`, as a
+   * long write would (the pattern of devices-attendance.e2e-spec.ts's punch lock).
+   */
+  const holdRosterLock = async (tenantId: string) => {
+    let release!: () => void;
+    const kept = new Promise<void>((resolve) => (release = resolve));
+    let taken!: () => void;
+    const lockTaken = new Promise<void>((resolve) => (taken = resolve));
+    const done = withTenant(
+      h.prisma,
+      tenantId,
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('device-people:' || app_current_tenant_id()::text, 0))`;
+        taken();
+        await kept;
+      },
+      { timeout: 30_000 },
+    );
+    await lockTaken;
+    // Should a request never come, let go after 15 s; the test then fails on what it sees.
+    const failsafe = setTimeout(release, 15_000);
+    return {
+      release: () => {
+        clearTimeout(failsafe);
+        release();
+      },
+      done,
+    };
+  };
+  /** How many transactions wait for the institute's device-people lock, once `n` do (or after 10 s). */
+  const lockWaiters = async (tenantId: string, n: number) => {
+    const count = () =>
+      inTenant(tenantId, async (tx) => {
+        const [r] = await tx.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n
+          FROM pg_locks l,
+            (SELECT hashtextextended('device-people:' || app_current_tenant_id()::text, 0) AS k) x
+          WHERE l.locktype = 'advisory' AND NOT l.granted
+            AND l.classid = ((x.k >> 32) & 4294967295)::oid
+            AND l.objid = (x.k & 4294967295)::oid
+            AND l.objsubid = 1`;
+        return r!.n;
+      });
+    const until = Date.now() + 10_000;
+    let seen = await count();
+    while (seen < n && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      seen = await count();
+    }
+    return seen;
+  };
   const putSettings = async (token: string, change: Partial<AttendanceSettings>) => {
     const current = (await get(token, '/attendance/settings').expect(200)).body as object;
     return http(h)
@@ -370,7 +422,7 @@ describe('person cards API', () => {
       await addCard(g.admin, { staffUserId: guardian.userId, cardNo: '8880003' }).expect(422);
     });
 
-    it('races: one number at once, one wins and the other is CARD_TAKEN; a fourth card at once, one is CARD_LIMIT', async () => {
+    it('one number at once: one wins and the other is CARD_TAKEN (the lock, and the partial unique index under it)', async () => {
       const g = await fixture();
       const second = await login(g.tenantId, ['ADMIN']);
       const [x, y] = await Promise.all([
@@ -379,18 +431,56 @@ describe('person cards API', () => {
       ]);
       expect([x.status, y.status].sort()).toEqual([201, 409]);
       expect([x, y].find((r) => r.status === 409)!.body.code).toBe('CARD_TAKEN');
+    });
 
+    it('the lock: two adds for someone with two cards, held at the lock, give one 201 and one CARD_LIMIT', async () => {
+      const g = await fixture();
+      const second = await login(g.tenantId, ['ADMIN']);
       await added(g.admin, { studentId: g.students[3], cardNo: '9990011' });
       await added(g.admin, { studentId: g.students[3], cardNo: '9990012' });
-      const [p, q] = await Promise.all([
-        addCard(g.admin, { studentId: g.students[3], cardNo: '9990013' }),
-        addCard(second.token, { studentId: g.students[3], cardNo: '9990014' }),
-      ]);
-      expect([p.status, q.status].sort()).toEqual([201, 409]);
-      expect([p, q].find((r) => r.status === 409)!.body.code).toBe('CARD_LIMIT');
+      const lock = await holdRosterLock(g.tenantId);
+      const p = addCard(g.admin, { studentId: g.students[3], cardNo: '9990013' }).then((r) => r);
+      const q = addCard(second.token, { studentId: g.students[3], cardNo: '9990014' }).then(
+        (r) => r,
+      );
+      // Both wait for the lock before either counts the cards.
+      const waiting = await lockWaiters(g.tenantId, 2);
+      lock.release();
+      await lock.done;
+      const [x, y] = await Promise.all([p, q]);
+      expect([x.status, y.status].sort()).toEqual([201, 409]);
+      expect([x, y].find((r) => r.status === 409)!.body).toMatchObject({ code: 'CARD_LIMIT' });
       expect((await personCards(g.admin, { studentId: g.students[3]! })).active).toHaveLength(3);
-      // Both got the same default device ID once.
+      expect(waiting).toBe(2);
+      // The default device ID was given once.
       expect((await deviceIds(g.tenantId))[g.students[3]!]).toBe('1004');
+    });
+
+    it('the lock: a CSV apply and an add for the same person, held at the lock, leave three cards', async () => {
+      const g = await fixture();
+      const second = await login(g.tenantId, ['ADMIN']);
+      await added(g.admin, { studentId: g.students[3], cardNo: '9990021' });
+      await added(g.admin, { studentId: g.students[3], cardNo: '9990022' });
+      const lock = await holdRosterLock(g.tenantId);
+      const a = upload(g.admin, 'student_code,card_no\nC-1004,9990023\n', true).then((r) => r);
+      const b = addCard(second.token, { studentId: g.students[3], cardNo: '9990024' }).then(
+        (r) => r,
+      );
+      const waiting = await lockWaiters(g.tenantId, 2);
+      lock.release();
+      await lock.done;
+      const [fromCsv, single] = await Promise.all([a, b]);
+      expect(fromCsv.status).toBe(200);
+      const row = (fromCsv.body as CardImportResult).rows[0]!;
+      if (single.status === 201) {
+        expect(row).toMatchObject({ status: 'ERROR', error: 'CARD_LIMIT' });
+      } else {
+        expect(single.status).toBe(409);
+        expect(single.body.code).toBe('CARD_LIMIT');
+        expect(row.status).toBe('OK');
+      }
+      expect((await personCards(g.admin, { studentId: g.students[3]! })).active).toHaveLength(3);
+      expect(waiting).toBe(2);
     });
   });
 
