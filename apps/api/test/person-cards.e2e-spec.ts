@@ -584,6 +584,65 @@ describe('person cards API', () => {
       expect(await audits(g.tenantId, 'person_cards_batch')).toHaveLength(1);
     });
 
+    it.each(['DECIMAL', 'HEX'] as const)(
+      'a downloaded file uploads unchanged (%s): every row UNCHANGED, nothing added',
+      async (format) => {
+        const g = await fixture();
+        if (format === 'HEX') {
+          await putSettings(g.admin, { kioskCardFormat: 'HEX' }).then((r) =>
+            expect(r.status).toBe(200),
+          );
+        }
+        // Typed as this institute's readers type them: both are stored as 11211469.
+        const typed = format === 'HEX' ? '00AB12CD' : '0011211469';
+        await added(g.admin, { studentId: g.students[0], cardNo: typed });
+        await added(g.admin, { studentId: g.students[0], cardNo: '2000002' });
+        await added(g.admin, { staffUserId: g.staff[0]!.id, cardNo: '2000004' });
+        // Outside the roster but still named by the file: an inactive student.
+        await added(g.admin, { studentId: g.students[3], cardNo: '2000005' });
+        // Who can no longer hold a card: a deleted student, a former staff member.
+        await added(g.admin, { studentId: g.students[2], cardNo: '2000006' });
+        const member = await login(g.tenantId, ['STAFF']);
+        await added(g.admin, { staffUserId: member.userId, cardNo: '2000007' });
+        await inTenant(g.tenantId, async (tx) => {
+          await tx.student.update({
+            where: { id: g.students[3] },
+            data: { status: 'INACTIVE' },
+          });
+          await tx.student.update({
+            where: { id: g.students[2] },
+            data: { deletedAt: new Date() },
+          });
+          await tx.membership.updateMany({
+            where: { userId: member.userId },
+            data: { status: 'DISABLED' },
+          });
+        });
+        const cards = async () =>
+          (await list(g.admin)).cards.map((c) => [c.holder.id, c.cardNo]).sort();
+        const before = await cards();
+        expect(before).toHaveLength(6);
+
+        const csv = await text(get(g.admin, '/attendance/cards.csv', { locale: 'en' }));
+        const cells = csv
+          .slice(1)
+          .trim()
+          .split('\r\n')
+          .map((l) => l.split(',')[2]);
+        expect(cells).toContain(format === 'HEX' ? 'AB12CD' : '11211469');
+        // The deleted student and the former staff member are left out (see docs/devices.md).
+        expect(csv).not.toContain('C-1003');
+        expect(csv).not.toContain(member.phone.replace(/^\+88/, ''));
+
+        const preview = await imported(g.admin, csv, false);
+        expect(preview.rows.filter((r) => r.status !== 'UNCHANGED')).toEqual([]);
+        const applied = await imported(g.admin, csv, true);
+        expect(applied.counts).toEqual({ ok: 0, unchanged: preview.rows.length, error: 0 });
+        expect(await cards()).toEqual(before);
+        expect(await audits(g.tenantId, 'person_cards_batch')).toHaveLength(0);
+      },
+    );
+
     it('caps and refusals: rows, size, type, columns', async () => {
       const g = await fixture();
       const many = [
