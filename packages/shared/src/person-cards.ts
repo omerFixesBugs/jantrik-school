@@ -123,13 +123,22 @@ export interface PersonCardsList {
   cardFormat: KioskCardFormat;
 }
 
+/**
+ * Why someone can hold no new card: a deleted student; a student without a device ID outside this
+ * year's roster (not ACTIVE, or not enrolled this year: no default ID can be given, and the people
+ * page lists only the roster); someone without an active staff role here.
+ */
+export const CARD_HOLD_REFUSALS = ['DELETED', 'NOT_IN_ROSTER', 'NOT_STAFF'] as const;
+export type CardHoldRefusal = (typeof CARD_HOLD_REFUSALS)[number];
+
 /** GET /attendance/cards/person */
 export interface PersonCards {
   person: DevicePersonRef;
   /** Their device ID; a card added to someone without one gives them the default. */
   deviceUserId: string | null;
-  /** Whether a card can be added (a student not deleted; staff with an active role and a profile). */
+  /** Whether a card can be added; when not, `cannotHold` says why. */
   canHold: boolean;
+  cannotHold: CardHoldRefusal | null;
   /** Oldest first. */
   active: PersonCardView[];
   /** Newest ending first. */
@@ -158,6 +167,8 @@ export type PersonCardsErrorCode =
   | 'CARD_LIMIT'
   /** 409: no device ID and the default one is not free: set an ID on the people screen. */
   | 'DEVICE_ID_NEEDED'
+  /** 409: a student without a device ID outside this year's roster: enrol them first. */
+  | 'NOT_IN_ROSTER'
   /** 409: the card was ended already. */
   | 'CARD_ENDED'
   | 'STALE'
@@ -186,6 +197,7 @@ export const CARD_IMPORT_ERRORS = [
   'CARD_FORMAT',
   'DUPLICATE_CARD',
   'CARD_TAKEN',
+  'NOT_IN_ROSTER',
   'DEVICE_ID_NEEDED',
   'CARD_LIMIT',
 ] as const;
@@ -214,6 +226,8 @@ export interface CardImportLookup {
   hasDeviceId: ReadonlySet<string>;
   /** Person key → the default device ID they would get now (people without one). */
   defaults: ReadonlyMap<string, string>;
+  /** This year's roster: active students enrolled this year, and active staff. */
+  inRoster: ReadonlySet<string>;
 }
 
 export interface CardImportCheck {
@@ -235,8 +249,8 @@ export interface CardImportCheck {
  * UNKNOWN_STAFF; an empty card cell is UNCHANGED; CARD_FORMAT. Then a card the person holds
  * already is UNCHANGED, on every row that names it (so a downloaded file uploads unchanged).
  * Across the other rows: DUPLICATE_CARD (one number on two rows) marks every such row; then one
- * someone else holds is CARD_TAKEN, someone without a device ID and no free default is
- * DEVICE_ID_NEEDED, and rows past a person's CARD_MAX_ACTIVE active cards (in file order) are
+ * someone else holds is CARD_TAKEN, someone without a device ID outside this year's roster is
+ * NOT_IN_ROSTER, one on it without a free default DEVICE_ID_NEEDED, and rows past a person's CARD_MAX_ACTIVE active cards (in file order) are
  * CARD_LIMIT. A row adds a card; it never ends one.
  */
 export function checkCardImport(
@@ -283,6 +297,8 @@ export function checkCardImport(
     if (perCard.get(r.cardNo!)! > 1) Object.assign(r, { status: 'ERROR', error: 'DUPLICATE_CARD' });
     else if (holder !== undefined)
       Object.assign(r, { status: 'ERROR', error: 'CARD_TAKEN', holder });
+    else if (!lookup.hasDeviceId.has(key) && !lookup.inRoster.has(key))
+      Object.assign(r, { status: 'ERROR', error: 'NOT_IN_ROSTER' });
     else if (!lookup.hasDeviceId.has(key) && !lookup.defaults.has(key))
       Object.assign(r, { status: 'ERROR', error: 'DEVICE_ID_NEEDED' });
     else {

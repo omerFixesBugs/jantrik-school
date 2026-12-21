@@ -6,6 +6,7 @@ import {
   normalizeCardNo,
   type AddCardResult,
   type CardEndReason,
+  type CardHoldRefusal,
   type CardListStatus,
   type DevicePersonKind,
   type DevicePersonRef,
@@ -171,13 +172,19 @@ export class PersonCardsService {
   }
 
   /**
-   * One person's cards: active (oldest first) and ended (newest ending first). A deleted student
-   * or a former staff member is shown with `canHold` false; someone not of this institute is 404.
+   * One person's cards: active (oldest first) and ended (newest ending first). Someone who can hold
+   * no new card is shown with `canHold` false and why (`cannotHold`): a deleted student, a student
+   * without a device ID outside this year's roster, a former staff member. Someone not of this
+   * institute is 404.
    */
   async person(input: { studentId?: string; staffUserId?: string }): Promise<PersonCards> {
     const tx = this.db.tx;
+    const columns = input.studentId
+      ? { studentId: input.studentId }
+      : { staffUserId: input.staffUserId! };
+    const id = await tx.devicePerson.findFirst({ where: columns, select: { deviceUserId: true } });
     let person: DevicePersonRef;
-    let canHold: boolean;
+    let cannotHold: CardHoldRefusal | null = null;
     if (input.studentId) {
       const s = await tx.student.findFirst({
         where: { id: input.studentId },
@@ -185,7 +192,8 @@ export class PersonCardsService {
       });
       if (!s) throw new NotFoundException('Student not found');
       person = studentRef(s);
-      canHold = s.deletedAt === null;
+      if (s.deletedAt !== null) cannotHold = 'DELETED';
+      else if (!id && !(await this.inRoster(s.id))) cannotHold = 'NOT_IN_ROSTER';
     } else {
       const p = await tx.staffProfile.findFirst({
         where: { userId: input.staffUserId },
@@ -193,22 +201,19 @@ export class PersonCardsService {
       });
       if (!p) throw new NotFoundException('Staff member not found');
       person = staffPersonRef(p.userId, p);
-      canHold = (await this.roster.activeStaffRoles([p.userId])).has(p.userId);
+      if (!(await this.roster.activeStaffRoles([p.userId])).has(p.userId)) cannotHold = 'NOT_STAFF';
     }
-    const columns = input.studentId
-      ? { studentId: input.studentId }
-      : { staffUserId: input.staffUserId! };
     const rows = await tx.personCard.findMany({
       where: columns,
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: CARD_SELECT,
     });
     const views = await cardViews(tx, rows);
-    const id = await tx.devicePerson.findFirst({ where: columns, select: { deviceUserId: true } });
     return {
       person,
       deviceUserId: id?.deviceUserId ?? null,
-      canHold,
+      canHold: cannotHold === null,
+      cannotHold,
       active: views.filter((v) => v.endedAt === null),
       ended: views
         .filter((v) => v.endedAt !== null)
@@ -221,7 +226,8 @@ export class PersonCardsService {
   /**
    * Add a card (P2-9.2): the number normalised with the institute's format (422 CARD_FORMAT); one
    * with an active holder is 409 CARD_TAKEN, naming them; a fourth active card is 409 CARD_LIMIT;
-   * someone without a device ID gets the default one, or 409 DEVICE_ID_NEEDED when it is not free.
+   * someone without a device ID gets the default one, or 409 DEVICE_ID_NEEDED when it is not free
+   * (409 NOT_IN_ROSTER for a student outside this year's roster, who has no default).
    */
   async add(input: {
     studentId?: string;
@@ -251,6 +257,13 @@ export class PersonCardsService {
     const ids = await this.people.idsFor([key]);
     const current = ids.current.get(key);
     const given = current === undefined ? ids.defaults.get(key) : undefined;
+    if (current === undefined && input.studentId && !(await this.inRoster(input.studentId))) {
+      throw apiError(
+        409,
+        'NOT_IN_ROSTER',
+        "Not in this year's roster and no device ID: make the student active and enrol them first",
+      );
+    }
     if (current === undefined && given === undefined) {
       throw apiError(
         409,
@@ -291,6 +304,18 @@ export class PersonCardsService {
       deviceIdGiven: given !== undefined,
       queued,
     };
+  }
+
+  /** Whether the student is on this year's roster (ACTIVE, not deleted, enrolled this year). */
+  private async inRoster(studentId: string): Promise<boolean> {
+    const n = await this.db.tx.enrolment.count({
+      where: {
+        studentId,
+        academicYear: { isCurrent: true },
+        student: { deletedAt: null, status: 'ACTIVE' },
+      },
+    });
+    return n > 0;
   }
 
   /**

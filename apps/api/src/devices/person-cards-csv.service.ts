@@ -256,6 +256,7 @@ export class PersonCardsCsvService {
         activeCount,
         hasDeviceId: new Set([...r.holders.values()].map(holderKey)),
         defaults: r.suggested,
+        inRoster: new Set([...r.students, ...r.staff].map((p) => p.key)),
       },
       refs,
     };
