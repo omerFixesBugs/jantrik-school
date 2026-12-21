@@ -155,6 +155,16 @@ test('the owner starts from the last exam’s date sheet, then drafts from rules
     'true',
   );
   await expect(sheet.getByTestId('routine-source-name')).toHaveText(last.nameBn);
+  // "বদলান" opens the picker of the other exams; shut, it points at nothing (review of #181).
+  expect(sources.sources.length).toBeGreaterThan(1);
+  const change = sheet.getByTestId('routine-source-change');
+  await expect(change).toHaveAttribute('aria-expanded', 'false');
+  await expect(change).not.toHaveAttribute('aria-controls');
+  await change.click();
+  await expect(change).toHaveAttribute('aria-controls', 'routine-source-pick');
+  await expect(sheet.locator('#routine-source-pick')).toBeVisible();
+  await change.click();
+  await expect(sheet.locator('#routine-source-pick')).toHaveCount(0);
   await sheet.getByTestId('routine-preview').click();
   await expect(sheet.getByTestId('routine-row')).toHaveCount(fromLast.slots.length);
   await expect(sheet.getByTestId('routine-unplaced')).toHaveCount(0);
