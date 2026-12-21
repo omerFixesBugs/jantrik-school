@@ -1,7 +1,7 @@
 import type { PersonRef } from './attendance.js';
 import type { DevicePersonKind, DevicePersonRef } from './devices-api.js';
 import { toAsciiDigits } from './digits.js';
-import { parseImportPhone } from './import.js';
+import { importStudentCode, parseImportPhone } from './import.js';
 
 /**
  * RFID cards for students and staff (phase 2 item 9b-1, docs/plans/phase2.md → P2-9.2 to P2-9.5,
@@ -274,7 +274,7 @@ export function checkCardImport(
     if (code && phone) return fail('BOTH_KEYS');
     let key: string | undefined;
     if (code) {
-      key = lookup.students.get(toAsciiDigits(code).trim().toUpperCase());
+      key = lookup.students.get(importStudentCode(code));
       if (key === undefined) return fail('UNKNOWN_STUDENT');
     } else {
       const e164 = parseImportPhone(phone);

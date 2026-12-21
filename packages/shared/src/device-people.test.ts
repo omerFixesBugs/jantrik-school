@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   checkDeviceImport,
   defaultDeviceIds,
-  importStudentCode,
   type DeviceImportLine,
   type DeviceImportLookup,
 } from './device-people.js';
+import { importStudentCode } from './import.js';
 
 describe('defaultDeviceIds', () => {
   it('students get the digits of their code; mapped people keep theirs', () => {
