@@ -23,6 +23,7 @@ section per PR.
 | 8b  | Plan only: government reports, BANBEIS, EMIS, stipend (the build: B)      | A                |
 | 8c  | Plan only: institute website builder (the build: B, then C)               | A                |
 | 9   | Plan only: card-punch kiosk with a USB reader (the build: B, 9a and 9c C) | A                |
+| 10  | Plan only: Hikvision terminals by ISAPI event push (the build: C)         | A                |
 
 ## Rules every item follows
 
@@ -1555,6 +1556,158 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
 - Settings per kiosk (repeat minutes, out-from, card format) instead of per institute? Default:
   per institute.
 - Build 9c at all? Default: not until an institute finds a staff session on the kiosk awkward.
+
+## Item 10. Hikvision access-control terminals (ISAPI event push)
+
+**Plan only (this PR is Tier A). The build: Tier C (the receiver), size M–L; the device screens'
+small changes ride with it.** Hikvision face and card terminals can post each access event to a
+server over HTTP. Jantrik would receive them as it receives ZKTeco punches, keep only who, when
+and how, and store them in `device_punches`, so every rule after that is unchanged. Nothing is
+built and no Hikvision terminal has been tested. Sources are listed at the end of this item;
+"third party" marks software written by others, useful but not proof.
+
+**What the sources say:**
+
+- **Two ways to get events.** Arming: the server opens
+  `GET /ISAPI/Event/notification/alertStream` to the device and keeps it open. Listening: the
+  device posts each event to a "listening host" (`PUT /ISAPI/Event/notification/httpHosts` sets
+  it, `POST …/httpHosts/<ID>/test` tests it, events arrive as `POST http://ipAddress:portNo/url`).
+  The host's fields include `url`, `protocolType` (HTTP, HTTPS, EHome), `parameterFormatType`
+  (XML, JSON), `addressingFormatType` (ipaddress, hostname), `portNo`, `httpAuthenticationMethod`
+  (MD5digest, none) and `uploadImagesDataType` (URL, or binary, the default); one capability
+  example allows a URL of 64 characters [ISAPI guide, §12 and 16.2.156–157].
+- **Pictures ride along.** An event with a picture arrives as `multipart/form-data`: an event part
+  (`text/xml` in the guide's sample) and a picture part (`image/pjpeg`) [ISAPI guide, §12.2].
+- **The access event** (JSON): `"eventType": "AccessControllerEvent"`,
+  `"dateTime": "2016-12-12T17:30:08+08:00"` and an `AccessControllerEvent` object with `cardNo`,
+  `doorNo`, `employeeNo`, `employeeNoString`, `attendanceStatus`, `pictureURL` and more. Past
+  events can be searched with `POST /ISAPI/AccessControl/AcsEvent?format=json` (`major`, `minor`,
+  `time`, `employeeNoString`, `attendanceStatus`) [Hikvision T&A]. For software that connects to
+  the terminals, "Each MinMoe should have a static IP address" [Hikvision T&A].
+- **Heartbeats.** The guide describes a heartbeat every 30 s by default on the arming connection,
+  marked by `eventState` "inactive" [ISAPI guide, §15.3]. Third party: heartbeats come as
+  `heartBeat`, or `videoloss` with `eventState: inactive` [Titosoft].
+- **One terminal's manual** (DS-K1T341A, V3.3): "Supports ISAPI and ISUP5.0 protocols";
+  Configuration → Network → Network Service → HTTP(S) → **HTTP Listening**: "The device can send
+  alarm information to the event alarm IP address or domain name via HTTP protocol/HTTPS protocol.
+  Edit the event alarm IP address or domain name, URL, port, and protocol."; time zone, NTP and
+  DST under Configuration → System → System Settings → Time Settings; six attendance statuses
+  (check in, check out, break in, break out, overtime in, overtime out); an employee ID "should be
+  less than 32 characters" of letters and digits, and on the fingerprint page "should not start
+  with 0"; 3,000 faces, cards and fingerprints and 150,000 events; events exported to a USB stick
+  [DS-K1T341A manual].
+- **Models.** Hikvision's T&A slides list DS-K1T671, DS-K1T671T, DS-K1T673, DS-K1T341A,
+  DS-K1T341B, DS-K1T343 and DS-K1A340 face terminals (and the DS-K1T981, iris) [Hikvision T&A].
+  Third parties report integrations with a DS-K1T342MFWX [vvpich] and a DS-K1T344MX-E1 [Titosoft],
+  both by arming.
+- **Event codes** (third party): major type 5 is access events. On a DS-K1T342MFWX a card was
+  5/1, while 5/38 (card), 5/75 (face), 5/76 (face failed) and 5/113 (fingerprint) come from
+  Hikvision's guide and were not seen there; "the codes differ noticeably between firmware
+  versions" (translated from Russian) [vvpich]. 5/75 face authorised, 5/21 and 5/22 the relay,
+  5/37 the doorbell, and a `currentVerifyMode` field [Titosoft].
+
+**Decisions** (defaults; the owner confirms them with the receiver's draft):
+
+- **P2-10.1 Listening, not arming or ISUP.** Default: the terminal posts to Jantrik (HTTP
+  Listening), as a ZKTeco device does with ADMS: no static IP and no open port at the institute.
+  Arming needs Jantrik to reach every terminal (a static IP or a tunnel). ISUP 5.0 is Hikvision's
+  own platform protocol (an account and a key on the terminal), larger to build; not first.
+- **P2-10.2 The address.** Default: the receiver application (`apps/api/src/ingest`: its own
+  process, port 4080, login `jantrik_ingest_app`) gains `POST /hik/<key>`. The same isolation as
+  for ZKTeco: no JWT, cookies, CORS or tenant context, only definer functions. HTTPS where the
+  terminal accepts it (Caddy serving `device.<domain>` on 443 as well: a deploy change); plain
+  HTTP on 4080 otherwise, as ZKTeco devices use today.
+- **P2-10.3 Which terminal is calling.** Default: each Hikvision device gets a random 128-bit key
+  (22 characters, base64url), shown once in Jantrik's setup guide and typed into the terminal's URL
+  (`/hik/<key>`, 27 characters). Only its SHA-256 is stored (`attendance_devices.hik_key_hash`,
+  unique, read only inside the functions); "new key" replaces it. It plays the part of a ZKTeco
+  serial number, but secret and random. Over plain HTTP the key can be read on the network path,
+  as a serial number can; the source-address trust (the `NEW_IP` flag, devices.md → Source
+  addresses and trust) applies as for ZKTeco. Digest authentication (`MD5digest`) is not used
+  first: Jantrik would have to keep the password or its digest, a secret that opens the endpoint
+  as the key does (asked below).
+- **P2-10.4 What is kept.** Default: only `employeeNoString` (else `employeeNo`) as the device ID,
+  which must be a Jantrik device ID (`^[1-9][0-9]{2,8}$`; anything else is counted and dropped);
+  `dateTime`; the verify mode, mapped to the codes Jantrik already shows (fingerprint 1, password 3,
+  card 4, face 15; anything else none) once its values are seen on a terminal; and
+  `attendanceStatus` for the direction on a BOTH device (checkIn, breakIn, overtimeIn → IN;
+  checkOut, breakOut, overtimeOut → OUT; none or missing → IN, as an unknown ZKTeco state is).
+  Never stored or logged: names, card numbers, pictures, picture URLs, temperatures, masks, and
+  any face or fingerprint data (devices.md → Biometric data never lands anywhere).
+- **P2-10.5 Pictures are drained, not read.** Default: the body is read as a stream with caps: the
+  first part that is XML or JSON is kept (at most 64 KB); every other part is read and thrown away;
+  the whole body at most 2 MB (else 413 and the connection closed, as `INGEST_MAX_DRAIN_BYTES`);
+  nothing of a body is logged. The setup guide asks for picture upload off, or
+  `uploadImagesDataType` URL where offered, so most pictures never leave the terminal. The answer
+  is a quick 200.
+- **P2-10.6 Which events count.** Default: an event is a punch when its major type is 5, it names
+  an employee, and its minor type is in an allow-list in `packages/shared` that starts as 1, 38, 75
+  and 113 (the card, card, face and fingerprint codes the third parties report) and is confirmed
+  on the first terminal. Other events (doors, relays, failures, the doorbell) are counted per code
+  on the device's page and dropped; heartbeats only mark the terminal seen.
+- **P2-10.7 Time.** Default: a `dateTime` with an offset is an exact instant; without one it is
+  read in the institute's zone; `device_time` (the dedupe key) is its wall-clock time in that zone.
+  The setup sets the terminal to GMT+6 with NTP on. The rules of devices.md → Time apply
+  (`CLOCK_FUTURE`, `STALE`, the per-minute cap, `OUTSIDE_HOURS`).
+- **P2-10.8 Into the same pipeline.** Default: `device_brand` gains HIKVISION; a Hikvision device
+  is an `attendance_devices` row (direction, gate) with no serial number and the key's hash. New
+  functions `hik_resolve` and `hik_store_events`, like the `ingest_*` ones (owned by
+  `jantrik_ingest`, EXECUTE to the receiver's login only), write `device_punches` with the dedupe
+  key and queue `process-punches`. Everything after that is unchanged.
+- **P2-10.9 People on the terminal.** Default: the terminal's **Employee ID** is the person's
+  Jantrik device ID (3–9 digits, no leading zero: within the terminal's rules above). The first
+  build sends nothing to a terminal (ISAPI's `PUT /ISAPI/AccessControl/UserInfo/SetUp` needs
+  Jantrik to reach it); people are added on the terminal or with Hikvision's software, using the
+  IDs from Jantrik's people screen (its CSV export). For `NOT_ON_DEVICE`, a person counts as on a
+  Hikvision terminal once it sent an event with their ID in the last 60 days.
+- **P2-10.10 Limits.** Default: as the ZKTeco receiver (devices.md → Limits): per address and per
+  key, refused keys counted per address (30 in 10 minutes → 429 with no database call), bodies
+  capped (P2-10.5).
+- **P2-10.11 Events missed while offline.** Default: a terminal keeps its events (150,000 on a
+  DS-K1T341A); whether it posts them later in listening mode is checked on the first terminal. If
+  it does not, the gap is filled by the file import when the terminal's USB export or Hikvision's
+  software gives a CSV or Excel file with the ID and the time, else by hand.
+- **P2-10.12 Setup** (the guide's steps, confirmed on the first terminal): (1) in Jantrik, add the
+  device as "Hikvision terminal" (name, gate, direction) and copy the address, port and URL with
+  the key; (2) on the terminal's web page, Configuration → Network → Network Service → HTTP(S) →
+  HTTP Listening: the event alarm domain `device.<domain>`, the URL `/hik/<key>`, port 443 with
+  HTTPS or 4080 with HTTP, JSON where offered; picture upload off; (3) Configuration → System →
+  System Settings → Time Settings: time zone GMT+6, NTP on; (4) attendance status by time on a
+  BOTH device; (5) add people with Employee ID = the Jantrik device ID; (6) punch once: Jantrik's
+  device page shows it seen and the feed shows the punch.
+- **P2-10.13 Before buying** (goes into devices-supported.md once built): HTTP Listening in the
+  terminal's web menu, with JSON or XML events; the firmware version on the invoice; the card
+  type, if cards are used; capacity above the institute's numbers; an Employee ID field that takes
+  digits; time zone and NTP settings.
+
+**Verify on the first terminal:** JSON or XML in listening mode; whether heartbeats come in
+listening mode; the minor codes for face, card and fingerprint; the `attendanceStatus` and verify
+mode values; whether HTTPS with a public certificate works; whether events missed offline are
+posted later; picture upload off; the URL length limit.
+
+**Open questions for the owner:**
+
+- Digest authentication on top of the key? Default: no (P2-10.3).
+- HTTPS on 443 through Caddy (a deploy change) or only plain HTTP on 4080 like ZKTeco? Default:
+  both; HTTPS advised where the terminal accepts the certificate.
+- The same host as ZKTeco (`device.<domain>`) or its own? Default: the same.
+- Sending people to terminals (ISAPI user setup, or ISUP) needs Jantrik to reach them or a second
+  protocol. Default: not planned.
+
+**Sources** (fetched 20–21 Dec 2026):
+
+- **Hikvision T&A:** Hikvision, "Hikvision T&A integrate solution", HIK-League training, 26 May
+  2022:
+  [hikvisioneurope.com (PDF)](http://www.hikvisioneurope.com/za/portal/portal/02-Technical%20Materials/04-Training%20materials/03-HIK-League%202022/Technical%28Thursday%29/20220526%20Hikvision%20T&A%20integrate%20solution/20220526%20Hikvision%20T&A%20integrate%20solution.pdf).
+- **ISAPI guide:** Hikvision, "Intelligent Security API (General Application) Developer Guide",
+  2019, a copy kept in a third party's repository:
+  [github.com/loozhengyuan/hikvision-sdk (PDF)](https://raw.githubusercontent.com/loozhengyuan/hikvision-sdk/master/resources/isapi.pdf).
+- **DS-K1T341A manual:** Hikvision, DS-K1T341A Series Face Recognition Terminal user manual V3.3,
+  2023:
+  [assets.hikvision.com (PDF)](https://assets.hikvision.com/prd/public/all/doc/m000039711/UD17594B-E_Baseline_DS-K1T341A-Series-Face-Recognition-Terminal_User-Manual_V3.3_20230802.pdf).
+- **vvpich**, third party: [github.com/vvpich/hikvision-acs](https://github.com/vvpich/hikvision-acs).
+- **Titosoft**, third party:
+  [github.com/Titosoft/hikvision-access-control](https://github.com/Titosoft/hikvision-access-control).
 
 ## The owner's decisions of 20 Dec 2026
 
