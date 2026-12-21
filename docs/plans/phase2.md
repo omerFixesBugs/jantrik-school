@@ -1558,18 +1558,18 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
     are optional there (left out = unchanged, as the attention percent), so older clients save.
   - `GET /attendance/cards`: 50 a page, newest first; `q` finds a card number (its digits), a
     name or a student code; filters `status` (ACTIVE, ENDED, ALL) and `kind` (STUDENT, STAFF).
-  - The CSV export lists the device-ID roster (this year's active students, then active staff)
-    and other students (not deleted) holding an active card: a row per active card, or one row
-    with an empty card number for someone without a card, so the file can be filled in and
-    uploaded. The card column is named by the format, `card_no` (DECIMAL) or `card_no_hex`
-    (HEX: upper-case hex), so a file just downloaded uploads unchanged, and a file of the other
-    format (downloaded before the format changed) is refused whole with 422
-    `CARD_FORMAT_MISMATCH` rather than read as new, wrong numbers; deleted students' and former
-    staff's cards are left out (they can hold none). An upload row adds a card (it never ends one); an empty `card_no` or a
-    card the person already holds (on any number of rows) is UNCHANGED; errors per row:
-    `NO_PERSON_KEY`, `BOTH_KEYS`, `UNKNOWN_STUDENT`, `UNKNOWN_STAFF`, `CARD_FORMAT`,
-    `DUPLICATE_CARD` (a new number on two rows), `CARD_TAKEN`, `NOT_IN_ROSTER`,
-    `DEVICE_ID_NEEDED`, `CARD_LIMIT` (rows past a person's third active card).
+  - The CSV export lists the device-ID roster (this year's active students, then active staff) and
+    other students (not deleted) holding an active card: a row per active card, or one row with an
+    empty card number for someone without a card, so the file can be filled in and uploaded. The
+    card column is named by the format, `card_no` (DECIMAL) or `card_no_hex` (HEX: upper-case hex),
+    so a file just downloaded uploads unchanged, and a file of the other format (downloaded before
+    the format changed) is refused whole with 422 `CARD_FORMAT_MISMATCH` rather than read as new,
+    wrong numbers; deleted students' and former staff's cards are left out (they can hold none). An
+    upload row adds a card (it never ends one); an empty card number or a card the person already
+    holds (on any number of rows) is UNCHANGED; errors per row: `NO_PERSON_KEY`, `BOTH_KEYS`,
+    `UNKNOWN_STUDENT`, `UNKNOWN_STAFF`, `CARD_FORMAT`, `DUPLICATE_CARD` (a new number on two rows),
+    `CARD_TAKEN`, `NOT_IN_ROSTER`, `DEVICE_ID_NEEDED`, `CARD_LIMIT` (rows past a person's third
+    active card).
   - HEX reads up to 17 significant hex digits (after leading zeros), not 16: every stored number
     of up to 20 decimal digits (up to 99999999999999999999, `56BC75E2D630FFFFF`) must read back
     from a downloaded file.
