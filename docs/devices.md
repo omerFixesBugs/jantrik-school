@@ -445,23 +445,28 @@ Owners and admins only, module `ATTENDANCE`; card numbers are never shown to oth
   ([`person-cards.ts`](../packages/shared/src/person-cards.ts)) everywhere: the panel, the page's
   search, the CSV and the Test reader, and the API again (422 `CARD_FORMAT`). Bangla digits become
   ASCII; spaces, `-` and `:` are dropped; with the institute's format DECIMAL only digits are
-  allowed, with HEX up to 16 hexadecimal characters, turned into decimal; leading zeros are
-  dropped; the result is 3 to 20 digits (`^[1-9][0-9]{2,19}$`, a CHECK too). The format is
-  **Attendance → Settings → Card readers → Card number format** (`kiosk_card_format`). Stored
-  numbers are always decimal, so changing the format keeps the cards already given.
+  allowed, with HEX only hexadecimal characters (0–9, A–F; at most 17 after leading zeros, so
+  every stored number reads back), turned into decimal; leading zeros are dropped; the result is 3
+  to 20 digits (`^[1-9][0-9]{2,19}$`, a CHECK too). The format is **Attendance → Settings → Card
+  readers → Card number format** (`kiosk_card_format`), and it must say how the readers type.
+  Change it only together with the readers' own mode, and check a card with Test reader first: a
+  reader still typing decimal under HEX (or hex under DECIMAL) reads every card as a different
+  number, so taps match nobody and new cards get wrong numbers. Stored numbers are decimal, so
+  when reader and setting change together the cards already given keep their numbers.
 - **One active holder per number** in an institute (partial unique index
   `person_cards_active_no`; 409 `CARD_TAKEN` names the holder, maybe the same person) and **at
   most 3 active cards a person** (409 `CARD_LIMIT`). Both are checked under the institute's
   device-people lock, so two adds at once cannot both pass. Another institute may use the same
   number.
-- **Who can hold a card:** a student who is not deleted; a staff member with an active staff role
-  and a profile (another institute's staff: 422 `NOT_STAFF`). Others' panels show their cards but
-  offer no add.
+- **Who can hold a card:** a student who is not deleted and has a device ID or is on this year's
+  roster (active and enrolled this year; otherwise 409 `NOT_IN_ROSTER`: make them active and
+  enrol them first); a staff member with an active staff role and a profile (another institute's
+  staff: 422 `NOT_STAFF`). Others' panels show their cards and say why there is no add (deleted,
+  not in this year's roster, not staff).
 - **A card needs a device ID** (the kiosk will punch under it). Adding the first card to someone
   without one gives them their default ID (as "assign default IDs" would, above), audited as one
   `device_people_batch` with source `DEFAULTS` and sent to every active device. If that default
-  is taken, or they have none (a student not enrolled this year), the add is 409
-  `DEVICE_ID_NEEDED` and the panel links to the people page.
+  is taken, the add is 409 `DEVICE_ID_NEEDED`: set an ID on the people page first.
 - **Ending** a card needs a reason and the card's `updatedAt`: an older copy is 409 `STALE`, an
   ended card 409 `CARD_ENDED`. Its number is free again at once.
 
@@ -482,16 +487,23 @@ Owners and admins only, module `ATTENDANCE`; card numbers are never shown to oth
   order, 8 hex digits or 10 decimal ones): a CSV of printed numbers is only safe when they agree;
   otherwise add those cards by tapping. Nothing is sent to the server.
 
-**CSV** (P2-9.16). The download lists this year's active students, then active staff, then anyone
-else with an active card: a row per active card, or one row with an empty `card_no`
-(`student_code`, `staff_phone`, `card_no`, then name, class, section, role and since; UTF-8 with a
-BOM, ASCII digits, Bangla or English names). An upload needs `card_no` and `student_code` or
-`staff_phone` (found by header, any order and case; 422 `MISSING_COLUMNS`), at most 5000 rows and
-1 MB. Each row adds a card; nothing is ever ended. An empty `card_no`, or a card the person already
-holds, is unchanged. Row errors: `NO_PERSON_KEY`, `BOTH_KEYS`, `UNKNOWN_STUDENT`, `UNKNOWN_STAFF`,
-`CARD_FORMAT`, `DUPLICATE_CARD` (the number on two rows), `CARD_TAKEN`, `CARD_LIMIT`,
-`DEVICE_ID_NEEDED`. The preview shows each row; apply checks again under the lock and adds the OK
-rows, giving default device IDs where needed (one `device_people_batch`, sent to the devices).
+**CSV** (P2-9.16). The download lists this year's active students, then active staff, then other
+students who are not deleted and hold an active card: a row per active card, or one row with an
+empty `card_no` (`student_code`, `staff_phone`, `card_no`, then name, class, section, role and
+since; UTF-8 with a BOM, ASCII digits, Bangla or English names). `card_no` is written as the
+readers type it (DECIMAL: the stored number; HEX: upper-case hex, no leading zeros), so a file
+just downloaded uploads with every row unchanged. Cards of deleted students and former staff are
+left out: they can hold no card, so their rows could only come back as errors. In Excel, import
+the file with the `card_no` column as Text (Data → From Text/CSV): as a number, Excel drops
+leading zeros, rounds numbers of 16 digits or more, and reads hex such as `1E10` as `1E+10`.
+An upload needs `card_no` and `student_code` or `staff_phone` (found by header, any order and
+case; 422 `MISSING_COLUMNS`), at most 5000 rows and 1 MB. Each row adds a card; nothing is ever
+ended. An empty `card_no`, or a card the person already holds (even on several rows), is
+unchanged. Row errors: `NO_PERSON_KEY`, `BOTH_KEYS`, `UNKNOWN_STUDENT`, `UNKNOWN_STAFF`,
+`CARD_FORMAT`, `DUPLICATE_CARD` (a new number on two rows), `CARD_TAKEN`, `NOT_IN_ROSTER`,
+`DEVICE_ID_NEEDED`, `CARD_LIMIT`. The preview shows each row; apply checks again under the lock
+and adds the OK rows, giving default device IDs where needed (one `device_people_batch`, sent to
+the devices).
 
 **API** (OWNER/ADMIN, module `ATTENDANCE`;
 [`person-cards.service.ts`](../apps/api/src/devices/person-cards.service.ts),
