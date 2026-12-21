@@ -5,6 +5,7 @@ import {
   BlocksIcon,
   BookMarkedIcon,
   BookOpenCheckIcon,
+  BusIcon,
   CalculatorIcon,
   CalendarClockIcon,
   ClipboardCheckIcon,
@@ -49,6 +50,7 @@ export type NavKey =
   | 'routine'
   | 'diary'
   | 'library'
+  | 'transport'
   | 'assets'
   | 'documents'
   | 'setup'
@@ -270,6 +272,16 @@ export const NAV_ITEMS: NavItem[] = [
     key: 'library',
     href: '/library',
     icon: LibraryBigIcon,
+    group: 'academic',
+    module: 'CORE',
+    roles: STAFF_ROLES,
+  },
+  {
+    // Transport (phase 2 item 5, docs/transport.md): CORE; every staff role reads the routes and
+    // their students, OWNER/ADMIN change them (the API narrows).
+    key: 'transport',
+    href: '/transport',
+    icon: BusIcon,
     group: 'academic',
     module: 'CORE',
     roles: STAFF_ROLES,

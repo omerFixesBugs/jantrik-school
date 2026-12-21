@@ -5,10 +5,8 @@ written in its section. Each item adds its section here (screens, API, tables wi
 checklist, tier, decisions with defaults) in the same PR that builds it, so this file grows one
 section per PR.
 
-**Scope note:** CLAUDE.md still names Phase 1 as the current phase and says "Do NOT build
-transport … yet". The owner asked for item 5 (transport) on 18 Dec 2026. Its PR is built, but it
-merges only after the owner confirms that transport is in scope. Updating CLAUDE.md is the
-owner's (Tier C).
+**Scope note:** the owner asked for item 5 (transport) on 18 Dec 2026 and approved it on 20 Dec
+2026; CLAUDE.md no longer lists transport as "do not build yet" (#172).
 
 | #   | Item                                                                   | Tier             |
 | --- | ---------------------------------------------------------------------- | ---------------- |
@@ -449,6 +447,99 @@ closed_at IS NULL`. Grants `SELECT, INSERT`, UPDATE of the due date, the renewal
   days, at most 366).
 - **P2-4.11 Bulk entry.** Default: a new title (or "add copies") takes N copies at once (at most
   200), each auto-numbered. CSV catalogue import is left.
+
+## Item 5. Transport: vehicles, routes, stops, students per route, driver contact
+
+**In scope:** the owner approved transport on 20 Dec 2026 (CLAUDE.md, #172).
+
+**Tier B, size M.** The institute's vehicles with their drivers' contacts, routes of ordered stops
+with pickup and drop times, which student rides which stop (history kept), capacity, the route's
+roster with a print for the driver and a CSV, the route on the student's page, and a card for the
+guardian. Module CORE; no fees link (money), no SMS, no queue; no table, policy, grant or function
+of an existing table changes.
+
+**Screens** (v3 kit, bn and en; one sidebar item "পরিবহন" for every staff role): `/transport`
+(routes with their vehicle, stops, riders and seats); `/transport/vehicles` (vehicles, drivers
+tap-to-call); `/transport/routes/[id]` (stops in order with their students and counts; add, edit,
+reorder and turn off stops; move or remove a student; students who left, to close); `…/assign`
+(several students to one stop from a class and section picker, in the institute's own words);
+`…/print` (A4 for the driver); a card on the student's page; a line on the guardian's child card.
+
+**API** (all `@RequireModule('CORE')`; every staff role reads, OWNER/ADMIN write): `GET
+/transport/vehicles`, `GET /transport/routes`, `GET …/routes/:id`, `GET /transport/students/:id`.
+OWNER/ADMIN: `POST|PATCH /transport/vehicles[/:id]`, `POST|PATCH /transport/routes[/:id]`, `POST
+…/routes/:id/stops`, `PUT …/routes/:id/stops/order`, `PATCH /transport/stops/:id`, `GET
+…/routes/:id/roster.csv`, `GET /transport/classes`, `GET /transport/candidates`, `POST
+/transport/assignments`, `POST …/assignments/:id/end`. Guardian: `GET /me/children/:id/transport`.
+
+**Tables** (one migration; enums `transport_vehicle_kind`, `transport_assignment_end`). Each:
+`tenant_id` NOT NULL, RLS enabled and forced, wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)`,
+indexes leading with `tenant_id`, composite keys, no DELETE grant (nothing is deleted), exit class
+`INSTITUTE`, isolation test `packages/db/test/transport-rls.test.ts`, listed in
+`schema-safety.test.ts`:
+
+- `transport_vehicles`: registration number and its match key (unique per institute), kind,
+  seats (1–100), driver name and phone (E.164 CHECK), optional helper name and phone, note,
+  active, creator. Grants `SELECT, INSERT`, UPDATE of the details and `is_active`.
+- `transport_routes`: name (partial unique among active routes), code, vehicle (composite,
+  optional), note, active, creator. Grants `SELECT, INSERT`, UPDATE of those.
+- `transport_stops`: route (composite), name, landmark, pickup and drop time (`HH:MM` CHECKs),
+  order, active; `UNIQUE (tenant_id, id, route_id)`. Grants `SELECT, INSERT`, UPDATE of all but
+  the route.
+- `transport_assignments`: student (composite), the stop with its route (composite `(tenant_id,
+stop_id, route_id)`), from date, who; the closing columns (to date, when, who, MOVED or
+  REMOVED; all or none). Partial unique `(tenant_id, student_id) WHERE ended_at IS NULL`. Grants
+  `SELECT, INSERT`, UPDATE of the closing columns only: history.
+- Audit entities `transport_vehicle`, `transport_route`, `transport_stop`, `transport_assignment`
+  (NOT_YET_LISTED).
+
+**Decisions** (pre-approved defaults; refinements say why):
+
+- **P2-5.1 Module.** Default: CORE. A TRANSPORT module key (CLAUDE.md lists transport as a
+  separately billed module) is a `module_key` value and the platform's switch: Tier C, the
+  owner's decision.
+- **P2-5.2 Who.** Default: OWNER/ADMIN manage everything; every staff role reads routes, stops,
+  rosters and vehicles (a teacher needs to know which bus a child takes); a guardian sees their
+  own child's route, stop, times, vehicle number and the driver's and helper's name and phone
+  (tap-to-call) on the child's card, read-only; students see nothing new. Refined: the
+  guardian's phone on a roster, its print and its CSV are OWNER/ADMIN's, as guardians' phones
+  elsewhere (the student profile, the library's overdue list) are not every staff member's.
+- **P2-5.3 Vehicles.** Default: registration number (trimmed, unique per institute,
+  case-insensitive), kind (BUS, MINIBUS, MICROBUS, VAN, CNG, OTHER), seats 1–100, driver name and
+  phone (`normalizeBdPhone`), optional helper name and phone, a note, active. Never deleted
+  (turned off); the driver is contact data, not an account. Refined: the duplicate check also
+  ignores spaces, hyphens and dots and reads Bangla digits as ASCII (`registration_key`), as one
+  plate is typed many ways (409 `VEHICLE_DUPLICATE`); a vehicle on an active route is not turned
+  off (409 `VEHICLE_IN_USE`).
+- **P2-5.4 Routes and stops.** Default: a route's name is unique among active routes (409
+  `ROUTE_DUPLICATE`), optional code and vehicle (one vehicle may serve several routes), a note;
+  stops ordered, with name, landmark, pickup and drop time (each optional); reordered; turned
+  off, never deleted; a stop with students is not turned off (409 `STOP_IN_USE` with the count).
+  Refined: a route with students is not turned off either (409 `ROUTE_IN_USE`), and only an
+  active vehicle is given to a route (422 `VEHICLE_INACTIVE`).
+- **P2-5.5 Students per route.** Default: an assignment links a student to a stop from a date
+  (today in Dhaka, or up to 30 days back; 422 `START_DATE`); one open assignment per student (the
+  partial unique index and the student's advisory lock); a move closes the old one and opens
+  another; "remove from transport" closes it; history only grows. Only a student with a current
+  enrolment (ACTIVE, enrolled this year) is assigned (422 `NOT_ENROLLED` with the ids). Rosters
+  list those; open assignments of students who left are listed apart, to close. Several students
+  (at most 100) to one stop at once from a class and section picker, in `useLabel()` words.
+  Refined: an assignment runs from its date to `to_date`, the day before the change's date, so a
+  change never starts before the open one's start (422 `START_DATE`); a student already on that
+  stop is left as is.
+- **P2-5.6 Capacity.** Default: open assignments on a vehicle's active routes against its seats;
+  over is 409 `VEHICLE_FULL` (seats, riders, adding) unless OWNER/ADMIN confirm, audited; a route
+  without a vehicle has no limit and says so. Checked on assigning, on giving a route a vehicle
+  or opening it again, and on lowering seats, under the vehicle's advisory lock. Students who
+  left count until their assignment is closed.
+- **P2-5.7 Rosters and print.** Default: the route page lists stops in order with their students
+  (name, class, section and roll in the institute's words, the guardian's phone) and counts; a
+  print for the driver (A4, stop by stop, times and phones); a CSV (BOM, ASCII digits,
+  formula-safe `toCsv`).
+- **P2-5.8 The student's page.** Default: shows the current route and stop (and earlier ones),
+  with a link to the route.
+- **P2-5.9 Left.** Default: the fees link (money), GPS or live tracking, SMS to guardians, bus
+  attendance, trips with dates, fuel and maintenance (money), driver accounts.
 
 ## Item 6. Asset register: QR labels, location, condition, maintenance notes
 
