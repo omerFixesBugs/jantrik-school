@@ -678,8 +678,11 @@ there is a default; with no exam to start from the sheet is the rules form alone
   `sourceExamId`. The source: not a uuid, missing or another institute's 404 `SOURCE_NOT_FOUND`;
   this exam 422 `SAME_EXAM`; no dated paper 422 `NO_PATTERN`; over 120 days 422 `PATTERN_TOO_LONG`.
 - **The sheet:** the list loads when it opens (a failed load offers a retry; the rules still work);
-  the papers not in the pattern are listed apart with their current date and do not block apply;
-  the preview, conflicts, inline confirm and apply are the generator's.
+  the papers not in the pattern are listed apart with their current date and do not block apply,
+  but a source that dates none of this exam's papers keeps apply off with that reason; out of days
+  under a pattern advises more exam days or rules (a start time or papers a day cannot help); a
+  preview drafted in one mode is never shown under the other; the preview, conflicts, inline
+  confirm and apply are the generator's.
 
 ## Invigilation (workload item 9, [plan](plans/workload-items.md))
 
