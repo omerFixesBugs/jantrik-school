@@ -12,6 +12,7 @@ import {
   checkReader,
   DEFAULT_CARDS_FILTER,
   pageCount,
+  pager,
   panelState,
   personQuery,
   previewCardNo,
@@ -138,6 +139,17 @@ describe('the list filters', () => {
     expect(pageCount(0, 50)).toBe(1);
     expect(pageCount(50, 50)).toBe(1);
     expect(pageCount(51, 50)).toBe(2);
+  });
+
+  it('shows the pager with more than one page, and past the end goes back to the last page', () => {
+    expect(pager(1, 0, 50)).toBeNull();
+    expect(pager(1, 50, 50)).toBeNull();
+    expect(pager(1, 120, 50)).toEqual({ page: 1, pages: 3, prev: null, next: 2, pastEnd: false });
+    expect(pager(3, 120, 50)).toEqual({ page: 3, pages: 3, prev: 2, next: null, pastEnd: false });
+    // An old link, or the last card of the last page ended: no rows here, but a way back.
+    expect(pager(5, 120, 50)).toEqual({ page: 5, pages: 3, prev: 3, next: null, pastEnd: true });
+    expect(pager(2, 50, 50)).toEqual({ page: 2, pages: 1, prev: 1, next: null, pastEnd: true });
+    expect(pager(4, 0, 50)).toEqual({ page: 4, pages: 1, prev: 1, next: null, pastEnd: true });
   });
 });
 
