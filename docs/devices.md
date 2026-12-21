@@ -57,6 +57,7 @@ API devices worker ── TenantJobRunner.run(tenantId) ◀───────
   [`device-people.ts`](../packages/shared/src/device-people.ts) (default IDs, CSV import),
   [`device-log.ts`](../packages/shared/src/device-log.ts) (reading a device log file, its rows'
   groups),
+  [`person-cards.ts`](../packages/shared/src/person-cards.ts) (card numbers, the cards CSV),
   [`staff-attendance.ts`](../packages/shared/src/staff-attendance.ts) (staff day and month).
   Request and response shapes:
   [`devices-api.ts`](../packages/shared/src/devices-api.ts),
@@ -69,6 +70,7 @@ API devices worker ── TenantJobRunner.run(tenantId) ◀───────
 - **Screens:** [`/attendance/devices`](<../apps/web/src/app/(app)/attendance/devices>) (devices,
   setup guide, live feed, alerts, addresses), its `people` page (device IDs) and its `import`
   page (a device log file),
+  [`/attendance/cards`](<../apps/web/src/app/(app)/attendance/cards>) (RFID cards, below),
   [`/attendance/staff`](<../apps/web/src/app/(app)/attendance/staff>), device cards in the
   attendance settings, the today page, the take screen and a dashboard alert. Components:
   [`components/devices`](../apps/web/src/components/devices),
@@ -426,6 +428,92 @@ On the devices screen and the owner's and admin's dashboard, for active devices
   (422 `MISSING_COLUMNS`). A preview with an error per row, then apply, which checks again under
   the institute's device-people lock and writes only the OK rows (swaps in one file work). At most
   5000 rows and 1 MB.
+
+## Cards
+
+RFID cards that students and staff tap on a USB card reader (phase 2 item 9b-1; the plan is
+[plans/phase2.md](plans/phase2.md) → Item 9, decisions P2-9.2 to P2-9.5 and P2-9.16). This part
+keeps who holds which card; the kiosk that turns a tap into a punch comes with items 9a and 9b-2.
+Owners and admins only, module `ATTENDANCE`; card numbers are never shown to other roles.
+
+- **A card belongs to one person** (`person_cards`): a student or a staff member (one of the two,
+  a CHECK), its normalised number, an optional one-line note (at most 200 characters), who added
+  it and when, and, once ended, when, by whom and why (LOST, REPLACED, RETURNED, MISTAKE, OTHER).
+  Ending keeps the row, so who held a number on a day stays answerable: the app role cannot delete
+  a card and may update only the ending columns ([database.md](database.md) → RFID cards).
+- **The number** goes through `normalizeCardNo(raw, format)`
+  ([`person-cards.ts`](../packages/shared/src/person-cards.ts)) everywhere: the panel, the page's
+  search, the CSV and the Test reader, and the API again (422 `CARD_FORMAT`). Bangla digits become
+  ASCII; spaces, `-` and `:` are dropped; with the institute's format DECIMAL only digits are
+  allowed, with HEX up to 16 hexadecimal characters, turned into decimal; leading zeros are
+  dropped; the result is 3 to 20 digits (`^[1-9][0-9]{2,19}$`, a CHECK too). The format is
+  **Attendance → Settings → Card readers → Card number format** (`kiosk_card_format`). Stored
+  numbers are always decimal, so changing the format keeps the cards already given.
+- **One active holder per number** in an institute (partial unique index
+  `person_cards_active_no`; 409 `CARD_TAKEN` names the holder, maybe the same person) and **at
+  most 3 active cards a person** (409 `CARD_LIMIT`). Both are checked under the institute's
+  device-people lock, so two adds at once cannot both pass. Another institute may use the same
+  number.
+- **Who can hold a card:** a student who is not deleted; a staff member with an active staff role
+  and a profile (another institute's staff: 422 `NOT_STAFF`). Others' panels show their cards but
+  offer no add.
+- **A card needs a device ID** (the kiosk will punch under it). Adding the first card to someone
+  without one gives them their default ID (as "assign default IDs" would, above), audited as one
+  `device_people_batch` with source `DEFAULTS` and sent to every active device. If that default
+  is taken, or they have none (a student not enrolled this year), the add is 409
+  `DEVICE_ID_NEEDED` and the panel links to the people page.
+- **Ending** a card needs a reason and the card's `updatedAt`: an older copy is 409 `STALE`, an
+  ended card 409 `CARD_ENDED`. Its number is free again at once.
+
+**Screens.**
+
+- **The Cards panel** on a student's page (loaded on its own when shown; a note with "Try again"
+  if it cannot load) and, as staff have no page, in a dialog from the card icon on a staff
+  member's card in the staff list: the active cards with their note and who added them, an add
+  form, the ended cards. **Adding with a reader:** click the number field and tap the card on a
+  reader plugged into that computer; it types the number and presses Enter, which adds it. The
+  number as it will be saved shows while typing (leading zeros dropped, hex turned into decimal).
+- **`/attendance/cards`** (the attendance tabs' "Cards"): find a card number, a name or a student
+  code (click the search and tap a card to see who holds it), active, ended or all, students or
+  staff, 50 a page, newest first. A student's card links to their page, and an active card can be
+  ended from the list. The filters stay in the URL.
+- **Test reader** (P2-9.4), on the same page: tap a card, type the number printed on it, and see
+  whether they agree as this institute reads numbers. Readers and prints often disagree (byte
+  order, 8 hex digits or 10 decimal ones): a CSV of printed numbers is only safe when they agree;
+  otherwise add those cards by tapping. Nothing is sent to the server.
+
+**CSV** (P2-9.16). The download lists this year's active students, then active staff, then anyone
+else with an active card: a row per active card, or one row with an empty `card_no`
+(`student_code`, `staff_phone`, `card_no`, then name, class, section, role and since; UTF-8 with a
+BOM, ASCII digits, Bangla or English names). An upload needs `card_no` and `student_code` or
+`staff_phone` (found by header, any order and case; 422 `MISSING_COLUMNS`), at most 5000 rows and
+1 MB. Each row adds a card; nothing is ever ended. An empty `card_no`, or a card the person already
+holds, is unchanged. Row errors: `NO_PERSON_KEY`, `BOTH_KEYS`, `UNKNOWN_STUDENT`, `UNKNOWN_STAFF`,
+`CARD_FORMAT`, `DUPLICATE_CARD` (the number on two rows), `CARD_TAKEN`, `CARD_LIMIT`,
+`DEVICE_ID_NEEDED`. The preview shows each row; apply checks again under the lock and adds the OK
+rows, giving default device IDs where needed (one `device_people_batch`, sent to the devices).
+
+**API** (OWNER/ADMIN, module `ATTENDANCE`;
+[`person-cards.service.ts`](../apps/api/src/devices/person-cards.service.ts),
+[`person-cards-csv.service.ts`](../apps/api/src/devices/person-cards-csv.service.ts)):
+
+| Route                                   | What                                                          |
+| --------------------------------------- | ------------------------------------------------------------- |
+| `GET /attendance/cards`                 | `q`, `status` (ACTIVE, ENDED, ALL), `kind`, `page`: 50 a page |
+| `GET /attendance/cards/person`          | `studentId` or `staffUserId`: active and ended cards          |
+| `POST /attendance/cards`                | `{studentId \| staffUserId, cardNo, note?}`                   |
+| `POST /attendance/cards/:id/end`        | `{reason, updatedAt}`                                         |
+| `GET /attendance/cards.csv`             | `locale` bn or en                                             |
+| `POST /attendance/cards/import/preview` | multipart `file`: what each row would do                      |
+| `POST /attendance/cards/import/apply`   | the same file: adds the OK rows                               |
+
+**Audit:** `person_card` (CREATE on add, UPDATE on end) and `person_cards_batch` (a CSV apply, with
+every card it added); both NOT_YET_LISTED, so kept 7 years ([exit.md](exit.md) → Retention). The
+table's exit class is INSTITUTE (exported with the institute, as `device_people`).
+
+**Demo:** Shapla's first ten students with a device ID (by code) hold cards `3510000101` to
+`3510000110`, and its first two staff who are not the owner the next two
+([`demo-devices.ts`](../packages/db/src/seed/demo-devices.ts)).
 
 ## Students: registers from punches
 
