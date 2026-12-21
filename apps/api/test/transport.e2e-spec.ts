@@ -704,9 +704,23 @@ describe('transport', () => {
           });
           ids.push(x.id);
         }
+        // `off` is also the demo guardian's child (their card is checked below).
+        const g = await tx.guardian.findFirstOrThrow({ where: { phone: guardianPhone } });
+        await tx.studentGuardian.create({
+          data: {
+            tenantId: s.tenantId,
+            studentId: ids[1]!,
+            guardianId: g.id,
+            relation: 'FATHER',
+            isPrimary: true,
+          },
+        });
         return ids as [string, string];
       });
       await assign({ stopId: st.id, studentIds: [still, off] }).expect(200);
+      const before = (await api(h, guardian).get(`/me/children/${off}/transport`).expect(200))
+        .body as ChildTransport;
+      expect(before.assignment).toMatchObject({ stop: { id: st.id } });
       await admin().post(`/students/${off}/deactivate`).expect(200);
     });
 
@@ -726,6 +740,8 @@ describe('transport', () => {
           .body as StudentTransport;
         expect(view.current).toMatchObject({ stop: { id: st.id } });
       }
+      // The guardian's card: their deactivated child is nobody (as before this fix).
+      await api(h, guardian).get(`/me/children/${off}/transport`).expect(404);
     });
 
     it('the route page: apart for OWNER/ADMIN only; the counts keep their seat until it ends', async () => {
@@ -741,6 +757,10 @@ describe('transport', () => {
         expect(d.stops[0]!.students.map((x) => x.studentId)).toEqual([still]);
         expect(d.riders).toBe(2);
       }
+      // The driver's list (the CSV, and the print from the stops) never names them.
+      const csv = await admin().get(`/transport/routes/${r.id}/roster.csv?locale=en`).expect(200);
+      expect(csv.text).toContain(`TR-${s.year}-D01`);
+      expect(csv.text).not.toContain(`TR-${s.year}-D02`);
     });
 
     it('OWNER/ADMIN end the ride of a deactivated student', async () => {

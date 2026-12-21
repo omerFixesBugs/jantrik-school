@@ -8,7 +8,8 @@ import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 /**
  * Who the signed-in person is in transport (phase 2 item 5, P2-5.2), the institute's calendar day
  * and the advisory locks. The routes' roles decide who reads (every staff role) and who writes
- * (OWNER/ADMIN); `manages()` only decides whether guardians' phones are shown.
+ * (OWNER/ADMIN); `manages()` only decides whether guardians' phones and deactivated students are
+ * shown.
  */
 @Injectable()
 export class TransportAccessService {
