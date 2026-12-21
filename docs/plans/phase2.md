@@ -8,20 +8,21 @@ section per PR.
 **Scope note:** the owner asked for item 5 (transport) on 18 Dec 2026 and approved it on 20 Dec
 2026; CLAUDE.md no longer lists transport as "do not build yet" (#172).
 
-| #   | Item                                                                   | Tier             |
-| --- | ---------------------------------------------------------------------- | ---------------- |
-| 1   | Self-serve UX: setup checklist, trial banner, locked-module page       | B                |
-| 2   | Exam tools part 1: question bank and paper builder                     | B                |
-| 3   | Admission CRM: leads, sources, stages, follow-ups, convert             | B                |
-| 4   | Library: books with barcodes, members, issue and return, overdue list  | B                |
-| 5   | Transport: vehicles, routes, stops, students per route, driver contact | B (see the note) |
-| 6   | Asset register: QR labels, location, condition, maintenance notes      | B                |
-| 7a  | Recycle bin with a 30-day restore                                      | C (draft)        |
-| 7b  | Support tickets from an institute to the platform                      | C (draft)        |
-| 7c  | Balance sheet and cash flow from the existing ledger                   | C (draft)        |
-| 8a  | Plan only: SMS recharge and voice SMS (the build: C, a small B part)   | A                |
-| 8b  | Plan only: government reports, BANBEIS, EMIS, stipend (the build: B)   | A                |
-| 8c  | Plan only: institute website builder (the build: B, then C)            | A                |
+| #   | Item                                                                      | Tier             |
+| --- | ------------------------------------------------------------------------- | ---------------- |
+| 1   | Self-serve UX: setup checklist, trial banner, locked-module page          | B                |
+| 2   | Exam tools part 1: question bank and paper builder                        | B                |
+| 3   | Admission CRM: leads, sources, stages, follow-ups, convert                | B                |
+| 4   | Library: books with barcodes, members, issue and return, overdue list     | B                |
+| 5   | Transport: vehicles, routes, stops, students per route, driver contact    | B (see the note) |
+| 6   | Asset register: QR labels, location, condition, maintenance notes         | B                |
+| 7a  | Recycle bin with a 30-day restore                                         | C (draft)        |
+| 7b  | Support tickets from an institute to the platform                         | C (draft)        |
+| 7c  | Balance sheet and cash flow from the existing ledger                      | C (draft)        |
+| 8a  | Plan only: SMS recharge and voice SMS (the build: C, a small B part)      | A                |
+| 8b  | Plan only: government reports, BANBEIS, EMIS, stipend (the build: B)      | A                |
+| 8c  | Plan only: institute website builder (the build: B, then C)               | A                |
+| 9   | Plan only: card-punch kiosk with a USB reader (the build: B, 9a and 9c C) | A                |
 
 ## Rules every item follows
 
@@ -1313,6 +1314,247 @@ class `INSTITUTE`, audit entities (NOT_YET_LISTED), isolation test
   github.com), which keeps institutes' pages away from the app's address, cookies and reputation?
 - Results by roll on the public site, as the boards publish them (roll and GPA, no name)? Default:
   no; results stay in the guardian app.
+
+## Item 9. Card-punch kiosk (USB RFID reader)
+
+**Plan only (this PR is Tier A). The build: 9a Tier C (small; the owner merges it first), 9b Tier
+B (size L), 9c Tier C (a later draft, only if asked).** An institute without a ZKTeco device
+records arrivals and departures with RFID cards: a cheap USB reader on an office PC or a 10"
+tablet, and a full-screen Jantrik page. A tap shows the person's name, photo and class or role,
+and is stored as a punch that goes through the same processing as a device's: the arrival and
+LATE, the register at the cutoff, the entry, exit and absent SMS, staff in and out times, the live
+feed and review. Module `ATTENDANCE`. The reader facts and what to buy:
+[devices-supported.md → The USB reader for the card kiosk](../devices-supported.md#the-usb-reader-for-the-card-kiosk).
+
+```
+USB reader ──types "2785713557" + Enter──▶ kiosk page (full screen, focus kept, reader-speed check)
+                                              │ POST /attendance/kiosk/:deviceId/taps
+                                              ▼
+API, the operator's session ── normalise → person_cards (active) → device_people (device ID)
+   │  the same person and direction within N minutes? → REPEAT, nothing stored
+   │  kiosk_store_punches(device, now, rows)          (definer function, 9a)
+   ▼
+device_punches (verify 4 = card)  +  the existing job "process-punches" {tenantId}
+   └─ the same rules as a ZKTeco punch (devices.md → Processing punches)
+```
+
+**What is there today** (read on 21 Dec 2026): every attendance rule reads `device_punches` by
+device ID: `PunchProcessingService` (outcomes, entry and exit SMS), `DeviceAttendanceService` (a
+student's and a staff member's day, under the punch lock), `DeviceArrivalsService` (arrivals,
+`devicesSeenRecently`, the people `closeDecision` counts) and the feed and review screens.
+`jantrik_app` has no INSERT on `device_punches`: the receiver writes through the `ingest_*`
+functions, the log import through `import_store_punches` (owned by `jantrik_ingest`, EXECUTE to
+`jantrik_app` only, the institute and user from the signed context). An imported punch never sends
+SMS (`importId` set) and each call writes a batch row, so the import function cannot carry live
+taps. `attendance_devices.serial_no` NULL means a file-import device; `device_brand` has only
+ZKTECO. No card number reaches Jantrik from a ZKTeco device (commands carry the ID and the name;
+other uploads are drained and dropped).
+
+**9a (Tier C, small): the way in.** One migration and its tests:
+
+- `attendance_devices.kind` (new enum `device_kind`: TERMINAL, KIOSK; NOT NULL, default TERMINAL;
+  CHECK `kind <> 'KIOSK' OR serial_no IS NULL`), set at INSERT only (no UPDATE grant).
+- `kiosk_store_punches(p_device_id uuid, p_now timestamptz, p_rows jsonb)`, returning per row
+  `(u, t, stored, flags)`: SECURITY DEFINER, owned by `jantrik_ingest`, `search_path` pinned,
+  EXECUTE to `jantrik_app` only. The institute and user come from the signed context (else 42501);
+  the device must be an active KIOSK device of that institute, locked `FOR NO KEY UPDATE` as the
+  receiver locks one (another institute's is "not found"); `p_now` at most a minute ahead of the
+  database's clock. At most 50 rows `[{u, t, d}]`: `u` a device ID held in `device_people` (else
+  the whole call is refused), `t` the wall-clock time in the institute's zone (seconds) from
+  `p_now` − 12 hours to `p_now` + 1 minute, `d` IN or OUT. The function sets `verify_type` 4
+  (card), `state` 0 or 1, `received_at` = `p_now`, `punched_at` and `local_date` from the zone,
+  `OUTSIDE_HOURS` from the settings' device hours and the per-minute cap (`BURST` held, dropped
+  over 5×) as `ingest_store_punches` does, and the device's `last_punch_at` and `last_seen_at`;
+  `ON CONFLICT` on the dedupe key does nothing.
+- `kiosk_seen(p_device_id uuid, p_now timestamptz)`: the page's heartbeat; sets `last_seen_at` of
+  an active KIOSK device of the context's institute.
+- `import_store_punches` refuses a KIOSK device.
+- Tests `packages/db/test/kiosk-punches.test.ts`; `schema-safety.test.ts` pins the functions'
+  owner, grants and `search_path`.
+
+**9b (Tier B): the rest**, after 9a: the cards, the settings columns, the API, the pages, the
+cutoff change, demo data and tests below. **9c (Tier C, a draft only if asked):** a kiosk login
+without a person (P2-9.12).
+
+**Screens** (v3 kit, bn and en): the new-device form gains "How it connects: Card kiosk (USB
+reader on a PC or tablet)" (name, gate, direction; no serial number); `/attendance/kiosk` (pick an
+active kiosk); `/attendance/kiosk/[deviceId]` (the kiosk: full screen, no sidebar or header, as
+`AppFrame` skips the shell for this route); `/attendance/kiosk/[deviceId]/assign` (tap to assign,
+with the **Test reader** box); a **Cards** panel on the student and staff pages;
+`/attendance/cards` (find a card number, list, CSV import and export); the attendance settings
+gain the kiosk's three fields.
+
+**API** (all `@RequireModule('ATTENDANCE')`). OWNER, ADMIN, STAFF: `GET /attendance/kiosks`,
+`GET /attendance/kiosk/:deviceId/config` (name, direction, the settings, the server's time, the
+labels), `POST …/taps` (`{taps: [{id, cardNo, at?}]}`, at most 50), `POST …/seen`,
+`GET …/photo/:ticket`. OWNER/ADMIN: `GET /attendance/cards` (search, filters, paged),
+`GET /attendance/cards/person` (`?studentId` or `?staffUserId`), `POST /attendance/cards`,
+`POST /attendance/cards/:id/end`, `GET /attendance/cards/assign-list` (a section in roll order,
+or the staff, with their cards), `GET /attendance/cards.csv`,
+`POST /attendance/cards/import/preview`, `POST …/import/apply`.
+
+**Tables** (9b, one migration):
+
+- `person_cards`: `id`, `tenant_id` NOT NULL; exactly one of `student_id` (composite to
+  `students (tenant_id, id)`) and `staff_user_id` (composite to
+  `staff_profiles (tenant_id, user_id)`; CHECK); `card_no` (the normalised number, CHECK
+  `^[1-9][0-9]{2,19}$`); `note` (≤ 200); `created_by_id`, `created_at`, `updated_at`; the ending
+  columns `ended_at`, `ended_by_id`, `end_reason` (new enum `card_end_reason`: LOST, REPLACED,
+  RETURNED, MISTAKE, OTHER; all or none, CHECK). RLS enabled and forced, wrapped
+  `tenant_isolation`, `UNIQUE (tenant_id, id)`, partial unique
+  `person_cards_active_no (tenant_id, card_no) WHERE ended_at IS NULL` (one holder per number per
+  institute; another institute may use the same number), indexes leading with `tenant_id`
+  (`(tenant_id, student_id)`, `(tenant_id, staff_user_id)`). Grants `SELECT, INSERT`, UPDATE of
+  the ending columns and `updated_at` only; no DELETE (who held a card on a day stays answerable).
+  Exit class `INSTITUTE` (as `device_people`). Isolation test
+  `packages/db/test/person-cards-rls.test.ts`, listed in `schema-safety.test.ts`. Audit entities
+  `person_card` and `person_cards_batch` (a CSV apply; NOT_YET_LISTED).
+- `attendance_settings` gains `kiosk_repeat_minutes` (SMALLINT NOT NULL DEFAULT 5, CHECK 1–60),
+  `kiosk_out_from` (TIME NOT NULL DEFAULT '12:00') and `kiosk_card_format` (new enum
+  `kiosk_card_format`: DECIMAL, HEX; default DECIMAL): plain columns under the table's existing
+  grants, as `20261215090000_attention_attendance_percent` added one.
+
+**Decisions** (defaults; the owner confirms them with 9a):
+
+- **P2-9.1 Recording path: a kiosk is a device.** Default: each kiosk is an `attendance_devices`
+  row of kind KIOSK; a tap is a row in `device_punches` stored by `kiosk_store_punches` (9a), then
+  the existing `process-punches` job (no new queue). Why: the arrival, LATE, the cutoff and its
+  hold-backs, the entry, exit and absent SMS, staff days, the feed, review, retention and the export
+  all read `device_punches` by device ID; a direct call into the attendance services would need a
+  second copy of each rule and would leave taps out of the feed and review. Why a new function:
+  `jantrik_app` cannot insert punches, and the import function marks punches imported (no SMS, a
+  batch per call). The cost: 9a is Tier C, although the rest is B (asked below).
+- **P2-9.2 Cards belong to people.** Default: `person_cards` (above). A person holds up to 3 active
+  cards (409 `CARD_LIMIT`: a spare, or a replacement before the old one is found); a card number
+  has one active holder per institute (409 `CARD_TAKEN`, naming the holder). Ending a card keeps
+  its row. Assigning a card to someone with no device ID gives them the default ID through the
+  device-people service and its lock (devices.md → Device IDs); a collision is 409
+  `DEVICE_ID_NEEDED` with "set an ID". Who can hold a card: as a device ID (any existing student;
+  staff with an active staff role and a profile). Card numbers are shown to OWNER/ADMIN only.
+- **P2-9.3 Normalising a number.** Default: `normalizeCardNo(raw, format)` in `packages/shared`,
+  used by the page, the API and the CSV: trim; Bangla digits to ASCII; drop spaces, `-` and `:`;
+  DECIMAL: digits only; HEX: `0-9`, `a-f` up to 16, turned into decimal (BigInt); leading zeros
+  dropped (some readers pad to 10 digits, others do not); then 3 to 20 digits. Anything else is
+  refused (`CARD_FORMAT`), for example the Wiegand-26 print form `078,22016` (facility, card).
+  `kiosk_card_format` applies to every kiosk of the institute: DECIMAL, or HEX for a reader set to
+  hex.
+- **P2-9.4 Which number is stored.** Default: the number the kiosk's own reader types, normalised.
+  There is no standard way to turn a card into a number (sources in devices-supported.md), so a
+  ZKTeco device, a USB reader and the print on the card may disagree, and so may readers of
+  different makes (byte order, 8 hex digits or 10 decimal ones, part of an EM card's 40 bits or all
+  of them). Hence: assign by tapping (P2-9.5); import a CSV of printed numbers only after the
+  **Test reader** box (tap a card, see the number read beside what is printed) shows they agree;
+  one reader model per institute is advised. EM 125 kHz and Mifare 13.56 MHz cards each need a
+  reader of their type (or a dual-frequency one). Jantrik never receives a ZKTeco device's card
+  numbers, so nothing has to match between a device and a kiosk.
+- **P2-9.5 Assigning.** Default: three ways, OWNER/ADMIN only, audited. (1) The **Cards** panel on
+  a student's or staff member's page: type the number, or tap the card on a reader plugged into
+  that computer; end a card with a reason. (2) **CSV** (`student_code` or `staff_phone`, and
+  `card_no`), like the device ID CSV: a preview with an error per row, then apply under the
+  device-people lock; at most 5000 rows and 1 MB; the export lists everyone with their active
+  cards (UTF-8 with a BOM, ASCII digits). (3) **Tap to assign** on the kiosk: pick a section (roll
+  order) or the staff list; the page says "tap Rahim's card (roll 3)", a tap assigns and moves on;
+  skip, and undo the last (ends it as MISTAKE). A card already held shows its holder and is never
+  moved silently: end it there first.
+- **P2-9.6 The page.** Default: a **Start** button (full screen and sound need a user gesture),
+  then full screen with no navigation, the screen kept on (a wake lock), and the focus kept on a
+  hidden input (refocused on blur and every second). **Readers only:** a number counts when all
+  its characters arrive within 500 ms of the first and end with Enter (a keyboard-type reader types
+  the whole number at once); slower typing is dropped silently, so nobody types a friend's number;
+  the 500 ms is checked on the first real reader. Each tap shows a large panel: the photo (a student's, when
+  there is one; initials otherwise), the name, the class and section in the institute's words
+  (`tenant_labels`) and the roll, or the staff role; IN or OUT with the time, or "already recorded
+  at 07:52", "card not assigned (…3557)", "not active: see the office"; colour, icon and words
+  together (never colour alone). A Web Audio tone per outcome, made in code (no sound files):
+  rising for IN, falling for OUT, one short note for a repeat, a low double note for unknown or
+  refused, three quick notes for "saved, will send". The last 3 taps stay listed for 10 seconds,
+  then clear. bn and en (a switch on the page). Laid out for 1366 × 768 and a 10" tablet (1280 ×
+  800 and 800 × 1280). Leaving: hold a corner for 3 seconds, then confirm.
+- **P2-9.7 Repeat taps.** Default: a tap within `kiosk_repeat_minutes` (default 5, 1–60) of the
+  same person's last counted punch in the same direction, on any device of the institute, is
+  REPEAT: shown, not stored. Then the function's dedupe (the same second) and the per-minute cap
+  apply as for a device. Two racing reads store at most one row per second, and processing takes
+  the first IN anyway (`firstCountingIn`).
+- **P2-9.8 In or out.** Default: an IN kiosk records IN, an OUT kiosk OUT; a BOTH kiosk records IN
+  before `kiosk_out_from` (default 12:00) and OUT from then on, as a device's automatic state by
+  time does. No LATE label on the kiosk (the register and the today page show it).
+- **P2-9.9 Offline.** Default: queue, as a teacher's register draft does
+  ([attendance.md → Drafts on the phone](../attendance.md#drafts-on-the-phone-never-lose-a-teachers-work)).
+  A tap that cannot be sent is kept in `localStorage` (`jantrik.kiosk:<user>:<tenant>:<device>`:
+  the normalised number, the tap's time and the page's own id; never names or photos), shown as
+  "saved, will send" with the last 4 digits and its own tone, and sent in order with backoff, on
+  `online` and when the tab is visible. Its time is the browser's clock corrected by the server
+  time of the last answer. The server takes `at` only in the past and up to 12 hours (older taps
+  are dropped and counted on the page; at most 500 kept). A tap sent more than 10 minutes late gets
+  no entry or exit SMS (the real-time rule, `sendsSms`) but still makes an arrival, and turns a
+  device-written ABSENT into LATE (devices.md → Students: registers from punches). The page calls
+  `…/seen` every 60 seconds, so while no kiosk or device calls in, the cutoff holds the registers
+  back (`DEVICE_OFFLINE`). Refusing taps while offline was rejected: a gate cannot stop for the
+  network. Known limit: with a ZKTeco device online and the kiosk offline at the cutoff, the
+  register closes without the kiosk's taps and absent SMS go; the late taps then make those
+  students LATE (an absent SMS already sent cannot be taken back).
+- **P2-9.10 Who runs it (Tier B).** Default: a normal session of OWNER, ADMIN or STAFF; a
+  dedicated STAFF account for each kiosk is advised (it sees little if someone leaves the page).
+  The lock is on the screen only and is not a security boundary: the browser holds that session.
+  Tap to assign is OWNER/ADMIN; TEACHER, ACCOUNTANT and GUARDIAN get 403. Sessions slide 30 days
+  (auth.md → Session), so a kiosk used daily stays signed in. The setup notes describe a
+  browser's own kiosk mode (Chrome's `--kiosk`, Android's screen pinning).
+- **P2-9.11 A tap's answer.** Default: per tap `{id, outcome, at, person?}`, the outcome one of
+  IN, OUT, REPEAT, UNKNOWN_CARD, NOT_ACTIVE (a student not ACTIVE or deleted, staff without an
+  active role: nothing stored) and REFUSED (`CARD_FORMAT`, no device ID). `person` holds only what
+  the panel shows (name, class, section and roll or the role, a photo ticket). The photo comes
+  through `GET …/photo/:ticket` (a Redis ticket for that one person, 120 seconds, bound to the user
+  and the institute), since STAFF cannot read `GET /students/:id/photo`.
+- **P2-9.12 A kiosk login without a person (9c, Tier C, a draft only if asked).** Default spec:
+  `kiosk_credentials` (a tenant table: the kiosk device, composite; `token_hash` (SHA-256); a
+  name; who made it; `last_used_at`, `last_ip`; `revoked_at`, `revoked_by_id`; exit class
+  `WORKING`, the hash never exported). OWNER/ADMIN make a pairing code on the kiosk's device page
+  (8 digits, 10 minutes, one use, 5 tries; kept in Redis as an HMAC) and type it at `/kiosk/pair`
+  on the tablet, which gets a 256-bit token in an HttpOnly, Secure, SameSite=Strict, host-only
+  cookie `jantrik_kiosk` with `Path=/api/kiosk`. The token reaches only the kiosk's own routes
+  (config, taps, seen, photo) through its own guard; the context carries the institute and the
+  credential and no user, so `kiosk_store_punches` is amended for it. It reads nothing but the
+  config and the tapped person's panel. Limits: 60 taps a minute and 600 an hour; 30 unknown cards
+  in 10 minutes lock it for 10 minutes and tell OWNER/ADMIN. Revoked at once from the device page
+  (a Redis list, as sessions are); deactivating the kiosk device revokes its credentials. A stolen
+  tablet can post taps for the cards its holder has and see those people's panels, nothing more,
+  until revoked.
+- **P2-9.13 Limits and audit.** Default: `POST …/taps` 120 requests a minute per kiosk; 30 unknown
+  cards in 10 minutes pause the kiosk for 2 minutes (429 `KIOSK_SLOW_DOWN`), so names cannot be
+  fished out by guessing numbers; the per-user limit stays. Audited: cards (`person_card`,
+  `person_cards_batch`), creating and changing a kiosk (`attendance_device`) and the settings.
+  Taps are punches, not audit entries.
+- **P2-9.14 The cutoff, alerts and screens with kiosks.** Default: `NOT_ON_DEVICE` also counts a
+  student as able to punch when they have an active card and a device ID and an active kiosk
+  exists (besides an add confirmed on an active device). `devicesSeenRecently` needs no change (a
+  kiosk's heartbeat sets `last_seen_at`). A kiosk has no commands, sync state, clock samples or
+  OFFLINE alert (it is closed after the gate hours; asked below). Code that reads "no serial
+  number" as "file import" (the setup guide, the people screen's sync column, the import's device
+  list, `activeDeviceIds`) reads `kind` instead.
+- **P2-9.15 Demo, tests and budget.** Default: the demo gets a BOTH kiosk "Office card kiosk" and
+  cards for ten Shapla students and two staff. Tests: shared unit (`normalizeCardNo`, the reader
+  timing, direction by time, repeat); db (9a's function: no context, another institute, a
+  non-kiosk device, the window, an unknown ID, dedupe, the cap, `last_seen_at`, the import refusing
+  a kiosk; `person-cards-rls.test.ts`); API e2e `kiosk.e2e-spec.ts` (a tap to IN, processing to an
+  arrival and an entry SMS in the fake provider, repeat, unknown, inactive, another institute's
+  card, a queued tap 15 minutes late without SMS, roles, limits, cards and the CSV); Playwright
+  `kiosk.spec.ts` (sign in once; a simulated reader: `keyboard.type` with a 10 ms delay, then
+  Enter; slow typing ignored; offline and back with `context.setOffline`; tap to assign). Budget:
+  no new dependency; the kiosk route's own JavaScript at most 30 KB gzipped; ≤ 3 s to interactive
+  at 390 px, 4× CPU, slow 4G (`apps/web/perf/measure.mjs`); light first.
+
+**Open questions for the owner:**
+
+- The queue called the kiosk Tier B, but storing a punch needs a definer function (`jantrik_app`
+  has no INSERT on `device_punches`), so 9a is Tier C. Default: the owner reviews and merges 9a
+  (small) first, then 9b is Tier B. The only all-B way, a second set of attendance rules beside
+  `device_punches`, is not advised.
+- Teachers as kiosk operators? Default: no.
+- An OFFLINE alert for kiosks, as devices have? Default: no; the page's own banner and the
+  cutoff's hold-back.
+- Settings per kiosk (repeat minutes, out-from, card format) instead of per institute? Default:
+  per institute.
+- Build 9c at all? Default: not until an institute finds a staff session on the kiosk awkward.
 
 ## The owner's decisions of 20 Dec 2026
 
