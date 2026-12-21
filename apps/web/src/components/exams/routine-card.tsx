@@ -13,6 +13,7 @@ import {
   examRoutineWindowTooLong,
   formatCount,
   formatDate,
+  formatDayMonth,
   formatWallClock,
   type ExamDetail,
   type ExamRoutineConflict,
@@ -522,6 +523,7 @@ function RoutineSheet({
             <PatternSource
               source={source}
               list={list}
+              academicYearId={exam.academicYearId}
               picking={picking}
               onPicking={setPicking}
               onPick={(id) => {
@@ -869,12 +871,15 @@ function AddButton({
 function PatternSource({
   source,
   list,
+  academicYearId,
   picking,
   onPicking,
   onPick,
 }: {
   source: ExamRoutinePatternSource;
   list: ExamRoutinePatternSource[];
+  /** This exam's year: a source of another year names its year. */
+  academicYearId: string;
   picking: boolean;
   onPicking: (picking: boolean) => void;
   onPick: (id: string) => void;
@@ -882,10 +887,17 @@ function PatternSource({
   const t = useTranslations('exams.setupPanel.routine');
   const locale = useLocale() as Locale;
   const name = useName();
+  // "১ – ১১ নভে, ২০২৬": the first day's year only when it differs from the last's.
   const days = (x: ExamRoutinePatternSource) =>
     x.firstDay === x.lastDay
       ? formatDate(x.firstDay, locale)
-      : `${formatDate(x.firstDay, locale)} – ${formatDate(x.lastDay, locale)}`;
+      : `${
+          x.firstDay.slice(0, 4) === x.lastDay.slice(0, 4)
+            ? formatDayMonth(x.firstDay, locale)
+            : formatDate(x.firstDay, locale)
+        } – ${formatDate(x.lastDay, locale)}`;
+  const line = (x: ExamRoutinePatternSource) =>
+    x.academicYear.id === academicYearId ? days(x) : `${x.academicYear.name} · ${days(x)}`;
   return (
     <section className="flex min-w-0 flex-col gap-3" data-testid="routine-pattern">
       <div className="flex flex-col gap-0.5">
@@ -902,10 +914,8 @@ function PatternSource({
           </span>
           <span className="text-muted-foreground text-sm">
             {t('sourceLine', {
-              year: source.academicYear.name,
-              days: days(source),
+              days: line(source),
               matched: formatCount(source.matched, locale),
-              n: source.matched,
             })}
           </span>
         </div>
@@ -930,7 +940,7 @@ function PatternSource({
           value={source.id}
           options={list.map((x) => ({
             value: x.id,
-            label: `${name(x)} · ${days(x)}`,
+            label: `${name(x)} · ${line(x)}`,
           }))}
           onChange={onPick}
         />

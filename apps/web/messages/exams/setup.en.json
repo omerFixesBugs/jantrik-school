@@ -321,7 +321,7 @@
       "fromRules": "Rules",
       "patternTitle": "Date sheet to start from",
       "patternHint": "Laid out as before from this exam's first day: papers of a day stay together, and the free days between them and the start times are kept. Days off are skipped in the count.",
-      "sourceLine": "{year} · {days} · {n, plural, one {dates {matched} of this exam's subjects} other {dates {matched} of this exam's subjects}}",
+      "sourceLine": "{days} · dates {matched} of this exam's subjects",
       "changeSource": "Change",
       "pickSource": "Choose another exam",
       "notInPatternTitle": "Not in that date sheet",
