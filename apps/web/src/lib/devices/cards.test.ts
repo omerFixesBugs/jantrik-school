@@ -1,4 +1,9 @@
-import type { CardImportResult, PersonCards, PersonCardView } from '@jantrik/shared';
+import type {
+  CardHoldRefusal,
+  CardImportResult,
+  PersonCards,
+  PersonCardView,
+} from '@jantrik/shared';
 import { describe, expect, it } from 'vitest';
 import {
   cardsFilterFromUrl,
@@ -28,10 +33,11 @@ const card = (id: string): PersonCardView => ({
   updatedAt: '2026-12-21T04:00:00.000Z',
 });
 
-const cards = (active: number, canHold = true): PersonCards => ({
+const cards = (active: number, cannotHold: CardHoldRefusal | null = null): PersonCards => ({
   person: { kind: 'STUDENT', id: 's1', name: 'Rahim', nameBn: 'রহিম', studentCode: 'C-1' },
   deviceUserId: null,
-  canHold,
+  canHold: cannotHold === null,
+  cannotHold,
   active: Array.from({ length: active }, (_, i) => card(`c${i}`)),
   ended: [],
   cardFormat: 'DECIMAL',
@@ -43,9 +49,11 @@ describe('the cards panel', () => {
     expect(panelState(cards(0))).toEqual({ add: true, left: 3 });
     expect(panelState(cards(2))).toEqual({ add: true, left: 1 });
     expect(panelState(cards(3))).toEqual({ add: false, why: 'LIMIT' });
-    // A deleted student or former staff: their cards only, nothing to add.
-    expect(panelState(cards(0, false))).toEqual({ add: false, why: 'NOT_HOLDER' });
-    expect(panelState(cards(3, false))).toEqual({ add: false, why: 'NOT_HOLDER' });
+    // A deleted student, a student outside this year's roster with no device ID, former staff:
+    // their cards only, nothing to add, and the panel says which.
+    expect(panelState(cards(0, 'DELETED'))).toEqual({ add: false, why: 'DELETED' });
+    expect(panelState(cards(0, 'NOT_IN_ROSTER'))).toEqual({ add: false, why: 'NOT_IN_ROSTER' });
+    expect(panelState(cards(3, 'NOT_STAFF'))).toEqual({ add: false, why: 'NOT_STAFF' });
   });
 
   it('shows the number as it will be saved', () => {
