@@ -220,6 +220,9 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   device_source_ips: institute,
   // Device log imports (12 Dec 2026): who imported which file for which device, and the counts.
   device_log_imports: institute,
+  // Phase 2 item 9b-1: the RFID cards students and staff hold, ended ones too (history, kept like
+  // device_people).
+  person_cards: institute,
 
   // ── Exams and results ──
   exam_rooms: institute,
