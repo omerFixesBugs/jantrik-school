@@ -345,6 +345,18 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   },
   library_copies: institute,
   library_loans: institute,
+  // Phase 2 item 5: transport's vehicles (drivers' contacts), routes, stops and the students'
+  // assignments (history, kept like attendance_records).
+  transport_vehicles: {
+    class: 'INSTITUTE',
+    reviewed: {
+      registration_key:
+        'the registration number written plainly for the duplicate check, not a key',
+    },
+  },
+  transport_routes: institute,
+  transport_stops: institute,
+  transport_assignments: institute,
   // Phase 2 item 6: the asset register's tag counter, categories, locations, assets and their log
   // (custodians are staff, kept like the library's keepers). No money.
   asset_settings: institute,

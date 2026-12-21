@@ -29,6 +29,7 @@ import {
   StarIcon,
   Trash2Icon,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import { useParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -61,6 +62,13 @@ import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
+import { isStaff } from '@/lib/navigation';
+
+// The student's route and stop (phase 2 item 5): its own chunk, loaded where it is shown.
+const StudentTransportCard = dynamic(
+  () => import('@/components/transport/student-card').then((m) => m.StudentTransportCard),
+  { loading: () => null },
+);
 
 type Dialog =
   | 'edit'
@@ -455,6 +463,10 @@ function Profile() {
             <Item label={t('admitted')}>{formatDate(new Date(p.createdAt), locale, 'long')}</Item>
           </dl>
         </SectionCard>
+      )}
+
+      {context && isStaff(context.roles) && !p.deletedAt && (
+        <StudentTransportCard studentId={p.id} />
       )}
 
       {isAdmin && <StudentDocumentsCard studentId={p.id} />}

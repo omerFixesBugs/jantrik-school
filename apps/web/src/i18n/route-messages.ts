@@ -85,6 +85,8 @@ export const ROUTE_MESSAGES = {
     'students',
     // Students needing attention (workload item d).
     'studentsAttention',
+    // The child's bus or van (phase 2 item 5).
+    'transport.guardian',
   ],
 
   /** The institute's plan (phase 2 item 1): the trial, the modules, the checklist's switch. */
@@ -100,6 +102,8 @@ export const ROUTE_MESSAGES = {
     'documents.register',
     'profile',
     'setup',
+    // The student's route and stop (phase 2 item 5).
+    'transport.student',
   ],
   studentImport: ['import', 'setup'],
   /** The government lists (workload item 4). */
@@ -230,6 +234,8 @@ export const ROUTE_MESSAGES = {
 
   /** The library (phase 2 item 4): home, catalogue, labels, desk, members, overdue, settings. */
   library: ['library', 'setup'],
+  /** Transport (phase 2 item 5): routes, vehicles, a route's stops and students, assign, print. */
+  transport: ['transport', 'setup'],
 
   /** The asset register (phase 2 item 6): the list, an asset, labels, summary, settings. */
   assets: ['assets', 'setup'],

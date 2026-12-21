@@ -47,6 +47,11 @@ describe('schema safety net', () => {
         'library_titles',
         'library_copies',
         'library_loans',
+        // Phase 2 item 5: transport.
+        'transport_vehicles',
+        'transport_routes',
+        'transport_stops',
+        'transport_assignments',
         // Phase 2 item 6: the asset register.
         'asset_settings',
         'asset_categories',

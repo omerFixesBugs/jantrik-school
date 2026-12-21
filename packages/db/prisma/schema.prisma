@@ -828,6 +828,12 @@ model User {
   libraryKeepersRemoved LibraryKeeper[]   @relation("LibraryKeeperRemovedBy")
   librarySettingsSaved  LibrarySettings[] @relation("LibrarySettingsUpdatedBy")
 
+  // Transport (phase 2 item 5).
+  transportVehiclesCreated  TransportVehicle[]    @relation("TransportVehicleCreatedBy")
+  transportRoutesCreated    TransportRoute[]      @relation("TransportRouteCreatedBy")
+  transportAssignmentsMade  TransportAssignment[] @relation("TransportAssignmentStartedBy")
+  transportAssignmentsEnded TransportAssignment[] @relation("TransportAssignmentEndedBy")
+
   // The asset register (phase 2 item 6).
   assetsCreated       Asset[]         @relation("AssetCreatedBy")
   assetLogEntries     AssetLogEntry[] @relation("AssetLogEntryBy")
@@ -1092,6 +1098,12 @@ model Tenant {
   libraryTitles     LibraryTitle[]
   libraryCopies     LibraryCopy[]
   libraryLoans      LibraryLoan[]
+
+  // Transport (phase 2 item 5).
+  transportVehicles    TransportVehicle[]
+  transportRoutes      TransportRoute[]
+  transportStops       TransportStop[]
+  transportAssignments TransportAssignment[]
 
   // The asset register (phase 2 item 6).
   assetSettings   AssetSettings?
@@ -1582,6 +1594,8 @@ model Student {
   diaryChecks             DiaryCheck[]
   /// Phase 2 item 4: library books borrowed.
   libraryLoans            LibraryLoan[]
+  /// Phase 2 item 5: the stops they ride from (history).
+  transportAssignments    TransportAssignment[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, studentCode])
@@ -4939,6 +4953,156 @@ model LibraryLoan {
   @@index([issuedById])
   @@index([closedById])
   @@map("library_loans")
+}
+
+// ───────────────────────────── Transport (phase 2 item 5) ─────────────────────────────
+// The institute's vehicles with their drivers' contacts, routes of ordered stops, and which
+// student rides from which stop (docs/transport.md, docs/plans/phase2.md → P2-5). Nothing here is
+// deleted: a vehicle, route or stop is turned off, an assignment closed.
+
+/// What a vehicle is (P2-5.3).
+enum TransportVehicleKind {
+  BUS
+  MINIBUS
+  MICROBUS
+  VAN
+  CNG
+  OTHER
+
+  @@map("transport_vehicle_kind")
+}
+
+/// How an assignment ended: the student moved to another stop, or left transport (P2-5.5).
+enum TransportAssignmentEnd {
+  MOVED
+  REMOVED
+
+  @@map("transport_assignment_end")
+}
+
+/// A vehicle with its driver's (and helper's) contact (P2-5.3). Turned off, never deleted.
+model TransportVehicle {
+  id              String               @id @default(uuid(7)) @db.Uuid
+  tenantId        String               @map("tenant_id") @db.Uuid
+  /// As typed (trimmed): "ঢাকা মেট্রো-ব ১১-২২৩৩".
+  registrationNo  String               @map("registration_no")
+  /// The number for the duplicate check: upper case, ASCII digits, no spaces, hyphens or dots.
+  registrationKey String               @map("registration_key")
+  kind            TransportVehicleKind @default(BUS)
+  seats           Int                  @db.SmallInt
+  driverName      String               @map("driver_name")
+  /// E.164 (+8801XXXXXXXXX).
+  driverPhone     String               @map("driver_phone")
+  helperName      String?              @map("helper_name")
+  helperPhone     String?              @map("helper_phone")
+  note            String?
+  isActive        Boolean              @default(true) @map("is_active")
+  createdById     String               @map("created_by_id") @db.Uuid
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User             @relation("TransportVehicleCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  routes    TransportRoute[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, registrationKey])
+  @@index([createdById])
+  @@map("transport_vehicles")
+}
+
+/// A route of ordered stops, maybe with its vehicle (P2-5.4). Turned off, never deleted.
+model TransportRoute {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  name        String
+  /// A short code painted on the bus ("R-2"), optional.
+  code        String?
+  vehicleId   String?  @map("vehicle_id") @db.Uuid
+  note        String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  vehicle     TransportVehicle?     @relation(fields: [tenantId, vehicleId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy   User                  @relation("TransportRouteCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  stops       TransportStop[]
+  assignments TransportAssignment[]
+
+  @@unique([tenantId, id])
+  /// One active route of a name (P2-5.4).
+  @@unique([tenantId, name], map: "transport_routes_active_name", where: raw("is_active"))
+  @@index([tenantId, vehicleId])
+  @@index([createdById])
+  @@map("transport_routes")
+}
+
+/// A stop on a route, in order, with its morning pickup and afternoon drop times (P2-5.4).
+model TransportStop {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  routeId    String   @map("route_id") @db.Uuid
+  name       String
+  landmark   String?
+  /// "HH:MM" on the institute's clock (the morning pickup), optional.
+  pickupTime String?  @map("pickup_time")
+  /// "HH:MM" (the afternoon drop), optional.
+  dropTime   String?  @map("drop_time")
+  sortOrder  Int      @default(0) @map("sort_order")
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  route       TransportRoute        @relation(fields: [tenantId, routeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  assignments TransportAssignment[]
+
+  @@unique([tenantId, id])
+  /// So an assignment's route is always its stop's.
+  @@unique([tenantId, id, routeId])
+  @@index([tenantId, routeId, sortOrder])
+  @@map("transport_stops")
+}
+
+/// A student rides from a stop from a date (P2-5.5): history, never deleted. Open while
+/// `ended_at` is NULL; a move or removal closes it (`to_date`, the last day on it).
+model TransportAssignment {
+  id          String                  @id @default(uuid(7)) @db.Uuid
+  tenantId    String                  @map("tenant_id") @db.Uuid
+  studentId   String                  @map("student_id") @db.Uuid
+  /// The stop's route (composite with the stop).
+  routeId     String                  @map("route_id") @db.Uuid
+  stopId      String                  @map("stop_id") @db.Uuid
+  /// The first day on this stop (the institute's calendar).
+  fromDate    DateTime                @map("from_date") @db.Date
+  startedById String                  @map("started_by_id") @db.Uuid
+  startedAt   DateTime                @default(now()) @map("started_at") @db.Timestamptz(3)
+  /// Closed: all four or none. The last day on this stop (the day before the change).
+  toDate      DateTime?               @map("to_date") @db.Date
+  endedAt     DateTime?               @map("ended_at") @db.Timestamptz(3)
+  endedById   String?                 @map("ended_by_id") @db.Uuid
+  endReason   TransportAssignmentEnd? @map("end_reason")
+  createdAt   DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime                @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student   Student        @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  route     TransportRoute @relation(fields: [tenantId, routeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  stop      TransportStop  @relation(fields: [tenantId, stopId, routeId], references: [tenantId, id, routeId], onDelete: Restrict, onUpdate: Restrict)
+  startedBy User           @relation("TransportAssignmentStartedBy", fields: [startedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  endedBy   User?          @relation("TransportAssignmentEndedBy", fields: [endedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  /// One open assignment per student (P2-5.5).
+  @@unique([tenantId, studentId], map: "transport_assignments_open_student", where: raw("ended_at IS NULL"))
+  @@index([tenantId, routeId], map: "transport_assignments_open_route_idx", where: raw("ended_at IS NULL"))
+  @@index([tenantId, studentId, fromDate])
+  @@index([tenantId, stopId, routeId])
+  @@index([startedById])
+  @@index([endedById])
+  @@map("transport_assignments")
 }
 
 // ───────────────────────────── The asset register (phase 2 item 6) ─────────────────────────────
