@@ -214,22 +214,28 @@ RETURNS TABLE (mime text, bytes bytea)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   v_admin uuid := (SELECT public.app_current_platform_admin_id());
-  v record;
+  v_ticket record;
+  v_file record;
 BEGIN
-  SELECT f.tenant_id, f.mime AS file_mime, f.bytes AS file_bytes, t.number INTO v
+  -- The ticket first (its primary key), then the file within its institute, so every lookup is by
+  -- the (tenant_id, ...) keys and none scans all institutes' screenshots (review round 3).
+  SELECT t.tenant_id, t.number INTO v_ticket
+  FROM public.support_tickets t
+  WHERE t.id = p_ticket_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
+  SELECT f.mime AS file_mime, f.bytes AS file_bytes INTO v_file
   FROM public.support_ticket_screenshots s
-  JOIN public.support_tickets t ON t.tenant_id = s.tenant_id AND t.id = s.ticket_id
   JOIN public.stored_files f
     ON f.tenant_id = s.tenant_id AND f.id = s.file_id AND f.kind = s.file_kind
-  WHERE s.ticket_id = p_ticket_id AND s.file_id = p_file_id
-    AND s.file_kind = 'SUPPORT_SCREENSHOT';
+  WHERE s.tenant_id = v_ticket.tenant_id AND s.file_id = p_file_id
+    AND s.file_kind = 'SUPPORT_SCREENSHOT' AND s.ticket_id = p_ticket_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
   INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,
                                           entity_id, details, ip)
-  VALUES (gen_random_uuid(), v_admin, 'ADMIN', 'SUPPORT_SCREENSHOT_VIEW', v.tenant_id,
+  VALUES (gen_random_uuid(), v_admin, 'ADMIN', 'SUPPORT_SCREENSHOT_VIEW', v_ticket.tenant_id,
           'support_screenshot', p_file_id::text,
-          jsonb_build_object('ticketId', p_ticket_id, 'number', v.number), p_ip);
-  RETURN QUERY SELECT v.file_mime, v.file_bytes;
+          jsonb_build_object('ticketId', p_ticket_id, 'number', v_ticket.number), p_ip);
+  RETURN QUERY SELECT v_file.file_mime, v_file.file_bytes;
 END $$;
 
 REVOKE ALL ON FUNCTION platform_get_support_screenshot(uuid, uuid, text) FROM PUBLIC;
