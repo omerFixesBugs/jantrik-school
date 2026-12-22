@@ -6,6 +6,7 @@
  * reaches only that kiosk's four routes under /api/kiosk. Revoked from the devices screen at once.
  */
 import { z } from 'zod';
+import type { PersonRef } from './attendance.js';
 import { toAsciiDigits } from './digits.js';
 import type { KioskConfig } from './kiosk.js';
 
@@ -83,12 +84,12 @@ export interface KioskLoginView {
   id: string;
   name: string;
   createdAt: string;
-  /** Who made the pairing code (their name). */
-  createdBy: string;
+  /** Who made the pairing code (the institute's name for them). */
+  createdBy: PersonRef;
   lastUsedAt: string | null;
   lastIp: string | null;
   revokedAt: string | null;
-  revokedBy: string | null;
+  revokedBy: PersonRef | null;
 }
 
 /** GET /attendance/devices/:id/kiosk-logins: newest first, at most KIOSK_LOGIN_LIST_MAX. */

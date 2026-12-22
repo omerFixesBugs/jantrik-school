@@ -95,6 +95,13 @@ import { DeviceRetentionService } from './device-retention.service.js';
 import { DEVICES_QUEUE } from './devices.constants.js';
 import { DevicesProcessor } from './devices.processor.js';
 import { DevicesService } from './devices.service.js';
+import {
+  KioskLoginController,
+  KioskLoginsController,
+  KioskPairController,
+} from './kiosk-login.controller.js';
+import { KioskAuthGuard } from './kiosk-login.guard.js';
+import { KioskLoginService } from './kiosk-login.service.js';
 import { KioskService } from './kiosk.service.js';
 import { PersonCardsCsvService } from './person-cards-csv.service.js';
 import { PersonCardsService } from './person-cards.service.js';
@@ -522,6 +529,10 @@ export class KioskController {
     DeviceLogImportsController,
     PersonCardsController,
     KioskController,
+    // 9c: a kiosk's own login (the tablet's routes, its pairing, and the devices screen's list).
+    KioskLoginController,
+    KioskPairController,
+    KioskLoginsController,
   ],
   providers: [
     DevicesService,
@@ -534,6 +545,8 @@ export class KioskController {
     PersonCardsService,
     PersonCardsCsvService,
     KioskService,
+    KioskLoginService,
+    KioskAuthGuard,
     DeviceAttendanceService,
     DeviceLogImportService,
     DeviceRegistersService,
