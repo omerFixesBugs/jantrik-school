@@ -47,6 +47,7 @@ export const KIOSK_LOGIN_LIST_MAX = 50;
 
 /** No control characters and no direction marks (kiosk_credentials_name). */
 const PLAIN_LINE =
+  // eslint-disable-next-line no-control-regex
   /^[^\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2028\u2029\u2066-\u2069\uFEFF]*$/;
 
 /** A tablet's name, as the devices screen shows it: one plain line, 1 to 60 characters. */
