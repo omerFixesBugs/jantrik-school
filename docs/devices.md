@@ -492,6 +492,8 @@ Owners and admins only, module `ATTENDANCE`; card numbers are never shown to oth
   whether they agree as this institute reads numbers. Readers and prints often disagree (byte
   order, 8 hex digits or 10 decimal ones): a CSV of printed numbers is only safe when they agree;
   otherwise add those cards by tapping. Nothing is sent to the server.
+- **Tap to assign** on the card kiosk (phase 2 item 9b-2, below): a section or the staff, one
+  person after another.
 
 **CSV** (P2-9.16). The download lists this year's active students, then active staff, then other
 students who are not deleted and hold an active card: a row per active card, or one row with an
@@ -524,6 +526,7 @@ under the lock and adds the OK rows, giving default device IDs where needed (one
 | `GET /attendance/cards/person`          | `studentId` or `staffUserId`: active and ended cards          |
 | `POST /attendance/cards`                | `{studentId \| staffUserId, cardNo, note?}`                   |
 | `POST /attendance/cards/:id/end`        | `{reason, updatedAt}`                                         |
+| `GET /attendance/cards/assign-list`     | `sectionId` or `staff=true`: tap to assign's list (below)     |
 | `GET /attendance/cards.csv`             | `locale` bn or en                                             |
 | `POST /attendance/cards/import/preview` | multipart `file`: what each row would do                      |
 | `POST /attendance/cards/import/apply`   | the same file: adds the OK rows                               |
@@ -534,7 +537,8 @@ table's exit class is INSTITUTE (exported with the institute, as `device_people`
 
 **Demo:** Shapla's first ten students with a device ID (by code) hold cards `3510000101` to
 `3510000110`, and its first two staff who are not the owner the next two
-([`demo-devices.ts`](../packages/db/src/seed/demo-devices.ts)).
+([`demo-devices.ts`](../packages/db/src/seed/demo-devices.ts)); the demo kiosk (below) reads
+them.
 
 ## Students: registers from punches
 
@@ -1011,6 +1015,98 @@ limit: with a ZKTeco device online and the kiosk closed at the cutoff, the regis
 without the kiosk's taps (and absent SMS go); taps sent later are late punches (above, "Late
 punches after the cutoff").
 
+### The kiosk page
+
+`/attendance/kiosk/<id>` ([`kiosk-screen.tsx`](../apps/web/src/components/kiosk/kiosk-screen.tsx),
+the rules in [`lib/kiosk`](../apps/web/src/lib/kiosk), P2-9.6 and P2-9.17). Reached from the
+sidebar's **Card kiosk** (`/attendance/kiosk`: the active kiosks, OWNER, ADMIN and STAFF, module
+ATTENDANCE) or a kiosk's menu on the devices page ("Open the kiosk").
+
+- **Full screen, no shell.** Only this route drops the sidebar and top bar (`isBarePath`;
+  `AppShell bare` keeps the person's look). Once it has the institute's context it keeps running
+  when a refetch fails, so it works through a dropped network. **Start** is a gesture, so the page
+  can go full screen and make sound; then a wake lock keeps the screen on (taken again when the
+  tab is shown), and focus stays on a hidden input (`inputMode="none"`: no on-screen keyboard).
+- **The reader check.** A USB reader is a keyboard that types the number and presses Enter. Every
+  key on the page goes through `CardReader`: a number counts only when every character and the
+  Enter come within 500 ms of the first; slower typing is dropped silently (nobody types a
+  friend's number), and a gap of more than 500 ms starts a new number. A reader's keys never type
+  into or press anything else, so a tap during the leave dialog cannot confirm it. A read that is
+  not a card number in the institute's format is refused on the spot, never sent.
+- **The panel** for each tap, for 10 seconds: colour, icon and words together, never colour
+  alone, and a tone made with Web Audio (no sound files): rising for IN, falling for OUT, one
+  note for a repeat, a low double note for unknown, not active or refused, three quick notes for
+  "saved, will send". A person shows with their photo (by the answer's ticket) or initials, their
+  name, and class, section and roll in the institute's words (its labels), or a staff member's
+  roles. IN and OUT show the time; a repeat the time it repeats; unknown the card's last four
+  digits; refused why. The last three taps are listed beside it (below it on a portrait screen),
+  each for 10 seconds. Layouts: 1366×768, 1280×800 and 800×1280 (Playwright checks all three).
+- **The top bar:** the kiosk's name, gate and direction; online or offline, taps waiting, taps
+  given up (with OK), a pause after too many unknown cards; the clock; bn/en (the usual switch,
+  disabled offline: switching reloads the page's texts).
+- **Leaving:** hold the corner button for three seconds (a ring fills), then confirm. A quick
+  touch does nothing. A kiosk switched off (404) or an operator who may no longer run it (403)
+  stops sending and says so; its taps stay queued.
+
+### Offline
+
+P2-9.9 ([`queue.ts`](../apps/web/src/lib/kiosk/queue.ts),
+[`controller.ts`](../apps/web/src/lib/kiosk/controller.ts)). Every read is written to
+`localStorage` first (`jantrik.kiosk:<user>:<institute>:<kiosk>`: the normalised number, the
+tap's time and the page's own id; never a name or a photo), then sent, so a closed tab loses
+nothing.
+
+- **Live or queued.** With nothing waiting before it and the browser online, a tap is sent at
+  once without `at` (the server's time) and its answer fills the panel. Otherwise it is shown as
+  "saved, will send" (with the card's last four digits and its own tone) and sent later with its
+  `at`, in order, five to a request, with backoff (2 s up to 60 s), on `online` and when the tab
+  is shown again. Answers to queued taps only update the counts.
+- **The number** is normalised once, with the format the kiosk opened with, and queued as the
+  decimal the API stores; the page sends it with `format: 'DECIMAL'` (above, "A tap"), so a format
+  changed while taps wait cannot change them.
+- **The clock:** a tap's time is the browser's clock corrected by the server's time of the last
+  answer (the config, every tap request and the 60-second `…/seen`), so a wrong PC clock does not
+  move taps.
+- **429 `KIOSK_SLOW_DOWN`:** the chunk stays queued and is sent again after the pause it names
+  (an `online` event does not cut the pause short); a live tap shows "slow down".
+- **Limits:** at most 500 taps wait; past that a new tap is not kept ("queue full", counted), so
+  the oldest (the morning's arrivals) are the ones sent. A tap older than 12 hours by the corrected
+  clock, or refused `TOO_OLD`, is dropped and counted; a chunk refused with 400 is dropped and
+  counted, so one bad entry cannot hold the queue for ever. The page shows the count until OK.
+- **A reload while offline** waits for the network to restore the session (the "connecting"
+  screen); the queued taps stay and are sent once the kiosk is started again.
+
+### Tap to assign
+
+`/attendance/kiosk/<id>/assign`
+([`assign-screen.tsx`](../apps/web/src/components/kiosk/assign-screen.tsx); OWNER and ADMIN; a
+kiosk's "Tap to assign" on the picker or the devices page). Choose a section (this year's active
+students in roll order) or the staff; the page starts at the first person without an active card
+and asks "Tap <name>'s card (roll 3)". A tap (or a number typed and Enter) adds the card through
+`POST /attendance/cards` and moves on to the next person without one; **Skip** moves on;
+**Undo the last** ends the last card given here as `MISTAKE`. A card someone holds names them
+and is never moved; anyone can be chosen from the list. The Test reader box is beside it.
+
+`GET /attendance/cards/assign-list` (OWNER/ADMIN, module ATTENDANCE): `?sectionId=` (404 for a
+section that is not this year's or not active) or `?staff=true` (active staff in the people
+page's order, with their roles), or neither for the sections alone; each person with their
+device ID and active cards, plus this year's sections, the card format and the card limit.
+
+### Setting up a kiosk
+
+- Add it on the devices page (Add a device, then Card kiosk), plug a USB card reader into the PC
+  or tablet, open the kiosk and press Start. Check the reader first with Test reader on the Cards
+  page.
+- **A dedicated STAFF account per kiosk** is advised: it can run the kiosk and nothing of the
+  attendance pages, and a kiosk's limits count per operator.
+- **PC:** start Chrome in kiosk mode on that page, e.g.
+  `chrome --kiosk https://<your Jantrik address>/attendance/kiosk/<id>`, so nothing else shows if
+  someone leaves the page. **Android tablet:** use screen pinning (Settings → Security → App
+  pinning) on the browser with the kiosk open. Keep the device on power: the page keeps the screen
+  on while it runs.
+- **Demo:** Shapla has a BOTH kiosk "Office card kiosk" (অফিসের কার্ড কিয়স্ক, gate অফিস), never
+  opened ([demo-accounts.md](demo-accounts.md) → Devices).
+
 ### Kiosk punches
 
 9a (Tier C, migration `20261221073803_kiosk_punch_store`) is the database's way in for the
@@ -1077,19 +1173,19 @@ pnpm --filter @jantrik/api exec vitest run ingest devices- staff-attendance kios
 - The API specs share `jantrik_test` and the BullMQ prefix `jantrik-test`: run them from one
   terminal at a time.
 
-| Spec (`apps/api/test`)           | Covers                                                                                                                                                                                                                                                                                                                                                                               |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `devices-ingest.e2e-spec.ts`     | the protocol, refusals, limits, addresses and trust, the per-minute cap, clock correction, commands, the biometric test                                                                                                                                                                                                                                                              |
-| `devices-ingest-env.e2e-spec.ts` | the stand-alone receiver starts in production from its own variables only and refuses (exits) without `DATABASE_INGEST_URL`; the API starts without it when the receiver is its own process                                                                                                                                                                                          |
-| `devices-api.e2e-spec.ts`        | devices, sync, the feed, reviews, trust and revoke, alerts, roles                                                                                                                                                                                                                                                                                                                    |
-| `devices-people.e2e-spec.ts`     | IDs, defaults, collisions, CSV, sync states, IDs still on a device, removal                                                                                                                                                                                                                                                                                                          |
-| `devices-processing.e2e-spec.ts` | outcomes, entry and exit SMS, the DEVICE register, staff days, the minute sweep                                                                                                                                                                                                                                                                                                      |
-| `devices-review.e2e-spec.ts`     | what accept, reject and OK do                                                                                                                                                                                                                                                                                                                                                        |
-| `devices-attendance.e2e-spec.ts` | the cutoff, hold-backs, close from device, races with a teacher, BUSY, the take screen                                                                                                                                                                                                                                                                                               |
-| `devices-retention.e2e-spec.ts`  | what retention deletes and keeps                                                                                                                                                                                                                                                                                                                                                     |
-| `devices-simulator.e2e-spec.ts`  | the simulator against the receiver, end to end, to the register and the SMS                                                                                                                                                                                                                                                                                                          |
-| `kiosk.e2e-spec.ts`              | the kiosk device (added, listed, no serial, no commands or OFFLINE alert, no import), roles, taps to IN and OUT, processing and the entry SMS, repeat, unknown, not active, no ID, `at`, a queued late tap without SMS, HELD and FLOOD, the photo ticket, the limits (per kiosk and per operator, batches, requests at once, under the lock, the id's case), the cutoff with a kiosk |
-| `staff-attendance.e2e-spec.ts`   | staff days, manual entries, the tracked switch, the day view, the month and its CSVs                                                                                                                                                                                                                                                                                                 |
+| Spec (`apps/api/test`)           | Covers                                                                                                                                                                                                                                                                                                                                                                                                         |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `devices-ingest.e2e-spec.ts`     | the protocol, refusals, limits, addresses and trust, the per-minute cap, clock correction, commands, the biometric test                                                                                                                                                                                                                                                                                        |
+| `devices-ingest-env.e2e-spec.ts` | the stand-alone receiver starts in production from its own variables only and refuses (exits) without `DATABASE_INGEST_URL`; the API starts without it when the receiver is its own process                                                                                                                                                                                                                    |
+| `devices-api.e2e-spec.ts`        | devices, sync, the feed, reviews, trust and revoke, alerts, roles                                                                                                                                                                                                                                                                                                                                              |
+| `devices-people.e2e-spec.ts`     | IDs, defaults, collisions, CSV, sync states, IDs still on a device, removal                                                                                                                                                                                                                                                                                                                                    |
+| `devices-processing.e2e-spec.ts` | outcomes, entry and exit SMS, the DEVICE register, staff days, the minute sweep                                                                                                                                                                                                                                                                                                                                |
+| `devices-review.e2e-spec.ts`     | what accept, reject and OK do                                                                                                                                                                                                                                                                                                                                                                                  |
+| `devices-attendance.e2e-spec.ts` | the cutoff, hold-backs, close from device, races with a teacher, BUSY, the take screen                                                                                                                                                                                                                                                                                                                         |
+| `devices-retention.e2e-spec.ts`  | what retention deletes and keeps                                                                                                                                                                                                                                                                                                                                                                               |
+| `devices-simulator.e2e-spec.ts`  | the simulator against the receiver, end to end, to the register and the SMS                                                                                                                                                                                                                                                                                                                                    |
+| `kiosk.e2e-spec.ts`              | the kiosk device (added, listed, no serial, no commands or OFFLINE alert, no import), roles, taps to IN and OUT, processing and the entry SMS, repeat, unknown, not active, no ID, `at`, a queued late tap without SMS, HELD and FLOOD, the photo ticket, the limits (per kiosk and per operator, batches, requests at once, under the lock, the id's case), the cutoff with a kiosk, a tap's own format (HEX) |
+| `staff-attendance.e2e-spec.ts`   | staff days, manual entries, the tracked switch, the day view, the month and its CSVs                                                                                                                                                                                                                                                                                                                           |
 
 ## Verify on the real device
 
