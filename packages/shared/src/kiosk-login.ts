@@ -14,19 +14,24 @@ import type { KioskConfig } from './kiosk.js';
 export const KIOSK_LOGIN_COOKIE = 'jantrik_kiosk';
 /** Every /api/kiosk request sends `X-Jantrik-Client: kiosk` (as the platform's sends `platform`). */
 export const KIOSK_LOGIN_CLIENT = 'kiosk';
-/** A pairing code: 8 digits. */
-export const KIOSK_PAIR_CODE_LENGTH = 8;
-export const KIOSK_PAIR_CODE_RE = /^\d{8}$/;
+/**
+ * A pairing code (review of 9c, round 3; P2-9.12 said 8 digits): 12 characters of Crockford
+ * base32, about 60 bits, so no counter of wrong codes needs to end or refuse a code (8 digits
+ * needed one: a global cap is a lockout across institutes, ending codes after wrong tries a
+ * targeted denial of service). Shown and typed in three groups of four.
+ */
+export const KIOSK_PAIR_CODE_LENGTH = 12;
+/** Crockford base32: digits and upper-case letters without I, L, O and U. */
+export const KIOSK_PAIR_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+export const KIOSK_PAIR_CODE_RE = /^[0-9A-HJKMNP-TV-Z]{12}$/;
 /** A pairing code lives this long and works once. */
 export const KIOSK_PAIR_CODE_SEC = 600;
+/** The devices screen can ask about a code (used, expired) this long after it was made. */
+export const KIOSK_PAIR_STATE_SEC = 24 * 3600;
 /**
- * Wrong codes for one institute (the tablet names it) within KIOSK_PAIR_WINDOW_SEC: then all its
- * pending codes end (make a new one). Never another institute's.
- */
-export const KIOSK_PAIR_TRIES = 5;
-/**
- * Wrong codes from one address within KIOSK_PAIR_WINDOW_SEC, whatever institute they name, before
- * it waits (429): an IPv4 address or an IPv6 /64, and an IPv6 address's /56 and /48 together.
+ * Wrong codes from one address within KIOSK_PAIR_WINDOW_SEC before it waits (429): an IPv4
+ * address or an IPv6 /64, and an IPv6 address's /56 and /48 together. Wrong codes never end or
+ * refuse a code.
  */
 export const KIOSK_PAIR_ADDRESS_TRIES = { 64: 10, 56: 30, 48: 100 } as const;
 export const KIOSK_PAIR_WINDOW_SEC = 600;
@@ -56,25 +61,32 @@ export const kioskLoginNameSchema = z
 export const kioskPairingSchema = z.object({ name: kioskLoginNameSchema }).strict();
 export type KioskPairingInput = z.input<typeof kioskPairingSchema>;
 
-/** An institute's slug, as tenants_slug_format allows it (no lookup: a shape only). */
-const INSTITUTE_SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-
 /**
- * POST /kiosk/pair (the tablet, no session): the institute's slug (from the link, or typed: any
- * case, spaces around) and the code as typed (Bangla digits and spaces are fine).
+ * A code as typed, as the API reads it: any case, hyphens and spaces left out, Bangla digits as
+ * ASCII, and Crockford's I and L as 1, O as 0. Partial input too (the pairing page cleans as it is
+ * typed); anything else stays, for the schema to refuse.
  */
+export function normalizeKioskPairCode(input: string): string {
+  return toAsciiDigits(input)
+    .replace(/[\s-]/g, '')
+    .toUpperCase()
+    .replace(/[IL]/g, '1')
+    .replace(/O/g, '0');
+}
+
+/** Three groups of four: ABCD-EFGH-JKMN. */
+export function formatKioskPairCode(code: string): string {
+  return [code.slice(0, 4), code.slice(4, 8), code.slice(8)].filter(Boolean).join('-');
+}
+
+/** POST /kiosk/pair (the tablet, no session): the code as typed. Nothing else. */
 export const kioskPairSchema = z
   .object({
-    institute: z
-      .string()
-      .max(80)
-      .transform((v) => v.trim().toLowerCase())
-      .pipe(z.string().min(3).max(63).regex(INSTITUTE_SLUG_RE, "The institute's short name")),
     code: z
       .string()
       .max(40)
-      .transform((v) => toAsciiDigits(v).replace(/[\s-]/g, ''))
-      .pipe(z.string().regex(KIOSK_PAIR_CODE_RE, 'The code is 8 digits')),
+      .transform(normalizeKioskPairCode)
+      .pipe(z.string().regex(KIOSK_PAIR_CODE_RE, 'The code is 12 letters and digits')),
   })
   .strict();
 export type KioskPairInput = z.input<typeof kioskPairSchema>;
@@ -83,13 +95,28 @@ export type KioskPairInput = z.input<typeof kioskPairSchema>;
 
 /** POST /attendance/devices/:id/kiosk-pairing: shown once; a new code replaces the kiosk's last. */
 export interface KioskPairingView {
+  /** The pairing's id, to ask about it (GET …/kiosk-pairing/:id); not the code. */
+  id: string;
+  /** 12 characters of KIOSK_PAIR_ALPHABET (show with formatKioskPairCode). */
   code: string;
   /** ISO: KIOSK_PAIR_CODE_SEC after it was made. */
   expiresAt: string;
   /** The tablet's name, as the login will carry it. */
   name: string;
-  /** The institute's slug, which the tablet names when it pairs (`/kiosk/pair?i=<slug>`). */
-  institute: string;
+}
+
+/**
+ * GET /attendance/devices/:id/kiosk-pairing/:pairingId (for KIOSK_PAIR_STATE_SEC): PENDING, USED
+ * (when, and the login it made), EXPIRED unused, or ENDED unused before that (a newer code, the
+ * kiosk switched off, or refused when used). Never the code.
+ */
+export interface KioskPairingStatus {
+  id: string;
+  name: string;
+  expiresAt: string;
+  state: 'PENDING' | 'USED' | 'EXPIRED' | 'ENDED';
+  usedAt: string | null;
+  login: { id: string; name: string } | null;
 }
 
 /** POST /kiosk/pair: the tablet is paired (the cookie is set). */

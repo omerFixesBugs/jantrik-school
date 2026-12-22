@@ -24,6 +24,7 @@ import {
   type KioskLoginList,
   type KioskLoginView,
   type KioskPairResult,
+  type KioskPairingStatus,
   type KioskPairingView,
   type KioskSeenResult,
   type KioskTapsResult,
@@ -141,7 +142,7 @@ export class KioskPairController {
     if (req.get(WEB_CLIENT_HEADER) !== KIOSK_LOGIN_CLIENT) {
       throw apiError(403, 'KIOSK_CLIENT_REQUIRED', 'Kiosk requests come from the kiosk page');
     }
-    const { result, cookie } = await this.logins.pair(dto.institute, dto.code, req.ip, res);
+    const { result, cookie } = await this.logins.pair(dto.code, req.ip, res);
     res.cookie(KIOSK_LOGIN_COOKIE, cookie, this.logins.cookieOptions());
     res.setHeader('Cache-Control', 'no-store');
     return result;
@@ -149,8 +150,8 @@ export class KioskPairController {
 }
 
 /**
- * A kiosk's tablet logins on the devices screen (OWNER/ADMIN, module ATTENDANCE): a pairing code,
- * the list, and revoking one at once.
+ * A kiosk's tablet logins on the devices screen (OWNER/ADMIN, module ATTENDANCE): a pairing code
+ * and its state, the list, and revoking one at once.
  */
 @Controller('attendance/devices')
 @RequireModule('ATTENDANCE')
@@ -166,6 +167,15 @@ export class KioskLoginsController {
     @Body() dto: KioskPairingDto,
   ): Promise<KioskPairingView> {
     return this.logins.makePairing(id, dto.name);
+  }
+
+  /** A code's state: pending, used (when, which login), expired or ended unused. Never the code. */
+  @Get(':id/kiosk-pairing/:pairingId')
+  pairingStatus(
+    @Param('id', ParseUUIDPipe, lowerCase) id: string,
+    @Param('pairingId', ParseUUIDPipe, lowerCase) pairingId: string,
+  ): Promise<KioskPairingStatus> {
+    return this.logins.pairingStatus(id, pairingId);
   }
 
   @Get(':id/kiosk-logins')

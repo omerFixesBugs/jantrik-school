@@ -1642,24 +1642,25 @@ the docs ride with it.
     credential must be an active one of that kiosk in the context's institute, else 42501
     `KIOSK_NO_CONTEXT`. `jantrik_ingest` (their owner) may read four columns of the new table.
   - **Pairing:** `POST /attendance/devices/:id/kiosk-pairing` (OWNER/ADMIN, a name for the tablet)
-    answers an 8-digit code, its expiry and the institute's slug; a new code replaces the kiosk's
-    last one. Redis keeps only HMAC-SHA256(OTP_PEPPER, `kiosk-pair:<slug>:<code>`) under the slug,
-    as the admission form keeps its codes (no new `.env` line), for 10 minutes. The tablet names
-    its institute: the devices screen shows the link `/kiosk/pair?i=<slug>`, and the page asks for
-    the institute's short name when the link has none. `POST /kiosk/pair {institute, code}` takes
-    the code once; the login is made in the institute's context signed as the admin who made the
-    code, checking again their role, the institute, the module and the kiosk; audited
-    (`kiosk_credential`).
-  - **Five tries per institute** (review of 9c, round 2): five wrong codes naming an institute in
-    10 minutes end all its pending codes (the office makes a new one, which starts the count
-    again); never another institute's. A slug nobody has takes the same path (one Redis script, no
-    database read) and gets the same answer (400 `KIOSK_PAIR_CODE_WRONG`), so the answer never
-    says whether an institute exists. No counter for everyone: wrong codes for one institute hold
-    up no other's pairing. Each address has its own limit on wrong codes, whatever institute they
-    name: 10 in 10 minutes for an IPv4 address or an IPv6 /64, 30 for an IPv6 /56 and 100 for a
-    /48, then 429 `KIOSK_PAIR_WAIT` until its window ends. The limit check, the code's lookup and
-    the counts are one Redis script, so guesses sent at once count one by one. A full counter
-    refuses a right code too (it is not spent).
+    answers a code, its expiry and the pairing's id; a new code replaces the kiosk's last one.
+    **The code is 12 characters of Crockford base32** (about 60 bits; upper case, no I, L, O or
+    U; shown and typed as three groups of four, in any case, hyphens and spaces ignored, I and L
+    read as 1 and O as 0), a deviation from P2-9.12's "8 digits" (review of 9c, round 3): 8 digits
+    need either a cap on wrong codes for everyone, which locks every institute out, or ending
+    codes after wrong tries, which anyone can aim at one institute; 60 bits need neither. Redis
+    keeps only HMAC-SHA256(OTP_PEPPER, `kiosk-pair:<code>`), as the admission form keeps its codes
+    (no new `.env` line), for 10 minutes. `POST /kiosk/pair {code}` takes it once; the login is
+    made in the institute's context signed as the admin who made the code, checking again their
+    role, the institute, the module and the kiosk; audited (`kiosk_credential`). The devices
+    screen asks `GET …/kiosk-pairing/:pairingId` (kept a day) whether the code is pending, used
+    (when, and by which login), expired unused, or ended (a newer code, the kiosk switched off, or
+    refused when used).
+  - **Wrong codes are only throttled per address**, never counted against a code or an institute:
+    10 in 10 minutes for an IPv4 address or an IPv6 /64, 30 for an IPv6 /56 and 100 for a /48,
+    then 429 `KIOSK_PAIR_WAIT` until its window ends. The limit check, the code's lookup and the
+    counts are one Redis script, so guesses sent at once count one by one. A full counter refuses
+    a right code too (it is not spent). No counter for everyone: guessing a live code stays near 1
+    in 10^16 for a /48's whole window.
   - **A switched-off kiosk's code ends:** switching a kiosk off drops its pending code after the
     commit, and a code names the kiosk's `updated_at` when made: a kiosk changed since (switched off
     and on again, or renamed) refuses it (403 `KIOSK_PAIR_REFUSED`), even if Redis lost the drop.
@@ -1678,25 +1679,27 @@ the docs ride with it.
   - **`last_used_at` and `last_ip`:** written at most once every 5 minutes per login.
   - **The cookie** lives 400 days (browsers' limit) and is set again by every config and
     heartbeat, so a kiosk in use stays paired; a login does not expire while it is used.
-  - **Web:** `/kiosk/pair?i=<slug>` (8 digits, Bangla digits accepted; the institute's short
-    name asked for when the link has none) and `/kiosk`, the 9b-2 screen with its API switched to
-    `/api/kiosk/*`: no shell, no user menu, its queue
+  - **Web:** `/kiosk/pair` (the 12 characters; the link `/kiosk/pair#<code>`, also as a QR for a
+    tablet with a camera, fills them in: a fragment never reaches a server or its logs) and
+    `/kiosk`, the 9b-2 screen with its API switched to `/api/kiosk/*`: no shell, no user menu, its
+    queue
     `jantrik.kiosk:login-<login>:<institute>:<kiosk>`. A revoked login stops the page ("pair this
     tablet again"). The kiosk's menu on the devices screen gains **Tablet logins**: Pair a tablet
-    (the code, large, with its countdown and the link) and the logins (name, who paired it and
-    when, last used and from where) with Revoke.
+    (the code, large, with its countdown, the link and its QR, then when it was used or that it
+    expired unused) and the logins (name, who paired it and when, last used and from where) with
+    Revoke.
 
 **Open questions for the owner:**
 
 - 9c: the cookie carries the institute's id, so the token is found through RLS and `jantrik_app`
   can read the hashes. Default: as built. The other way: an opaque token and a definer function
   `kiosk_credential_find(hash)` (as `auth_find_refresh_token`), so no login reads a hash.
-- 9c: the tablet names its institute (its slug) and five wrong codes naming it end all its
-  pending codes (review of 9c, round 2: one counter for every institute let anyone block all
-  pairing, a right code included). Default: as built. The cost: the slug is no secret, so anyone
-  can end one institute's pending codes with five wrong ones (each address only 10 a window), and
-  the office makes the code again; other institutes are untouched. The other ways: a longer code
-  (10 digits) with more tries per institute, or pairing only from an address the office trusts.
+- 9c: the pairing code is 12 characters of Crockford base32 (about 60 bits), not P2-9.12's 8
+  digits (review of 9c, round 3). 8 digits need either a cap on wrong codes for everyone (one
+  stranger locks every institute out) or ending a code after wrong tries (anyone can aim that at
+  one institute); 60 bits need neither, so wrong codes are only throttled per address. Default: as
+  built (typed in three groups of four, or the link or QR fills it in). The other way: 8 digits
+  with the tablet naming its institute and a per-institute cap, accepting that targeted lockout.
 - 9c: a login never expires while it is used. Default: as built (revoke it on the devices screen).
 - 9c: the tablet's routes count an IPv6 address by its /64 only (300 requests a minute, before
   the database); the /56 and /48 limits are the pairing's. Default: as built (a valid-looking

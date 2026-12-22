@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomInt } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { KioskCredential } from '@jantrik/db';
@@ -7,12 +7,15 @@ import {
   KIOSK_LOGIN_LIST_MAX,
   KIOSK_LOGIN_MAX,
   KIOSK_PAIR_ADDRESS_TRIES,
+  KIOSK_PAIR_ALPHABET,
+  KIOSK_PAIR_CODE_LENGTH,
   KIOSK_PAIR_CODE_SEC,
-  KIOSK_PAIR_TRIES,
+  KIOSK_PAIR_STATE_SEC,
   KIOSK_PAIR_WINDOW_SEC,
   type KioskLoginList,
   type KioskLoginView,
   type KioskPairResult,
+  type KioskPairingStatus,
   type KioskPairingView,
 } from '@jantrik/shared';
 import type { CookieOptions, Request, Response } from 'express';
@@ -36,10 +39,12 @@ export const KIOSK_COOKIE_MAX_AGE_SEC = 400 * 24 * 3600;
 export const KIOSK_COOKIE_PATH = '/api/kiosk';
 
 /**
- * What a pairing code stands for, in Redis for KIOSK_PAIR_CODE_SEC under
- * `kiosk-pair:<slug>:<HMAC of slug and code>`: the institute the tablet must name, then the code.
+ * What a pairing code stands for, in Redis for KIOSK_PAIR_CODE_SEC under `kiosk-pair:<HMAC of the
+ * code>` (the code itself is never kept).
  */
 interface Pairing {
+  /** The pairing's id: its state key (the devices screen asks about it), not the code. */
+  id: string;
   tenantId: string;
   deviceId: string;
   /** The OWNER or ADMIN who made it: the login's created_by, its audit row's actor. */
@@ -53,15 +58,32 @@ interface Pairing {
   deviceVersion: string;
 }
 
+/** A pairing's state for the devices screen, for KIOSK_PAIR_STATE_SEC. */
+interface PairingState {
+  deviceId: string;
+  name: string;
+  expiresAt: string;
+  /** Its code's key: still there while the code is pending. */
+  codeKey: string;
+  usedAt: string | null;
+  login: { id: string; name: string } | null;
+}
+
 /** The kiosk's current code (its key), so a new code replaces it and a switch-off ends it. */
 const pointerKey = (tenantId: string, deviceId: string) => `kiosk-pair-of:${tenantId}:${deviceId}`;
-/** An institute's pending codes (their keys), ended together after KIOSK_PAIR_TRIES wrong ones. */
-const pendingKey = (slug: string) => `kiosk-pair-set:${slug}`;
-/** The wrong codes that named an institute (a slug nobody has too) in KIOSK_PAIR_WINDOW_SEC. */
-const triesKey = (slug: string) => `rl:kiosk-pair-tries:${slug}`;
+/** A pairing's state (PairingState), under its institute. */
+const stateKey = (tenantId: string, pairingId: string) =>
+  `kiosk-pair-state:${tenantId}:${pairingId}`;
 
 /** How a kiosk's pairing names it, to check a code a pointer names is still this kiosk's. */
 const kioskMark = (deviceId: string) => `"deviceId":${JSON.stringify(deviceId)}`;
+
+/** A new code: KIOSK_PAIR_CODE_LENGTH characters of KIOSK_PAIR_ALPHABET (5 random bits each). */
+const newCode = () =>
+  Array.from(
+    { length: KIOSK_PAIR_CODE_LENGTH },
+    () => KIOSK_PAIR_ALPHABET[randomInt(0, KIOSK_PAIR_ALPHABET.length)],
+  ).join('');
 
 /**
  * The address limits on wrong codes (review of 9c, finding 2 and round 2): an IPv4 address, or an
@@ -88,8 +110,7 @@ export function pairAddressLimits(ip: string | undefined): { key: string; limit:
 
 /**
  * Drops the code the pointer (KEYS[1]) names if it is still this kiosk's (ARGV[1], its mark; a
- * spent code's value may have gone to another kiosk of the institute since), and the pointer too.
- * The institute's pending set may keep the dead key: ending it later deletes nothing.
+ * spent code's key may have gone to another kiosk since), and the pointer too.
  */
 const DROP_CODE = `
 local old = redis.call('GET', KEYS[1])
@@ -102,35 +123,27 @@ return 1`;
 
 /**
  * Sets a new code (KEYS[1]) unless that code is live already (0: make another), dropping the
- * kiosk's previous code (KEYS[2] points at it), adding it to the institute's pending codes
- * (KEYS[3]) and starting the institute's wrong tries again (KEYS[4]). ARGV: the pairing, its life
- * in seconds, the kiosk's mark.
+ * kiosk's previous code (KEYS[2] points at it). ARGV: the pairing, its life in seconds, the
+ * kiosk's mark.
  */
 const SET_CODE = `
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
 local old = redis.call('GET', KEYS[2])
 if old then
   local raw = redis.call('GET', old)
-  if not raw or string.find(raw, ARGV[3], 1, true) then
-    redis.call('DEL', old)
-    redis.call('SREM', KEYS[3], old)
-  end
+  if raw and string.find(raw, ARGV[3], 1, true) then redis.call('DEL', old) end
 end
 redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
 redis.call('SET', KEYS[2], KEYS[1], 'EX', ARGV[2])
-redis.call('SADD', KEYS[3], KEYS[1])
-redis.call('EXPIRE', KEYS[3], ARGV[2])
-redis.call('DEL', KEYS[4])
 return 1`;
 
 /**
- * One try at a code, atomically (review of 9c, finding 1 and round 2). KEYS: the address limits'
- * counters (ARGV[1] of them), the named institute's wrong tries, its pending codes, the code.
- * ARGV: that count, each counter's limit, the window, KIOSK_PAIR_TRIES. An address counter full:
- * {'WAIT', seconds left}, nothing read or counted. The code there: {'OK', its pairing}, spent.
- * Else one more on each address counter and on the institute's tries: {'WRONG', 0}; at
- * KIOSK_PAIR_TRIES the institute's pending codes all end. No global counter: wrong codes for one
- * institute never hold up another's. A slug nobody has takes this same path.
+ * One try at a code, atomically (review of 9c, finding 1: tries read before the code and counted
+ * after a miss let guesses sent together all through). KEYS: the address limits' counters
+ * (ARGV[1] of them), then the code. ARGV: that count, each counter's limit, the window. An
+ * address counter full: {'WAIT', seconds left}, nothing read or counted. The code there: {'OK',
+ * its pairing}, spent. Else one more on each address counter: {'WRONG', 0}. Nothing else is
+ * counted: a wrong code never ends or refuses a pending one (review of 9c, rounds 2 and 3).
  */
 const TRY_CODE = `
 local n = tonumber(ARGV[1])
@@ -143,20 +156,14 @@ for i = 1, n do
     return {'WAIT', ttl}
   end
 end
-local raw = redis.call('GET', KEYS[n + 3])
+local raw = redis.call('GET', KEYS[n + 1])
 if raw then
-  redis.call('DEL', KEYS[n + 3])
-  redis.call('SREM', KEYS[n + 2], KEYS[n + 3])
+  redis.call('DEL', KEYS[n + 1])
   return {'OK', raw}
 end
 for i = 1, n do
   redis.call('SET', KEYS[i], 0, 'EX', window, 'NX')
   redis.call('INCR', KEYS[i])
-end
-redis.call('SET', KEYS[n + 1], 0, 'EX', window, 'NX')
-if redis.call('INCR', KEYS[n + 1]) >= tonumber(ARGV[n + 3]) then
-  for _, key in ipairs(redis.call('SMEMBERS', KEYS[n + 2])) do redis.call('DEL', key) end
-  redis.call('DEL', KEYS[n + 2], KEYS[n + 1])
 end
 return {'WRONG', 0}`;
 
@@ -194,11 +201,11 @@ export class KioskLoginService {
   // ─────────────────────────── The devices screen (OWNER/ADMIN) ───────────────────────────
 
   /**
-   * A pairing code for one tablet (8 digits, 10 minutes, once): only its HMAC (with the
-   * institute's slug) is kept, with the kiosk, the institute, the maker and the tablet's name. A
-   * new code replaces the kiosk's last and gives the institute its KIOSK_PAIR_TRIES again. An
-   * active kiosk of this institute only (404); at most KIOSK_LOGIN_MAX active logins (409
-   * KIOSK_LOGIN_LIMIT: revoke one first). Answers the slug too, for the link to /kiosk/pair.
+   * A pairing code for one tablet (12 characters of Crockford base32, 10 minutes, once): only its
+   * HMAC is kept, with the kiosk, the institute, the maker and the tablet's name. A new code
+   * replaces the kiosk's last. An active kiosk of this institute only (404); at most
+   * KIOSK_LOGIN_MAX active logins (409 KIOSK_LOGIN_LIMIT: revoke one first). Answers the pairing's
+   * id too, to ask about its state.
    */
   async makePairing(deviceId: string, name: string): Promise<KioskPairingView> {
     const me = this.context.requirePrincipal();
@@ -209,35 +216,69 @@ export class KioskLoginService {
     });
     if (!kiosk) throw kioskNotFound();
     await this.assertRoom(kiosk.id);
-    const [institute] = await this.db.tx.$queryRaw<{ slug: string }[]>`
-      SELECT slug FROM public.tenants WHERE id = ${tenantId}::uuid`;
-    const slug = institute!.slug;
     const pairing: Pairing = {
+      id: randomUUID(),
       tenantId,
       deviceId: kiosk.id,
       userId: me.userId,
       name,
       deviceVersion: kiosk.updatedAt.toISOString(),
     };
+    const expiresAt = new Date(this.clock.now().getTime() + KIOSK_PAIR_CODE_SEC * 1000);
     for (let i = 0; i < 5; i++) {
-      const code = String(randomInt(0, 100_000_000)).padStart(8, '0');
+      const code = newCode();
+      const codeKey = this.codeKey(code);
       const set = await this.redis.eval(
         SET_CODE,
-        4,
-        this.codeKey(slug, code),
+        2,
+        codeKey,
         pointerKey(tenantId, kiosk.id),
-        pendingKey(slug),
-        triesKey(slug),
         JSON.stringify(pairing),
         KIOSK_PAIR_CODE_SEC,
         kioskMark(kiosk.id),
       );
       if (Number(set) === 1) {
-        const expiresAt = new Date(this.clock.now().getTime() + KIOSK_PAIR_CODE_SEC * 1000);
-        return { code, expiresAt: expiresAt.toISOString(), name, institute: slug };
+        const state: PairingState = {
+          deviceId: kiosk.id,
+          name,
+          expiresAt: expiresAt.toISOString(),
+          codeKey,
+          usedAt: null,
+          login: null,
+        };
+        await this.redis.set(
+          stateKey(tenantId, pairing.id),
+          JSON.stringify(state),
+          'EX',
+          KIOSK_PAIR_STATE_SEC,
+        );
+        return { id: pairing.id, code, expiresAt: state.expiresAt, name };
       }
     }
     throw apiError(503, 'SERVICE_UNAVAILABLE', 'Try again shortly');
+  }
+
+  /**
+   * A code's state on the devices screen (for KIOSK_PAIR_STATE_SEC): pending, used (when, which
+   * login), expired unused, or ended unused (a newer code, the kiosk switched off, refused). Its
+   * kiosk's only (404 otherwise, another institute's included: the key is the institute's).
+   */
+  async pairingStatus(deviceId: string, pairingId: string): Promise<KioskPairingStatus> {
+    const tenantId = this.context.requireTenantId();
+    const raw = await this.redis.get(stateKey(tenantId, pairingId));
+    const state = raw ? (JSON.parse(raw) as PairingState) : null;
+    if (!state || state.deviceId !== deviceId) throw new NotFoundException('Pairing not found');
+    const view = {
+      id: pairingId,
+      name: state.name,
+      expiresAt: state.expiresAt,
+      usedAt: state.usedAt,
+      login: state.login,
+    };
+    if (state.usedAt !== null) return { ...view, state: 'USED' };
+    if ((await this.redis.exists(state.codeKey)) === 1) return { ...view, state: 'PENDING' };
+    const expired = this.clock.now().getTime() >= Date.parse(state.expiresAt);
+    return { ...view, state: expired ? 'EXPIRED' : 'ENDED' };
   }
 
   /** A kiosk's logins, newest first (at most KIOSK_LOGIN_LIST_MAX). Any kiosk of this institute. */
@@ -292,19 +333,17 @@ export class KioskLoginService {
   // ─────────────────────────── The tablet (no session) ───────────────────────────
 
   /**
-   * POST /kiosk/pair: the institute's slug and the code as typed, looked up under that slug only
-   * (no database read before: a slug nobody has gets the same answer, 400 KIOSK_PAIR_CODE_WRONG,
-   * by the same path). KIOSK_PAIR_TRIES wrong codes naming an institute in KIOSK_PAIR_WINDOW_SEC
-   * end all its pending codes; never another institute's. KIOSK_PAIR_ADDRESS_TRIES wrong codes
-   * from an address (an IPv6 one by its /64, /56 and /48) make it wait (429 KIOSK_PAIR_WAIT), a
-   * right code included. The check, the code and the counts are one Redis script. A right code is
-   * spent at once, whatever follows. The login is made in the code's institute, signed as the
-   * person who made the code, who must still be an active OWNER or ADMIN there, the institute open
-   * with ATTENDANCE on, the kiosk active, unchanged since the code was made and with room for
-   * another login (403 KIOSK_PAIR_REFUSED otherwise: make a new code). Answers the cookie's value.
+   * POST /kiosk/pair: the code as typed (normalised by kioskPairSchema). Wrong codes are only
+   * throttled per address: KIOSK_PAIR_ADDRESS_TRIES from an address (an IPv6 one by its /64, /56
+   * and /48) in KIOSK_PAIR_WINDOW_SEC make it wait (429 KIOSK_PAIR_WAIT), a right code included;
+   * they never end or refuse a pending code (60 bits need no more). The check, the code and the
+   * counts are one Redis script. A right code is spent at once, whatever follows. The login is
+   * made in the code's institute, signed as the person who made the code, who must still be an
+   * active OWNER or ADMIN there, the institute open with ATTENDANCE on, the kiosk active,
+   * unchanged since the code was made and with room for another login (403 KIOSK_PAIR_REFUSED
+   * otherwise: make a new code). Answers the cookie's value too.
    */
   async pair(
-    institute: string,
     code: string,
     ip: string | undefined,
     res: Response,
@@ -312,15 +351,12 @@ export class KioskLoginService {
     const limits = pairAddressLimits(ip);
     const [outcome, value] = (await this.redis.eval(
       TRY_CODE,
-      limits.length + 3,
+      limits.length + 1,
       ...limits.map((l) => l.key),
-      triesKey(institute),
-      pendingKey(institute),
-      this.codeKey(institute, code),
+      this.codeKey(code),
       limits.length,
       ...limits.map((l) => l.limit),
       KIOSK_PAIR_WINDOW_SEC,
-      KIOSK_PAIR_TRIES,
     )) as [string, string | number];
     if (outcome === 'WAIT') pairWait(res, Math.max(Number(value), 1));
     if (outcome !== 'OK') throw apiError(400, 'KIOSK_PAIR_CODE_WRONG', 'Wrong or expired code');
@@ -333,6 +369,7 @@ export class KioskLoginService {
       // institute is refused there (403), not as a job.
       { actorUserId: pairing.userId, allowClosed: true },
     );
+    await this.markUsed(pairing, result.login);
     return { result, cookie: `${pairing.tenantId}.${token}` };
   }
 
@@ -355,12 +392,23 @@ export class KioskLoginService {
 
   // ─────────────────────────── Helpers ───────────────────────────
 
-  /** A code's key: under its institute's slug, the HMAC of both (the code is never kept). */
-  private codeKey(slug: string, code: string): string {
-    const mac = createHmac('sha256', this.pepper)
-      .update(`kiosk-pair:${slug}:${code}`)
-      .digest('hex');
-    return `kiosk-pair:${slug}:${mac}`;
+  /** A code's key: its HMAC (the code is never kept). */
+  private codeKey(code: string): string {
+    const mac = createHmac('sha256', this.pepper).update(`kiosk-pair:${code}`).digest('hex');
+    return `kiosk-pair:${mac}`;
+  }
+
+  /**
+   * The pairing's state says when its code was used and the login it made (after the login's
+   * commit). Only for the devices screen: losing it (Redis) loses nothing else.
+   */
+  private async markUsed(pairing: Pairing, login: { id: string; name: string }): Promise<void> {
+    const key = stateKey(pairing.tenantId, pairing.id);
+    const raw = await this.redis.get(key);
+    if (!raw) return;
+    const state = JSON.parse(raw) as PairingState;
+    const used: PairingState = { ...state, usedAt: this.clock.now().toISOString(), login };
+    await this.redis.set(key, JSON.stringify(used), 'KEEPTTL');
   }
 
   /** In the code's institute, as its maker (TenantJobRunner): the checks, the login, its audit. */
