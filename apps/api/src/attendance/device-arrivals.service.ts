@@ -38,7 +38,10 @@ export interface SectionDeviceDay {
   active: Set<string>;
   /** The ACTIVE ones with an arrival. */
   arrivals: Map<string, Arrival>;
-  /** How many ACTIVE ones cannot punch: no device ID, or not confirmed on any active device. */
+  /**
+   * How many ACTIVE ones cannot punch: no device ID, or neither confirmed on any active device nor
+   * holding an active card while an active card kiosk exists (P2-9.14).
+   */
   notOnDevice: number;
 }
 
@@ -59,7 +62,9 @@ export class DeviceArrivalsService {
 
   /**
    * For sections of the current year: their shift's cutoff, roster and arrivals on `date`, and how
-   * many of their students no device has (`idsOnDevices`, the rule the people screen uses).
+   * many of their students cannot punch. A student can when they have a device ID and either a
+   * device has them (`idsOnDevices`, the rule the people screen uses) or, while the institute has
+   * an active card kiosk, they hold an active card (P2-9.14): the kiosk punches under their ID.
    */
   async sectionDays(
     sectionIds: string[],
@@ -113,6 +118,9 @@ export class DeviceArrivalsService {
     const reachable = new Set(
       ids.filter((p) => onDevices?.has(p.deviceUserId)).map((p) => p.studentId),
     );
+    for (const id of await this.carded(ids.filter((p) => !reachable.has(p.studentId)))) {
+      reachable.add(id);
+    }
     const arrivals = await this.arrivalsOf(ids, starts, date, tenant);
     for (const day of days.values()) {
       for (const id of day.students) {
@@ -159,6 +167,26 @@ export class DeviceArrivalsService {
       select: { id: true },
     });
     return seen !== null;
+  }
+
+  /**
+   * Those of these students (each with a device ID) who hold an active card, when the institute
+   * has an active card kiosk to tap it on; none otherwise.
+   */
+  private async carded(people: StudentId[]): Promise<string[]> {
+    if (people.length === 0) return [];
+    const tx = this.db.tx;
+    const kiosk = await tx.attendanceDevice.findFirst({
+      where: { isActive: true, kind: 'KIOSK' },
+      select: { id: true },
+    });
+    if (!kiosk) return [];
+    const cards = await tx.personCard.findMany({
+      where: { studentId: { in: people.map((p) => p.studentId) }, endedAt: null },
+      distinct: ['studentId'],
+      select: { studentId: true },
+    });
+    return cards.flatMap((c) => (c.studentId ? [c.studentId] : []));
   }
 
   /** The device IDs of those of these students who are ACTIVE and not deleted. */

@@ -41,7 +41,9 @@
       "OFFLINE": "Offline",
       "OFFLINE_FOR": "Offline {duration}",
       "NEVER_CONNECTED": "Not connected yet",
-      "INACTIVE": "Switched off"
+      "INACTIVE": "Switched off",
+      "KIOSK_CLOSED": "Not open now",
+      "KIOSK_NEVER_OPENED": "Not opened yet"
     },
     "direction": {
       "IN": "Entry",
@@ -123,6 +125,7 @@
     "form": {
       "addTitle": "Add a device",
       "addDescription": "Type the device’s serial number exactly. The setup guide opens once it is added.",
+      "addDescriptionKiosk": "A card kiosk is a page on a PC or tablet with a USB card reader: people tap their cards and the page records entry or exit.",
       "editTitle": "Edit {name}",
       "add": "Add",
       "save": "Save",
@@ -141,11 +144,14 @@
       "gateHint": "Optional, for example: Main building",
       "direction": "Attendance direction",
       "directionHint": "Both ways: the morning entry and the afternoon exit both happen on this device.",
+      "directionHintKiosk": "Both ways: a tap before the institute’s exit time (an attendance setting) is an entry, a later one an exit.",
       "connection": "How it connects",
       "connectionAdms": "ADMS (sends its punches over the internet)",
       "connectionFile": "No ADMS (file import only)",
+      "connectionKiosk": "Card kiosk (USB reader on a PC or tablet)",
       "connectionAdmsHint": "The device calls Jantrik by itself; it needs its serial number.",
-      "connectionFileHint": "For a device that can’t connect: export its attendance log to a USB stick and upload the file on the Import a log file page."
+      "connectionFileHint": "For a device that can’t connect: export its attendance log to a USB stick and upload the file on the Import a log file page.",
+      "connectionKioskHint": "No machine to set up and no serial number: students and staff tap their RFID cards on the reader, and each card’s holder needs a device ID."
     },
     "list": {
       "caption": "Devices",
@@ -179,7 +185,8 @@
       "colPeople": "People on it",
       "colCommands": "Commands",
       "importLog": "Import a log file",
-      "fileOnly": "File import only"
+      "fileOnly": "File import only",
+      "kiosk": "Card kiosk"
     },
     "guide": {
       "title": "Setup guide: {name}",

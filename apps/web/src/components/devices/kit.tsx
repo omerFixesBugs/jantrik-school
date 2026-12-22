@@ -11,7 +11,7 @@ import {
   type DeviceView,
   type PunchPerson,
 } from '@jantrik/shared';
-import { PlugZapIcon, PowerOffIcon, WifiIcon, WifiOffIcon } from 'lucide-react';
+import { MonitorOffIcon, PlugZapIcon, PowerOffIcon, WifiIcon, WifiOffIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback } from 'react';
 import { toast } from 'sonner';
@@ -19,6 +19,7 @@ import { Pill } from '@/components/kit/pill';
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { elapsed, type Elapsed } from '@/lib/devices/feed';
+import { deviceStateShown } from '@/lib/devices/state';
 import { useErrorMessage } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
 import { cn } from '@/lib/utils';
@@ -135,11 +136,15 @@ export function Ascii({
   );
 }
 
-/** Online, offline for how long, not connected yet, or switched off: icon and words. */
+/**
+ * Online, offline for how long, not connected yet, or switched off: icon and words. A card kiosk
+ * is never offline in red: "not open now" or "not opened yet" (`deviceStateShown`).
+ */
 export function DeviceStatePill({ device }: { device: DeviceView }) {
   const t = useTranslations('devices.devices.state');
   const duration = useDuration();
-  switch (device.state) {
+  const { shown, tone } = deviceStateShown(device);
+  switch (shown) {
     case 'ONLINE':
       return (
         <Pill tone="success">
@@ -168,6 +173,14 @@ export function DeviceStatePill({ device }: { device: DeviceView }) {
         <Pill tone="neutral">
           <PowerOffIcon aria-hidden className="size-3.5" />
           {t('INACTIVE')}
+        </Pill>
+      );
+    case 'KIOSK_CLOSED':
+    case 'KIOSK_NEVER_OPENED':
+      return (
+        <Pill tone={tone}>
+          <MonitorOffIcon aria-hidden className="size-3.5" />
+          {t(shown)}
         </Pill>
       );
   }

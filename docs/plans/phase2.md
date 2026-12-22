@@ -1581,17 +1581,28 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
     (source `DEFAULTS`), as the "assign default IDs" button does, and sent to the active devices.
   - An ended card is 409 `CARD_ENDED`; a stale `updatedAt` is 409 `STALE`.
 
+**Building 9b-2 (22 Dec).** 9a is on main as built: `kiosk_store_punches` checks a tap's `u`
+only for its shape, not against `device_people` (no new grant); the API sends only the device ID
+of the card's holder, found through `person_cards` and `device_people`. 9b-2 is two Tier B PRs.
+**9b-2a, the API side:** a device of kind KIOSK (the new-device form's "Card kiosk"; every place
+that read "no serial number" as "file import" reads `kind`), the kiosk API (kiosks, config, taps,
+seen, photo, with the limits of P2-9.13), the cutoff change of P2-9.14, the API tests and
+devices.md → Card kiosk. **9b-2b, the pages:** the kiosk page, the `/attendance/kiosk` picker,
+tap to assign, Playwright `kiosk.spec.ts` and the demo kiosk. 9c (Tier C) follows.
+
 **Open questions for the owner:**
 
 - The queue called the kiosk Tier B, but storing a punch needs a definer function (`jantrik_app`
   has no INSERT on `device_punches`), so 9a is Tier C. Default: the owner reviews and merges 9a
   (small) first, then 9b is Tier B. The only all-B way, a second set of attendance rules beside
-  `device_punches`, is not advised.
-- Teachers as kiosk operators? Default: no.
+  `device_punches`, is not advised. (Answered on 22 Dec: 9a merged as built; an ID nobody holds
+  stays "unmatched", as an imported file's does.)
+- Teachers as kiosk operators? Default: no. (Answered on 22 Dec: no; OWNER, ADMIN and STAFF only,
+  as P2-9.10.)
 - An OFFLINE alert for kiosks, as devices have? Default: no; the page's own banner and the
-  cutoff's hold-back.
+  cutoff's hold-back. (Answered on 22 Dec: no OFFLINE alert for kiosks.)
 - Settings per kiosk (repeat minutes, out-from, card format) instead of per institute? Default:
-  per institute.
+  per institute. (Answered on 22 Dec: per institute, as built in 9b-1.)
 - (Answered on 20 Dec: the owner asked for 9c as a Tier C draft; it follows 9b-2, since it
   guards 9b-2's routes.)
 
