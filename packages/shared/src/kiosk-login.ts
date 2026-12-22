@@ -23,6 +23,11 @@ export const KIOSK_PAIR_CODE_SEC = 600;
 export const KIOSK_PAIR_TRIES = 5;
 /** Wrong codes from everyone within KIOSK_PAIR_WINDOW_SEC before pairing waits for all (429). */
 export const KIOSK_PAIR_TRIES_ALL = 100;
+/**
+ * Wrong codes from one address within KIOSK_PAIR_WINDOW_SEC, whatever institute they name, before
+ * it waits (429): an IPv4 address or an IPv6 /64, and an IPv6 address's /56 and /48 together.
+ */
+export const KIOSK_PAIR_ADDRESS_TRIES = { 64: 10, 56: 30, 48: 100 } as const;
 export const KIOSK_PAIR_WINDOW_SEC = 600;
 /** Active logins a kiosk may have (409 KIOSK_LOGIN_LIMIT): revoke one to pair another tablet. */
 export const KIOSK_LOGIN_MAX = 5;

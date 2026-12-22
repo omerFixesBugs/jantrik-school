@@ -3,6 +3,7 @@ import { withTenant, type TenantTx } from '@jantrik/db';
 import {
   KIOSK_LOGIN_LOCK_SEC,
   KIOSK_LOGIN_MAX,
+  KIOSK_PAIR_ADDRESS_TRIES,
   KIOSK_PAIR_CODE_SEC,
   KIOSK_PAIR_TRIES,
   KIOSK_UNKNOWN_LIMIT,
@@ -44,6 +45,8 @@ const at = (time: string) => dhaka(DAY, time);
 const CARDS = ['3510000101', '3510000102'];
 
 interface Setup extends School {
+  /** The institute's slug: the tablet names its institute with it when it pairs. */
+  slug: string;
   kiosk: DeviceView;
   /** An ADMIN with a user id (school() keeps only tokens). */
   office: { userId: string; token: string };
@@ -73,10 +76,8 @@ describe('kiosk login API (9c)', () => {
   afterAll(async () => {
     await h.close();
   });
-  beforeEach(async () => {
+  beforeEach(() => {
     clock.set(at('07:00:00'));
-    // The wrong codes of every address count together too (100 in 10 minutes): start clean.
-    await h.redis.del('rl:kiosk-pair-all');
   });
 
   const inTenant = <T>(tenantId: string, fn: (tx: TenantTx) => Promise<T>) =>
@@ -115,7 +116,10 @@ describe('kiosk login API (9c)', () => {
     for (const [i, st] of s.a.slice(0, 2).entries()) {
       await post(s.admin, '/attendance/cards', { studentId: st.id, cardNo: CARDS[i] }).expect(201);
     }
-    return { ...s, kiosk, office: await login(s.tenantId, ['ADMIN']) };
+    const { slug } = await inTenant(s.tenantId, (tx) =>
+      tx.tenant.findUniqueOrThrow({ where: { id: s.tenantId }, select: { slug: true } }),
+    );
+    return { ...s, slug, kiosk, office: await login(s.tenantId, ['ADMIN']) };
   };
 
   const makeCode = async (s: Setup, name = 'Gate tablet', kioskId = s.kiosk.id) =>
@@ -124,11 +128,12 @@ describe('kiosk login API (9c)', () => {
         200,
       )
     ).body as KioskPairingView;
-  const pairReq = (code: string, ip = randomIp()) =>
-    http(h).post('/kiosk/pair').set(KIOSK).set('X-Forwarded-For', ip).send({ code });
+  /** The tablet's try: its institute (the slug, as the link or the tablet's field has it). */
+  const pairReq = (code: string, institute: string, ip = randomIp()) =>
+    http(h).post('/kiosk/pair').set(KIOSK).set('X-Forwarded-For', ip).send({ institute, code });
   const pair = async (s: Setup, name?: string): Promise<Tablet> => {
     const { code } = await makeCode(s, name);
-    const res = await pairReq(code).expect(200);
+    const res = await pairReq(code, s.slug).expect(200);
     const raw = cookieOf(res)!;
     const value = raw.split(';')[0]!.slice('jantrik_kiosk='.length);
     return {
@@ -159,6 +164,13 @@ describe('kiosk login API (9c)', () => {
       .body as KioskLoginList;
   const revoke = (s: Setup, loginId: string, kioskId = s.kiosk.id) =>
     post(s.office.token, `/attendance/devices/${kioskId}/kiosk-logins/${loginId}/revoke`);
+  /** A slug of the right shape that no institute has. */
+  const nobody = () => `nobody-${randomUUID().slice(0, 8)}`;
+  /** A code that is none of these. */
+  const wrongFor = (...codes: string[]) =>
+    ['00000000', '00000001', '00000002'].find((c) => !codes.includes(c))!;
+  /** A random IPv6 group as addresses are counted: lower case, no leading zeros. */
+  const hex = () => parseInt(randomUUID().slice(0, 4), 16).toString(16);
   const audits = (tenantId: string, entityId: string) =>
     inTenant(tenantId, (tx) =>
       tx.auditLog.findMany({
@@ -173,10 +185,12 @@ describe('kiosk login API (9c)', () => {
       const made = await makeCode(s, '  Gate tablet ');
       expect(made.code).toMatch(/^\d{8}$/);
       expect(made.name).toBe('Gate tablet');
+      // The link to /kiosk/pair names the institute by its slug.
+      expect(made).toMatchObject({ institute: s.slug });
       expect(new Date(made.expiresAt).getTime()).toBe(
         at('07:00:00').getTime() + KIOSK_PAIR_CODE_SEC * 1000,
       );
-      const res = await pairReq(made.code).expect(200);
+      const res = await pairReq(made.code, s.slug).expect(200);
       expect(res.headers['cache-control']).toBe('no-store');
       const body = res.body as KioskPairResult;
       expect(body).toEqual({
@@ -209,7 +223,7 @@ describe('kiosk login API (9c)', () => {
       expect(audit).toMatchObject({ action: 'CREATE', actorUserId: s.office.userId });
       expect(audit!.newValues).toMatchObject({ deviceId: s.kiosk.id, name: 'Gate tablet' });
       // Once only.
-      const again = await pairReq(made.code).expect(400);
+      const again = await pairReq(made.code, s.slug).expect(400);
       expect(again.body).toMatchObject({ code: 'KIOSK_PAIR_CODE_WRONG' });
       expect(cookieOf(again)).toBeUndefined();
       // The list shows it, never the token.
@@ -236,59 +250,143 @@ describe('kiosk login API (9c)', () => {
       const s = await setup();
       const first = await makeCode(s);
       const second = await makeCode(s);
-      await pairReq(first.code).expect(400);
+      await pairReq(first.code, s.slug).expect(400);
       // The kiosk's current code expires (Redis keeps it KIOSK_PAIR_CODE_SEC).
       const codeKey = (await h.redis.get(`kiosk-pair-of:${s.tenantId}:${s.kiosk.id}`))!;
       expect(await h.redis.ttl(codeKey)).toBeGreaterThan(KIOSK_PAIR_CODE_SEC - 10);
       await h.redis.pexpire(codeKey, 1);
       await new Promise((r) => setTimeout(r, 20));
-      await pairReq(second.code).expect(400);
+      await pairReq(second.code, s.slug).expect(400);
       expect((await logins(s)).logins).toEqual([]);
     });
 
-    it(`${KIOSK_PAIR_TRIES} wrong codes from an address make it wait (429); another address pairs`, async () => {
+    it('the tablet names its institute: another’s slug, or one nobody has, is a wrong code, the same answer', async () => {
+      // Review of 9c (round 2): the tries are the institute's, so the code is looked up under the
+      // institute it names. A slug nobody has takes the same path (one Redis script, no database
+      // read) and the same answer, so the answer never tells whether an institute exists.
+      const s = await setup();
+      const t = await setup();
+      const { code } = await makeCode(s);
+      const missing = nobody();
+      const wrong = await pairReq(wrongFor(code), s.slug).expect(400);
+      const elsewhere = await pairReq(code, t.slug).expect(400);
+      const none = await pairReq(code, missing).expect(400);
+      expect(wrong.body).toMatchObject({ code: 'KIOSK_PAIR_CODE_WRONG' });
+      for (const r of [elsewhere, none]) {
+        expect(r.body).toEqual(wrong.body);
+        expect(cookieOf(r)).toBeUndefined();
+      }
+      // Each is a wrong try of the institute it named, a slug nobody has included.
+      for (const slug of [s.slug, t.slug, missing]) {
+        expect(await h.redis.get(`rl:kiosk-pair-tries:${slug}`), slug).toBe('1');
+      }
+      await pairReq(code, s.slug).expect(200);
+    });
+
+    it(`${KIOSK_PAIR_TRIES} wrong codes for an institute end its pending codes, at once too; a new code works`, async () => {
+      // Review of 9c (round 2): P2-9.12's five tries, per institute (a code typed names no code).
+      const s = await setup();
+      const back = await addKiosk(s.admin, { name: 'Back kiosk' });
+      // Fewer than that: the code still pairs.
+      const first = await makeCode(s);
+      for (let i = 0; i < KIOSK_PAIR_TRIES - 1; i++) {
+        await pairReq(wrongFor(first.code), s.slug).expect(400);
+      }
+      await pairReq(first.code, s.slug).expect(200);
+      // A code on each kiosk, then wrong codes all at once from many addresses: both end.
+      const a = await makeCode(s);
+      const b = await makeCode(s, 'Back tablet', back.id);
+      const miss = wrongFor(a.code, b.code);
+      const answers = await Promise.all(
+        Array.from({ length: KIOSK_PAIR_TRIES + 7 }, () => pairReq(miss, s.slug)),
+      );
+      expect(answers.map((r) => r.status)).toEqual(answers.map(() => 400));
+      await pairReq(a.code, s.slug).expect(400);
+      await pairReq(b.code, s.slug).expect(400);
+      expect((await logins(s, back.id)).logins).toEqual([]);
+      // The office makes a new one.
+      await pair(s, 'Again');
+    });
+
+    it('wrong codes for one institute never hold up another’s right code', async () => {
+      // Review of 9c (round 2): one counter for every institute let anyone block all pairing.
+      const a = await setup();
+      const b = await setup();
+      const forA = await makeCode(a);
+      const forB = await makeCode(b);
+      await Promise.all(
+        Array.from({ length: 20 }, () => pairReq(wrongFor(forA.code, forB.code), a.slug)),
+      );
+      // The old shared counter, full: no longer read.
+      await h.redis.set('rl:kiosk-pair-all', 1000, 'EX', 600);
+      try {
+        await pairReq(forB.code, b.slug).expect(200);
+      } finally {
+        await h.redis.del('rl:kiosk-pair-all');
+      }
+    });
+
+    it(`${KIOSK_PAIR_ADDRESS_TRIES[64]} wrong codes from an address make it wait (429), whatever institute they name`, async () => {
       const s = await setup();
       const { code } = await makeCode(s);
       const ip = randomIp();
-      const wrong = code === '00000000' ? '00000001' : '00000000';
-      for (let i = 0; i < KIOSK_PAIR_TRIES; i++) await pairReq(wrong, ip).expect(400);
-      const waiting = await pairReq(code, ip).expect(429);
+      // The right code under slugs nobody has: wrong codes, none of them this institute's.
+      for (let i = 0; i < KIOSK_PAIR_ADDRESS_TRIES[64]; i++) {
+        await pairReq(code, nobody(), ip).expect(400);
+      }
+      const waiting = await pairReq(code, s.slug, ip).expect(429);
       expect(waiting.body).toMatchObject({ code: 'KIOSK_PAIR_WAIT' });
       expect(Number(waiting.headers['retry-after'])).toBeGreaterThan(0);
       // The right code was not spent by the refused try: another address pairs with it.
-      await pairReq(code).expect(200);
+      await pairReq(code, s.slug).expect(200);
     });
 
-    it('wrong codes at once are counted one by one: at most 5 are checked, the rest wait', async () => {
+    it('wrong codes at once from an address are counted one by one: the rest wait', async () => {
       // Review of 9c, finding 1: the tries were read before the code and counted after a miss, so
       // guesses sent together all got through.
       const s = await setup();
       const { code } = await makeCode(s);
       const ip = randomIp();
-      const wrong = code === '00000000' ? '00000001' : '00000000';
-      const n = KIOSK_PAIR_TRIES + 7;
-      const answers = await Promise.all(Array.from({ length: n }, () => pairReq(wrong, ip)));
+      const limit = KIOSK_PAIR_ADDRESS_TRIES[64];
+      const n = limit + 7;
+      const answers = await Promise.all(
+        Array.from({ length: n }, () => pairReq(code, nobody(), ip)),
+      );
       const statuses = answers.map((r) => r.status);
-      expect(statuses.filter((x) => x === 400)).toHaveLength(KIOSK_PAIR_TRIES);
-      expect(statuses.filter((x) => x === 429)).toHaveLength(n - KIOSK_PAIR_TRIES);
+      expect(statuses.filter((x) => x === 400)).toHaveLength(limit);
+      expect(statuses.filter((x) => x === 429)).toHaveLength(n - limit);
       // The right code from that address waits too; it is not spent.
-      await pairReq(code, ip).expect(429);
-      await pairReq(code).expect(200);
+      await pairReq(code, s.slug, ip).expect(429);
+      await pairReq(code, s.slug).expect(200);
     });
 
-    it('an IPv6 address counts by its /64: for wrong codes and for the tablet’s routes', async () => {
-      // Review of 9c, finding 2: one host holds a whole /64, so single addresses were no limit.
+    it('an IPv6 address counts by its /64, /56 and /48: for wrong codes and the tablet’s routes', async () => {
+      // Review of 9c, finding 2 and round 2: one host holds a whole /64, a customer often a /56
+      // or a /48, so single addresses were no limit.
       const s = await setup();
       const { code } = await makeCode(s);
-      const hex = () => randomUUID().slice(0, 4);
+      // A /64: its addresses share one count.
       const net = `2001:db8:${hex()}:${hex()}`;
-      const wrong = code === '00000000' ? '00000001' : '00000000';
-      for (let i = 0; i < KIOSK_PAIR_TRIES; i++) {
-        await pairReq(wrong, `${net}::${i + 1}`).expect(400);
+      for (let i = 0; i < KIOSK_PAIR_ADDRESS_TRIES[64]; i++) {
+        await pairReq(code, nobody(), `${net}::${i + 1}`).expect(400);
       }
-      const waiting = await pairReq(code, `${net}:1:2:3:4`).expect(429);
+      const waiting = await pairReq(code, s.slug, `${net}:1:2:3:4`).expect(429);
       expect(waiting.body).toMatchObject({ code: 'KIOSK_PAIR_WAIT' });
-      const paired = await pairReq(code).expect(200);
+      // A /56: its /64s together, up to its higher limit.
+      const n48 = `2001:db8:${hex()}`;
+      const perNet = KIOSK_PAIR_ADDRESS_TRIES[64];
+      const nets = KIOSK_PAIR_ADDRESS_TRIES[56] / perNet;
+      for (let j = 0; j < nets; j++) {
+        for (let i = 0; i < perNet; i++) {
+          await pairReq(code, nobody(), `${n48}:ab${j + 10}::${i + 1}`).expect(400);
+        }
+      }
+      await pairReq(code, s.slug, `${n48}:abff::1`).expect(429);
+      // Another /56 of that /48 pairs no code either once the /48's count is full.
+      await h.redis.set(`rl:kiosk-pair-ip:${n48}::/48`, KIOSK_PAIR_ADDRESS_TRIES[48], 'EX', 600);
+      await pairReq(code, s.slug, `${n48}:cd01::1`).expect(429);
+      // None of them spent the code: another network pairs with it.
+      const paired = await pairReq(code, s.slug).expect(200);
       const cookie = cookieOf(paired)!.split(';')[0]!;
       // The routes' limit before the database: another address of the /64 spends the same.
       const bucket = addressBucket(`${net}::7`);
@@ -318,25 +416,39 @@ describe('kiosk login API (9c)', () => {
           .expect(200);
       await switchTo(false);
       expect(await h.redis.exists(codeKey, pointer)).toBe(0);
-      await pairReq(code).expect(400);
+      await pairReq(code, s.slug).expect(400);
       await switchTo(true);
       // As if the cleanup after the switch-off had failed (Redis down then): the code made before
       // it is still refused, by the kiosk's own record.
       await h.redis.set(codeKey, pairing, 'EX', KIOSK_PAIR_CODE_SEC);
-      const refused = await pairReq(code).expect(403);
+      const refused = await pairReq(code, s.slug).expect(403);
       expect(refused.body).toMatchObject({ code: 'KIOSK_PAIR_REFUSED' });
       expect(await inTenant(s.tenantId, (tx) => tx.kioskCredential.count())).toBe(0);
       // A code made now pairs.
       await pair(s);
     });
 
-    it('takes Bangla digits; refuses a malformed code (400) without counting it as a wrong try', async () => {
+    it('takes Bangla digits and the slug in any case; refuses a malformed code or slug (400) without counting it', async () => {
       const s = await setup();
       const { code } = await makeCode(s);
       const ip = randomIp();
-      for (let i = 0; i < KIOSK_PAIR_TRIES + 1; i++) await pairReq('12ab', ip).expect(400);
+      for (let i = 0; i < KIOSK_PAIR_ADDRESS_TRIES[64] + 1; i++) {
+        await pairReq('12ab', s.slug, ip).expect(400);
+      }
+      for (const institute of ['', 'ab', 'Bad_Slug!', '-ab', `a${'b'.repeat(63)}`]) {
+        await pairReq(code, institute, ip).expect(400);
+      }
+      await http(h)
+        .post('/kiosk/pair')
+        .set(KIOSK)
+        .set('X-Forwarded-For', ip)
+        .send({ code })
+        .expect(400);
+      expect(await h.redis.get(`rl:kiosk-pair-tries:${s.slug}`)).toBeNull();
       const bn = code.replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)]!);
-      await pairReq(`${bn.slice(0, 4)} ${bn.slice(4)}`, ip).expect(200);
+      await pairReq(`${bn.slice(0, 4)} ${bn.slice(4)}`, `  ${s.slug.toUpperCase()} `, ip).expect(
+        200,
+      );
     });
 
     it('a code only for an active kiosk of this institute, by OWNER or ADMIN, at most 5 logins', async () => {
@@ -396,9 +508,9 @@ describe('kiosk login API (9c)', () => {
           },
         }),
       );
-      const late = await pairReq(spare.code).expect(403);
+      const late = await pairReq(spare.code, s.slug).expect(403);
       expect(late.body).toMatchObject({ code: 'KIOSK_PAIR_REFUSED' });
-      await pairReq(spare.code).expect(400);
+      await pairReq(spare.code, s.slug).expect(400);
       const full = await post(s.office.token, `/attendance/devices/${s.kiosk.id}/kiosk-pairing`, {
         name: 'x',
       }).expect(409);
@@ -416,10 +528,10 @@ describe('kiosk login API (9c)', () => {
           data: { status: 'DISABLED' },
         }),
       );
-      const refused = await pairReq(code).expect(403);
+      const refused = await pairReq(code, s.slug).expect(403);
       expect(refused.body).toMatchObject({ code: 'KIOSK_PAIR_REFUSED' });
       expect(cookieOf(refused)).toBeUndefined();
-      await pairReq(code).expect(400);
+      await pairReq(code, s.slug).expect(400);
 
       const t = await setup();
       const next = await makeCode(t);
@@ -429,7 +541,7 @@ describe('kiosk login API (9c)', () => {
         .send({ isActive: false })
         .expect(200);
       // Switching the kiosk off ends its pending code too (review of 9c, finding 3).
-      await pairReq(next.code).expect(400);
+      await pairReq(next.code, t.slug).expect(400);
 
       const u = await setup();
       const third = await makeCode(u);
@@ -437,7 +549,7 @@ describe('kiosk login API (9c)', () => {
         .post(`/platform/institutes/${u.tenantId}/suspend`)
         .send({ reason: 'invoice unpaid' })
         .expect(200);
-      await pairReq(third.code).expect(403);
+      await pairReq(third.code, u.slug).expect(403);
       expect(await inTenant(u.tenantId, (tx) => tx.kioskCredential.count())).toBe(0);
     });
 
@@ -447,25 +559,25 @@ describe('kiosk login API (9c)', () => {
       const noClient = await http(h)
         .post('/kiosk/pair')
         .set('X-Forwarded-For', randomIp())
-        .send({ code })
+        .send({ institute: s.slug, code })
         .expect(403);
       expect(noClient.body).toMatchObject({ code: 'KIOSK_CLIENT_REQUIRED' });
       const form = await http(h)
         .post('/kiosk/pair')
         .set(KIOSK)
         .set('Content-Type', 'application/x-www-form-urlencoded')
-        .send(`code=${code}`)
+        .send(`institute=${s.slug}&code=${code}`)
         .expect(415);
       expect(form.body).toMatchObject({ code: 'JSON_REQUIRED' });
       const elsewhere = await http(h)
         .post('/kiosk/pair')
         .set(KIOSK)
         .set('Sec-Fetch-Site', 'cross-site')
-        .send({ code })
+        .send({ institute: s.slug, code })
         .expect(403);
       expect(elsewhere.body).toMatchObject({ code: 'CROSS_SITE_REFUSED' });
       // None of them spent the code.
-      await pairReq(code).expect(200);
+      await pairReq(code, s.slug).expect(200);
     });
   });
 
