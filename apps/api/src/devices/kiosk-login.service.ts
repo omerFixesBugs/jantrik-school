@@ -24,7 +24,7 @@ import { RequestContext } from '../common/request-context.js';
 import { REVOKED_KIOSK_TTL_SEC, revokedKioskKey } from '../common/revocation.js';
 import { refreshCookieSecure } from '../config/dev-lan.js';
 import type { Env } from '../config/env.js';
-import { RateLimiter } from '../redis/rate-limiter.service.js';
+import { addressBucket, clientAddress } from '../ingest/ingest.service.js';
 import { REDIS } from '../redis/redis.constants.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
@@ -42,22 +42,75 @@ interface Pairing {
   /** The OWNER or ADMIN who made it: the login's created_by, its audit row's actor. */
   userId: string;
   name: string;
+  /**
+   * The kiosk's updated_at when the code was made: any change to the kiosk since (switched off
+   * and on, renamed) refuses the code, even if Redis lost the switch-off's cleanup (review of 9c,
+   * finding 3).
+   */
+  deviceVersion: string;
 }
 
-/** The kiosk's current code (its key), so a new code replaces it. */
+/** The kiosk's current code (its key), so a new code replaces it and a switch-off ends it. */
 const pointerKey = (tenantId: string, deviceId: string) => `kiosk-pair-of:${tenantId}:${deviceId}`;
+
+/** How a kiosk's pairing names it, to check a code a pointer names is still this kiosk's. */
+const kioskMark = (deviceId: string) => `"deviceId":${JSON.stringify(deviceId)}`;
+
+/**
+ * Drops the code the pointer (KEYS[1]) names if it is still this kiosk's (ARGV[1], its mark; a
+ * spent code's value may have gone to another kiosk since), and the pointer too.
+ */
+const DROP_CODE = `
+local old = redis.call('GET', KEYS[1])
+if old then
+  local raw = redis.call('GET', old)
+  if raw and string.find(raw, ARGV[1], 1, true) then redis.call('DEL', old) end
+  redis.call('DEL', KEYS[1])
+end
+return 1`;
 
 /**
  * Sets a new code (KEYS[1]) unless that code is live already (0: make another), dropping the
- * kiosk's previous code (KEYS[2] points at it). ARGV: the pairing, its life in seconds.
+ * kiosk's previous code (KEYS[2] points at it). ARGV: the pairing, its life in seconds, the
+ * kiosk's mark.
  */
 const SET_CODE = `
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
 local old = redis.call('GET', KEYS[2])
-if old then redis.call('DEL', old) end
+if old then
+  local raw = redis.call('GET', old)
+  if raw and string.find(raw, ARGV[3], 1, true) then redis.call('DEL', old) end
+end
 redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
 redis.call('SET', KEYS[2], KEYS[1], 'EX', ARGV[2])
 return 1`;
+
+/**
+ * One try at a code, atomically (review of 9c, finding 1: tries read before the code and counted
+ * after a miss let guesses sent together all through). KEYS: the address's tries, everyone's
+ * tries, the code. ARGV: their limits, the window. Either tries counter full: {'WAIT', seconds
+ * left}, nothing read or counted. The code there: {'OK', its pairing}, spent. Else one try more on
+ * both: {'WRONG', 0}.
+ */
+const TRY_CODE = `
+for i = 1, 2 do
+  local n = tonumber(redis.call('GET', KEYS[i]) or '0')
+  if n >= tonumber(ARGV[i]) then
+    local ttl = redis.call('TTL', KEYS[i])
+    if ttl < 1 then ttl = tonumber(ARGV[3]) end
+    return {'WAIT', ttl}
+  end
+end
+local raw = redis.call('GET', KEYS[3])
+if raw then
+  redis.call('DEL', KEYS[3])
+  return {'OK', raw}
+end
+for i = 1, 2 do
+  redis.call('SET', KEYS[i], 0, 'EX', ARGV[3], 'NX')
+  redis.call('INCR', KEYS[i])
+end
+return {'WRONG', 0}`;
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
@@ -79,7 +132,6 @@ export class KioskLoginService {
     private readonly audit: AuditService,
     private readonly clock: Clock,
     private readonly jobs: TenantJobRunner,
-    private readonly limiter: RateLimiter,
     @Inject(REDIS) private readonly redis: Redis,
     config: ConfigService<Env, true>,
   ) {
@@ -104,11 +156,17 @@ export class KioskLoginService {
     const tenantId = me.tenantId!;
     const kiosk = await this.db.tx.attendanceDevice.findFirst({
       where: { id: deviceId, isActive: true, kind: 'KIOSK' },
-      select: { id: true },
+      select: { id: true, updatedAt: true },
     });
     if (!kiosk) throw kioskNotFound();
     await this.assertRoom(kiosk.id);
-    const pairing: Pairing = { tenantId, deviceId: kiosk.id, userId: me.userId, name };
+    const pairing: Pairing = {
+      tenantId,
+      deviceId: kiosk.id,
+      userId: me.userId,
+      name,
+      deviceVersion: kiosk.updatedAt.toISOString(),
+    };
     for (let i = 0; i < 5; i++) {
       const code = String(randomInt(0, 100_000_000)).padStart(8, '0');
       const set = await this.redis.eval(
@@ -118,6 +176,7 @@ export class KioskLoginService {
         pointerKey(tenantId, kiosk.id),
         JSON.stringify(pairing),
         KIOSK_PAIR_CODE_SEC,
+        kioskMark(kiosk.id),
       );
       if (Number(set) === 1) {
         const expiresAt = new Date(this.clock.now().getTime() + KIOSK_PAIR_CODE_SEC * 1000);
@@ -158,9 +217,15 @@ export class KioskLoginService {
 
   /**
    * Every active login of a kiosk switched off (DevicesService.update, in its transaction):
-   * revoked with the same actor, audited one by one. Switching it on again restores none.
+   * revoked with the same actor, audited one by one, and its pending code ended after commit
+   * (review of 9c, finding 3; if that cleanup fails, the code's kiosk version refuses it).
+   * Switching it on again restores none.
    */
   async revokeAllOf(deviceId: string): Promise<number> {
+    const pointer = pointerKey(this.context.requireTenantId(), deviceId);
+    await this.context.afterCommit(() =>
+      this.redis.eval(DROP_CODE, 1, pointer, kioskMark(deviceId)),
+    );
     const rows = await this.db.tx.kioskCredential.findMany({
       where: { deviceId, revokedAt: null },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -173,34 +238,33 @@ export class KioskLoginService {
   // ─────────────────────────── The tablet (no session) ───────────────────────────
 
   /**
-   * POST /kiosk/pair: the code as typed. KIOSK_PAIR_TRIES wrong codes from an address in
-   * KIOSK_PAIR_WINDOW_SEC, or KIOSK_PAIR_TRIES_ALL from everyone, make pairing wait (429
-   * KIOSK_PAIR_WAIT). A right code is spent at once, whatever follows. The login is made in the
+   * POST /kiosk/pair: the code as typed. KIOSK_PAIR_TRIES wrong codes from an address (an IPv6
+   * one by its /64) in KIOSK_PAIR_WINDOW_SEC, or KIOSK_PAIR_TRIES_ALL from everyone, make pairing
+   * wait (429 KIOSK_PAIR_WAIT), a right code included; the check, the code and the count are one
+   * Redis script. A right code is spent at once, whatever follows. The login is made in the
    * code's institute, signed as the person who made the code, who must still be an active OWNER
-   * or ADMIN there, the institute open with ATTENDANCE on, the kiosk active with room for another
-   * login (403 KIOSK_PAIR_REFUSED otherwise: make a new code). Answers the cookie's value too.
+   * or ADMIN there, the institute open with ATTENDANCE on, the kiosk active, unchanged since the
+   * code was made and with room for another login (403 KIOSK_PAIR_REFUSED otherwise: make a new
+   * code). Answers the cookie's value too.
    */
   async pair(
     code: string,
     ip: string,
     res: Response,
   ): Promise<{ result: KioskPairResult; cookie: string }> {
-    const tries = [
-      { key: `kiosk-pair-ip:${ip}`, limit: KIOSK_PAIR_TRIES },
-      { key: 'kiosk-pair-all', limit: KIOSK_PAIR_TRIES_ALL },
-    ];
-    for (const t of tries) {
-      const { count, retryAfter } = await this.limiter.peek(t.key);
-      if (count >= t.limit) pairWait(res, retryAfter);
-    }
-    const raw = await this.redis.getdel(this.codeKey(code));
-    if (!raw) {
-      for (const t of tries) {
-        await this.limiter.hit({ ...t, windowSec: KIOSK_PAIR_WINDOW_SEC });
-      }
-      throw apiError(400, 'KIOSK_PAIR_CODE_WRONG', 'Wrong or expired code');
-    }
-    const pairing = JSON.parse(raw) as Pairing;
+    const [outcome, value] = (await this.redis.eval(
+      TRY_CODE,
+      3,
+      `rl:kiosk-pair-ip:${addressBucket(clientAddress(ip))}`,
+      'rl:kiosk-pair-all',
+      this.codeKey(code),
+      KIOSK_PAIR_TRIES,
+      KIOSK_PAIR_TRIES_ALL,
+      KIOSK_PAIR_WINDOW_SEC,
+    )) as [string, string | number];
+    if (outcome === 'WAIT') pairWait(res, Math.max(Number(value), 1));
+    if (outcome !== 'OK') throw apiError(400, 'KIOSK_PAIR_CODE_WRONG', 'Wrong or expired code');
+    const pairing = JSON.parse(String(value)) as Pairing;
     const token = randomBytes(32).toString('base64url');
     const result = await this.jobs.run(
       pairing.tenantId,
@@ -260,12 +324,13 @@ export class KioskLoginService {
       throw pairRefused();
     }
     // The kiosk's row first (as a tap's), so two pairings at once count each other's login.
-    const locked = await tx.$queryRaw<{ id: string; name: string }[]>`
-      SELECT id, name FROM attendance_devices
+    const locked = await tx.$queryRaw<{ id: string; name: string; updated_at: Date }[]>`
+      SELECT id, name, updated_at FROM attendance_devices
       WHERE id = ${pairing.deviceId}::uuid AND is_active AND kind = 'KIOSK'
       FOR NO KEY UPDATE`;
     const kiosk = locked[0];
-    if (!kiosk) throw pairRefused();
+    // Switched off (and maybe on again) or changed since the code was made: refused.
+    if (!kiosk || kiosk.updated_at.toISOString() !== pairing.deviceVersion) throw pairRefused();
     const active = await tx.kioskCredential.count({
       where: { deviceId: kiosk.id, revokedAt: null },
     });

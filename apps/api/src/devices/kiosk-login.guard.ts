@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { isIP } from 'node:net';
 import {
   Inject,
   Injectable,
@@ -12,6 +11,7 @@ import type { Redis } from 'ioredis';
 import { WEB_CLIENT_HEADER } from '../auth/auth.controller.js';
 import { apiError } from '../common/api-error.js';
 import { revokedKioskKey } from '../common/revocation.js';
+import { addressBucket, clientAddress } from '../ingest/ingest.service.js';
 import { RateLimiter } from '../redis/rate-limiter.service.js';
 import { REDIS_CALL_TIMEOUT_MS, withRedisDeadline } from '../redis/redis-deadline.js';
 import { REDIS } from '../redis/redis.constants.js';
@@ -39,10 +39,10 @@ export function readKioskCookie(value: unknown): Omit<KioskLoginClaim, 'ip'> | n
  * The kiosk login's routes (phase 2 item 9c, Tier C; docs/auth.md → Kiosk logins), on
  * KioskLoginController: `X-Jantrik-Client: kiosk` (with the SameSite=Strict cookie, the CSRF
  * defence; Fetch Metadata and JSON-only run before, in configureApp), no Authorization header (a
- * person's session never reaches these routes), the address's limit before anything is looked up,
- * a `jantrik_kiosk` cookie of the right shape and not on the revoked list. The database check
- * follows in KioskTransaction (KioskContextInterceptor). The cookie (Path=/api/kiosk) is never
- * sent to any other route, and a person's routes would not read it.
+ * person's session never reaches these routes), the address's limit (an IPv6 one by its /64)
+ * before anything is looked up, a `jantrik_kiosk` cookie of the right shape and not on the revoked
+ * list. The database check follows in KioskTransaction (KioskContextInterceptor). The cookie
+ * (Path=/api/kiosk) is never sent to any other route, and a person's routes would not read it.
  */
 @Injectable()
 export class KioskAuthGuard implements CanActivate {
@@ -57,10 +57,12 @@ export class KioskAuthGuard implements CanActivate {
       throw apiError(403, 'KIOSK_CLIENT_REQUIRED', 'Kiosk requests come from the kiosk page');
     }
     if (req.headers.authorization !== undefined) throw new UnauthorizedException();
+    const ip = clientAddress(req.ip);
     await withRedisDeadline(
       () =>
         this.limiter.consume({
-          key: `kiosk-ip:${req.ip}`,
+          // An IPv6 address by its /64 (review of 9c, finding 2).
+          key: `kiosk-ip:${addressBucket(ip)}`,
           limit: KIOSK_REQUESTS_PER_IP_PER_MIN,
           windowSec: 60,
         }),
@@ -75,7 +77,7 @@ export class KioskAuthGuard implements CanActivate {
       'SERVICE_UNAVAILABLE',
     );
     if (revoked) throw new UnauthorizedException();
-    req.kioskClaim = { ...cookie, ip: req.ip && isIP(req.ip) ? req.ip : null };
+    req.kioskClaim = { ...cookie, ip };
     return true;
   }
 }

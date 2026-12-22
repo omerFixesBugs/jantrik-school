@@ -1648,9 +1648,15 @@ the docs ride with it.
     in the institute's context signed as the admin who made the code, checking again their role,
     the institute, the module and the kiosk; audited (`kiosk_credential`).
   - **Five tries:** a code typed on a tablet that has no login names no pairing, so the tries are
-    counted per address: five wrong codes in 10 minutes, then 429 until the 10 minutes end; and
-    at most 100 wrong codes in 10 minutes from every address together, then 429 for everyone
-    until that window ends, so guessing a live code stays below 1 in 100 000 a window.
+    counted per address (an IPv6 one by its /64, as the device receiver counts): five wrong codes
+    in 10 minutes, then 429 until the 10 minutes end; and at most 100 wrong codes in 10 minutes
+    from every address together, then 429 for everyone until that window ends, so guessing a live
+    code stays below 1 in 100 000 a window. The limit check, the code's lookup and the wrong try's
+    count are one Redis script, so guesses sent at once count one by one. A full counter refuses a
+    right code too (it is not spent).
+  - **A switched-off kiosk's code ends:** switching a kiosk off drops its pending code after the
+    commit, and a code names the kiosk's `updated_at` when made: a kiosk changed since (switched off
+    and on again, or renamed) refuses it (403 `KIOSK_PAIR_REFUSED`), even if Redis lost the drop.
   - **At most five active logins per kiosk** (409 `KIOSK_LOGIN_LIMIT`: revoke one first).
   - **Routes:** `GET /kiosk/config`, `POST /kiosk/taps`, `POST /kiosk/seen` and
     `GET /kiosk/photo/:ticket`, 9b-2's service with the kiosk taken from the login, each request
@@ -1682,6 +1688,11 @@ the docs ride with it.
   built. The other way: the tablet types the institute's short name too, and each code counts
   its own five tries.
 - 9c: a login never expires while it is used. Default: as built (revoke it on the devices screen).
+- 9c: the shared budget of 100 wrong codes in 10 minutes, once spent, refuses everyone, a right
+  code included, even from an address with no wrong tries of its own. It stops guessing spread
+  over many addresses, but anyone can spend it and hold up a real pairing for up to 10 minutes.
+  Default: as built (make the code again after the wait). The other way: let an address with no
+  wrong tries through, which lets a botnet's fresh addresses guess beyond the 100.
 - The queue called the kiosk Tier B, but storing a punch needs a definer function (`jantrik_app`
   has no INSERT on `device_punches`), so 9a is Tier C. Default: the owner reviews and merges 9a
   (small) first, then 9b is Tier B. The only all-B way, a second set of attendance rules beside
