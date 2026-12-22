@@ -21,7 +21,7 @@ const EXAM_AREAS = [
 ] as const;
 
 /** Attendance devices likewise: messages/devices/<area>.<locale>.json, merged into `devices`. */
-const DEVICE_AREAS = ['devices', 'people', 'import', 'cards'] as const;
+const DEVICE_AREAS = ['devices', 'people', 'import', 'cards', 'kiosk'] as const;
 
 /** Staff attendance likewise: messages/staff-attendance/<area>.<locale>.json, into `staffAttendance`. */
 const STAFF_ATTENDANCE_AREAS = ['common', 'day', 'month'] as const;

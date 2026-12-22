@@ -1488,8 +1488,8 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
   A tap that cannot be sent is kept in `localStorage` (`jantrik.kiosk:<user>:<tenant>:<device>`:
   the normalised number, the tap's time and the page's own id; never names or photos), shown as
   "saved, will send" with the last 4 digits and its own tone, and sent in order with backoff, on
-  `online` and when the tab is visible. Its time is the browser's clock corrected by the server
-  time of the last answer. The server takes `at` only in the past and up to 12 hours (older taps
+  `online` and when the tab is visible. Its time is a monotonic clock corrected by the server
+  time of the last answer (a step of the PC's clock cannot move it). The server takes `at` only in the past and up to 12 hours (older taps
   are dropped and counted on the page; at most 500 kept). A tap sent more than 10 minutes late gets
   no entry or exit SMS (the real-time rule, `sendsSms`) but still makes an arrival, and turns a
   device-written ABSENT into LATE (devices.md → Students: registers from punches). The page calls
@@ -1589,6 +1589,36 @@ that read "no serial number" as "file import" reads `kind`), the kiosk API (kios
 seen, photo, with the limits of P2-9.13), the cutoff change of P2-9.14, the API tests and
 devices.md → Card kiosk. **9b-2b, the pages:** the kiosk page, the `/attendance/kiosk` picker,
 tap to assign, Playwright `kiosk.spec.ts` and the demo kiosk. 9c (Tier C) follows.
+
+- **P2-9.17 Building 9b-2b (details the defaults above leave open).** Default:
+  - **Where it is:** a sidebar entry **Card kiosk** (`/attendance/kiosk`, module ATTENDANCE;
+    OWNER, ADMIN and STAFF, since STAFF has no attendance pages), and on the devices page a
+    kiosk's menu offers "Open the kiosk" and "Tap to assign". Only the kiosk itself drops the
+    shell; the picker and tap to assign keep it.
+  - **The reader check** counts the Enter too: a number is read when every character and the
+    Enter come within 500 ms of the first; a gap of more than 500 ms starts a new number. A read
+    that is not a card number in the institute's format is shown at once as refused, never sent.
+  - **Write first, then send:** every read goes into the queue in `localStorage` before it is
+    sent, so a closed tab loses nothing. With nothing queued before it but taps in flight and
+    the browser online, a tap is sent at once (or right after the request in flight) and its
+    answer fills the panel while it is the tap shown; an earlier tap's answer only updates its
+    row. Anything that waits is shown as "saved, will send" and sent later. Every tap carries
+    `at`, its read time by the corrected clock in whole seconds, the same on every retry, so a
+    retry after a lost answer is the same punch (REPEAT, nothing stored twice). Answers to taps
+    sent from the queue later only update the counts on the page, not the panel. The page normalises a
+    read once and queues that decimal; it sends it with `format: 'DECIMAL'` (a tap's optional
+    format, else the institute's), so a HEX institute never reads the decimal again as hex.
+  - **The queue's limits:** a tap older than 12 hours by the corrected clock, or refused
+    `TOO_OLD`, `FUTURE` or `DROPPED`, is dropped and counted; past 500 queued taps a new tap is not kept ("queue full",
+    counted), so the oldest, the morning's arrivals, are the ones sent. A chunk refused with 400
+    is dropped and counted, so one bad entry cannot hold the queue for ever.
+  - **Language:** the bn/en switch is the usual one (saved for the operator); it is disabled
+    while offline, as switching reloads the page's texts from the server.
+  - **Tap to assign:** `GET /attendance/cards/assign-list?sectionId=` (this year's active
+    students of the section in roll order) or `?staff=true` (active staff, as the people page
+    lists them), each with their device ID and active cards, plus this year's sections for the
+    picker; OWNER/ADMIN, module ATTENDANCE. The page starts at the first person without an active
+    card and, after each card, moves to the next one without; anyone can be chosen from the list.
 
 **Open questions for the owner:**
 

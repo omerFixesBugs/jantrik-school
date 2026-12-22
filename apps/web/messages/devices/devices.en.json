@@ -186,6 +186,8 @@
       "colCommands": "Commands",
       "importLog": "Import a log file",
       "fileOnly": "File import only",
+      "openKiosk": "Open the kiosk",
+      "assignCards": "Tap to assign cards",
       "kiosk": "Card kiosk"
     },
     "guide": {

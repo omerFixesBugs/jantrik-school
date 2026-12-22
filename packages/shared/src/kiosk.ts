@@ -202,6 +202,8 @@ export interface KioskTapsResult {
 /** POST /attendance/kiosk/:deviceId/seen */
 export interface KioskSeenResult {
   serverTime: string;
+  /** The institute's card format now: a page left open reads with it from then on. */
+  cardFormat: KioskCardFormat;
 }
 
 /** Error codes of the kiosk API (4xx bodies `{ statusCode, code, message }`). */

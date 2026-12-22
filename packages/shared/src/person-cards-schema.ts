@@ -78,5 +78,23 @@ export const endPersonCardSchema = z
   .strict();
 export type EndPersonCardInput = z.input<typeof endPersonCardSchema>;
 
+/**
+ * GET /attendance/cards/assign-list: `sectionId` (its students in roll order) or `staff=true`;
+ * neither lists only the sections.
+ */
+export const cardAssignListQuerySchema = z
+  .object({
+    sectionId: id.optional(),
+    staff: z
+      .enum(['true', 'false'])
+      .optional()
+      .transform((v) => v === 'true'),
+  })
+  .refine((v) => !(v.sectionId !== undefined && v.staff), {
+    message: 'Either sectionId or staff, not both',
+    path: ['staff'],
+  });
+export type CardAssignListQuery = z.input<typeof cardAssignListQuerySchema>;
+
 /** GET /attendance/cards.csv: names, classes and roles in this language. */
 export const personCardsCsvQuerySchema = z.object({ locale: z.enum(['bn', 'en']).default('bn') });

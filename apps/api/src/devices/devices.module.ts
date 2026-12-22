@@ -24,6 +24,7 @@ import {
   DEVICE_IMPORT_MAX_BYTES,
   DEVICE_LOG_MAX_BYTES,
   addPersonCardSchema,
+  cardAssignListQuerySchema,
   cardPersonQuerySchema,
   createDeviceSchema,
   deviceCommandsQuerySchema,
@@ -44,6 +45,7 @@ import {
   staffRangeCheckQuerySchema,
   updateDeviceSchema,
   type AddCardResult,
+  type CardAssignList,
   type CardImportResult,
   type CloseFromDeviceResult,
   type DeviceAddress,
@@ -114,6 +116,7 @@ export class StaffRangeCheckQueryDto extends zodDto(staffRangeCheckQuerySchema) 
 export class DeviceLogQueryDto extends zodDto(deviceLogQuerySchema) {}
 export class PersonCardsQueryDto extends zodDto(personCardsQuerySchema) {}
 export class CardPersonQueryDto extends zodDto(cardPersonQuerySchema) {}
+export class CardAssignListQueryDto extends zodDto(cardAssignListQuerySchema) {}
 export class AddPersonCardDto extends zodDto(addPersonCardSchema) {}
 export class EndPersonCardDto extends zodDto(endPersonCardSchema) {}
 export class PersonCardsCsvQueryDto extends zodDto(personCardsCsvQuerySchema) {}
@@ -377,6 +380,15 @@ export class PersonCardsController {
   @Get('cards/person')
   person(@Query() query: CardPersonQueryDto): Promise<PersonCards> {
     return this.cards.person(query);
+  }
+
+  /**
+   * Tap to assign on the kiosk (P2-9.17): this year's sections and a section's students in roll
+   * order (`?sectionId=`) or the staff (`?staff=true`), with their device IDs and active cards.
+   */
+  @Get('cards/assign-list')
+  assignList(@Query() query: CardAssignListQueryDto): Promise<CardAssignList> {
+    return this.cards.assignList(query);
   }
 
   /** Everyone with their active cards: UTF-8 with a BOM, ASCII digits. */

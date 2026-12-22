@@ -472,7 +472,7 @@ describe('card kiosk API', () => {
       clock.set(at('07:20:00'));
       expect(
         (await post(s.operator.token, `/attendance/kiosk/${s.kiosk.id}/seen`).expect(200)).body,
-      ).toEqual({ serverTime: iso('07:20:00') });
+      ).toEqual({ serverTime: iso('07:20:00'), cardFormat: 'DECIMAL' });
       const [kiosk] = (await get(s.operator.token, '/attendance/kiosks').expect(200))
         .body as KioskView[];
       expect(kiosk!.lastSeenAt).toBe(iso('07:20:00'));
@@ -606,6 +606,41 @@ describe('card kiosk API', () => {
       ]);
     });
 
+    it('a retried tap (the same card and `at`) is one punch: the retry is a repeat, even past kiosk_out_from', async () => {
+      const s = await setup({}, { direction: 'BOTH' });
+      // The page sends every tap with its read time; its answer was lost, so it sends it again.
+      clock.set(at('07:50:10'));
+      const tapA = { id: 'a', cardNo: CARDS[0]!, at: iso('07:50:05') };
+      expect((await tapped(s.operator.token, s.kiosk.id, [tapA])).taps[0]).toMatchObject({
+        outcome: 'IN',
+        at: iso('07:50:05'),
+      });
+      clock.set(at('07:51:00'));
+      expect((await tapped(s.operator.token, s.kiosk.id, [tapA])).taps[0]).toMatchObject({
+        outcome: 'REPEAT',
+        at: iso('07:50:05'),
+        person: expect.objectContaining({ name: 'Student 1' }),
+      });
+      // Read a second before kiosk_out_from (12:00) and retried after it: still that IN.
+      clock.set(at('12:00:20'));
+      const tapB = { id: 'b', cardNo: CARDS[1]!, at: iso('11:59:59') };
+      expect((await tapped(s.operator.token, s.kiosk.id, [tapB])).taps[0]).toMatchObject({
+        outcome: 'IN',
+        at: iso('11:59:59'),
+      });
+      clock.set(at('12:01:30'));
+      expect((await tapped(s.operator.token, s.kiosk.id, [tapB])).taps[0]).toMatchObject({
+        outcome: 'REPEAT',
+        at: iso('11:59:59'),
+      });
+      expect(
+        (await punches(s.tenantId)).map((p) => [p.deviceUserId, p.direction, p.punchedAt]),
+      ).toEqual([
+        ['101', 'IN', at('07:50:05')],
+        ['102', 'IN', at('11:59:59')],
+      ]);
+    });
+
     it('unknown, not active (student and staff), no device ID, not a number: nothing stored', async () => {
       const s = await setup();
       await inTenant(s.tenantId, async (tx) => {
@@ -655,6 +690,47 @@ describe('card kiosk API', () => {
         expect.objectContaining({ id: 'ok', outcome: 'IN' }),
       ]);
       expect((await punches(s.tenantId)).map((p) => p.deviceUserId)).toEqual(['103']);
+    });
+
+    it('a HEX institute: the stored decimal with format DECIMAL and the hex as read find the same card', async () => {
+      const s = await setup({ kioskCardFormat: 'HEX' });
+      // The cards were added as a hex reader types them: stored in decimal.
+      const stored = BigInt(`0x${CARDS[0]}`).toString(10);
+      const card = await inTenant(s.tenantId, (tx) =>
+        tx.personCard.findFirstOrThrow({ where: { studentId: s.a[0]!.id, endedAt: null } }),
+      );
+      expect(card.cardNo).toBe(stored);
+      clock.set(at('07:50:00'));
+      // The page sends the number it stored, saying it is decimal: the right holder.
+      const [page] = (
+        await tapped(s.operator.token, s.kiosk.id, [
+          { id: 'page', cardNo: stored, format: 'DECIMAL' },
+        ])
+      ).taps;
+      expect(page).toMatchObject({
+        outcome: 'IN',
+        person: { kind: 'STUDENT', name: 'Student 1' },
+      });
+      clock.set(at('07:51:00'));
+      // The raw read without a format is read as the institute's (HEX): the same holder.
+      const [raw] = (await tapped(s.operator.token, s.kiosk.id, [{ id: 'raw', cardNo: CARDS[0]! }]))
+        .taps;
+      expect(raw).toMatchObject({
+        outcome: 'REPEAT',
+        at: iso('07:50:00'),
+        person: { kind: 'STUDENT', name: 'Student 1' },
+      });
+      // The decimal without its format would be read as hex: another number, nobody's.
+      expect((await one(s, stored)).outcome).toBe('UNKNOWN_CARD');
+      // A format of the tap's own outside the two is refused whole.
+      await tap(s.operator.token, s.kiosk.id, [
+        { id: 'bad', cardNo: stored, format: 'OCTAL' as 'HEX' },
+      ]).expect(400);
+      expect((await punches(s.tenantId)).map((p) => p.deviceUserId)).toEqual(['101']);
+      // The heartbeat says the format, so a page left open reads with the institute's of now.
+      expect(
+        (await post(s.operator.token, `/attendance/kiosk/${s.kiosk.id}/seen`).expect(200)).body,
+      ).toMatchObject({ cardFormat: 'HEX' });
     });
 
     it('a queued tap 15 minutes late is stored and makes an arrival, but sends no entry SMS', async () => {

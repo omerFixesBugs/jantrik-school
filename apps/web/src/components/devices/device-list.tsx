@@ -18,6 +18,7 @@ import {
   PencilIcon,
   PowerIcon,
   PowerOffIcon,
+  ScanLineIcon,
   SendIcon,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -158,6 +159,26 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
             <FileUpIcon aria-hidden />
             {t('importLog')}
           </DropdownMenuItem>
+        )}
+        {d.kind === 'KIOSK' && (
+          <>
+            <DropdownMenuItem
+              onClick={() => router.push(`/attendance/kiosk/${d.id}`)}
+              disabled={!d.isActive}
+              data-testid="device-open-kiosk"
+            >
+              <ScanLineIcon aria-hidden />
+              {t('openKiosk')}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => router.push(`/attendance/kiosk/${d.id}/assign`)}
+              disabled={!d.isActive}
+              data-testid="device-assign-cards"
+            >
+              <IdCardIcon aria-hidden />
+              {t('assignCards')}
+            </DropdownMenuItem>
+          </>
         )}
         <DropdownMenuItem onClick={() => actions.onEdit(d)} data-testid="device-edit">
           <PencilIcon aria-hidden />

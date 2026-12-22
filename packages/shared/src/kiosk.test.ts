@@ -105,15 +105,18 @@ describe('kioskTapTime (P2-9.9)', () => {
 });
 
 describe('kioskTapsSchema', () => {
-  it('1 to 50 taps of an id, a number as read and an optional time', () => {
+  it('1 to 50 taps of an id, a number, an optional format and an optional time', () => {
     const parsed = kioskTapsSchema.parse({
       taps: [
         { id: 't1', cardNo: '0002785713557' },
         { id: 't2', cardNo: '2785713557', at: '2026-10-21T07:50:00+06:00' },
+        { id: 't3', cardNo: '2785713557', format: 'DECIMAL' },
+        { id: 't4', cardNo: 'A60A0B95', format: 'HEX' },
       ],
     });
     expect(parsed.taps[0]).toEqual({ id: 't1', cardNo: '0002785713557' });
     expect(parsed.taps[1]!.at).toEqual(at('07:50:00'));
+    expect(parsed.taps.map((t) => t.format)).toEqual([undefined, undefined, 'DECIMAL', 'HEX']);
     const many = Array.from({ length: KIOSK_MAX_TAPS + 1 }, (_, i) => ({
       id: `t${i}`,
       cardNo: '123',
@@ -126,6 +129,8 @@ describe('kioskTapsSchema', () => {
       { taps: [{ id: 't', cardNo: '1'.repeat(101) }] },
       { taps: [{ id: 't', cardNo: '123', at: 'yesterday' }] },
       { taps: [{ id: 't', cardNo: '123', name: 'x' }] },
+      { taps: [{ id: 't', cardNo: '123', format: 'OCTAL' }] },
+      { taps: [{ id: 't', cardNo: '123', format: 'decimal' }] },
       { taps: [], deviceId: 'x' },
     ]) {
       expect(kioskTapsSchema.safeParse(body).success, JSON.stringify(body).slice(0, 80)).toBe(

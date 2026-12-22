@@ -127,6 +127,10 @@ export const ROUTE_MESSAGES = {
   deviceImport: ['devices.import'],
   /** RFID cards (phase 2 item 9b-1): the list, the CSV, the Test reader. */
   deviceCards: ['devices.cards', 'setup'],
+  /** The card kiosk (phase 2 item 9b-2): its picker and the kiosk itself. */
+  kiosk: ['devices.kiosk'],
+  /** Tap to assign: the cards' words too (the Test reader box, the errors). */
+  kioskAssign: ['devices.cards', 'setup'],
 
   fees: ['fees.common', 'fees.counter', 'setup'],
   feeLedger: ['dashboard'],

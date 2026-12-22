@@ -2,6 +2,7 @@ import type { PersonRef } from './attendance.js';
 import type { DevicePersonKind, DevicePersonRef } from './devices-api.js';
 import { toAsciiDigits } from './digits.js';
 import { importStudentCode, parseImportPhone } from './import.js';
+import type { StaffRole } from './staff.js';
 
 /**
  * RFID cards for students and staff (phase 2 item 9b-1, docs/plans/phase2.md → P2-9.2 to P2-9.5,
@@ -143,6 +144,39 @@ export interface PersonCards {
   active: PersonCardView[];
   /** Newest ending first. */
   ended: PersonCardView[];
+  cardFormat: KioskCardFormat;
+  maxActive: number;
+}
+
+/** A section on the tap-to-assign picker: this year's, in class and section order. */
+export interface CardAssignSection {
+  id: string;
+  name: string;
+  classLevel: { id: string; nameBn: string; nameEn: string };
+}
+
+/** One person on the tap-to-assign list (the kiosk's "tap Rahim's card", P2-9.5 (3)). */
+export interface CardAssignPerson {
+  person: DevicePersonRef;
+  /** A student's roll in the section this year (null without one); null for staff. */
+  roll: number | null;
+  /** A staff member's active staff roles; empty for a student. */
+  roles: StaffRole[];
+  /** Their device ID; the first card gives someone without one the default ID. */
+  deviceUserId: string | null;
+  /** Their active cards, oldest first (`updatedAt` to end one). */
+  cards: { id: string; cardNo: string; updatedAt: string }[];
+}
+
+/** GET /attendance/cards/assign-list (P2-9.17) */
+export interface CardAssignList {
+  /** This year's active sections, for the picker. */
+  sections: CardAssignSection[];
+  /**
+   * The section's active students in roll order (then by code), or the active staff as the
+   * people screen lists them; empty when neither was asked for.
+   */
+  people: CardAssignPerson[];
   cardFormat: KioskCardFormat;
   maxActive: number;
 }
