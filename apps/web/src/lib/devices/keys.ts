@@ -12,6 +12,12 @@ export const deviceKeys = {
   stale: (tenantId?: string) => ['attendance-device-stale', tenantId] as const,
   /** The card kiosks' picker (phase 2 item 9b-2). */
   kiosks: (tenantId?: string) => ['attendance-kiosks', tenantId] as const,
+  /** A kiosk's tablet logins (phase 2 item 9c). */
+  kioskLogins: (tenantId: string | undefined, deviceId: string) =>
+    ['attendance-device-kiosk-logins', tenantId, deviceId] as const,
+  /** A pairing code's state (used, expired) on the devices screen (9c). */
+  kioskPairing: (tenantId: string | undefined, deviceId: string, pairingId: string) =>
+    ['attendance-device-kiosk-pairing', tenantId, deviceId, pairingId] as const,
 };
 
 /** Alerts are polled this often while the devices screen is visible. */

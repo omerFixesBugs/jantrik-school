@@ -129,6 +129,11 @@ export const ROUTE_MESSAGES = {
   deviceCards: ['devices.cards', 'setup'],
   /** The card kiosk (phase 2 item 9b-2): its picker and the kiosk itself. */
   kiosk: ['devices.kiosk'],
+  /**
+   * A tablet paired as a kiosk (9c, /kiosk outside the app): the kiosk and its pairing, and the
+   * staff roles a tap shows (the app's shell sends them elsewhere).
+   */
+  kioskLogin: ['devices.kiosk', 'roles'],
   /** Tap to assign: the cards' words too (the Test reader box, the errors). */
   kioskAssign: ['devices.cards', 'setup'],
 

@@ -14,7 +14,14 @@ import {
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { Pill } from '@/components/kit/pill';
 import { LanguageToggle } from '@/components/language-toggle';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -37,7 +44,7 @@ import { monotonicNow, otherAccountsWaiting, queueKey, readQueue } from '@/lib/k
 import { CardReader } from '@/lib/kiosk/reader';
 import { makeAudio, playTone } from '@/lib/kiosk/tones';
 import { cn } from '@/lib/utils';
-import { KioskPanel, KioskRecent } from './kiosk-panel';
+import { KioskPanel, KioskRecent, type KioskPhotoLoader } from './kiosk-panel';
 
 /*
  * The card kiosk (phase 2 item 9, P2-9.6, P2-9.9, P2-9.17; docs/devices.md → Card kiosk): full
@@ -74,6 +81,13 @@ export function KioskScreen({ deviceId }: { deviceId: string }) {
     retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
   });
   const [kiosk, setKiosk] = useState<KioskController | null>(null);
+  const router = useRouter();
+  const t = useTranslations('devices.kiosk');
+  const kioskId = loaded.data?.config.kiosk.id;
+  const photo = useCallback(
+    (ticket: string) => client.download(`/attendance/kiosk/${kioskId}/photo/${ticket}`),
+    [client, kioskId],
+  );
 
   useEffect(() => {
     if (!kiosk) return;
@@ -109,12 +123,27 @@ export function KioskScreen({ deviceId }: { deviceId: string }) {
   };
 
   if (kiosk && loaded.data) {
-    return <KioskRunning kiosk={kiosk} config={loaded.data.config} />;
+    return (
+      <KioskRunning
+        kiosk={kiosk}
+        config={loaded.data.config}
+        photo={photo}
+        onLeave={() => router.push('/attendance/kiosk')}
+      />
+    );
   }
+  const notFound = loaded.error instanceof ApiError && loaded.error.status === 404;
   return (
     <StartScreen
       loaded={loaded.data?.config ?? null}
       error={loaded.error}
+      refused={notFound ? t('start.notFound') : null}
+      back={
+        <ButtonLink variant="link" href="/attendance/kiosk">
+          <ArrowLeftIcon aria-hidden className="rtl:rotate-180" />
+          {t('start.back')}
+        </ButtonLink>
+      }
       pending={loaded.isPending}
       queued={
         userId && tenantId && loaded.data
@@ -132,9 +161,12 @@ export function KioskScreen({ deviceId }: { deviceId: string }) {
   );
 }
 
-function StartScreen({
+/** Before Start: the kiosk, what waits on this computer, and Start (or why it cannot open). */
+export function StartScreen({
   loaded,
   error,
+  refused,
+  back,
   pending,
   queued,
   otherQueued,
@@ -143,6 +175,10 @@ function StartScreen({
 }: {
   loaded: KioskConfig | null;
   error: unknown;
+  /** The load was refused for good (switched off, not paired): this text, no retry. */
+  refused: string | null;
+  /** Below the card: the way back (a person's), or another way on (a kiosk login's). */
+  back: ReactNode;
   pending: boolean;
   queued: number;
   /** Taps another account left here for this kiosk: only they can send them. */
@@ -153,7 +189,6 @@ function StartScreen({
   const t = useTranslations('devices.kiosk');
   const locale = useLocale() as Locale;
   const describe = useErrorMessage();
-  const notFound = error instanceof ApiError && error.status === 404;
   return (
     <main className="flex min-h-svh flex-1 items-center justify-center p-6">
       <div
@@ -202,8 +237,8 @@ function StartScreen({
           <Alert variant="destructive" className="text-start">
             <CircleAlertIcon aria-hidden />
             <AlertDescription className="flex flex-col gap-3">
-              {notFound ? t('start.notFound') : `${t('start.loadFailed')} ${describe(error)}`}
-              {!notFound && (
+              {refused ?? `${t('start.loadFailed')} ${describe(error)}`}
+              {refused === null && (
                 <Button variant="outline" className="w-fit" onClick={onRetry}>
                   {t('start.retry')}
                 </Button>
@@ -211,10 +246,7 @@ function StartScreen({
             </AlertDescription>
           </Alert>
         )}
-        <ButtonLink variant="link" href="/attendance/kiosk">
-          <ArrowLeftIcon aria-hidden className="rtl:rotate-180" />
-          {t('start.back')}
-        </ButtonLink>
+        {back}
       </div>
     </main>
   );
@@ -256,10 +288,24 @@ function useWakeLock() {
   }, []);
 }
 
-function KioskRunning({ kiosk, config }: { kiosk: KioskController; config: KioskConfig }) {
+/** The kiosk at work: the reader, the panel, the last taps, and the corner to leave by. */
+export function KioskRunning({
+  kiosk,
+  config,
+  photo,
+  onLeave,
+  login = false,
+}: {
+  kiosk: KioskController;
+  config: KioskConfig;
+  photo: KioskPhotoLoader;
+  /** After the leave dialog (full screen already left). */
+  onLeave: () => void;
+  /** A kiosk login (9c): when it stops for its login, it says to pair the tablet again. */
+  login?: boolean;
+}) {
   const t = useTranslations('devices.kiosk');
   const locale = useLocale() as Locale;
-  const router = useRouter();
   const state = useSyncExternalStore(kiosk.subscribe, kiosk.getSnapshot, kiosk.getSnapshot);
   const [reader] = useState(() => new CardReader());
   const [leaving, setLeaving] = useState(false);
@@ -298,7 +344,7 @@ function KioskRunning({ kiosk, config }: { kiosk: KioskController; config: Kiosk
 
   const leave = () => {
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
-    router.push('/attendance/kiosk');
+    onLeave();
   };
 
   return (
@@ -336,7 +382,11 @@ function KioskRunning({ kiosk, config }: { kiosk: KioskController; config: Kiosk
       {state.stopped && (
         <Alert variant="destructive" data-testid="kiosk-stopped">
           <CircleAlertIcon aria-hidden />
-          <AlertDescription>{t(`stopped.${state.stopped}`)}</AlertDescription>
+          <AlertDescription>
+            {login && state.stopped === 'HALTED'
+              ? t('login.stopped')
+              : t(`stopped.${state.stopped}`)}
+          </AlertDescription>
         </Alert>
       )}
       {state.dropped > 0 && (
@@ -359,7 +409,7 @@ function KioskRunning({ kiosk, config }: { kiosk: KioskController; config: Kiosk
         )}
       >
         <div className="min-h-0" aria-live="polite">
-          <KioskPanel shown={state.panel} deviceId={config.kiosk.id} labels={config.labels} />
+          <KioskPanel shown={state.panel} photo={photo} labels={config.labels} />
         </div>
         <KioskRecent recent={state.recent} />
       </div>

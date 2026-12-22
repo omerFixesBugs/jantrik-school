@@ -101,7 +101,9 @@
       "heldHelp": "More punches than the per-minute limit arrived, so these do not count yet. Accept them if they look right, otherwise reject them.",
       "clockAheadTitle": "{device}: clock is {n, plural, one {{count} minute} other {{count} minutes}} fast",
       "clockBehindTitle": "{device}: clock is {n, plural, one {{count} minute} other {{count} minutes}} slow",
-      "clockHelp": "Set the date and time in the device’s menu (time zone GMT+6). Until then we correct its punch times."
+      "clockHelp": "Set the date and time in the device’s menu (time zone GMT+6). Until then we correct its punch times.",
+      "kioskLockedTitle": "{device}: tablet “{tablet}” paused at {time} after many unknown cards",
+      "kioskLockedHelp": "Many cards nobody holds were tapped on this tablet, so it was paused for 10 minutes. If nobody at the gate explains it, revoke the tablet in Tablet logins."
     },
     "addresses": {
       "title": "{name}: internet addresses",
@@ -188,7 +190,9 @@
       "fileOnly": "File import only",
       "openKiosk": "Open the kiosk",
       "assignCards": "Tap to assign cards",
-      "kiosk": "Card kiosk"
+      "kiosk": "Card kiosk",
+      "kioskLogins": "Tablet logins",
+      "switchOffKioskBody": "While switched off, it takes no taps, and every tablet paired to it is revoked at once (pair them again after switching it on). Earlier punches stay."
     },
     "guide": {
       "title": "Setup guide: {name}",
@@ -250,6 +254,39 @@
       "title": "{n, plural, one {Devices: {count} thing needs your eye} other {Devices: {count} things need your eye}}",
       "more": "{count} more",
       "open": "See devices"
+    },
+    "kioskLogins": {
+      "title": "{name}: tablet logins",
+      "description": "A tablet paired to this kiosk runs it on its own, without anyone’s account. Make a code here and type it on the tablet; revoke a tablet that is lost or no longer used.",
+      "switchedOff": "This kiosk is switched off: its tablets were revoked. Switch it on to pair a tablet.",
+      "name": "Tablet’s name",
+      "namePlaceholder": "e.g. Main gate tablet",
+      "nameHint": "So you can tell the tablets apart in this list",
+      "nameInvalid": "Give the tablet a name of one line, up to 60 characters.",
+      "pair": "Pair a tablet",
+      "listTitle": "Tablets",
+      "none": "No tablet paired yet.",
+      "stateActive": "Active",
+      "stateRevoked": "Revoked",
+      "paired": "Paired by {name}, {when}",
+      "lastUsed": "Last used {when}",
+      "neverUsed": "Not used yet",
+      "revokedBy": "Revoked by {name}, {when}",
+      "revoke": "Revoke",
+      "revokeTitle": "Revoke {name}?",
+      "revokeBody": "The tablet stops at once and cannot send taps; taps still waiting on it are not sent. To use it again, pair it with a new code.",
+      "revoked": "{name} revoked",
+      "truncated": "Showing the newest {count}; older ones are left out.",
+      "limit": "A kiosk has at most {max} tablets. Revoke one first.",
+      "alreadyRevoked": "This tablet was revoked already.",
+      "codeFor": "Code for {name}",
+      "codeLeft": "Works once, for {time} more",
+      "codeHow": "On the tablet, open <url></url> or scan the QR. Or open /kiosk/pair and type the code.",
+      "done": "Done",
+      "codeUsed": "Used {time}: {name} is paired.",
+      "codeExpiredAt": "Expired unused at {time}. Make a new one.",
+      "codeEnded": "This code no longer works (a newer code, or the kiosk changed). Make a new one.",
+      "qr": "QR code with the pairing link"
     }
   }
 }
