@@ -1736,10 +1736,13 @@ posted later; picture upload off; the URL length limit.
 
 **Open questions for the owner:**
 
-- Digest authentication on top of the key? Default: no (P2-10.3).
+- Digest authentication on top of the key? Default: no (P2-10.3). **Answered 22 Dec: yes**, digest
+  on top of the URL key (see "The owner's decisions of 22 Dec 2026").
 - HTTPS on 443 through Caddy (a deploy change) or only plain HTTP on 4080 like ZKTeco? Default:
-  both; HTTPS advised where the terminal accepts the certificate.
-- The same host as ZKTeco (`device.<domain>`) or its own? Default: the same.
+  both; HTTPS advised where the terminal accepts the certificate. **Answered 22 Dec:** HTTPS on 443
+  preferred; HTTP on 4080 allowed for terminals that cannot do HTTPS.
+- The same host as ZKTeco (`device.<domain>`) or its own? Default: the same. **Answered 22 Dec:**
+  the same host.
 - Sending people to terminals (ISAPI user setup, or ISUP) needs Jantrik to reach them or a second
   protocol. Default: not planned.
 
@@ -1789,3 +1792,32 @@ the drafts and later builds follow it.
   gives the roll and the date of birth or the registration number (P2-8c.3).
 - **Flaky tests:** fix the three: the admission bulk-approve count, the exam-routine 2.5 s limit
   and the admission-leads 10 000-row cap.
+
+## The owner's decisions of 22 Dec 2026
+
+These answer the open questions of the drafts and plans above. Where a decision differs from a
+default, the decision wins.
+
+- **9a, kiosk punch store (#179, merged):** a tap's device ID is checked for its shape only, not
+  against `device_people`; an unknown ID stays unmatched, as an imported file's does (no new grant
+  to `jantrik_ingest`).
+- **Kiosk defaults (item 9):** approved: no teachers as kiosk operators, no OFFLINE alert for
+  kiosks, the kiosk settings per institute.
+- **Module keys (#176):** a new institute starts with the admission CRM, library, transport and
+  assets off; institutes that exist when it merges (all demo or pilot today) get the four on, so
+  nothing they use disappears.
+- **7a, recycle bin (#168):** the 30-day limit holds for owners and admins too. Restoring a
+  student checks the section's capacity: a warning that OWNER/ADMIN may override. "Add to year"
+  moves to its own later PR.
+- **7b, support tickets (#169):** the platform admin's narrow read of stored screenshots is
+  approved. Only the re-encoded copy of a screenshot is kept, never the original.
+- **7c, balance sheet and cash flow (#170):** the settings are audited only when they change.
+  Year-end closing comes later as its own plan (financial year July–June).
+- **Retention list:** adding a new audit entity to `retention.ts` (marked `NOT_YET_LISTED`) is
+  Tier B, the same rule as the exit list; changing a retention period or the purge logic stays
+  Tier C.
+- **Item 10, Hikvision:** digest authentication on top of the URL key (replaces P2-10.3's "not
+  used"); HTTPS on 443 preferred (a deploy change through Caddy, Tier C when built), HTTP on 4080
+  allowed for terminals that cannot do HTTPS; the same host as ZKTeco (`device.<domain>`).
+- **A flaky test:** `payments-settle.e2e-spec.ts` takes "today" from the same clock as the server,
+  so a CI run that crosses Dhaka midnight (18:00 UTC) no longer fails it (Tier A).
