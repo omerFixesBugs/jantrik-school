@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   HttpCode,
+  Inject,
   Module,
   Param,
   ParseUUIDPipe,
@@ -11,6 +12,7 @@ import {
   Post,
   Put,
   Query,
+  Req,
   Res,
   UploadedFile,
   UseInterceptors,
@@ -30,6 +32,8 @@ import {
   devicePeopleCsvQuerySchema,
   devicePeopleQuerySchema,
   endPersonCardSchema,
+  kioskPhotoTicketSchema,
+  kioskTapsSchema,
   personCardsCsvQuerySchema,
   personCardsQuerySchema,
   punchFeedQuerySchema,
@@ -54,6 +58,10 @@ import {
   type DeviceSyncResult,
   type DeviceView,
   type FeedPunch,
+  type KioskConfig,
+  type KioskSeenResult,
+  type KioskTapsResult,
+  type KioskView,
   type PersonCards,
   type PersonCardsList,
   type PersonCardView,
@@ -65,10 +73,13 @@ import {
   type TrustAddressResult,
   type UnknownDeviceId,
 } from '@jantrik/shared';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { AttendanceModule } from '../attendance/attendance.module.js';
+import { apiError } from '../common/api-error.js';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
+import { FILE_STORE, type FileStore } from '../files/file-store.js';
+import { sendStoredImage } from '../files/files.module.js';
 import { DeviceAlertsService } from './device-alerts.service.js';
 import { DeviceAttendanceService } from './device-attendance.service.js';
 import { DeviceLogImportService, type UploadedLog } from './device-log-import.service.js';
@@ -81,6 +92,7 @@ import { DeviceRetentionService } from './device-retention.service.js';
 import { DEVICES_QUEUE } from './devices.constants.js';
 import { DevicesProcessor } from './devices.processor.js';
 import { DevicesService } from './devices.service.js';
+import { KioskService } from './kiosk.service.js';
 import { PersonCardsCsvService } from './person-cards-csv.service.js';
 import { PersonCardsService } from './person-cards.service.js';
 import { PunchProcessingService } from './punch-processing.service.js';
@@ -104,6 +116,7 @@ export class CardPersonQueryDto extends zodDto(cardPersonQuerySchema) {}
 export class AddPersonCardDto extends zodDto(addPersonCardSchema) {}
 export class EndPersonCardDto extends zodDto(endPersonCardSchema) {}
 export class PersonCardsCsvQueryDto extends zodDto(personCardsCsvQuerySchema) {}
+export class KioskTapsDto extends zodDto(kioskTapsSchema) {}
 
 /**
  * One file, no other fields; the device and the mapping travel in the query. Browsers send the
@@ -415,6 +428,65 @@ export class PersonCardsController {
   }
 }
 
+/**
+ * The card kiosk (phase 2 item 9b-2, docs/devices.md → Card kiosk): OWNER, ADMIN and STAFF (P2-9.10:
+ * a dedicated STAFF account per kiosk is advised; teachers are not operators), module ATTENDANCE.
+ * A tap answers only what the kiosk's panel shows; the photo comes through a short ticket, since
+ * STAFF cannot read GET /students/:id/photo.
+ */
+@Controller('attendance')
+@RequireModule('ATTENDANCE')
+@Roles('OWNER', 'ADMIN', 'STAFF')
+export class KioskController {
+  constructor(
+    private readonly kiosk: KioskService,
+    @Inject(FILE_STORE) private readonly files: FileStore,
+  ) {}
+
+  /** The institute's active kiosks (the page's picker). */
+  @Get('kiosks')
+  list(): Promise<KioskView[]> {
+    return this.kiosk.list();
+  }
+
+  @Get('kiosk/:deviceId/config')
+  config(@Param('deviceId', ParseUUIDPipe) deviceId: string): Promise<KioskConfig> {
+    return this.kiosk.config(deviceId);
+  }
+
+  /** `{taps: [{id, cardNo, at?}]}` (1 to 50): each answered IN, OUT, REPEAT, … in this order. */
+  @Post('kiosk/:deviceId/taps')
+  @HttpCode(200)
+  taps(
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() dto: KioskTapsDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<KioskTapsResult> {
+    return this.kiosk.taps(deviceId, dto, res);
+  }
+
+  /** The page's heartbeat, every 60 seconds. */
+  @Post('kiosk/:deviceId/seen')
+  @HttpCode(200)
+  seen(@Param('deviceId', ParseUUIDPipe) deviceId: string): Promise<KioskSeenResult> {
+    return this.kiosk.seen(deviceId);
+  }
+
+  /** The tapped student's photo (JPEG) through the tap's ticket (120 seconds, this user only). */
+  @Get('kiosk/:deviceId/photo/:ticket')
+  async photo(
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Param('ticket') ticket: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<void> {
+    if (!kioskPhotoTicketSchema.safeParse(ticket).success) {
+      throw apiError(404, 'NOT_FOUND', 'No image');
+    }
+    await sendStoredImage(this.files, await this.kiosk.photoFileId(deviceId, ticket), req, res);
+  }
+}
+
 @Module({
   // AttendanceSettingsService: the timezone, the device settings and working days.
   // AbsentSmsService: the absent SMS of device registers and the guardians' phones.
@@ -427,6 +499,7 @@ export class PersonCardsController {
     DevicePeopleController,
     DeviceLogImportsController,
     PersonCardsController,
+    KioskController,
   ],
   providers: [
     DevicesService,
@@ -438,6 +511,7 @@ export class PersonCardsController {
     DevicePeopleCsvService,
     PersonCardsService,
     PersonCardsCsvService,
+    KioskService,
     DeviceAttendanceService,
     DeviceLogImportService,
     DeviceRegistersService,
