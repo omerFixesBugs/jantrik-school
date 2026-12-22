@@ -5,7 +5,7 @@ import {
   formatCount,
   formatKioskPairCode,
   KIOSK_LOGIN_MAX,
-  kioskLoginNameSchema,
+  kioskLoginName,
   toBanglaDigits,
   type DeviceView,
   type KioskLoginList,
@@ -125,13 +125,13 @@ export function KioskLoginsDialog({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const parsed = kioskLoginNameSchema.safeParse(name);
-    if (!parsed.success) {
+    const valid = kioskLoginName(name);
+    if (valid === null) {
       setNameError(t('nameInvalid'));
       return;
     }
     setNameError(null);
-    makeCode.mutate(parsed.data);
+    makeCode.mutate(valid);
   };
 
   return (

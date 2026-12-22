@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { kioskLoginNameSchema, kioskPairSchema, kioskPairingSchema } from './kiosk-login-schema.js';
 import {
   formatKioskPairCode,
   KIOSK_PAIR_ALPHABET,
   KIOSK_PAIR_CODE_LENGTH,
-  kioskLoginNameSchema,
-  kioskPairSchema,
-  kioskPairingSchema,
+  kioskLoginName,
   normalizeKioskPairCode,
 } from './kiosk-login.js';
 
@@ -56,7 +55,18 @@ describe('kioskPairSchema', () => {
 });
 
 describe('kioskLoginNameSchema', () => {
-  it('one plain line of 1 to 60, trimmed', () => {
+  it('one plain line of 1 to 60, trimmed; the browser’s check says the same', () => {
+    for (const name of [
+      '  Gate tablet ',
+      'অফিসের ট্যাব',
+      'x'.repeat(60),
+      '',
+      '   ',
+      'two\nlines',
+    ]) {
+      const parsed = kioskLoginNameSchema.safeParse(name);
+      expect(kioskLoginName(name), JSON.stringify(name)).toBe(parsed.success ? parsed.data : null);
+    }
     expect(kioskLoginNameSchema.parse('  Gate tablet ')).toBe('Gate tablet');
     expect(kioskLoginNameSchema.parse('অফিসের ট্যাব')).toBe('অফিসের ট্যাব');
     expect(kioskLoginNameSchema.parse('x'.repeat(60))).toBe('x'.repeat(60));

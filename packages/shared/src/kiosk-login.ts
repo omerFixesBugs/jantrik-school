@@ -5,7 +5,6 @@
  * and gets its own login, a random token in the `jantrik_kiosk` cookie (Path=/api/kiosk) that
  * reaches only that kiosk's four routes under /api/kiosk. Revoked from the devices screen at once.
  */
-import { z } from 'zod';
 import type { PersonRef } from './attendance.js';
 import { toAsciiDigits } from './digits.js';
 import type { KioskConfig } from './kiosk.js';
@@ -46,21 +45,21 @@ export const KIOSK_LOGIN_LOCK_SEC = 600;
 export const KIOSK_LOGIN_LIST_MAX = 50;
 
 /** No control characters and no direction marks (kiosk_credentials_name). */
-const PLAIN_LINE =
+export const KIOSK_LOGIN_NAME_RE =
   // eslint-disable-next-line no-control-regex
   /^[^\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2028\u2029\u2066-\u2069\uFEFF]*$/;
+export const KIOSK_LOGIN_NAME_MAX = 60;
 
-/** A tablet's name, as the devices screen shows it: one plain line, 1 to 60 characters. */
-export const kioskLoginNameSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(60)
-  .regex(PLAIN_LINE, 'One plain line');
-
-/** POST /attendance/devices/:id/kiosk-pairing (OWNER/ADMIN): a code for one tablet. */
-export const kioskPairingSchema = z.object({ name: kioskLoginNameSchema }).strict();
-export type KioskPairingInput = z.input<typeof kioskPairingSchema>;
+/**
+ * A tablet's name as the API takes it (kioskLoginNameSchema says the same): trimmed, one plain
+ * line of 1 to KIOSK_LOGIN_NAME_MAX characters; null when it is not. For the browser (no zod).
+ */
+export function kioskLoginName(value: string): string | null {
+  const name = value.trim();
+  return name.length >= 1 && name.length <= KIOSK_LOGIN_NAME_MAX && KIOSK_LOGIN_NAME_RE.test(name)
+    ? name
+    : null;
+}
 
 /**
  * A code as typed, as the API reads it: any case, hyphens and spaces left out, Bangla digits as
@@ -79,18 +78,6 @@ export function normalizeKioskPairCode(input: string): string {
 export function formatKioskPairCode(code: string): string {
   return [code.slice(0, 4), code.slice(4, 8), code.slice(8)].filter(Boolean).join('-');
 }
-
-/** POST /kiosk/pair (the tablet, no session): the code as typed. Nothing else. */
-export const kioskPairSchema = z
-  .object({
-    code: z
-      .string()
-      .max(40)
-      .transform(normalizeKioskPairCode)
-      .pipe(z.string().regex(KIOSK_PAIR_CODE_RE, 'The code is 12 letters and digits')),
-  })
-  .strict();
-export type KioskPairInput = z.input<typeof kioskPairSchema>;
 
 // ─────────────────────────── Views ───────────────────────────
 
