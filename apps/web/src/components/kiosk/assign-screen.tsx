@@ -18,7 +18,7 @@ import {
   UsersIcon,
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   CardNo,
   holderName,
@@ -76,7 +76,8 @@ export function AssignScreen({ deviceId }: { deviceId: string }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [who, setWho] = useState('');
-  const [current, setCurrent] = useState<string | null>(null);
+  /** Who is chosen in which list; until someone is, the list's first without an active card. */
+  const [picked, setPicked] = useState<{ who: string; key: string | null } | null>(null);
   const [typed, setTyped] = useState('');
   const [said, setSaid] = useState<Said | null>(null);
   const [given, setGiven] = useState<Given[]>([]);
@@ -102,13 +103,8 @@ export function AssignScreen({ deviceId }: { deviceId: string }) {
   const people = list.data?.people ?? null;
   const format = list.data?.cardFormat ?? sections.data?.cardFormat ?? null;
 
-  // A new list starts at its first person without an active card.
-  const startedFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (!people || startedFor.current === who) return;
-    startedFor.current = who;
-    setCurrent(nextWithoutCard(people, null));
-  }, [people, who]);
+  const current = picked?.who === who ? picked.key : people ? nextWithoutCard(people, null) : null;
+  const setCurrent = (key: string | null) => setPicked({ who, key });
 
   const person = people?.find((p) => assignKey(p) === current) ?? null;
   const name = (p: CardAssignPerson) => holderName(p.person, locale);
@@ -212,7 +208,6 @@ export function AssignScreen({ deviceId }: { deviceId: string }) {
               onChange={(v) => {
                 setWho(v);
                 setSaid(null);
-                startedFor.current = null;
               }}
               placeholder={t('whoPlaceholder')}
               options={[...sectionOptions, { value: STAFF, label: t('staff') }]}
