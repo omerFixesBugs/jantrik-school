@@ -3,8 +3,10 @@
 import { useMutation } from '@tanstack/react-query';
 import {
   DEVICE_DIRECTIONS,
+  deviceConnection,
   toAsciiDigits,
   type CreateDeviceInput,
+  type DeviceConnection,
   type DeviceDirection,
   type DeviceView,
   type UpdateDeviceInput,
@@ -22,10 +24,12 @@ import { useDevicesError, useInvalidateDevices } from './kit';
 const normalSerial = (v: string) => toAsciiDigits(v).trim().toUpperCase();
 const SERIAL_RE = /^[A-Z0-9]{6,32}$/;
 
-/** ADMS: the device sends its punches (it needs its serial number); FILE: its log is uploaded. */
-type Connection = 'ADMS' | 'FILE';
+/**
+ * ADMS: the device sends its punches (it needs its serial number); FILE: its log is uploaded;
+ * KIOSK: a card kiosk (a USB reader on a PC or tablet), chosen only when adding (its kind is fixed).
+ */
 type Form = {
-  connection: Connection;
+  connection: DeviceConnection;
   serialNo: string;
   name: string;
   gate: string;
@@ -34,8 +38,9 @@ type Form = {
 
 /**
  * Add a device (how it connects, brand, serial number, name, gate, direction) or edit one. A
- * device without ADMS has no serial number: its log file is uploaded instead. A device that has
- * connected keeps its serial number. Mounted per opening, so it starts from the device as it is.
+ * device without ADMS has no serial number: its log file is uploaded instead. A card kiosk has
+ * only a name, gate and direction, and stays a kiosk. A device that has connected keeps its serial
+ * number. Mounted per opening, so it starts from the device as it is.
  */
 export function DeviceFormDialog({
   device,
@@ -54,8 +59,9 @@ export function DeviceFormDialog({
   const { client } = useAuth();
   const editing = device === 'new' ? null : device;
   const serialLocked = editing !== null && editing.lastSeenAt !== null;
+  const kioskEditing = editing?.kind === 'KIOSK';
   const [form, setForm] = useState<Form>(() => ({
-    connection: editing && editing.serialNo === null ? 'FILE' : 'ADMS',
+    connection: editing ? deviceConnection(editing) : 'ADMS',
     serialNo: editing?.serialNo ?? '',
     name: editing?.name ?? '',
     gate: editing?.gate ?? '',
@@ -69,15 +75,17 @@ export function DeviceFormDialog({
 
   const save = useMutation({
     mutationFn: async () => {
-      const serialNo = form.connection === 'FILE' ? null : normalSerial(form.serialNo);
+      const serialNo = form.connection === 'ADMS' ? normalSerial(form.serialNo) : null;
       if (!editing) {
-        const body: CreateDeviceInput = {
-          brand: 'ZKTECO',
-          serialNo,
+        const where = {
           name: form.name.trim(),
           gate: form.gate.trim() || null,
           direction: form.direction,
         };
+        const body: CreateDeviceInput =
+          form.connection === 'KIOSK'
+            ? { kind: 'KIOSK', ...where }
+            : { kind: 'TERMINAL', brand: 'ZKTECO', serialNo, ...where };
         return {
           created: true,
           device: await client.api<DeviceView>('/attendance/devices', {
@@ -116,6 +124,7 @@ export function DeviceFormDialog({
   });
 
   const adms = form.connection === 'ADMS';
+  const kiosk = form.connection === 'KIOSK';
   const submit = () => {
     const next: typeof errors = {};
     if (!serialLocked && adms && !SERIAL_RE.test(normalSerial(form.serialNo)))
@@ -130,24 +139,28 @@ export function DeviceFormDialog({
       open
       onOpenChange={onOpenChange}
       title={editing ? t('editTitle', { name: editing.name }) : t('addTitle')}
-      description={editing ? undefined : t('addDescription')}
+      description={editing ? undefined : kiosk ? t('addDescriptionKiosk') : t('addDescription')}
       submitLabel={editing ? t('save') : t('add')}
       pending={save.isPending}
       onSubmit={submit}
       testId="device-form"
     >
       <div className="grid gap-4 sm:grid-cols-2">
-        {!serialLocked && (
+        {!serialLocked && !kioskEditing && (
           <SelectField
             id="device-connection"
             label={t('connection')}
             value={form.connection}
-            onChange={(v) => set('connection', v as Connection)}
+            onChange={(v) => set('connection', v as DeviceConnection)}
             options={[
               { value: 'ADMS', label: t('connectionAdms') },
               { value: 'FILE', label: t('connectionFile') },
+              // A terminal never becomes a kiosk, nor a kiosk a terminal.
+              ...(editing ? [] : [{ value: 'KIOSK', label: t('connectionKiosk') }]),
             ]}
-            hint={adms ? t('connectionAdmsHint') : t('connectionFileHint')}
+            hint={t(
+              adms ? 'connectionAdmsHint' : kiosk ? 'connectionKioskHint' : 'connectionFileHint',
+            )}
             className="sm:col-span-2"
           />
         )}
@@ -204,7 +217,7 @@ export function DeviceFormDialog({
           value={form.direction}
           onChange={(v) => set('direction', v as DeviceDirection)}
           options={DEVICE_DIRECTIONS.map((d) => ({ value: d, label: tDir(d) }))}
-          hint={t('directionHint')}
+          hint={kiosk ? t('directionHintKiosk') : t('directionHint')}
           className="sm:col-span-2"
         />
       </div>

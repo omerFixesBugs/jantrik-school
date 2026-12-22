@@ -1,9 +1,25 @@
-import { toAsciiDigits, type DevicePersonKind, type DevicePersonRow } from '@jantrik/shared';
+import {
+  deviceConnection,
+  toAsciiDigits,
+  type DevicePersonKind,
+  type DevicePersonRow,
+  type DeviceView,
+} from '@jantrik/shared';
 
 /*
  * The people ↔ device IDs list is loaded once (students and staff together, with the counts);
  * these narrow it in the browser: the kind, people without an ID, a section, and a search.
  */
+
+/**
+ * The devices people are sent to: the active ADMS terminals. A file-import terminal never calls
+ * and a card kiosk takes no commands (P2-9.14).
+ */
+export function sendableDevices<D extends Pick<DeviceView, 'isActive' | 'kind' | 'serialNo'>>(
+  devices: D[],
+): D[] {
+  return devices.filter((d) => d.isActive && deviceConnection(d) === 'ADMS');
+}
 
 export interface PeopleFilter {
   kind: DevicePersonKind;

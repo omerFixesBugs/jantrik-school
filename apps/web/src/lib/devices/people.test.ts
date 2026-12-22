@@ -1,6 +1,12 @@
 import type { DevicePersonRow } from '@jantrik/shared';
 import { describe, expect, it } from 'vitest';
-import { filterPeople, peopleFilterFromUrl, peopleFilterUrl, sectionChoices } from './people';
+import {
+  filterPeople,
+  peopleFilterFromUrl,
+  peopleFilterUrl,
+  sectionChoices,
+  sendableDevices,
+} from './people';
 
 const student = (
   id: string,
@@ -137,5 +143,17 @@ describe('the filter in the URL', () => {
     expect(ids(filterPeople(ROWS, peopleFilterFromUrl(url, '')))).toEqual(['t2']);
     // Any other kind is the students.
     expect(peopleFilterFromUrl(new URLSearchParams('kind=STAFF'), '').kind).toBe('STUDENT');
+  });
+});
+
+describe('sendableDevices', () => {
+  it('keeps the active ADMS terminals: no file-import terminal, kiosk or switched-off device', () => {
+    const devices = [
+      { id: 'adms', isActive: true, kind: 'TERMINAL', serialNo: 'ABC123456' },
+      { id: 'file', isActive: true, kind: 'TERMINAL', serialNo: null },
+      { id: 'kiosk', isActive: true, kind: 'KIOSK', serialNo: null },
+      { id: 'off', isActive: false, kind: 'TERMINAL', serialNo: 'DEF123456' },
+    ] as const;
+    expect(sendableDevices([...devices]).map((d) => d.id)).toEqual(['adms']);
   });
 });
