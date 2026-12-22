@@ -882,6 +882,24 @@ table (exit export inventory: [exit.md](exit.md)), kept for the institute's life
 punches at retention leaves the batch rows. Its audit entity is not on the two-year list yet
 (`NOT_YET_LISTED`: 7 years).
 
+## Kiosk punches
+
+The card-punch kiosk ([plans/phase2.md](plans/phase2.md) → Item 9: a USB card reader and a
+full-screen Jantrik page) records taps as punches of its own device. 9a (Tier C, migration
+`20261221073803_kiosk_punch_store`) is the database's way in; the page, its API and the cards
+come with 9b.
+
+- A kiosk is a device of kind `KIOSK` with no serial number (a CHECK), so neither the receiver nor
+  the log import can reach it.
+- 9b-2's API will store taps with `kiosk_store_punches(device, now, rows)` in the operator's
+  request, after checking that each ID is held in `device_people`, then queue `process-punches`;
+  `kiosk_seen(device, now)` will be the page's heartbeat. A kiosk punch has no `import_id`, and
+  processing never reads the kind, so it is processed as a received punch
+  (`devices-processing.e2e-spec.ts`). 9b-2 will also read `kind` where a missing serial number
+  now means "file import" (P2-9.14).
+
+Rules, refusals and tests: [database.md](database.md) → Devices → Card-punch kiosk.
+
 ## Development
 
 `pnpm dev` starts the receiver inside the API on port 4080 (`INGEST_IN_PROCESS` is on outside

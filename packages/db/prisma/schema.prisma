@@ -3926,6 +3926,16 @@ enum DeviceBrand {
   @@map("device_brand")
 }
 
+/// TERMINAL: a device that punches itself (ADMS, or a log file when it has no serial number).
+/// KIOSK: the card-punch kiosk page (phase 2 item 9): no serial number (CHECK); its taps are
+/// stored by kiosk_store_punches only. Set at INSERT; the app may not UPDATE it.
+enum DeviceKind {
+  TERMINAL
+  KIOSK
+
+  @@map("device_kind")
+}
+
 /// An IN or OUT device decides a punch's direction; on a BOTH device the state it sends does.
 enum DeviceDirection {
   IN
@@ -3993,7 +4003,9 @@ model AttendanceDevice {
   id               String          @id @default(uuid(7)) @db.Uuid
   tenantId         String          @map("tenant_id") @db.Uuid
   brand            DeviceBrand     @default(ZKTECO)
-  /// Upper case letters and digits, 6–32 (CHECK). NULL: a file-import device (no ADMS).
+  /// Set at INSERT only (no UPDATE grant). A KIOSK has no serial number (CHECK).
+  kind             DeviceKind      @default(TERMINAL)
+  /// Upper case letters and digits, 6–32 (CHECK). NULL: a file-import device (no ADMS) or a kiosk.
   serialNo         String?         @map("serial_no")
   name             String
   gate             String?
