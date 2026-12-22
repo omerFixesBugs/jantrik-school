@@ -1046,8 +1046,13 @@ ATTENDANCE) or a kiosk's menu on the devices page ("Open the kiosk").
   given up (with OK), a pause after too many unknown cards; the clock; bn/en (the usual switch,
   disabled offline: switching reloads the page's texts).
 - **Leaving:** hold the corner button for three seconds (a ring fills), then confirm. A quick
-  touch does nothing. A kiosk switched off (404) or an operator who may no longer run it (403)
-  stops sending and says so; its taps stay queued.
+  touch does nothing. A kiosk switched off (404), an operator who may no longer run it (403), or
+  a session that ended or moved to another institute stops taking and sending taps and says so;
+  its taps stay queued.
+- **One tab per kiosk.** Two tabs of the same kiosk and account each keep the queue in memory and
+  write it whole, so the last write wins: a tap waiting in one tab can leave the stored queue
+  while that tab still sends it (lost only if that tab closes first). A page closed or left
+  behind never writes the queue again.
 
 ### Offline
 

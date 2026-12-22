@@ -42,7 +42,8 @@
     },
     "stopped": {
       "NOT_FOUND": "This kiosk was switched off. Taps are saved here; ask the office.",
-      "FORBIDDEN": "This account can no longer run the kiosk. Taps are saved here; ask the office."
+      "FORBIDDEN": "This account can no longer run the kiosk. Taps are saved here; ask the office.",
+      "HALTED": "Signed out, or this browser now uses another institute. Taps are not taken here; the ones waiting stay on this computer and go once you sign in again and start the kiosk."
     },
     "outcome": {
       "IN": "In",

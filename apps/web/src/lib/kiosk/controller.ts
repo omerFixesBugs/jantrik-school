@@ -23,6 +23,7 @@ import {
   enqueue,
   nextChunk,
   pruneOld,
+  queueKey,
   readQueue,
   retryDelay,
   settle,
@@ -53,8 +54,11 @@ export interface KioskState {
   online: boolean;
   /** 429: nothing is sent until then (ms, this browser's clock). */
   pausedUntil: number | null;
-  /** Taps stop: the kiosk was switched off (404) or this person may not run it (403). */
-  stopped: 'NOT_FOUND' | 'FORBIDDEN' | null;
+  /**
+   * Taps stop: the kiosk was switched off (404), this person may not run it (403), or the session
+   * ended or now belongs to another institute (HALTED: the app takes over). Queued taps stay.
+   */
+  stopped: 'NOT_FOUND' | 'FORBIDDEN' | 'HALTED' | null;
 }
 
 export interface KioskOptions {
@@ -122,7 +126,6 @@ export class KioskController {
   private ticker: ReturnType<typeof setInterval> | undefined;
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private disposed = true;
-  private halted = false;
   /**
    * Taps read while the way was clear (online, not paused, nothing waiting but other such taps):
    * sent at once or right after the request in flight; their answers fill the panel while they
@@ -137,7 +140,7 @@ export class KioskController {
     this.now = o.now ?? Date.now;
     this.offset = clockOffset(o.serverTime, o.sentAt, o.receivedAt);
     this.format = o.cardFormat;
-    this.key = `jantrik.kiosk:${o.userId}:${o.tenantId}:${o.deviceId}`;
+    this.key = queueKey(o.userId, o.tenantId, o.deviceId);
     this.queue = readQueue(this.key);
     this.state = {
       panel: null,
@@ -163,7 +166,15 @@ export class KioskController {
     for (const fn of this.listeners) fn();
   }
 
+  /**
+   * The queue, written at once. Never after dispose: a controller left behind (a request answered
+   * after the page closed, the StrictMode remount) must not overwrite what a newer one stored.
+   * Two tabs of the same kiosk (same account) each keep the queue in memory and write it whole, so
+   * the last write wins: a tap waiting in one tab can vanish from storage while that tab still
+   * sends it, and is lost only if that tab closes first. Run one tab per kiosk.
+   */
   private save(queue: KioskQueueState) {
+    if (this.disposed) return;
     this.queue = queue;
     writeQueue(this.key, queue);
     this.set({ queued: queue.taps.length, dropped: queue.dropped });
@@ -181,7 +192,8 @@ export class KioskController {
     // React StrictMode (development) runs effects twice: start → dispose → start.
     if (!this.disposed) return;
     this.disposed = false;
-    this.halted = false;
+    // What is stored now: another controller may have written it since this one was made.
+    this.queue = readQueue(this.key);
     window.addEventListener('online', this.onWake);
     window.addEventListener('offline', this.onOffline);
     document.addEventListener('visibilitychange', this.onVisible);
@@ -344,7 +356,7 @@ export class KioskController {
 
   /** Sends the queue's next chunk, and the next, until it is empty or a request fails. */
   private async flush(): Promise<void> {
-    while (!this.disposed && !this.halted && !this.state.stopped && !this.inflight && !this.timer) {
+    while (!this.disposed && !this.state.stopped && !this.inflight && !this.timer) {
       this.save(pruneOld(this.queue, this.clockNow()));
       const chunk = nextChunk(this.queue);
       if (chunk.length === 0) return;
@@ -418,7 +430,7 @@ export class KioskController {
     }
     if (error instanceof SignedOutError || error instanceof TenantChangedError) {
       // The app takes over (the login page, the "institute changed" dialog); the queue stays.
-      this.halted = true;
+      this.set({ stopped: 'HALTED' });
       this.liveNowWait(queuedPanel);
       return false;
     }
@@ -432,7 +444,7 @@ export class KioskController {
 
   /** The page's heartbeat: the cutoff counts the kiosk as seen; it also corrects the clock. */
   private async seen(): Promise<void> {
-    if (this.disposed || this.halted || this.state.stopped) return;
+    if (this.disposed || this.state.stopped) return;
     const sentAt = this.now();
     try {
       const res = await this.request<KioskSeenResult>(`/attendance/kiosk/${this.o.deviceId}/seen`, {
@@ -452,6 +464,8 @@ export class KioskController {
       if (error instanceof NetworkError) this.set({ online: false });
       else if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
         this.set({ stopped: error.status === 404 ? 'NOT_FOUND' : 'FORBIDDEN' });
+      } else if (error instanceof SignedOutError || error instanceof TenantChangedError) {
+        this.set({ stopped: 'HALTED' });
       }
     }
   }

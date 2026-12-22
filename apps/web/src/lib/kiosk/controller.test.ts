@@ -5,7 +5,7 @@ import {
   type KioskTapsResult,
 } from '@jantrik/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, NetworkError } from '@/lib/api/errors';
+import { ApiError, NetworkError, TenantChangedError } from '@/lib/api/errors';
 import { KioskController, LIVE_MS, RECENT_MS, SEEN_EVERY_MS } from './controller';
 import { queueKey, readQueue, writeQueue, type QueuedTap } from './queue';
 
@@ -559,5 +559,43 @@ describe('the kiosk at work', () => {
     h.kiosk.read('3510000102');
     expect(h.state().queued).toBe(1);
     h.kiosk.dispose();
+  });
+
+  it('signed out or another institute: the page says it stopped, never "sending" for ever', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    h.answerWith(() => {
+      throw new TenantChangedError();
+    });
+    h.kiosk.read('3510000101');
+    await settleAll();
+    expect(h.state().stopped).toBe('HALTED');
+    expect(h.state().queued).toBe(1);
+    expect(h.state().panel?.view.kind).not.toBe('SENDING');
+    // A card read now is not taken (the alert says why); nothing more is sent.
+    h.kiosk.read('3510000102');
+    await vi.advanceTimersByTimeAsync(LIVE_MS + 60_000);
+    expect(h.state().panel?.view.kind).not.toBe('SENDING');
+    expect(h.state().queued).toBe(1);
+    expect(h.sent).toHaveLength(1);
+    h.kiosk.dispose();
+  });
+
+  it('a controller left behind (the page closed, another opened) never writes the stored queue', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    const held = heldAnswers(h);
+    h.kiosk.read('3510000101');
+    await settleAll();
+    h.kiosk.dispose();
+    // The kiosk opened again meanwhile, with a tap of its own waiting.
+    const waiting: QueuedTap = { id: 'new', cardNo: '3510000102', at: new Date(T0).toISOString() };
+    writeQueue(KEY, { v: 1, taps: [waiting], dropped: 0 });
+    // The old request's answer comes back late: the stored queue stays the new page's.
+    held.answerNext();
+    await settleAll();
+    expect(readQueue(KEY).taps).toEqual([waiting]);
   });
 });
