@@ -59,6 +59,32 @@ interface PhotoTicket {
 }
 const photoKey = (ticket: string) => `kiosk:photo:${ticket}`;
 
+/**
+ * Reserves a request's unknown cards in two 10-minute windows at once, the kiosk's and the
+ * operator's (KEYS[1], KEYS[2]; their pauses KEYS[3], KEYS[4]). ARGV: the count, the limit, the
+ * window and the pause in seconds. When either window would pass the limit, nothing is counted,
+ * that window's pause is set and 0 is returned: the request is refused whole. Otherwise both are
+ * counted (a window reaching the limit pauses its owner) and 1 is returned.
+ */
+const RESERVE_UNKNOWN = `
+local n = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+local refused = false
+for i = 1, 2 do
+  if tonumber(redis.call('GET', KEYS[i]) or '0') + n > limit then
+    redis.call('SET', KEYS[i + 2], '1', 'EX', ARGV[4])
+    refused = true
+  end
+end
+if refused then return 0 end
+for i = 1, 2 do
+  redis.call('SET', KEYS[i], 0, 'EX', ARGV[3], 'NX')
+  if redis.call('INCRBY', KEYS[i], n) >= limit then
+    redis.call('SET', KEYS[i + 2], '1', 'EX', ARGV[4])
+  end
+end
+return 1`;
+
 /** A card's holder, as the tap needs them. */
 interface Holder {
   deviceUserId: string | null;
@@ -154,13 +180,18 @@ export class KioskService {
    * the past, up to 12 hours), the number (`normalizeCardNo`), the active card's holder, whether
    * they are active, their device ID, the repeat (P2-9.7), the direction (P2-9.8); the rest are
    * stored in one call under the kiosk's row lock, so one kiosk's requests run one at a time.
-   * Limits (P2-9.13): a paused kiosk is 429 KIOSK_SLOW_DOWN; 120 requests a minute per kiosk.
+   * Limits (P2-9.13): a paused kiosk or operator is 429 KIOSK_SLOW_DOWN; 120 requests a minute
+   * per kiosk; a request whose unknown cards would pass 30 in 10 minutes (the kiosk's or the
+   * operator's) is refused whole.
    */
   async taps(deviceId: string, input: KioskTaps, res: Response): Promise<KioskTapsResult> {
-    const tenantId = this.context.requirePrincipal().tenantId!;
-    // The limits' keys come from the database's id (lower case), never the route's spelling.
+    const me = this.context.requirePrincipal();
+    const tenantId = me.tenantId!;
+    // Under the kiosk's lock, so a pause set by a request this one waited for is seen. The limits'
+    // keys come from the database's id (lower case), never the route's spelling.
     const kiosk = await this.lockKiosk(deviceId);
-    await this.checkLimits(tenantId, kiosk.id, res);
+    const limits = limitKeys(tenantId, kiosk.id, me.userId);
+    await this.checkLimits(limits, res);
     const now = this.clock.now();
     const { settings, timezone } = await this.settings.load();
 
@@ -203,6 +234,10 @@ export class KioskService {
         w.holder = holder;
       }
     }
+
+    // Before anything is stored or anyone shown: more unknown cards than the windows have room
+    // for refuse the whole request (P2-9.13).
+    if (unknown > 0) await this.reserveUnknown(limits, unknown, res);
 
     // In time order (a queued batch may come in any order): the repeat check sees the punches
     // stored before and the taps of this request decided before it.
@@ -250,7 +285,6 @@ export class KioskService {
       answer.person = await this.withPhoto(w.holder!, tenantId, kiosk.id);
     }
 
-    if (unknown > 0) await this.countUnknown(tenantId, kiosk.id, unknown);
     if (stored.some((r) => r.stored)) {
       await this.context.afterCommit(async () => {
         await listDevicesTenant(this.redis, tenantId, now);
@@ -286,40 +320,42 @@ export class KioskService {
   // ─────────────────────────── Limits ───────────────────────────
 
   /**
-   * A paused kiosk (too many unknown cards) answers 429 KIOSK_SLOW_DOWN until the pause ends;
-   * otherwise one of its 120 requests a minute is counted (429 with Retry-After past it). Keys
-   * carry the institute, so another institute's requests to this id never spend its budget.
+   * A paused kiosk or operator (too many unknown cards) answers 429 KIOSK_SLOW_DOWN until the
+   * pause ends; otherwise one of the kiosk's 120 requests a minute is counted (429 with
+   * Retry-After past it). Keys carry the institute, so another institute's requests to this id
+   * never spend its budget.
    */
-  private async checkLimits(tenantId: string, deviceId: string, res: Response): Promise<void> {
-    const paused = await this.redis.ttl(pauseKey(tenantId, deviceId));
-    if (paused > 0) {
-      res.setHeader('Retry-After', String(paused));
-      throw apiError(429, 'KIOSK_SLOW_DOWN', 'Too many unknown cards: the kiosk waits a moment', {
-        retryAfter: paused,
-      });
-    }
-    await this.limiter.consume({
-      key: `kiosk-taps:${tenantId}:${deviceId}`,
-      limit: KIOSK_TAPS_PER_MIN,
-      windowSec: 60,
-    });
+  private async checkLimits(keys: LimitKeys, res: Response): Promise<void> {
+    const ttls = await this.redis.multi().ttl(keys.kioskPause).ttl(keys.userPause).exec();
+    const paused = Math.max(0, ...(ttls ?? []).map(([, ttl]) => Number(ttl)));
+    if (paused > 0) slowDown(res, paused);
+    await this.limiter.consume({ key: keys.taps, limit: KIOSK_TAPS_PER_MIN, windowSec: 60 });
   }
 
   /**
-   * Counts this request's unknown cards in the kiosk's 10-minute window; at 30 or more the kiosk
-   * pauses for 2 minutes (P2-9.13), so names cannot be fished out by guessing numbers. The window
-   * is not reset by a pause: while it holds 30, each request with an unknown card pauses it again.
+   * Reserves this request's unknown cards, atomically, in the kiosk's 10-minute window and the
+   * operator's (the same 30 across every kiosk of the institute, so one account cannot multiply
+   * the budget; 9c keys a kiosk login's on its credential). When either would pass 30, nothing is
+   * counted, that one pauses for 2 minutes and the whole request is refused (P2-9.13): the
+   * transaction rolls back, so nothing is stored and nobody is named, and guessing numbers cannot
+   * fish out more than 30 names in 10 minutes. A window reaching 30 pauses its owner too; a pause
+   * does not reset the window. Counted before the commit: a request that then fails (409 BUSY,
+   * say) has its unknown cards counted again when retried, which errs on the safe side.
    */
-  private async countUnknown(tenantId: string, deviceId: string, n: number): Promise<void> {
-    const key = `rl:kiosk-unknown:${tenantId}:${deviceId}`;
-    const result = await this.redis
-      .multi()
-      .set(key, 0, 'EX', KIOSK_UNKNOWN_WINDOW_SEC, 'NX')
-      .incrby(key, n)
-      .exec();
-    if (Number(result?.[1]?.[1] ?? 0) >= KIOSK_UNKNOWN_LIMIT) {
-      await this.redis.set(pauseKey(tenantId, deviceId), '1', 'EX', KIOSK_PAUSE_SEC);
-    }
+  private async reserveUnknown(keys: LimitKeys, n: number, res: Response): Promise<void> {
+    const reserved = await this.redis.eval(
+      RESERVE_UNKNOWN,
+      4,
+      keys.kioskUnknown,
+      keys.userUnknown,
+      keys.kioskPause,
+      keys.userPause,
+      n,
+      KIOSK_UNKNOWN_LIMIT,
+      KIOSK_UNKNOWN_WINDOW_SEC,
+      KIOSK_PAUSE_SEC,
+    );
+    if (Number(reserved) !== 1) slowDown(res, KIOSK_PAUSE_SEC);
   }
 
   // ─────────────────────────── Reading ───────────────────────────
@@ -527,7 +563,30 @@ export class KioskService {
 
 const kioskNotFound = () => new NotFoundException('Kiosk not found');
 
-const pauseKey = (tenantId: string, deviceId: string) => `rl:kiosk-pause:${tenantId}:${deviceId}`;
+/** The Redis keys of one operator's requests to one kiosk (P2-9.13). */
+interface LimitKeys {
+  /** The kiosk's requests a minute (RateLimiter adds `rl:`). */
+  taps: string;
+  kioskUnknown: string;
+  userUnknown: string;
+  kioskPause: string;
+  userPause: string;
+}
+const limitKeys = (tenantId: string, kioskId: string, userId: string): LimitKeys => ({
+  taps: `kiosk-taps:${tenantId}:${kioskId}`,
+  kioskUnknown: `rl:kiosk-unknown:${tenantId}:${kioskId}`,
+  userUnknown: `rl:kiosk-unknown-user:${tenantId}:${userId}`,
+  kioskPause: `rl:kiosk-pause:${tenantId}:${kioskId}`,
+  userPause: `rl:kiosk-pause-user:${tenantId}:${userId}`,
+});
+
+/** 429 KIOSK_SLOW_DOWN with Retry-After: the kiosk or its operator waits out a pause. */
+const slowDown = (res: Response, seconds: number): never => {
+  res.setHeader('Retry-After', String(seconds));
+  throw apiError(429, 'KIOSK_SLOW_DOWN', 'Too many unknown cards: the kiosk waits a moment', {
+    retryAfter: seconds,
+  });
+};
 
 const kioskView = (d: AttendanceDevice): KioskView => ({
   id: d.id,
