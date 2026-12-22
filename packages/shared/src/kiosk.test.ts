@@ -80,12 +80,18 @@ describe('kioskTapTime (P2-9.9)', () => {
     });
   });
 
-  it('only in the past (now itself is fine), and up to 12 hours', () => {
-    expect(kioskTapTime(now, now).ok).toBe(true);
-    expect(kioskTapTime(new Date(now.getTime() + 1), now)).toEqual({
+  it('up to a minute ahead is taken as now; further ahead is refused', () => {
+    const asNow = { ok: true, at: new Date('2026-10-21T02:00:00Z') };
+    expect(kioskTapTime(now, now)).toEqual(asNow);
+    expect(kioskTapTime(new Date(now.getTime() + 1), now)).toEqual(asNow);
+    expect(kioskTapTime(new Date(now.getTime() + 60_000), now)).toEqual(asNow);
+    expect(kioskTapTime(new Date(now.getTime() + 60_001), now)).toEqual({
       ok: false,
       reason: 'FUTURE',
     });
+  });
+
+  it('up to 12 hours in the past', () => {
     // Within 12 hours once floored: kept. 12 hours to the millisecond floors to a second
     // more than 12 hours ago: refused, as kiosk_store_punches would refuse it.
     const edge = new Date(now.getTime() - 12 * 3600_000);
@@ -139,7 +145,7 @@ describe('kioskTapsSchema', () => {
 describe('a kiosk device', () => {
   const kiosk = { kind: 'KIOSK', name: 'Office kiosk', direction: 'BOTH' } as const;
 
-  it('is added without a serial number (left out or null); one sent with it is refused', () => {
+  it('is added without a serial number (left out or null) or brand; either sent is refused', () => {
     expect(createDeviceSchema.parse(kiosk)).toEqual({
       kind: 'KIOSK',
       brand: 'ZKTECO',
@@ -152,6 +158,10 @@ describe('a kiosk device', () => {
     const refused = createDeviceSchema.safeParse({ ...kiosk, serialNo: 'ABC123456' });
     expect(refused.success).toBe(false);
     expect(refused.error?.issues.map((i) => i.path.join('.'))).toEqual(['serialNo']);
+    const branded = createDeviceSchema.safeParse({ ...kiosk, brand: 'ZKTECO' });
+    expect(branded.error?.issues.map((i) => [i.path.join('.'), i.message])).toEqual([
+      ['brand', 'A card kiosk has no brand'],
+    ]);
   });
 
   it('a terminal still needs its serial number or null', () => {

@@ -14,6 +14,11 @@ import type { StaffRole } from './staff.js';
 export const KIOSK_MAX_TAPS = 50;
 /** A queued tap's `at` may be this old at most (kiosk_store_punches: p_now − 12 hours). */
 export const KIOSK_TAP_MAX_AGE_MS = 12 * 3600_000;
+/**
+ * A tap's `at` may be this far ahead of the server's now (a browser clock corrected by the last
+ * answer can still drift a little; kiosk_store_punches allows a minute): taken as now.
+ */
+export const KIOSK_TAP_MAX_AHEAD_MS = 60_000;
 /** POST …/taps: requests a minute per kiosk (P2-9.13), beside the per-user limit. */
 export const KIOSK_TAPS_PER_MIN = 120;
 /** This many unknown cards on one kiosk within KIOSK_UNKNOWN_WINDOW_SEC pause it (P2-9.13). */
@@ -45,7 +50,7 @@ export type KioskTapOutcome = (typeof KIOSK_TAP_OUTCOMES)[number];
 /**
  * Why a tap was REFUSED: CARD_FORMAT (not a card number in the institute's format), NO_DEVICE_ID
  * (the holder has no device ID: set one on the people page), TOO_OLD (`at` more than 12 hours ago),
- * FUTURE (`at` after the server's now), DROPPED (over five times the kiosk's punches-a-minute cap:
+ * FUTURE (`at` more than a minute after the server's now), DROPPED (over five times the kiosk's punches-a-minute cap:
  * not stored, as the receiver drops a flood).
  */
 export const KIOSK_REFUSALS = [
@@ -103,15 +108,17 @@ export function kioskRepeatOf<P extends KioskPriorPunch>(
 
 /**
  * A tap's time, to the second (the punch's precision): `at` as sent (a queued tap) or the server's
- * now (a live one), floored. Refused when after now (FUTURE) or, once floored, more than 12 hours
+ * now (a live one), floored. Up to a minute ahead of now (a drifting clock) it is taken as now;
+ * further ahead it is refused (FUTURE), and so is one that, once floored, is more than 12 hours
  * before now (TOO_OLD), so kiosk_store_punches never refuses the call for one row.
  */
 export function kioskTapTime(
   at: Date | null,
   now: Date,
 ): { ok: true; at: Date } | { ok: false; reason: 'TOO_OLD' | 'FUTURE' } {
-  const t = at ?? now;
-  if (t.getTime() > now.getTime()) return { ok: false, reason: 'FUTURE' };
+  let t = at ?? now;
+  if (t.getTime() > now.getTime() + KIOSK_TAP_MAX_AHEAD_MS) return { ok: false, reason: 'FUTURE' };
+  if (t.getTime() > now.getTime()) t = now;
   const floored = new Date(Math.floor(t.getTime() / 1000) * 1000);
   if (floored.getTime() < now.getTime() - KIOSK_TAP_MAX_AGE_MS) {
     return { ok: false, reason: 'TOO_OLD' };

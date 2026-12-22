@@ -60,12 +60,13 @@ const gateSchema = z
  * POST /attendance/devices. A terminal (the default kind) needs `serialNo`: its serial number, or
  * null for a device without ADMS, whose punches come from log files (docs/devices.md → Importing a
  * log file); the receiver can never reach it. A card kiosk (`kind: 'KIOSK'`) has a name, a gate
- * and a direction and no serial number: one sent with it is refused (null or left out is none).
+ * and a direction, no serial number and no brand: one sent with it is refused (a null serial
+ * number or none left out is fine). Its row keeps the brand column's default (ZKTECO), unused.
  */
 export const createDeviceSchema = z
   .object({
     kind: z.enum(DEVICE_KINDS).default('TERMINAL'),
-    brand: z.enum(DEVICE_BRANDS).default('ZKTECO'),
+    brand: z.enum(DEVICE_BRANDS).optional(),
     serialNo: deviceSerialSchema.nullable().optional(),
     name: deviceNameSchema,
     gate: gateSchema.optional().transform((v) => v ?? null),
@@ -79,7 +80,11 @@ export const createDeviceSchema = z
     message: 'A card kiosk has no serial number',
     path: ['serialNo'],
   })
-  .transform((v) => ({ ...v, serialNo: v.serialNo ?? null }));
+  .refine((v) => v.kind === 'TERMINAL' || v.brand === undefined, {
+    message: 'A card kiosk has no brand',
+    path: ['brand'],
+  })
+  .transform((v) => ({ ...v, brand: v.brand ?? 'ZKTECO', serialNo: v.serialNo ?? null }));
 export type CreateDeviceInput = z.input<typeof createDeviceSchema>;
 /** A device to add, as validated. */
 export type NewDevice = z.output<typeof createDeviceSchema>;

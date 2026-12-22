@@ -233,6 +233,16 @@ describe('card kiosk API', () => {
       expect(refused.body.errors).toEqual([
         { path: 'serialNo', message: 'A card kiosk has no serial number' },
       ]);
+      // Nor a brand (its row keeps the column's default, unused).
+      const branded = await post(g.admin, '/attendance/devices', {
+        kind: 'KIOSK',
+        brand: 'ZKTECO',
+        name: 'Second',
+        direction: 'IN',
+      }).expect(400);
+      expect(branded.body.errors).toEqual([
+        { path: 'brand', message: 'A card kiosk has no brand' },
+      ]);
       // Nor can one be given later; name, gate, direction and on/off change as for any device.
       const path = `/attendance/devices/${kiosk.id}`;
       expect((await patch(g.admin, path, { serialNo: 'KIOSK123456' }).expect(422)).body.code).toBe(
@@ -294,6 +304,58 @@ describe('card kiosk API', () => {
       const alerts = (await get(g.admin, '/attendance/devices/alerts').expect(200))
         .body as DeviceAlert[];
       expect(alerts.map((a) => [a.kind, a.deviceId])).toEqual([['OFFLINE', terminal.id]]);
+    });
+  });
+
+  describe('alerts', () => {
+    it("taps over the per-minute cap are held or dropped, as a device's: HELD and FLOOD", async () => {
+      const s = await setup({ deviceMaxPunchesPerMinute: 10 });
+      // 47 more staff with device IDs and cards: 52 people in all.
+      const extra: string[] = [];
+      for (let i = 0; i < 47; i++) {
+        extra.push((await addMember(h, s.tenantId, { roles: ['TEACHER'] })).userId);
+      }
+      const extraCard = (i: number) => String(3510009100 + i);
+      await inTenant(s.tenantId, async (tx) => {
+        await tx.devicePerson.createMany({
+          data: extra.map((u, i) => ({
+            tenantId: s.tenantId,
+            deviceUserId: String(9100 + i),
+            staffUserId: u,
+          })),
+        });
+        await tx.personCard.createMany({
+          data: extra.map((u, i) => ({
+            tenantId: s.tenantId,
+            staffUserId: u,
+            cardNo: extraCard(i),
+            createdById: s.staffMember,
+          })),
+        });
+      });
+      const cards = [...CARDS, STAFF_CARD, ...extra.map((_, i) => extraCard(i))];
+      const taps = (from: number, to: number) =>
+        cards.slice(from, to).map((cardNo, i) => ({ id: `t${from + i}`, cardNo }));
+      // 50 in one minute with a cap of 10: all stored, the last 40 held (BURST)...
+      clock.set(at('07:50:00'));
+      const first = await tapped(s.operator.token, s.kiosk.id, taps(0, 50));
+      expect(first.taps.every((t) => t.outcome === 'IN')).toBe(true);
+      // ... and from five times the cap on, dropped.
+      clock.set(at('07:50:10'));
+      const second = await tapped(s.operator.token, s.kiosk.id, taps(50, 52));
+      expect(second.taps.map((t) => [t.outcome, t.reason])).toEqual([
+        ['REFUSED', 'DROPPED'],
+        ['REFUSED', 'DROPPED'],
+      ]);
+      const stored = await punches(s.tenantId);
+      expect(stored).toHaveLength(50);
+      expect(stored.filter((p) => (p.flags as string[]).includes('BURST'))).toHaveLength(40);
+      const alerts = (await get(s.admin, '/attendance/devices/alerts').expect(200))
+        .body as DeviceAlert[];
+      expect(alerts).toEqual([
+        expect.objectContaining({ kind: 'FLOOD', deviceId: s.kiosk.id, dropped: 2 }),
+        expect.objectContaining({ kind: 'HELD', deviceId: s.kiosk.id, count: 40 }),
+      ]);
     });
   });
 
@@ -525,6 +587,24 @@ describe('card kiosk API', () => {
       expect((await punches(s.tenantId)).map((p) => p.direction)).toEqual(['IN', 'OUT']);
     });
 
+    it("a queued tap's direction is by the time it was made, not the time it is sent", async () => {
+      const s = await setup({}, { direction: 'BOTH' });
+      // kiosk_out_from 12:00 (the default); sent at 12:10, one made before it and one after.
+      clock.set(at('12:10:00'));
+      const res = await tapped(s.operator.token, s.kiosk.id, [
+        { id: 'before', cardNo: CARDS[0]!, at: '2026-10-21T11:55:00+06:00' },
+        { id: 'after', cardNo: CARDS[1]!, at: '2026-10-21T12:05:00+06:00' },
+      ]);
+      expect(res.taps.map((t) => [t.id, t.outcome, t.at])).toEqual([
+        ['before', 'IN', iso('11:55:00')],
+        ['after', 'OUT', iso('12:05:00')],
+      ]);
+      expect((await punches(s.tenantId)).map((p) => [p.deviceUserId, p.direction])).toEqual([
+        ['101', 'IN'],
+        ['102', 'OUT'],
+      ]);
+    });
+
     it('unknown, not active (student and staff), no device ID, not a number: nothing stored', async () => {
       const s = await setup();
       await inTenant(s.tenantId, async (tx) => {
@@ -600,16 +680,18 @@ describe('card kiosk API', () => {
       expect((await smsLogs(s.tenantId)).map((l) => l.relatedId)).toEqual([s.a[1]!.id]);
     });
 
-    it('`at` only in the past and up to 12 hours: other taps are refused one by one', async () => {
+    it('`at` up to 12 hours back, or a minute ahead as now: other taps are refused one by one', async () => {
       const s = await setup();
       clock.set(at('10:00:00'));
       const res = await tapped(s.operator.token, s.kiosk.id, [
-        { id: 'future', cardNo: CARDS[0]!, at: '2026-10-21T10:00:01+06:00' },
+        { id: 'future', cardNo: CARDS[3]!, at: '2026-10-21T10:01:01+06:00' },
         { id: 'old', cardNo: CARDS[1]!, at: '2026-10-20T21:59:59+06:00' },
         { id: 'edge', cardNo: CARDS[2]!, at: '2026-10-20T22:00:00+06:00' },
+        // A browser clock a little fast: taken as the server's now.
+        { id: 'ahead', cardNo: CARDS[0]!, at: '2026-10-21T10:00:59+06:00' },
       ]);
       expect(res.taps).toEqual([
-        { id: 'future', outcome: 'REFUSED', reason: 'FUTURE', at: iso('10:00:01') },
+        { id: 'future', outcome: 'REFUSED', reason: 'FUTURE', at: iso('10:01:01') },
         {
           id: 'old',
           outcome: 'REFUSED',
@@ -621,8 +703,12 @@ describe('card kiosk API', () => {
           outcome: 'IN',
           at: dhaka('2026-10-20', '22:00:00').toISOString(),
         }),
+        expect.objectContaining({ id: 'ahead', outcome: 'IN', at: iso('10:00:00') }),
       ]);
-      expect((await punches(s.tenantId)).map((p) => p.deviceUserId)).toEqual(['103']);
+      expect((await punches(s.tenantId)).map((p) => [p.deviceUserId, p.punchedAt])).toEqual([
+        ['103', dhaka('2026-10-20', '22:00:00')],
+        ['101', at('10:00:00')],
+      ]);
       // A malformed request is refused whole.
       await tap(s.operator.token, s.kiosk.id, []).expect(400);
       await tap(s.operator.token, s.kiosk.id, [{ id: 'x', cardNo: '1', at: 'now' }]).expect(400);
