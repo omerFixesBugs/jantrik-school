@@ -346,11 +346,13 @@ function PairingPanel({
       <p className="text-muted-foreground text-sm">{t('codeFor', { name: pairing.name })}</p>
       {pending ? (
         <>
-          <Ascii
-            value={shown}
-            mono
-            className="text-3xl font-semibold tracking-[0.12em] sm:text-4xl"
-          />
+          <span data-testid="kiosk-pairing-value">
+            <Ascii
+              value={shown}
+              mono
+              className="text-3xl font-semibold tracking-[0.12em] sm:text-4xl"
+            />
+          </span>
           <p className="text-muted-foreground inline-flex items-center gap-1.5 text-sm">
             <TimerIcon aria-hidden className="size-4" />
             {t('codeLeft', { time: digits(left) })}
