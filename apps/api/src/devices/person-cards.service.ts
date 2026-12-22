@@ -3,8 +3,11 @@ import { Prisma, type TenantTx } from '@jantrik/db';
 import {
   CARD_MAX_ACTIVE,
   CARDS_PAGE_SIZE,
+  STAFF_ROLE_VALUES,
   normalizeCardNo,
   type AddCardResult,
+  type CardAssignList,
+  type CardAssignPerson,
   type CardEndReason,
   type CardHoldRefusal,
   type CardListStatus,
@@ -218,6 +221,97 @@ export class PersonCardsService {
       ended: views
         .filter((v) => v.endedAt !== null)
         .sort((a, b) => b.endedAt!.localeCompare(a.endedAt!)),
+      cardFormat: await this.format(),
+      maxActive: CARD_MAX_ACTIVE,
+    };
+  }
+
+  /**
+   * Tap to assign's list (P2-9.5 (3), P2-9.17): this year's active sections for the picker and,
+   * when asked, a section's active students in roll order (then by code) or the active staff as
+   * the people screen lists them, each with their device ID and active cards. A section that is
+   * not one of this year's active ones here is 404.
+   */
+  async assignList(query: { sectionId?: string; staff: boolean }): Promise<CardAssignList> {
+    const tx = this.db.tx;
+    const sections = await tx.section.findMany({
+      where: { academicYear: { isCurrent: true }, isActive: true },
+      orderBy: [{ classLevel: { sortOrder: 'asc' } }, { sortOrder: 'asc' }, { name: 'asc' }],
+      select: {
+        id: true,
+        name: true,
+        classLevel: { select: { id: true, nameBn: true, nameEn: true } },
+      },
+    });
+    const listed: Omit<CardAssignPerson, 'deviceUserId' | 'cards'>[] = [];
+    if (query.sectionId !== undefined) {
+      if (!sections.some((s) => s.id === query.sectionId)) {
+        throw new NotFoundException('Section not found');
+      }
+      const enrolments = await tx.enrolment.findMany({
+        where: {
+          sectionId: query.sectionId,
+          academicYear: { isCurrent: true },
+          student: { deletedAt: null, status: 'ACTIVE' },
+        },
+        orderBy: [{ roll: { sort: 'asc', nulls: 'last' } }, { student: { studentCode: 'asc' } }],
+        select: {
+          roll: true,
+          student: { select: { id: true, nameBn: true, nameEn: true, studentCode: true } },
+        },
+      });
+      for (const e of enrolments) {
+        listed.push({ person: studentRef(e.student), roll: e.roll, roles: [] });
+      }
+    } else if (query.staff) {
+      const profiles = await tx.staffProfile.findMany({
+        orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
+        select: { userId: true, name: true, nameBn: true },
+      });
+      const roles = await this.roster.activeStaffRoles(profiles.map((p) => p.userId));
+      for (const p of profiles) {
+        const mine = roles.get(p.userId);
+        if (!mine) continue;
+        listed.push({
+          person: staffPersonRef(p.userId, p),
+          roll: null,
+          roles: STAFF_ROLE_VALUES.filter((r) => mine.has(r)),
+        });
+      }
+    }
+    const studentIds = listed.flatMap((l) => (l.person.kind === 'STUDENT' ? [l.person.id] : []));
+    const staffIds = listed.flatMap((l) => (l.person.kind === 'STAFF' ? [l.person.id] : []));
+    const among = { OR: [{ studentId: { in: studentIds } }, { staffUserId: { in: staffIds } }] };
+    const ids =
+      listed.length === 0
+        ? []
+        : await tx.devicePerson.findMany({
+            where: among,
+            select: { deviceUserId: true, studentId: true, staffUserId: true },
+          });
+    const cards =
+      listed.length === 0
+        ? []
+        : await tx.personCard.findMany({
+            where: { ...among, endedAt: null },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            select: { id: true, cardNo: true, updatedAt: true, studentId: true, staffUserId: true },
+          });
+    const idOf = new Map(ids.map((r) => [cardKey(r), r.deviceUserId]));
+    const cardsOf = new Map<string, CardAssignPerson['cards']>();
+    for (const c of cards) {
+      const list = cardsOf.get(cardKey(c)) ?? [];
+      list.push({ id: c.id, cardNo: c.cardNo, updatedAt: c.updatedAt.toISOString() });
+      cardsOf.set(cardKey(c), list);
+    }
+    const keyOf = (p: DevicePersonRef) => personKey(p.kind, p.id);
+    return {
+      sections,
+      people: listed.map((l) => ({
+        ...l,
+        deviceUserId: idOf.get(keyOf(l.person)) ?? null,
+        cards: cardsOf.get(keyOf(l.person)) ?? [],
+      })),
       cardFormat: await this.format(),
       maxActive: CARD_MAX_ACTIVE,
     };
