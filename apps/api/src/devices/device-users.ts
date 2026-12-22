@@ -1,5 +1,6 @@
 import { Prisma, type TenantTx } from '@jantrik/db';
 import { STAFF_ROLE_VALUES, deviceDisplayName, userUpsertPayload } from '@jantrik/shared';
+import { ADMS_DEVICES } from './devices.constants.js';
 
 /** A person as a device knows them: the ID and the USER_UPSERT that puts them on it. */
 export interface DeviceUser {
@@ -95,12 +96,12 @@ export async function queueUpserts(
 }
 
 /**
- * The institute's active devices that connect (with a serial number), oldest first. A file-import
- * device (no serial number) never calls, so nothing is queued for it.
+ * The institute's active devices that connect (ADMS terminals), oldest first. A file-import
+ * terminal never calls and a card kiosk takes no commands, so nothing is queued for either.
  */
 export async function activeDeviceIds(tx: TenantTx): Promise<string[]> {
   const rows = await tx.attendanceDevice.findMany({
-    where: { isActive: true, serialNo: { not: null } },
+    where: { isActive: true, ...ADMS_DEVICES },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: { id: true },
   });

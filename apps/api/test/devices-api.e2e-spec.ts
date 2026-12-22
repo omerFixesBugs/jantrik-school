@@ -154,6 +154,7 @@ describe('devices API', () => {
         direction: 'IN',
       });
       expect(device).toMatchObject({
+        kind: 'TERMINAL',
         brand: 'ZKTECO',
         serialNo: serial,
         name: 'Main gate',
@@ -173,6 +174,7 @@ describe('devices API', () => {
           action: 'CREATE',
           oldValues: null,
           newValues: {
+            kind: 'TERMINAL',
             brand: 'ZKTECO',
             serialNo: serial,
             name: 'Main gate',

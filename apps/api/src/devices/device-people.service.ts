@@ -37,6 +37,7 @@ import {
   type HolderRow,
 } from './device-people-roster.js';
 import { activeDeviceIds } from './device-users.js';
+import { ADMS_DEVICES } from './devices.constants.js';
 
 /**
  * People ↔ device IDs (OWNER/ADMIN): the list, setting one ID, collisions, default IDs, people no
@@ -438,9 +439,9 @@ export class DevicePeopleService {
   /** Each ID's state across the active devices (IDs never sent anywhere are absent: NONE). */
   private async syncStates(): Promise<Map<string, DeviceSyncState>> {
     const tx = this.db.tx;
-    // File-import devices (no serial number) get no commands, so they never confirm anyone.
+    // File-import terminals and card kiosks get no commands, so they never confirm anyone.
     const devices = await tx.attendanceDevice.count({
-      where: { isActive: true, serialNo: { not: null } },
+      where: { isActive: true, ...ADMS_DEVICES },
     });
     if (devices === 0) return new Map();
     const rows = await tx.$queryRaw<
@@ -455,7 +456,8 @@ export class DevicePeopleService {
                bool_or(c.status IN ('PENDING', 'SENT')) AS pending
         FROM device_commands c
         JOIN attendance_devices d ON d.tenant_id = c.tenant_id AND d.id = c.device_id
-        WHERE d.is_active AND d.serial_no IS NOT NULL AND c.kind = 'USER_UPSERT'
+        WHERE d.is_active AND d.kind = 'TERMINAL' AND d.serial_no IS NOT NULL
+          AND c.kind = 'USER_UPSERT'
         GROUP BY c.device_id, c.device_user_id
       ) l
       GROUP BY l.device_user_id`;
