@@ -21,6 +21,7 @@ import {
   clockOffset,
   dropTaps,
   enqueue,
+  monotonicNow,
   nextChunk,
   pruneOld,
   queueKey,
@@ -70,14 +71,19 @@ export interface KioskOptions {
   cardFormat: KioskCardFormat;
   /** The heartbeat answered another card format: the page reads its config again. */
   onConfigChange?: () => void;
-  /** The config's server time and when its request went and came back: the first correction. */
+  /**
+   * The config's server time and when its request went and came back, by `monotonicNow()` (never
+   * `Date.now()`, which steps with the computer's clock): the first correction.
+   */
   serverTime: string;
   sentAt: number;
   receivedAt: number;
   /** Plays a tone (tones.ts); the page makes the sound only after Start. */
   play: (sound: KioskSound) => void;
-  /** This browser's clock (tests move it). */
+  /** This browser's clock, for what the page shows (tests move it). */
   now?: () => number;
+  /** The clock that never steps, for tap times (default `monotonicNow`). */
+  mono?: () => number;
 }
 
 /** The last taps listed, each for this long. */
@@ -112,7 +118,8 @@ export const REQUEST_TIMEOUT_MS = 15_000;
  * - Network errors, 5xx and a request with no answer in REQUEST_TIMEOUT_MS retry with backoff
  *   (2 s … 60 s), on `online` and when the tab becomes visible; a 429 keeps the chunk and waits
  *   the pause it names.
- * - The clock is corrected by every answer's server time; the card format by every heartbeat.
+ * - The clock is corrected by every answer's server time (against a monotonic clock, so a step of
+ *   the computer's clock cannot move taps); the card format by every heartbeat.
  */
 export class KioskController {
   private queue: KioskQueueState;
@@ -129,15 +136,17 @@ export class KioskController {
   /**
    * Taps read while the way was clear (online, not paused, nothing waiting but other such taps):
    * sent at once or right after the request in flight; their answers fill the panel while they
-   * are the tap on it. The value is when each was read (ms, this browser's clock).
+   * are the tap on it. The value is when each was read (ms, the monotonic clock).
    */
   private readonly live = new Map<string, number>();
   /** The card format reads are normalised with: the config's, then each heartbeat's. */
   private format: KioskCardFormat;
   private readonly now: () => number;
+  private readonly mono: () => number;
 
   constructor(private readonly o: KioskOptions) {
     this.now = o.now ?? Date.now;
+    this.mono = o.mono ?? monotonicNow;
     this.offset = clockOffset(o.serverTime, o.sentAt, o.receivedAt);
     this.format = o.cardFormat;
     this.key = queueKey(o.userId, o.tenantId, o.deviceId);
@@ -180,9 +189,12 @@ export class KioskController {
     this.set({ queued: queue.taps.length, dropped: queue.dropped });
   }
 
-  /** The browser's clock corrected by the server's (ms). */
+  /**
+   * The server's clock as this page keeps it (ms): the monotonic clock plus the last offset, so a
+   * step of the computer's clock (time sync) between two answers cannot move a tap's time.
+   */
   clockNow(): number {
-    return this.now() + this.offset;
+    return this.mono() + this.offset;
   }
 
   // ── lifecycle ──
@@ -279,7 +291,7 @@ export class KioskController {
     const pausedUntil = this.state.pausedUntil;
     const paused = pausedUntil !== null && pausedUntil > this.now();
     if (clear && this.state.online && !paused && !this.timer) {
-      this.live.set(tap.id, this.now());
+      this.live.set(tap.id, this.mono());
       this.show(tap.id, sendingPanel(cardNo));
     } else if (paused) {
       this.show(tap.id, slowDownPanel(cardNo, Math.ceil((pausedUntil - this.now()) / 1000)));
@@ -307,7 +319,7 @@ export class KioskController {
     const readAt = this.live.get(id);
     this.live.delete(id);
     const onPanel = this.state.panel?.id === id;
-    if (onPanel && readAt !== undefined && this.now() - readAt <= LIVE_MS) {
+    if (onPanel && readAt !== undefined && this.mono() - readAt <= LIVE_MS) {
       this.show(id, view);
       return;
     }
@@ -377,13 +389,13 @@ export class KioskController {
       format: 'DECIMAL',
       at: t.at,
     }));
-    const sentAt = this.now();
+    const sentAt = this.mono();
     try {
       const res = await this.request<KioskTapsResult>(`/attendance/kiosk/${this.o.deviceId}/taps`, {
         method: 'POST',
         json: { taps },
       });
-      this.offset = clockOffset(res.serverTime, sentAt, this.now());
+      this.offset = clockOffset(res.serverTime, sentAt, this.mono());
       this.attempt = 0;
       this.save(settle(this.queue, res.taps));
       this.set({ online: true, pausedUntil: null });
@@ -445,12 +457,12 @@ export class KioskController {
   /** The page's heartbeat: the cutoff counts the kiosk as seen; it also corrects the clock. */
   private async seen(): Promise<void> {
     if (this.disposed || this.state.stopped) return;
-    const sentAt = this.now();
+    const sentAt = this.mono();
     try {
       const res = await this.request<KioskSeenResult>(`/attendance/kiosk/${this.o.deviceId}/seen`, {
         method: 'POST',
       });
-      this.offset = clockOffset(res.serverTime, sentAt, this.now());
+      this.offset = clockOffset(res.serverTime, sentAt, this.mono());
       // The format changed while the page stays open (it may for days): reads use the new one.
       if (res.cardFormat && res.cardFormat !== this.format) {
         this.format = res.cardFormat;

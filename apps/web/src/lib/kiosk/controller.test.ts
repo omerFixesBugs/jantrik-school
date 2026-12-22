@@ -7,7 +7,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, NetworkError, TenantChangedError } from '@/lib/api/errors';
 import { KioskController, LIVE_MS, RECENT_MS, SEEN_EVERY_MS } from './controller';
-import { queueKey, readQueue, writeQueue, type QueuedTap } from './queue';
+import { monotonicNow, queueKey, readQueue, writeQueue, type QueuedTap } from './queue';
 
 // The page's storage and events, as the controller uses them (no browser here).
 const store = new Map<string, string>();
@@ -68,8 +68,8 @@ function harness(opts: { serverAhead?: number; cardFormat?: KioskCardFormat } = 
     deviceId: 'dev1',
     cardFormat: opts.cardFormat ?? 'DECIMAL',
     serverTime: serverTime(),
-    sentAt: Date.now(),
-    receivedAt: Date.now(),
+    sentAt: monotonicNow(),
+    receivedAt: monotonicNow(),
     play,
     onConfigChange,
   });

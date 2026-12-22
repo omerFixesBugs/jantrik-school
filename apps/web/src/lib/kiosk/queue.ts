@@ -97,8 +97,15 @@ export const retryDelay = (attempt: number): number =>
   KIOSK_RETRY_DELAYS[Math.min(attempt, KIOSK_RETRY_DELAYS.length - 1)]!;
 
 /**
- * The server's clock against this browser's (ms to add to `Date.now()`): its time at the middle
- * of the request that answered it.
+ * A clock that never steps (ms, about the epoch): `Date.now()` jumps when the computer's time is
+ * set (time sync after a dead CMOS battery), this does not. Tap times are this plus the offset.
+ */
+export const monotonicNow = (): number =>
+  typeof performance === 'undefined' ? Date.now() : performance.timeOrigin + performance.now();
+
+/**
+ * The server's clock against this browser's (ms to add to `monotonicNow()`; `sentAt` and
+ * `receivedAt` are by that clock): its time at the middle of the request that answered it.
  */
 export const clockOffset = (serverTime: string, sentAt: number, receivedAt: number): number =>
   Date.parse(serverTime) - Math.round((sentAt + receivedAt) / 2);

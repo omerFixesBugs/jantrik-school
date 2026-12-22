@@ -33,7 +33,7 @@ import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage } from '@/lib/hooks';
 import { KioskController, type KioskState } from '@/lib/kiosk/controller';
-import { otherAccountsWaiting, queueKey, readQueue } from '@/lib/kiosk/queue';
+import { monotonicNow, otherAccountsWaiting, queueKey, readQueue } from '@/lib/kiosk/queue';
 import { CardReader } from '@/lib/kiosk/reader';
 import { makeAudio, playTone } from '@/lib/kiosk/tones';
 import { cn } from '@/lib/utils';
@@ -62,9 +62,10 @@ export function KioskScreen({ deviceId }: { deviceId: string }) {
   const loaded = useQuery({
     queryKey: ['attendance-kiosk-config', tenantId, deviceId],
     queryFn: async (): Promise<Loaded> => {
-      const sentAt = Date.now();
+      // By the clock that never steps: the controller keeps tap times on it.
+      const sentAt = monotonicNow();
       const config = await client.api<KioskConfig>(`/attendance/kiosk/${deviceId}/config`);
-      return { config, sentAt, receivedAt: Date.now() };
+      return { config, sentAt, receivedAt: monotonicNow() };
     },
     enabled: Boolean(tenantId),
     // Read once per opening: the controller corrects the clock from then on.

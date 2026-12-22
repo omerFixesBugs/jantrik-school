@@ -1074,24 +1074,31 @@ nothing.
 - **`at` on every tap:** the read time by the corrected clock, in whole seconds, the same on every
   retry. A live tap whose answer is lost (the network drops after the server stored it) is sent
   again as the same punch: the server answers REPEAT ("already recorded") and stores nothing, and
-  its direction does not change if `kiosk_out_from` has passed meanwhile.
+  its direction does not change if `kiosk_out_from` has passed meanwhile. **Known limit (very
+  rare):** with the corrected clock slightly ahead of the server's and a tap just before
+  `kiosk_out_from` on a BOTH kiosk, the first try's `at` (a little ahead) is taken as the server's
+  now and decided IN, while a retry after a lost answer is decided by its `at`, now past
+  `kiosk_out_from`: OUT. Two punches are stored a second apart, one IN and one OUT.
 - **The number** is normalised once, with the institute's card format as last heard (the config,
   then every `…/seen`, so a page left open for days follows a change within a minute), and queued
   as the decimal the API stores; the page sends it with `format: 'DECIMAL'` (above, "A tap"), so a
   format changed while taps wait cannot change them.
-- **The clock:** a tap's time is the browser's clock corrected by the server's time of the last
-  answer (the config, every tap request and the 60-second `…/seen`), so a wrong PC clock does not
-  move taps.
+- **The clock:** a tap's time is a monotonic clock (`performance.timeOrigin + performance.now()`)
+  plus the offset to the server's time measured at the last answer (the config, every tap request
+  and the 60-second `…/seen`). A wrong PC clock does not move taps, nor does a step of it between
+  two answers (Windows time sync after a dead CMOS battery): `Date.now()` would carry the whole
+  step into the next live taps (more than a minute ahead: refused FUTURE; behind: the wrong time,
+  IN instead of OUT).
 - **A hung request:** a tap request or `…/seen` with no answer in 15 s is aborted and counts as
   offline; the taps stay queued and go again (the same `at`, so one the server did store is a
   repeat).
 - **429 `KIOSK_SLOW_DOWN`:** the chunk stays queued and is sent again after the pause it names
   (an `online` event does not cut the pause short); a live tap shows "slow down".
-- **Limits:** at most 500 taps wait; past that a new tap is not kept ("queue full", counted), so
-  the oldest (the morning's arrivals) are the ones sent. A tap older than 12 hours by the corrected
-  clock, or refused `TOO_OLD`, `FUTURE` or `DROPPED`, is dropped and counted; a chunk refused
-  with 400 is dropped and
-  counted, so one bad entry cannot hold the queue for ever. The page shows the count until OK.
+- **Limits:** at most 500 taps wait; past that a new tap is not kept ("queue full", counted), so the
+  oldest (the morning's arrivals) are the ones sent. A tap older than 12 hours by the corrected
+  clock, or refused `TOO_OLD`, `FUTURE` or `DROPPED`, is dropped and counted; a chunk refused with
+  400 is dropped and counted, so one bad entry cannot hold the queue for ever. The page shows the
+  count until OK.
 - **A reload while offline** waits for the network to restore the session (the "connecting"
   screen); the queued taps stay and are sent once the kiosk is started again.
 

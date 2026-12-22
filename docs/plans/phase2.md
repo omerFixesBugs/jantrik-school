@@ -1488,8 +1488,8 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
   A tap that cannot be sent is kept in `localStorage` (`jantrik.kiosk:<user>:<tenant>:<device>`:
   the normalised number, the tap's time and the page's own id; never names or photos), shown as
   "saved, will send" with the last 4 digits and its own tone, and sent in order with backoff, on
-  `online` and when the tab is visible. Its time is the browser's clock corrected by the server
-  time of the last answer. The server takes `at` only in the past and up to 12 hours (older taps
+  `online` and when the tab is visible. Its time is a monotonic clock corrected by the server
+  time of the last answer (a step of the PC's clock cannot move it). The server takes `at` only in the past and up to 12 hours (older taps
   are dropped and counted on the page; at most 500 kept). A tap sent more than 10 minutes late gets
   no entry or exit SMS (the real-time rule, `sendsSms`) but still makes an arrival, and turns a
   device-written ABSENT into LATE (devices.md → Students: registers from punches). The page calls
