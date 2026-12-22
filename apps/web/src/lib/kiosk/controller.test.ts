@@ -119,7 +119,7 @@ describe('the kiosk at work', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('a live tap is written first, sent at once without `at`, and its answer fills the panel', async () => {
+  it('a live tap is written first, sent at once with its time, and its answer fills the panel', async () => {
     const h = harness();
     h.kiosk.start();
     await settleAll();
@@ -129,7 +129,16 @@ describe('the kiosk at work', () => {
     expect(h.state().panel?.view.kind).toBe('SENDING');
     await settleAll();
     expect(h.sent).toEqual([
-      { taps: [{ id: expect.any(String), cardNo: '3510000101', format: 'DECIMAL' }] },
+      {
+        taps: [
+          {
+            id: expect.any(String),
+            cardNo: '3510000101',
+            format: 'DECIMAL',
+            at: new Date(T0).toISOString(),
+          },
+        ],
+      },
     ]);
     expect(h.state().panel?.view).toMatchObject({ kind: 'IN', sound: 'IN' });
     expect(h.play).toHaveBeenCalledWith('IN');
@@ -259,14 +268,15 @@ describe('the kiosk at work', () => {
     expect(h.play).toHaveBeenLastCalledWith('QUEUED');
     expect(h.state().online).toBe(false);
     // The next tap while offline: queued at once, not sent ahead of the first.
-    vi.advanceTimersByTime(500);
+    vi.advanceTimersByTime(1_200);
     h.kiosk.read('3510000102');
     expect(h.state().panel?.view.kind).toBe('QUEUED');
     expect(h.state().queued).toBe(2);
     const stored = readQueue(KEY).taps;
+    // Each read time in whole seconds.
     expect(stored.map((t) => t.at)).toEqual([
       new Date(T0).toISOString(),
-      new Date(T0 + 500).toISOString(),
+      new Date(T0 + 1_000).toISOString(),
     ]);
 
     // Back online: both in order, each with its own time.
@@ -308,9 +318,8 @@ describe('the kiosk at work', () => {
     await vi.advanceTimersByTimeAsync(8_000);
     expect(h.sent).toHaveLength(4);
     expect(h.state().queued).toBe(0);
-    // The first attempt went without `at`; the retries carry the tap's own time.
-    expect(h.sent[0]!.taps[0]!.at).toBeUndefined();
-    expect(h.sent[3]!.taps[0]!.at).toBe(new Date(T0).toISOString());
+    // Every attempt carries the tap's own time.
+    expect(h.sent.map((b) => b.taps[0]!.at)).toEqual(Array(4).fill(new Date(T0).toISOString()));
     h.kiosk.dispose();
   });
 

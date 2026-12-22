@@ -933,7 +933,8 @@ GUARDIAN 403). A kiosk that is switched off, a terminal or another institute's i
 **A tap**, decided in time order (a queued batch may arrive in any order), under the kiosk's row
 lock, so one kiosk's requests never interleave:
 
-1. **The time:** `at` (a queued tap's, ISO with an offset) or the server's now; not more than 12
+1. **The time:** `at` (the kiosk page sends it on every tap, ISO with an offset) or the server's
+   now; not more than 12
    hours old (REFUSED `TOO_OLD`); up to a minute ahead (a drifting browser clock) taken as now,
    further ahead REFUSED `FUTURE`; kept to the second.
 2. **The number:** `normalizeCardNo` with the tap's `format` (`DECIMAL` or `HEX`), else the
@@ -1056,11 +1057,17 @@ P2-9.9 ([`queue.ts`](../apps/web/src/lib/kiosk/queue.ts),
 tap's time and the page's own id; never a name or a photo), then sent, so a closed tab loses
 nothing.
 
-- **Live or queued.** With nothing waiting before it and the browser online, a tap is sent at
-  once without `at` (the server's time) and its answer fills the panel. Otherwise it is shown as
-  "saved, will send" (with the card's last four digits and its own tone) and sent later with its
-  `at`, in order, five to a request, with backoff (2 s up to 60 s), on `online` and when the tab
-  is shown again. Answers to queued taps only update the counts.
+- **Live or queued.** With nothing waiting before it but other live taps (a request in flight)
+  and the browser online, a tap is live: sent at once, or right after the request in flight, and
+  its answer fills the panel while it is the tap shown; an answer to an earlier tap (a busy gate,
+  two students a second apart) only updates that tap's row under the panel. Otherwise a tap is
+  shown as "saved, will send" (with the card's last four digits and its own tone) and sent later,
+  in order, five to a request, with backoff (2 s up to 60 s), on `online` and when the tab is
+  shown again. Answers to queued taps only update the counts.
+- **`at` on every tap:** the read time by the corrected clock, in whole seconds, the same on every
+  retry. A live tap whose answer is lost (the network drops after the server stored it) is sent
+  again as the same punch: the server answers REPEAT ("already recorded") and stores nothing, and
+  its direction does not change if `kiosk_out_from` has passed meanwhile.
 - **The number** is normalised once, with the format the kiosk opened with, and queued as the
   decimal the API stores; the page sends it with `format: 'DECIMAL'` (above, "A tap"), so a format
   changed while taps wait cannot change them.

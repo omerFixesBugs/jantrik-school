@@ -1599,10 +1599,13 @@ tap to assign, Playwright `kiosk.spec.ts` and the demo kiosk. 9c (Tier C) follow
     Enter come within 500 ms of the first; a gap of more than 500 ms starts a new number. A read
     that is not a card number in the institute's format is shown at once as refused, never sent.
   - **Write first, then send:** every read goes into the queue in `localStorage` before it is
-    sent, so a closed tab loses nothing. With nothing queued before it and the browser online, a
-    tap is sent at once without `at` (the server's time) and its answer fills the panel; anything
-    that waits is sent later with its `at` and shown as "saved, will send". Answers to taps sent
-    from the queue later only update the counts on the page, not the panel. The page normalises a
+    sent, so a closed tab loses nothing. With nothing queued before it but taps in flight and
+    the browser online, a tap is sent at once (or right after the request in flight) and its
+    answer fills the panel while it is the tap shown; an earlier tap's answer only updates its
+    row. Anything that waits is shown as "saved, will send" and sent later. Every tap carries
+    `at`, its read time by the corrected clock in whole seconds, the same on every retry, so a
+    retry after a lost answer is the same punch (REPEAT, nothing stored twice). Answers to taps
+    sent from the queue later only update the counts on the page, not the panel. The page normalises a
     read once and queues that decimal; it sends it with `format: 'DECIMAL'` (a tap's optional
     format, else the institute's), so a HEX institute never reads the decimal again as hex.
   - **The queue's limits:** a tap older than 12 hours by the corrected clock, or refused

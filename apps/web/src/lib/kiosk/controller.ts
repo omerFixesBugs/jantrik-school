@@ -94,6 +94,7 @@ const DEFAULT_PAUSE_SEC = 60;
  *   clear (online, not paused, nothing waiting but other live taps) it is a live tap: sent at
  *   once, or right after the request in flight, and its answer fills the panel while it is the
  *   tap shown. Otherwise it is "saved, will send" and goes later, in order, KIOSK_CHUNK at a time.
+ *   Every tap goes with `at`, its read time in whole seconds, the same on every retry.
  * - An answer for a tap no longer on the panel only updates its row in the last taps: at a busy
  *   gate the panel and the tone are always the newest tap's.
  * - Network errors and 5xx retry with backoff (2 s … 60 s), on `online` and when the tab becomes
@@ -119,8 +120,6 @@ export class KioskController {
    * are the tap on it. The value is when each was read (ms, this browser's clock).
    */
   private readonly live = new Map<string, number>();
-  /** Live taps already sent once (a retry carries the tap's own `at`). */
-  private readonly sentOnce = new Set<string>();
   private readonly now: () => number;
 
   constructor(private readonly o: KioskOptions) {
@@ -237,10 +236,13 @@ export class KioskController {
       this.show(randomId(), badReadPanel(raw));
       return;
     }
+    // The read time by the corrected clock, in whole seconds (a punch's precision). Sent with
+    // every attempt, live or queued, so a retry after a lost answer is the same punch: the server
+    // answers it as a repeat instead of storing it again.
     const tap: QueuedTap = {
       id: randomId(),
       cardNo,
-      at: new Date(this.clockNow()).toISOString(),
+      at: new Date(Math.floor(this.clockNow() / 1000) * 1000).toISOString(),
     };
     // Only live taps ahead of it (in flight, or going right after): the way is clear.
     const clear = this.queue.taps.every((t) => this.live.has(t.id));
@@ -327,15 +329,15 @@ export class KioskController {
   /** One request; true when the queue may go on at once. */
   private async send(chunk: QueuedTap[]): Promise<boolean> {
     this.inflight = true;
-    // A live tap's first attempt takes the server's time; anything else sends its own. The number
-    // is the one normalised and stored here (decimal): it says so, or a HEX institute would read
-    // it again as hex (another number, or someone else's card).
-    const taps: KioskTapsInput['taps'] = chunk.map((t) =>
-      this.live.has(t.id) && !this.sentOnce.has(t.id)
-        ? { id: t.id, cardNo: t.cardNo, format: 'DECIMAL' }
-        : { id: t.id, cardNo: t.cardNo, format: 'DECIMAL', at: t.at },
-    );
-    for (const t of chunk) if (this.live.has(t.id)) this.sentOnce.add(t.id);
+    // Each tap with its own read time. The number is the one normalised and stored here
+    // (decimal): it says so, or a HEX institute would read it again as hex (another number, or
+    // someone else's card).
+    const taps: KioskTapsInput['taps'] = chunk.map((t) => ({
+      id: t.id,
+      cardNo: t.cardNo,
+      format: 'DECIMAL',
+      at: t.at,
+    }));
     const sentAt = this.now();
     try {
       const res = await this.o.api<KioskTapsResult>(`/attendance/kiosk/${this.o.deviceId}/taps`, {
@@ -347,7 +349,6 @@ export class KioskController {
       this.save(settle(this.queue, res.taps));
       this.set({ online: true, pausedUntil: null });
       for (const answer of res.taps) {
-        this.sentOnce.delete(answer.id);
         this.update(answer.id, answerPanel(answer, cardOf(chunk, answer.id)));
       }
       return true;
