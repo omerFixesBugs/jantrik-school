@@ -1590,6 +1590,31 @@ seen, photo, with the limits of P2-9.13), the cutoff change of P2-9.14, the API 
 devices.md → Card kiosk. **9b-2b, the pages:** the kiosk page, the `/attendance/kiosk` picker,
 tap to assign, Playwright `kiosk.spec.ts` and the demo kiosk. 9c (Tier C) follows.
 
+- **P2-9.17 Building 9b-2b (details the defaults above leave open).** Default:
+  - **Where it is:** a sidebar entry **Card kiosk** (`/attendance/kiosk`, module ATTENDANCE;
+    OWNER, ADMIN and STAFF, since STAFF has no attendance pages), and on the devices page a
+    kiosk's menu offers "Open the kiosk" and "Tap to assign". Only the kiosk itself drops the
+    shell; the picker and tap to assign keep it.
+  - **The reader check** counts the Enter too: a number is read when every character and the
+    Enter come within 500 ms of the first; a gap of more than 500 ms starts a new number. A read
+    that is not a card number in the institute's format is shown at once as refused, never sent.
+  - **Write first, then send:** every read goes into the queue in `localStorage` before it is
+    sent, so a closed tab loses nothing. With nothing queued before it and the browser online, a
+    tap is sent at once without `at` (the server's time) and its answer fills the panel; anything
+    that waits is sent later with its `at` and shown as "saved, will send". Answers to taps sent
+    from the queue later only update the counts on the page, not the panel.
+  - **The queue's limits:** a tap older than 12 hours by the corrected clock, or refused
+    `TOO_OLD`, is dropped and counted; past 500 queued taps a new tap is not kept ("queue full",
+    counted), so the oldest, the morning's arrivals, are the ones sent. A chunk refused with 400
+    is dropped and counted, so one bad entry cannot hold the queue for ever.
+  - **Language:** the bn/en switch is the usual one (saved for the operator); it is disabled
+    while offline, as switching reloads the page's texts from the server.
+  - **Tap to assign:** `GET /attendance/cards/assign-list?sectionId=` (this year's active
+    students of the section in roll order) or `?staff=true` (active staff, as the people page
+    lists them), each with their device ID and active cards, plus this year's sections for the
+    picker; OWNER/ADMIN, module ATTENDANCE. The page starts at the first person without an active
+    card and, after each card, moves to the next one without; anyone can be chosen from the list.
+
 **Open questions for the owner:**
 
 - The queue called the kiosk Tier B, but storing a punch needs a definer function (`jantrik_app`
