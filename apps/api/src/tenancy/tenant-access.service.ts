@@ -24,7 +24,8 @@ const CACHE_TTL_SEC = 300;
  * Generation 3 (module keys, 22 Dec 2026): `20261222064700_module_keys_on_for_existing` turns the
  * admission CRM, library, transport and assets on for existing institutes, but a modules list
  * cached before it (without the four) would lock those pages for up to CACHE_TTL_SEC after the
- * new API starts.
+ * new API starts. (The previous release cannot read those rows at all, so its API and worker stop
+ * before `migrate`: docs/deploy.md → Upgrades.)
  */
 export const ACCESS_CACHE_GENERATION = 3;
 /** The institute's modules-cache version, bumped after the platform switches a module. */

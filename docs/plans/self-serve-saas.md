@@ -207,8 +207,8 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
 
 - **New module keys** for ADMISSION, NOTICES, DOCUMENTS and ONLINE_PAYMENTS, as
   [backlog.md](../backlog.md) requires before the first paid invoice. Their `@RequireModule` routes
-  and pages move under them. Existing institutes get their rows through a platform function (a
-  migration cannot backfill them).
+  and pages move under them. Existing institutes get their rows from a migration run as
+  `jantrik_platform`, as the phase 2 keys did (`20261222064700_module_keys_on_for_existing`).
 - **Prices for every module.** Only CORE, ATTENDANCE, FEES and EXAMS have price columns today.
   Eleven modules are `UNPRICED_MODULES` (with ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS since
   20 Dec 2026) and four more are new, so 15 need a price.

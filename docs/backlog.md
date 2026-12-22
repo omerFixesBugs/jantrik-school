@@ -100,7 +100,9 @@ Adding a key touches:
 - `@RequireModule` on the routes and pages that move;
 - `tenant_modules` rows for existing institutes, if they need one. Forced RLS hides tenant rows
   from the owner role and `provisioning_only` blocks the app, so a migration backfills them as
-  `jantrik_platform` (`SET ROLE`), as `20261222064700_module_keys_on_for_existing` does.
+  `jantrik_platform` (`SET ROLE`), as `20261222064700_module_keys_on_for_existing` does. Such a
+  release stops the API and worker before `migrate` (the old client cannot read the new enum
+  values) and bumps `ACCESS_CACHE_GENERATION` (docs/deploy.md → Upgrades).
 
 **DONATIONS** (madrasa pack 2a, decision MD-2) already has its key and its platform switch, and is
 free until this change: it needs its price column, `InvoiceLineKind` value and billing SQL here

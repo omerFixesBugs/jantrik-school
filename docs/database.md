@@ -2583,8 +2583,11 @@ policy, grant, role or column changes.
   keeps a row already there, on or off, so a second run does nothing. Each row inserted is audited
   as the platform's switch audits one: `platform_audit_logs` (`actor` CLI, no admin,
   `details.via` "migration") and the institute's `audit_logs` (no actor). A fresh database has no
-  institute then (the seeds turn the four on). The API's Redis modules cache is not bumped by a
-  migration: an entry cached before the deploy lasts at most its 300 s. Tested by
+  institute then (the seeds turn the four on). A migration cannot bump the API's Redis modules
+  cache, so the same release reads a new cache generation (`ACCESS_CACHE_GENERATION` 3): no list
+  cached before the deploy is used. The previous release cannot read the new rows (its client does
+  not know the four values), so the API and worker stop before `migrate` (deploy.md → Upgrades).
+  Tested by
   `module-keys-backfill.test.ts` (the file's SQL, in a rolled-back owner transaction).
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
@@ -2770,11 +2773,14 @@ opens (`packages/db/src/tenancy/isolation.ts`):
   MANUAL one. The API returns a NULL updater like a staff member without a profile (no name, and
   an empty id), with `updatedByDevice: true`. A person's change to a record makes that record
   MANUAL; a DEVICE register they edit stays DEVICE and gets them as its updater.
-- **Don't backfill tenant rows in a migration.** Migrations run as `jantrik_owner`, and FORCE RLS
-  hides every tenant row from it, so an `INSERT … SELECT FROM tenants` silently inserts nothing.
-  Create per-tenant rows in `provisionTenant()`, and give existing tenants defaults in code
+- **Don't backfill tenant rows in a migration** as `jantrik_owner`: FORCE RLS hides every tenant
+  row from it, so an `INSERT … SELECT FROM tenants` silently inserts nothing. Create per-tenant
+  rows in `provisionTenant()`, and give existing tenants defaults in code
   (e.g. `AttendanceSettingsService.load()` falls back to the institute type's defaults until
-  an admin saves the settings).
+  an admin saves the settings). The one exception so far is a platform table that the platform
+  role may already write for every institute: `SET ROLE jantrik_platform` with its existing
+  policies and grants (nothing added), with a test that runs the migration's SQL and checks the
+  rows (`20261222064700_module_keys_on_for_existing`, `module-keys-backfill.test.ts`).
 - **A new CHECK on an existing tenant table is checked against every row** (RLS does not apply
   to that scan), so it fails on rows that break it. When it failed here (part 5, on the test
   database), the statements before the error had stayed applied: the old constraint was dropped

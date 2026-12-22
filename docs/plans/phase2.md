@@ -1831,10 +1831,11 @@ table, policy, grant, role, `.env`, auth, money or exit change.
   a separate change.
 - **P2-MK.2 Price.** Default: free until the S3 billing change (`UNPRICED_MODULES`; never on an
   invoice, `platform_generate_invoices` unchanged).
-- **P2-MK.3 Who has them.** Default: a new institute has them off unless the platform ticks them
-  when it creates the institute (as DIARY). No backfill for institutes that exist when this merges
-  (a migration cannot see tenant rows under forced RLS): the platform switches a module on, and
-  `platform_set_module` upserts the row. Open question for the owner: backfill them ON instead?
+- **P2-MK.3 Who has them.** Default (superseded for existing institutes by the owner's answer
+  below): a new institute has them off unless the platform ticks them when it creates the
+  institute (as DIARY). No backfill for institutes that exist when this merges: the platform
+  switches a module on, and `platform_set_module` upserts the row. Open question for the owner:
+  backfill them ON instead?
   - Owner, 22 Dec 2026: new institutes start with the four off (built: the new-institute form
     starts with `['ATTENDANCE']`; `provisionTenant()` writes an off row for each key not chosen).
   - Owner, 22 Dec 2026: existing institutes (all demo or pilot today) get them on, so demos keep
