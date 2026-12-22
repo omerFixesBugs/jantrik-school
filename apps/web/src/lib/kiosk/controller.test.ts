@@ -210,6 +210,30 @@ describe('the kiosk at work', () => {
     h.kiosk.dispose();
   });
 
+  it('every tap carries its read time in whole seconds; a retry carries the same `at`', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    vi.advanceTimersByTime(1_700);
+    let fail = 1;
+    h.answerWith((body) => {
+      if (fail-- > 0) throw new NetworkError();
+      return {
+        taps: body.taps.map((t) => ({ id: t.id, outcome: 'IN', at: t.at! })),
+        serverTime: new Date().toISOString(),
+      };
+    });
+    h.kiosk.read('3510000101');
+    await settleAll();
+    // A live tap: its read time too, so a retry is the same punch (the server answers REPEAT).
+    expect(h.sent[0]!.taps[0]!.at).toBe(new Date(T0 + 1_000).toISOString());
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(h.sent).toHaveLength(2);
+    expect(h.sent[1]!.taps[0]!.at).toBe(new Date(T0 + 1_000).toISOString());
+    expect(h.state().queued).toBe(0);
+    h.kiosk.dispose();
+  });
+
   it('a read that is no card number here is refused on the spot, never sent', async () => {
     const h = harness();
     h.kiosk.start();

@@ -606,6 +606,41 @@ describe('card kiosk API', () => {
       ]);
     });
 
+    it('a retried tap (the same card and `at`) is one punch: the retry is a repeat, even past kiosk_out_from', async () => {
+      const s = await setup({}, { direction: 'BOTH' });
+      // The page sends every tap with its read time; its answer was lost, so it sends it again.
+      clock.set(at('07:50:10'));
+      const tapA = { id: 'a', cardNo: CARDS[0]!, at: iso('07:50:05') };
+      expect((await tapped(s.operator.token, s.kiosk.id, [tapA])).taps[0]).toMatchObject({
+        outcome: 'IN',
+        at: iso('07:50:05'),
+      });
+      clock.set(at('07:51:00'));
+      expect((await tapped(s.operator.token, s.kiosk.id, [tapA])).taps[0]).toMatchObject({
+        outcome: 'REPEAT',
+        at: iso('07:50:05'),
+        person: expect.objectContaining({ name: 'Student 1' }),
+      });
+      // Read a second before kiosk_out_from (12:00) and retried after it: still that IN.
+      clock.set(at('12:00:20'));
+      const tapB = { id: 'b', cardNo: CARDS[1]!, at: iso('11:59:59') };
+      expect((await tapped(s.operator.token, s.kiosk.id, [tapB])).taps[0]).toMatchObject({
+        outcome: 'IN',
+        at: iso('11:59:59'),
+      });
+      clock.set(at('12:01:30'));
+      expect((await tapped(s.operator.token, s.kiosk.id, [tapB])).taps[0]).toMatchObject({
+        outcome: 'REPEAT',
+        at: iso('11:59:59'),
+      });
+      expect(
+        (await punches(s.tenantId)).map((p) => [p.deviceUserId, p.direction, p.punchedAt]),
+      ).toEqual([
+        ['101', 'IN', at('07:50:05')],
+        ['102', 'IN', at('11:59:59')],
+      ]);
+    });
+
     it('unknown, not active (student and staff), no device ID, not a number: nothing stored', async () => {
       const s = await setup();
       await inTenant(s.tenantId, async (tx) => {
