@@ -62,4 +62,14 @@ describe('the reader check', () => {
     reader.reset();
     expect(reader.key('Enter', 5_002)).toBeNull();
   });
+
+  it('says when a number is being typed, so its Enter never presses a focused button', () => {
+    const reader = new CardReader();
+    expect(reader.pending(0)).toBe(false);
+    reader.key('3', 100);
+    expect(reader.pending(110)).toBe(true);
+    expect(reader.pending(100 + READER_WINDOW_MS + 1)).toBe(false);
+    reader.key('Enter', 120);
+    expect(reader.pending(121)).toBe(false);
+  });
 });

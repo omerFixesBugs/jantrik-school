@@ -46,6 +46,14 @@ export class CardReader {
     return null;
   }
 
+  /**
+   * A number is being typed at `at`: an Enter now is the reader's, so the page keeps it from
+   * pressing a focused button.
+   */
+  pending(at: number): boolean {
+    return this.typed !== null && at - this.typed.last <= READER_WINDOW_MS;
+  }
+
   /** Forget a number half typed (the page paused, a dialog opened). */
   reset(): void {
     this.typed = null;

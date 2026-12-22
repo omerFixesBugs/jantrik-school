@@ -1,7 +1,9 @@
-import { DEVICE_SETTINGS_DEFAULTS } from '@jantrik/shared';
+import { DEVICE_SETTINGS_DEFAULTS as DEVICE, KIOSK_SETTINGS_DEFAULTS } from '@jantrik/shared';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@/lib/api/errors';
 import { deviceBody, deviceFieldErrors, deviceValues } from './device-settings';
+
+const DEVICE_SETTINGS_DEFAULTS = { ...DEVICE, ...KIOSK_SETTINGS_DEFAULTS };
 
 describe('deviceValues', () => {
   it('shows times and counts in Bangla digits, the staff ID start in ASCII', () => {
@@ -12,6 +14,9 @@ describe('deviceValues', () => {
     expect(v.punchRetentionDays).toBe('৭৩০');
     expect(v.staffDeviceIdStart).toBe('9001');
     expect(deviceValues(DEVICE_SETTINGS_DEFAULTS, 'en').deviceGraceMinutes).toBe('10');
+    // The card kiosk's two (phase 2 item 9b-2).
+    expect(v.kioskRepeatMinutes).toBe('৫');
+    expect(v.kioskOutFrom).toBe('১২:০০');
   });
 });
 
@@ -23,6 +28,8 @@ describe('deviceBody', () => {
       staffOfficeStart: '৮:৩০',
       deviceCutoffMinutes: ' ৪৫ ',
       staffDeviceIdStart: '৯৫০০',
+      kioskRepeatMinutes: '১০',
+      kioskOutFrom: '১৩:৩০',
     });
     expect(body).toMatchObject({
       deviceDefaultStart: '08:00',
@@ -30,6 +37,8 @@ describe('deviceBody', () => {
       deviceCutoffMinutes: '45',
       deviceGraceMinutes: '10',
       staffDeviceIdStart: '9500',
+      kioskRepeatMinutes: '10',
+      kioskOutFrom: '13:30',
       deviceAutoMark: false,
     });
   });
@@ -59,9 +68,17 @@ describe('deviceFieldErrors', () => {
           { path: 'staffOfficeStart', message: 'Use HH:MM' },
           { path: 'staffOfficeEnd', message: 'End must be after start' },
           { path: 'absentSmsDelayMinutes', message: 'Too big' },
+          { path: 'kioskRepeatMinutes', message: 'Too big' },
+          { path: 'kioskOutFrom', message: 'Use HH:MM' },
         ]),
       ),
-    ).toEqual({ deviceGraceMinutes: 'RANGE', staffOfficeStart: 'TIME', staffOfficeEnd: 'END' });
+    ).toEqual({
+      deviceGraceMinutes: 'RANGE',
+      staffOfficeStart: 'TIME',
+      staffOfficeEnd: 'END',
+      kioskRepeatMinutes: 'RANGE',
+      kioskOutFrom: 'TIME',
+    });
   });
 
   it('has nothing for other errors', () => {

@@ -1,0 +1,115 @@
+{
+  "kiosk": {
+    "picker": {
+      "title": "Card kiosk",
+      "subtitle": "Open the kiosk on the computer or tablet with the card reader. Students and staff tap their cards, and each tap is recorded as an entry or an exit.",
+      "advice": "Run each kiosk under its own staff account, and use the browser's kiosk mode: it then shows nothing else if someone leaves the page.",
+      "none": "No card kiosk yet.",
+      "noneAdmin": "Add one on the devices page: Add a device, then Card kiosk.",
+      "noneStaff": "Ask the office to add one.",
+      "devicesLink": "Go to devices",
+      "open": "Open the kiosk",
+      "openName": "Open {name}",
+      "assign": "Tap to assign",
+      "lastSeen": "Last open {time}",
+      "neverOpened": "Not opened yet",
+      "loadFailed": "The kiosks could not be loaded.",
+      "retry": "Try again"
+    },
+    "direction": {
+      "IN": "Entry",
+      "OUT": "Exit",
+      "BOTH": "Entry and exit"
+    },
+    "start": {
+      "text": "Start opens the kiosk full screen, keeps the screen on and listens to the card reader.",
+      "start": "Start",
+      "back": "Back to the kiosks",
+      "queued": "Taps saved on this computer, to be sent: {count}",
+      "loadFailed": "The kiosk could not be opened.",
+      "notFound": "This kiosk is switched off or no longer exists. Ask the office.",
+      "retry": "Try again"
+    },
+    "prompt": "Tap your card",
+    "promptHint": "Hold your card on the reader",
+    "status": {
+      "online": "Online",
+      "offline": "Offline: taps are saved here",
+      "queued": "Saved, will send: {count}",
+      "dropped": "Taps that could not be kept (too old, or too many waiting): {count}",
+      "droppedClear": "OK",
+      "paused": "Waiting {seconds} s before sending"
+    },
+    "stopped": {
+      "NOT_FOUND": "This kiosk was switched off. Taps are saved here; ask the office.",
+      "FORBIDDEN": "This account can no longer run the kiosk. Taps are saved here; ask the office."
+    },
+    "outcome": {
+      "IN": "In",
+      "OUT": "Out",
+      "inAt": "In at {time}",
+      "outAt": "Out at {time}",
+      "REPEAT": "Already recorded at {time}",
+      "UNKNOWN_CARD": "Card not assigned (…{last4})",
+      "NOT_ACTIVE": "Not active: see the office",
+      "REFUSED": "Not recorded",
+      "SENDING": "One moment…",
+      "QUEUED": "Saved, will send (…{last4})",
+      "SLOW_DOWN": "Too many unknown cards: wait {seconds} s. Saved, will send.",
+      "FULL": "Not saved: too many taps are waiting (…{last4})",
+      "reason": {
+        "CARD_FORMAT": "Not a card number (…{last4})",
+        "NO_DEVICE_ID": "No device ID yet: see the office",
+        "TOO_OLD": "Too old to record",
+        "FUTURE": "The clock is wrong: see the office",
+        "DROPPED": "Too many taps: try again in a minute"
+      }
+    },
+    "person": {
+      "classLevel": "Class",
+      "section": "Section",
+      "roll": "Roll",
+      "photo": "Photo of {name}"
+    },
+    "recent": "Last taps",
+    "leave": {
+      "hint": "To leave, hold this corner for 3 seconds",
+      "corner": "Hold to leave",
+      "title": "Leave the kiosk?",
+      "text": "Taps saved on this computer stay and are sent next time the kiosk opens.",
+      "confirm": "Leave",
+      "cancel": "Stay"
+    },
+    "language": "Language: the switch works when online",
+    "assign": {
+      "title": "Tap to assign: {name}",
+      "subtitle": "Choose a section or the staff, then tap each person's card on the reader in turn.",
+      "adminOnly": "Only owners and admins give cards.",
+      "who": "Whose cards",
+      "whoPlaceholder": "Choose a section or the staff",
+      "staff": "Staff",
+      "loadFailed": "The list could not be loaded.",
+      "retry": "Try again",
+      "empty": "Nobody here.",
+      "tapPrompt": "Tap {name}'s card",
+      "tapPromptRoll": "Tap {name}'s card (roll {roll})",
+      "allDone": "Everyone on this list has a card. Choose someone to give another.",
+      "input": "Card number",
+      "inputHint": "Keep the cursor here and tap the card on the reader: it types the number and presses Enter.",
+      "assignButton": "Give the card",
+      "skip": "Skip",
+      "undo": "Undo the last",
+      "assigned": "Card {number} given to {name}",
+      "assignedWithId": "Card {number} given to {name}; device ID {id} given",
+      "undone": "Card {number} of {name} ended (added by mistake)",
+      "colName": "Name",
+      "colRoll": "Roll",
+      "colCards": "Cards",
+      "noCard": "No card",
+      "choose": "Choose {name}",
+      "pick": "Choose",
+      "now": "Now",
+      "back": "Back to the kiosks"
+    }
+  }
+}

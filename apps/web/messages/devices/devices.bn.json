@@ -186,6 +186,8 @@
       "colCommands": "নির্দেশ",
       "importLog": "লগ ফাইল আমদানি",
       "fileOnly": "শুধু ফাইল আমদানি",
+      "openKiosk": "কিয়স্ক খুলুন",
+      "assignCards": "ছুঁইয়ে কার্ড দিন",
       "kiosk": "কার্ড কিয়স্ক"
     },
     "guide": {
