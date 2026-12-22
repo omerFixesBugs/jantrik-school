@@ -1,14 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import type { IsoDate } from './dates.js';
 import {
   draftExamRoutine,
   examRoomsNeeded,
   examRoutineConflicts,
   examRoutineDays,
+  examRoutineFromPattern,
+  examRoutinePatternStartTimes,
   examRoutineRulesProblem,
   examRoutineWindowTooLong,
+  type ExamRoutineDraft,
   type ExamRoutineInput,
   type ExamRoutinePaper,
   type ExamRoutinePaperSet,
+  type ExamRoutinePattern,
+  type ExamRoutinePatternPaper,
 } from './exam-routine.js';
 import { examRoutineRulesSchema, type ExamRoutineRules } from './exam-routine-schema.js';
 import { EXAM_ROUTINE_MAX_WINDOW_DAYS } from './exam-routine-values.js';
@@ -615,6 +621,224 @@ describe('draftExamRoutine', () => {
     // busy); generous for a slower runner.
     expect(took).toBeLessThan(2500);
   }, 30_000);
+});
+
+describe('examRoutineFromPattern (ET-6: the last exam’s date sheet)', () => {
+  // The last exam sat in March 2026: 1 March is a Sunday and 6 March a Friday (off). Its papers
+  // match this exam's by class level, subject and group (the `paper` helper's ids).
+  const at = (
+    p: ExamRoutinePaper,
+    date: IsoDate,
+    startTime: string | null = '10:00',
+  ): ExamRoutinePatternPaper => ({
+    classLevelId: p.classLevelId,
+    subjectId: p.subjectId,
+    studyGroupId: p.studyGroupId,
+    date,
+    startTime,
+  });
+  const [ban6, eng6, math6] = SIX as [ExamRoutinePaper, ExamRoutinePaper, ExamRoutinePaper];
+  const [ban9, phy9, acc9, bio9, hm9] = NINE as [
+    ExamRoutinePaper,
+    ExamRoutinePaper,
+    ExamRoutinePaper,
+    ExamRoutinePaper,
+    ExamRoutinePaper,
+  ];
+  /**
+   * Bangla of both classes together on the 1st; English, Physics and Accounting on the 2nd; a
+   * free day (the 3rd) before Maths at 2 pm on the 4th; Biology on the 5th; Friday the 6th off;
+   * Higher Maths on Saturday the 7th.
+   */
+  const MARCH: ExamRoutinePattern = {
+    papers: [
+      at(ban6, '2026-03-01'),
+      at(ban9, '2026-03-01'),
+      at(eng6, '2026-03-02'),
+      at(phy9, '2026-03-02'),
+      at(acc9, '2026-03-02'),
+      at(math6, '2026-03-04', '14:00'),
+      at(bio9, '2026-03-05'),
+      at(hm9, '2026-03-07'),
+    ],
+    nonWorkingDays: { '2026-03-06': { reason: 'OFF_DAY' } },
+  };
+  const slots = (draft: ExamRoutineDraft) =>
+    Object.fromEntries(draft.slots.map((s) => [s.paperId, `${s.date} ${s.startTime}`]));
+
+  it('keeps the offsets in exam days across off days and holidays, and the start times', () => {
+    // This exam's days: 1, 2, 4 (the 3rd a holiday, the 5th a Friday), 6, 7, 8 June…
+    const draft = examRoutineFromPattern(input(), MARCH);
+    expect(draft.unplaced).toEqual([]);
+    expect(slots(draft)).toEqual({
+      ban6: '2026-06-01 10:00',
+      ban9: '2026-06-01 10:00',
+      eng6: '2026-06-02 10:00',
+      phy9: '2026-06-02 10:00',
+      acc9: '2026-06-02 10:00',
+      // The free day before Maths is kept (the 4th stays empty), at 2 pm as before.
+      math6: '2026-06-06 14:00',
+      bio9: '2026-06-07 10:00',
+      // The source's Friday was off: Higher Maths sat the next counted day, so here too.
+      hm9: '2026-06-08 10:00',
+    });
+    // In date, time and paper order, like the generator's draft; and it checks clean.
+    expect(draft.slots.map((s) => s.paperId)).toEqual([
+      'ban6',
+      'ban9',
+      'eng6',
+      'phy9',
+      'acc9',
+      'math6',
+      'bio9',
+      'hm9',
+    ]);
+    expect(examRoutineConflicts(input(), draft.slots)).toEqual({ conflicts: [], unscheduled: 0 });
+  });
+
+  it('keeps two papers of a day apart by their times, and combined papers together', () => {
+    const draft = examRoutineFromPattern(input(), {
+      papers: [
+        at(ban6, '2026-03-02', '09:30'),
+        at(eng6, '2026-03-02', '14:00'),
+        at(ban9, '2026-03-02', '09:30'),
+        at(math6, '2026-03-03', '09:30'),
+      ],
+      nonWorkingDays: {},
+    });
+    expect(slots(draft)).toEqual({
+      ban6: '2026-06-01 09:30',
+      ban9: '2026-06-01 09:30',
+      eng6: '2026-06-01 14:00',
+      math6: '2026-06-02 09:30',
+    });
+    // The rest of class 9 is not in that pattern.
+    expect(draft.unplaced).toEqual(
+      ['phy9', 'acc9', 'bio9', 'hm9'].map((paperId) => ({ paperId, reason: 'NOT_IN_PATTERN' })),
+    );
+  });
+
+  it('leaves out papers the source does not date, or of another group', () => {
+    const pattern: ExamRoutinePattern = {
+      ...MARCH,
+      // Higher Maths undated there (not in the pattern); Physics there was of the Business group.
+      papers: MARCH.papers
+        .filter((p) => p.subjectId !== hm9.subjectId)
+        .map((p) => (p.subjectId === phy9.subjectId ? { ...p, studyGroupId: 'bus' } : p)),
+    };
+    const draft = examRoutineFromPattern(input(), pattern);
+    expect(draft.unplaced).toEqual([
+      { paperId: 'phy9', reason: 'NOT_IN_PATTERN' },
+      { paperId: 'hm9', reason: 'NOT_IN_PATTERN' },
+    ]);
+    expect(slots(draft)['bio9']).toBe('2026-06-07 10:00');
+    // Nothing matches an empty pattern.
+    const none = examRoutineFromPattern(input(), { papers: [], nonWorkingDays: {} });
+    expect(none.slots).toEqual([]);
+    expect(none.unplaced.every((u) => u.reason === 'NOT_IN_PATTERN')).toBe(true);
+    expect(none.unplaced).toHaveLength(SIX.length + NINE.length);
+  });
+
+  it('leaves out what falls past the last exam day (WINDOW_FULL), all when none (NO_EXAM_DAYS)', () => {
+    // 1 to 6 June: exam days 1, 2, 4 and 6; Biology and Higher Maths fall after.
+    const short = examRoutineFromPattern(input({ endsOn: '2026-06-06' }), MARCH);
+    expect(short.unplaced).toEqual([
+      { paperId: 'bio9', reason: 'WINDOW_FULL' },
+      { paperId: 'hm9', reason: 'WINDOW_FULL' },
+    ]);
+    expect(slots(short)['math6']).toBe('2026-06-06 14:00');
+    // A Friday alone: no exam day at all.
+    const friday = examRoutineFromPattern(
+      input({ startsOn: '2026-06-05', endsOn: '2026-06-05' }),
+      MARCH,
+    );
+    expect(friday.slots).toEqual([]);
+    expect(new Set(friday.unplaced.map((u) => u.reason))).toEqual(new Set(['NO_EXAM_DAYS']));
+  });
+
+  it('counts from the first day of a paper this exam matches, not the source’s first day', () => {
+    // The source sat class 6 on 1 to 3 March and class 9 on 4 and 5 March; a class 9 exam starts
+    // with class 9's first paper on its first exam day, its gaps kept (review of #181).
+    const nineOnly = input({ endsOn: '2026-06-04', classes: ['c9'], papers: NINE, paperSets: [] });
+    const draft = examRoutineFromPattern(nineOnly, {
+      papers: [
+        at(ban6, '2026-03-01'),
+        at(eng6, '2026-03-02'),
+        at(math6, '2026-03-03'),
+        at(ban9, '2026-03-04'),
+        at(phy9, '2026-03-05'),
+        at(acc9, '2026-03-05'),
+        // A free day (Friday the 6th off, Saturday the 7th free) before Biology on the 8th.
+        at(bio9, '2026-03-08'),
+      ],
+      nonWorkingDays: { '2026-03-06': { reason: 'OFF_DAY' } },
+    });
+    expect(slots(draft)).toEqual({
+      ban9: '2026-06-01 10:00',
+      phy9: '2026-06-02 10:00',
+      acc9: '2026-06-02 10:00',
+    });
+    // Exam days 1, 2 and 4 June (the 3rd a holiday): Biology's free day takes the 4th, so it is
+    // past the window; Higher Maths is not in the pattern.
+    expect(draft.unplaced).toEqual([
+      { paperId: 'bio9', reason: 'WINDOW_FULL' },
+      { paperId: 'hm9', reason: 'NOT_IN_PATTERN' },
+    ]);
+    const longer = examRoutineFromPattern(input({ classes: ['c9'], papers: NINE }), {
+      papers: [at(ban6, '2026-03-01'), at(ban9, '2026-03-04'), at(bio9, '2026-03-08')],
+      nonWorkingDays: { '2026-03-06': { reason: 'OFF_DAY' } },
+    });
+    expect(slots(longer)).toEqual({ ban9: '2026-06-01 10:00', bio9: '2026-06-06 10:00' });
+  });
+
+  it('never merges two days: a source paper on a day off by today’s calendar keeps its own day', () => {
+    // A holiday was added on 2 March after English sat that day.
+    const draft = examRoutineFromPattern(input(), {
+      papers: [at(ban6, '2026-03-01'), at(eng6, '2026-03-02'), at(math6, '2026-03-03')],
+      nonWorkingDays: { '2026-03-02': { reason: 'HOLIDAY', nameBn: 'ছুটি', nameEn: 'Holiday' } },
+    });
+    expect(slots(draft)).toMatchObject({
+      ban6: '2026-06-01 10:00',
+      eng6: '2026-06-02 10:00',
+      math6: '2026-06-04 10:00',
+    });
+  });
+
+  it('gives a paper typed without a time the source’s most used time (10:00 when none)', () => {
+    const mixed = examRoutineFromPattern(input(), {
+      papers: [
+        at(ban6, '2026-03-01', '09:00'),
+        at(eng6, '2026-03-02', '09:00'),
+        at(math6, '2026-03-03', null),
+      ],
+      nonWorkingDays: {},
+    });
+    expect(slots(mixed)['math6']).toBe('2026-06-04 09:00');
+    const timeless = examRoutineFromPattern(input(), {
+      papers: [at(ban6, '2026-03-01', null)],
+      nonWorkingDays: {},
+    });
+    expect(slots(timeless)['ban6']).toBe('2026-06-01 10:00');
+  });
+
+  it('is deterministic: the same exam and pattern, in any order, give the same draft', () => {
+    const draft = examRoutineFromPattern(input(), MARCH);
+    expect(examRoutineFromPattern(input(), MARCH)).toEqual(draft);
+    const reversed = { ...MARCH, papers: [...MARCH.papers].reverse() };
+    expect(examRoutineFromPattern(input(), reversed)).toEqual(draft);
+  });
+
+  it('offers the three most used start times, earliest first', () => {
+    const times = (list: (string | null)[]) =>
+      examRoutinePatternStartTimes(list.map((startTime) => ({ startTime })));
+    expect(times(['14:00', '10:00', '10:00', '09:00', '16:00', '16:00', null])).toEqual([
+      '09:00',
+      '10:00',
+      '16:00',
+    ]);
+    expect(times(['14:00', '10:00', '14:00'])).toEqual(['10:00', '14:00']);
+    expect(times([null])).toEqual([]);
+  });
 });
 
 describe('examRoutineConflicts', () => {

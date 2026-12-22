@@ -63,11 +63,19 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
 import { isStaff } from '@/lib/navigation';
+import { onDemand, useOnDemand } from '@/lib/on-demand';
 
 // The student's route and stop (phase 2 item 5): its own chunk, loaded where it is shown.
 const StudentTransportCard = dynamic(
   () => import('@/components/transport/student-card').then((m) => m.StudentTransportCard),
   { loading: () => null },
+);
+
+// The student's RFID cards (phase 2 item 9b-1): owners and admins only, so its own part, loaded
+// with plain import() (lib/on-demand.ts): if it cannot load, a note with "Try again" takes its
+// place and the profile keeps working.
+const cardsPanel = onDemand(() =>
+  import('@/components/devices/cards-panel').then((m) => m.PersonCardsPanel),
 );
 
 type Dialog =
@@ -471,6 +479,8 @@ function Profile() {
         context.modules.includes('TRANSPORT') &&
         !p.deletedAt && <StudentTransportCard studentId={p.id} />}
 
+      {isAdmin && context?.modules.includes('ATTENDANCE') && <CardsPart studentId={p.id} />}
+
       {isAdmin && <StudentDocumentsCard studentId={p.id} />}
 
       {dialog === 'edit' && <EditDialog profile={p} onClose={close} />}
@@ -516,6 +526,32 @@ function Profile() {
           removeGuardian.mutate(dialog.removeLink)
         }
       />
+    </div>
+  );
+}
+
+/** The Cards panel, once its part has loaded; "Try again" in its place if it could not. */
+function CardsPart({ studentId }: { studentId: string }) {
+  const t = useTranslations('profile');
+  const tCommon = useTranslations('common');
+  const part = useOnDemand(cardsPanel);
+  const { load } = part;
+  useEffect(() => {
+    load();
+  }, [load]);
+  const Panel = part.value;
+  if (Panel) return <Panel studentId={studentId} />;
+  if (part.state !== 'failed') return null;
+  return (
+    <div
+      role="alert"
+      className="text-destructive flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+      data-testid="profile-cards-failed"
+    >
+      <span>{t('cardsFailed')}</span>
+      <Button type="button" variant="outline" size="sm" onClick={load}>
+        {tCommon('retry')}
+      </Button>
     </div>
   );
 }

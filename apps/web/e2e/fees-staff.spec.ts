@@ -19,7 +19,7 @@ test('the owner lets a teacher collect fees in one step; the teacher then sees t
     await expect(page).toHaveURL(/\/dashboard$/);
     await page.goto('/staff');
     const row = page.locator(`[data-testid="staff-card"][data-user-id="${teacher.userId}"]`);
-    await row.getByRole('button').first().click();
+    await row.getByTestId('staff-actions').click();
     await page.getByTestId('staff-fee-collection').click();
     await page.getByTestId('staff-fee-collection-confirm').click();
     await expect

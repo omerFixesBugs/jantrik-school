@@ -25,6 +25,14 @@ const STAFF_ROOM = { serialNo: 'DEMO00000002', name: 'শিক্ষকদে�
 
 const LEAVE_REASON = 'অসুস্থতার ছুটি';
 
+/**
+ * RFID cards (phase 2 item 9b-1): this many students with a device ID (by code) and staff (not an
+ * owner, in profile order) hold one, numbered from DEMO_CARD_FIRST as a reader types them.
+ */
+export const DEMO_CARD_STUDENTS = 10;
+export const DEMO_CARD_STAFF = 2;
+export const DEMO_CARD_FIRST = 3_510_000_101;
+
 const phone = (raw: string) => normalizeBdPhone(raw)!;
 
 /**
@@ -205,7 +213,8 @@ const timeFromDb = (d: Date) => d.toISOString().slice(11, 16);
 
 /**
  * Shapla (step 11): two devices, a device ID for every current student (from the student code)
- * and staff member (from the staff start, skipping students' numbers), and staff attendance for
+ * and staff member (from the staff start, skipping students' numbers), an RFID card for ten of
+ * those students and two staff (phase 2 item 9b-1), and staff attendance for
  * the working days of the month before the seed date (`planStaffAttendance`). No student punches
  * and no device registers: auto-mark and the entry/exit SMS stay off. Returns the punches for the
  * caller to insert as the owner role: the app role never inserts punches (only the receiver does).
@@ -268,6 +277,25 @@ export async function seedDemoDevices(
     people.push({ tenantId, deviceUserId: id, staffUserId: member.userId, ...by });
   }
   await tx.devicePerson.createMany({ data: people });
+
+  // Cards, so the cards page and the Cards panels have something to show (made-up numbers).
+  const holders = [
+    ...people
+      .flatMap((p) => (p.studentId ? [{ studentId: p.studentId }] : []))
+      .slice(0, DEMO_CARD_STUDENTS),
+    ...ctx.staff
+      .filter((m) => !m.roles.includes('OWNER'))
+      .slice(0, DEMO_CARD_STAFF)
+      .map((m) => ({ staffUserId: m.userId })),
+  ];
+  await tx.personCard.createMany({
+    data: holders.map((h, i) => ({
+      tenantId,
+      ...h,
+      cardNo: String(DEMO_CARD_FIRST + i),
+      createdById: admin.userId,
+    })),
+  });
 
   // The staff report counts a person's days from their profile's creation: date the profiles to
   // the first day of the history, keeping their order, so a day without a punch in it shows as

@@ -62,3 +62,18 @@ export const applyExamRoutineSchema = z.strictObject({
   version: z.string().min(1).max(100),
 });
 export type ApplyExamRoutineInput = z.input<typeof applyExamRoutineSchema>;
+
+/**
+ * POST /exams/:id/routine/pattern/preview (ET-6): the exam whose date sheet to start from. Any
+ * short text: an id that is not a uuid is not found (404), like another institute's exam.
+ */
+export const examRoutinePatternSchema = z.strictObject({
+  sourceExamId: z.string().min(1).max(100),
+});
+export type ExamRoutinePatternInput = z.input<typeof examRoutinePatternSchema>;
+
+/** POST /exams/:id/routine/pattern/apply: the source previewed and the preview's version. */
+export const applyExamRoutinePatternSchema = examRoutinePatternSchema.extend({
+  version: z.string().min(1).max(100),
+});
+export type ApplyExamRoutinePatternInput = z.input<typeof applyExamRoutinePatternSchema>;

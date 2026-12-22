@@ -659,6 +659,125 @@ describe('transport', () => {
     });
   });
 
+  /**
+   * A deactivated student's transport is the office's alone (stricter than the student's page,
+   * which still shows other staff their basics): their stop and rides are 404 for staff who do not manage, and they are not on
+   * those staff's route page; OWNER/ADMIN still read them and end the ride.
+   */
+  describe('a deactivated student', () => {
+    let staff: string;
+    let r: TransportRouteListItem;
+    let st: TransportStopView;
+    /** Both ride from `st`; `off` is deactivated, `still` is not. */
+    let still: string;
+    let off: string;
+
+    const owner = () => api(h, s.tokens.owner);
+    const accountant = () => api(h, s.tokens.accountant);
+    const others = () => [teacher(), accountant(), api(h, staff)];
+    const managers = () => [owner(), admin()];
+
+    beforeAll(async () => {
+      const m = await addMember(h, s.tenantId, { roles: ['STAFF'] });
+      staff = (await otpLogin(h, m.phone)).accessToken;
+      r = await route({ name: 'মোহাম্মদপুর রুট' });
+      st = await stop(r.id, { name: 'আসাদ গেট' });
+      [still, off] = await withTenant(h.prisma, s.tenantId, async (tx) => {
+        const ids: string[] = [];
+        for (const i of [1, 2]) {
+          const x = await tx.student.create({
+            data: {
+              tenantId: s.tenantId,
+              studentCode: `TR-${s.year}-D0${i}`,
+              nameBn: `বন্ধ পরীক্ষা ${i}`,
+            },
+          });
+          await tx.enrolment.create({
+            data: {
+              tenantId: s.tenantId,
+              studentId: x.id,
+              academicYearId: s.yearId,
+              classLevelId: s.class6,
+              sectionId: s.sectionThisYear,
+              roll: 20 + i,
+            },
+          });
+          ids.push(x.id);
+        }
+        // `off` is also the demo guardian's child (their card is checked below).
+        const g = await tx.guardian.findFirstOrThrow({ where: { phone: guardianPhone } });
+        await tx.studentGuardian.create({
+          data: {
+            tenantId: s.tenantId,
+            studentId: ids[1]!,
+            guardianId: g.id,
+            relation: 'FATHER',
+            isPrimary: true,
+          },
+        });
+        return ids as [string, string];
+      });
+      await assign({ stopId: st.id, studentIds: [still, off] }).expect(200);
+      const before = (await api(h, guardian).get(`/me/children/${off}/transport`).expect(200))
+        .body as ChildTransport;
+      expect(before.assignment).toMatchObject({ stop: { id: st.id } });
+      await admin().post(`/students/${off}/deactivate`).expect(200);
+    });
+
+    it('their stop and rides: 404 for staff who do not manage; OWNER/ADMIN still read them', async () => {
+      for (const who of others()) {
+        const res = await who.get(`/transport/students/${off}`).expect(404);
+        expect(res.body.message).toBe('Student not found');
+      }
+      for (const who of managers()) {
+        const view = (await who.get(`/transport/students/${off}`).expect(200))
+          .body as StudentTransport;
+        expect(view.current).toMatchObject({ route: { id: r.id }, stop: { id: st.id } });
+      }
+      // An active student: every staff role, as before.
+      for (const who of [...others(), ...managers()]) {
+        const view = (await who.get(`/transport/students/${still}`).expect(200))
+          .body as StudentTransport;
+        expect(view.current).toMatchObject({ stop: { id: st.id } });
+      }
+      // The guardian's card: their deactivated child is nobody (as before this fix).
+      await api(h, guardian).get(`/me/children/${off}/transport`).expect(404);
+    });
+
+    it('the route page: apart for OWNER/ADMIN only; the counts keep their seat until it ends', async () => {
+      for (const who of managers()) {
+        const d = await detail(r.id, who);
+        expect(d.left.map((x) => [x.studentId, x.stop.id])).toEqual([[off, st.id]]);
+        expect(d.stops[0]!.students.map((x) => x.studentId)).toEqual([still]);
+        expect(d.riders).toBe(2);
+      }
+      for (const who of others()) {
+        const d = await detail(r.id, who);
+        expect(d.left).toEqual([]);
+        expect(d.stops[0]!.students.map((x) => x.studentId)).toEqual([still]);
+        expect(d.riders).toBe(2);
+      }
+      // The driver's list (the CSV, and the print from the stops) never names them.
+      const csv = await admin().get(`/transport/routes/${r.id}/roster.csv?locale=en`).expect(200);
+      expect(csv.text).toContain(`TR-${s.year}-D01`);
+      expect(csv.text).not.toContain(`TR-${s.year}-D02`);
+    });
+
+    it('OWNER/ADMIN end the ride of a deactivated student', async () => {
+      const view = (await owner().get(`/transport/students/${off}`).expect(200))
+        .body as StudentTransport;
+      const ended = (
+        await owner().post(`/transport/assignments/${view.current!.id}/end`, {}).expect(200)
+      ).body as StudentTransport;
+      expect(ended.current).toBeNull();
+      expect(ended.history[0]).toMatchObject({ id: view.current!.id, endReason: 'REMOVED' });
+      const d = await detail(r.id);
+      expect(d.left).toEqual([]);
+      expect(d.riders).toBe(1);
+      await teacher().get(`/transport/students/${off}`).expect(404);
+    });
+  });
+
   describe('a long roster', () => {
     it('the route page and its CSV hold at most 2000 students and say when the list is cut', async () => {
       const big = await admissionSchool(h, { modules: ['TRANSPORT'] });
