@@ -28,9 +28,9 @@
 --
 -- The API caches an institute's enabled modules in Redis (TenantAccessService), under a version
 -- that the platform's switch bumps after commit and with each entry expiring after 300 s
--- (CACHE_TTL_SEC). A migration cannot bump the version and the deploy keeps Redis, so a list
--- cached just before the deploy, without the four, may be served for at most those 300 s after
--- the new API starts; then the rows written here are read.
+-- (CACHE_TTL_SEC). A migration cannot bump the version and the deploy keeps Redis, so the same
+-- release bumps ACCESS_CACHE_GENERATION to 3 (apps/api/src/tenancy/tenant-access.service.ts): the
+-- new API never reads a list cached before this ran, without the four.
 
 SET ROLE jantrik_platform;
 
