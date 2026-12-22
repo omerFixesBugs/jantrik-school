@@ -2563,12 +2563,12 @@ kind = 'PROBLEM' AND closed_at IS NULL` (the problems list). Grants `SELECT, INS
 ### Module keys for the CRM, library, transport and assets (docs/plans/phase2.md → Module keys)
 
 The owner's decision of 20 Dec 2026: the admission CRM, the library, transport and the asset
-register each get their own module key in place of CORE. Two migrations, Tier C; no table, policy,
-grant, role or column changes.
+register each get their own module key in place of CORE. Three migrations, Tier C; no table,
+policy, grant, role or column changes.
 
 - `20261220124920_module_keys_phase2`: `module_key` + `ADMISSION_CRM`, `LIBRARY`, `TRANSPORT`,
-  `ASSETS`, alone (a new enum value cannot be used in the transaction that adds it). No backfill: a
-  missing `tenant_modules` row is "off". Never invoiced (`UNPRICED_MODULES`, P2-MK.2).
+  `ASSETS`, alone (a new enum value cannot be used in the transaction that adds it). A missing
+  `tenant_modules` row is "off". Never invoiced (`UNPRICED_MODULES`, P2-MK.2).
 - `20261220124930_platform_module_keys_phase2`: `platform_set_module` from its latest definition
   (DIARY's, `20261207900200`) with the four added to the list, its body otherwise word for word
   (CREATE OR REPLACE as `jantrik_platform` keeps its owner and grants). The rule of the lesson
@@ -2576,6 +2576,16 @@ grant, role or column changes.
   redefined it when this was written. `platform-institutes.test.ts` checks the list against
   `PLATFORM_MODULES` and switches each of the four on and off for an institute made before them,
   audited in both logs.
+- `20261222064700_module_keys_on_for_existing` (the owner's answer of 22 Dec 2026, P2-MK.3): a
+  data backfill, run once at deploy as `jantrik_platform` (`SET ROLE`, with the grants and
+  policies `platform_set_module` writes with; nothing added). Every institute not `DELETED` gets
+  an ON row (`enabled_at` now) for each of the four it has no row for; `ON CONFLICT DO NOTHING`
+  keeps a row already there, on or off, so a second run does nothing. Each row inserted is audited
+  as the platform's switch audits one: `platform_audit_logs` (`actor` CLI, no admin,
+  `details.via` "migration") and the institute's `audit_logs` (no actor). A fresh database has no
+  institute then (the seeds turn the four on). The API's Redis modules cache is not bumped by a
+  migration: an entry cached before the deploy lasts at most its 300 s. Tested by
+  `module-keys-backfill.test.ts` (the file's SQL, in a rolled-back owner transaction).
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 

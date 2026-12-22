@@ -98,8 +98,9 @@ Adding a key touches:
 - `platform_set_module`'s hard-coded list;
 - the per-module price columns in `tenant_subscriptions`, `InvoiceLineKind` and the billing SQL;
 - `@RequireModule` on the routes and pages that move;
-- `tenant_modules` rows for existing institutes. A migration cannot backfill them: forced RLS hides
-  tenant rows from the owner role, and `provisioning_only` blocks the app. Use a platform function.
+- `tenant_modules` rows for existing institutes, if they need one. Forced RLS hides tenant rows
+  from the owner role and `provisioning_only` blocks the app, so a migration backfills them as
+  `jantrik_platform` (`SET ROLE`), as `20261222064700_module_keys_on_for_existing` does.
 
 **DONATIONS** (madrasa pack 2a, decision MD-2) already has its key and its platform switch, and is
 free until this change: it needs its price column, `InvoiceLineKind` value and billing SQL here

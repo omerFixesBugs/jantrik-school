@@ -231,13 +231,14 @@ API returns nothing about an institute's students, guardians or attendance beyon
   (`20261207100200_platform_module_payroll`, stacked on 3b); DIARY with item 10b
   (`20261207900200_platform_module_diary`, stacked last on the chain); ADMISSION_CRM, LIBRARY,
   TRANSPORT and ASSETS together (`20261220124930_platform_module_keys_phase2`, the latest
-  definition, Tier C). They are off for an institute that exists when they arrive (no backfill:
-  the platform switches each on) and for a new one unless ticked when it is created; the demo
-  institutes have them on. An institute cannot change
-  its own status or modules,
-  even through a bug: `jantrik_app` has no UPDATE or DELETE on `tenants` and `tenant_modules`,
-  provisioning writes a row for every module (off unless chosen), and a restrictive policy lets
-  `jantrik_app` insert module rows only while its institute has none (the provisioning insert).
+  definition, Tier C). Every institute that exists when they arrive, a DELETED one excepted, gets
+  the four on (the owner's answer of 22 Dec 2026: `20261222064700_module_keys_on_for_existing`,
+  audited as a CLI action, "via migration", in both logs; a row already there is kept); a new one
+  has them off unless ticked when it is created; the demo institutes have them on. An
+  institute cannot change its own status or modules, even through a bug: `jantrik_app` has no
+  UPDATE or DELETE on `tenants` and `tenant_modules`, provisioning writes a row for every module
+  (off unless chosen), and a restrictive policy lets `jantrik_app` insert module rows only while
+  its institute has none (the provisioning insert).
 - **Limits** (`tenant_subscriptions`; the institute reads its own row):
   - **Student limit:** admissions and import rows are refused with 422 `STUDENT_LIMIT` once
     active students reach it, under a per-institute advisory lock.

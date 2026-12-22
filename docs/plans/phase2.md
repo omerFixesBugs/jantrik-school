@@ -1835,6 +1835,13 @@ table, policy, grant, role, `.env`, auth, money or exit change.
   when it creates the institute (as DIARY). No backfill for institutes that exist when this merges
   (a migration cannot see tenant rows under forced RLS): the platform switches a module on, and
   `platform_set_module` upserts the row. Open question for the owner: backfill them ON instead?
+  - Owner, 22 Dec 2026: new institutes start with the four off (built: the new-institute form
+    starts with `['ATTENDANCE']`; `provisionTenant()` writes an off row for each key not chosen).
+  - Owner, 22 Dec 2026: existing institutes (all demo or pilot today) get them on, so demos keep
+    working. Built: `20261222064700_module_keys_on_for_existing` runs once at deploy, as
+    `jantrik_platform`: every institute not DELETED gets a row ON for each of the four it has no
+    row for (a row already there, on or off, is kept), audited in `platform_audit_logs` (actor CLI)
+    and the institute's `audit_logs`.
 - **P2-MK.4 Off is not deleted.** Default: switching a module off hides it and refuses its routes;
   its data stays and returns when it is on again. What keeps working when off: a class level's
   usage count of its leads (setup: a class level that leads name cannot be deleted), the
