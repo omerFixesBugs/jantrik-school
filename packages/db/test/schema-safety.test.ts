@@ -107,6 +107,8 @@ describe('schema safety net', () => {
         'device_log_imports',
         // Phase 2 item 9b-1: RFID cards.
         'person_cards',
+        // Phase 2 item 9c: a kiosk's own login (a tablet without a person).
+        'kiosk_credentials',
         'staff_attendance_days',
         'stored_files',
         'stored_file_usage',
@@ -386,7 +388,9 @@ describe('schema safety net', () => {
   const IMPORT_UUID_ARGS = ['import_store_punches'];
   // The card-punch kiosk (phase 2 item 9a, Tier C): a kiosk device id, checked inside the same
   // way (an active KIOSK device of the signed context's institute; another institute's is refused,
-  // kiosk-punches.test.ts); the institute and the person come from the context only.
+  // kiosk-punches.test.ts); the institute and the person come from the context only. Since 9c
+  // they also take a kiosk login's id, checked inside too (an active login of that kiosk in the
+  // context's institute; a revoked one, another kiosk's or another institute's is refused).
   const KIOSK_UUID_ARGS = ['kiosk_seen', 'kiosk_store_punches'];
 
   it('no SECURITY DEFINER function takes a tenant id parameter', async () => {

@@ -239,6 +239,9 @@ export const AUDIT_ENTITIES = {
   // listed, like the device IDs' own entries would be: no money and no marks).
   person_card: 'NOT_YET_LISTED',
   person_cards_batch: 'NOT_YET_LISTED',
+  // Phase 2 item 9c: a tablet paired as a kiosk login, or its login revoked (one by one, or every
+  // login of a kiosk switched off; 2 years once listed: no money and no marks).
+  kiosk_credential: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**
