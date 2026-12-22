@@ -9,7 +9,9 @@ import type {
 } from './device-people.js';
 import {
   DEVICE_DIRECTIONS,
+  DEVICE_KINDS,
   type DeviceDirection,
+  type DeviceKind,
   type DeviceState,
   type PunchDirection,
   type PunchFlag,
@@ -55,16 +57,29 @@ const gateSchema = z
   .transform((v) => v || null);
 
 /**
- * POST /attendance/devices. `serialNo` null: a device without ADMS, whose punches come from log
- * files (docs/devices.md → Importing a log file); the receiver can never reach it.
+ * POST /attendance/devices. A terminal (the default kind) needs `serialNo`: its serial number, or
+ * null for a device without ADMS, whose punches come from log files (docs/devices.md → Importing a
+ * log file); the receiver can never reach it. A card kiosk (`kind: 'KIOSK'`) has a name, a gate
+ * and a direction and no serial number: one sent with it is refused (null or left out is none).
  */
-export const createDeviceSchema = z.object({
-  brand: z.enum(DEVICE_BRANDS).default('ZKTECO'),
-  serialNo: deviceSerialSchema.nullable(),
-  name: deviceNameSchema,
-  gate: gateSchema.optional().transform((v) => v ?? null),
-  direction: z.enum(DEVICE_DIRECTIONS),
-});
+export const createDeviceSchema = z
+  .object({
+    kind: z.enum(DEVICE_KINDS).default('TERMINAL'),
+    brand: z.enum(DEVICE_BRANDS).default('ZKTECO'),
+    serialNo: deviceSerialSchema.nullable().optional(),
+    name: deviceNameSchema,
+    gate: gateSchema.optional().transform((v) => v ?? null),
+    direction: z.enum(DEVICE_DIRECTIONS),
+  })
+  .refine((v) => v.kind === 'KIOSK' || v.serialNo !== undefined, {
+    message: 'A serial number, or null for a device without ADMS',
+    path: ['serialNo'],
+  })
+  .refine((v) => v.kind === 'TERMINAL' || v.serialNo == null, {
+    message: 'A card kiosk has no serial number',
+    path: ['serialNo'],
+  })
+  .transform((v) => ({ ...v, serialNo: v.serialNo ?? null }));
 export type CreateDeviceInput = z.input<typeof createDeviceSchema>;
 /** A device to add, as validated. */
 export type NewDevice = z.output<typeof createDeviceSchema>;
@@ -75,7 +90,10 @@ export const updateDeviceSchema = z.object({
   gate: gateSchema.optional(),
   direction: z.enum(DEVICE_DIRECTIONS).optional(),
   isActive: z.boolean().optional(),
-  /** null: no ADMS (file import only); allowed while the device has never connected. */
+  /**
+   * null: no ADMS (file import only); allowed while the device has never connected. A card kiosk
+   * never has one (422 KIOSK_NO_SERIAL).
+   */
   serialNo: deviceSerialSchema.nullable().optional(),
 });
 export type UpdateDeviceInput = z.input<typeof updateDeviceSchema>;
@@ -189,8 +207,13 @@ export const staffRangeCheckQuerySchema = z.object({
 
 export interface DeviceView {
   id: string;
+  /**
+   * A terminal or a card kiosk (`deviceConnection` tells ADMS, file import and kiosk apart). A
+   * kiosk has no serial number, commands, setup guide, addresses, clock or OFFLINE alert.
+   */
+  kind: DeviceKind;
   brand: DeviceBrand;
-  /** null: a file-import device (no ADMS): no commands, no OFFLINE alert, no setup guide. */
+  /** null: a file-import terminal (no ADMS: no commands, no alerts, no setup guide) or a kiosk. */
   serialNo: string | null;
   name: string;
   gate: string | null;
@@ -488,8 +511,10 @@ export type DevicesErrorCode =
   /** 409: a device that has connected keeps its serial number. */
   | 'SERIAL_LOCKED'
   | 'DEVICE_INACTIVE'
-  /** 409: a file-import device (no serial number) gets no commands. */
+  /** 409: a file-import device or a card kiosk gets no commands. */
   | 'NO_ADMS'
+  /** 422: a card kiosk has no serial number. */
+  | 'KIOSK_NO_SERIAL'
   /** 422: only a held (BURST) punch can be accepted. */
   | 'NOT_HELD'
   /** 409: someone else here has this device ID (`holder: DevicePersonRef | null`). */
