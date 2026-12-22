@@ -4,6 +4,7 @@ import {
   KIOSK_PAUSE_SEC,
   KIOSK_TAPS_PER_MIN,
   KIOSK_UNKNOWN_LIMIT,
+  KIOSK_UNKNOWN_WINDOW_SEC,
   dateToDb,
   entrySmsText,
   type AttendanceSettings,
@@ -869,11 +870,13 @@ describe('card kiosk API', () => {
     it('a request with more unknown cards than the window has room for is refused whole', async () => {
       const s = await setup();
       clock.set(at('07:50:00'));
-      // 50 guesses at once: none answered, nothing counted, the kiosk paused.
+      // 50 guesses at once: none answered, the window spent, the kiosk paused.
       const refused = await tap(s.operator.token, s.kiosk.id, guesses(50, 0)).expect(429);
       expect(refused.body).toMatchObject({ code: 'KIOSK_SLOW_DOWN' });
       expect(refused.body.taps).toBeUndefined();
-      expect(await h.redis.get(`rl:kiosk-unknown:${s.tenantId}:${s.kiosk.id}`)).toBeNull();
+      expect(await h.redis.get(`rl:kiosk-unknown:${s.tenantId}:${s.kiosk.id}`)).toBe(
+        String(KIOSK_UNKNOWN_LIMIT),
+      );
       expect(await h.redis.ttl(pauseOf(s))).toBeGreaterThan(0);
       // With a known card among them: that one is not stored either, and nobody is named.
       await h.redis.del(pauseOf(s), userPauseOf(s));
@@ -899,7 +902,57 @@ describe('card kiosk API', () => {
         r.status === 200 ? (r.body as KioskTapsResult).taps : [],
       );
       expect(answered.filter((t) => t.outcome === 'UNKNOWN_CARD')).toHaveLength(20);
-      expect(await h.redis.get(`rl:kiosk-unknown:${s.tenantId}:${s.kiosk.id}`)).toBe('20');
+      // The refused one spent the rest of the window.
+      expect(await h.redis.get(`rl:kiosk-unknown:${s.tenantId}:${s.kiosk.id}`)).toBe(
+        String(KIOSK_UNKNOWN_LIMIT),
+      );
+    });
+
+    it('a refused request spends the rest of its window: then only known cards pass', async () => {
+      const s = await setup();
+      const back = (await addKiosk(s.admin, { name: 'Back' })).id;
+      const other = await login(s.tenantId, ['STAFF']);
+      const kioskWindow = `rl:kiosk-unknown:${s.tenantId}:${s.kiosk.id}`;
+      const userWindow = `rl:kiosk-unknown-user:${s.tenantId}:${s.operator.userId}`;
+      clock.set(at('07:50:00'));
+      // 31 guesses in a fresh window: refused whole. Learning that all 31 are nobody's spends
+      // both windows (the kiosk's and the operator's) to the limit for their 10 minutes.
+      await tap(s.operator.token, s.kiosk.id, guesses(KIOSK_UNKNOWN_LIMIT + 1, 0)).expect(429);
+      for (const key of [kioskWindow, userWindow]) {
+        expect(await h.redis.get(key)).toBe(String(KIOSK_UNKNOWN_LIMIT));
+        expect(await h.redis.ttl(key)).toBeGreaterThan(KIOSK_UNKNOWN_WINDOW_SEC - 30);
+        expect(await h.redis.ttl(key)).toBeLessThanOrEqual(KIOSK_UNKNOWN_WINDOW_SEC);
+      }
+      // The pauses over (their 2 minutes are Redis's: their keys gone), the windows still on.
+      await h.redis.del(pauseOf(s), userPauseOf(s));
+      // The kiosk's window: another operator's one unknown card there is refused, a known card
+      // passes once that pause is over too.
+      await tap(other.token, s.kiosk.id, guesses(1, 100)).expect(429);
+      await h.redis.del(pauseOf(s));
+      expect(
+        (await tapped(other.token, s.kiosk.id, [{ id: 'k', cardNo: CARDS[0]! }])).taps[0]!.outcome,
+      ).toBe('IN');
+      // The operator's window: on another kiosk, their one unknown card is refused; a known card
+      // passes once that pause is over.
+      await tap(s.operator.token, back, guesses(1, 200)).expect(429);
+      await h.redis.del(userPauseOf(s));
+      expect(
+        (await tapped(s.operator.token, back, [{ id: 'k', cardNo: CARDS[1]! }])).taps[0]!.outcome,
+      ).toBe('IN');
+      // The windows over (their keys gone): one unknown card is answered again, on each.
+      await h.redis.del(kioskWindow, userWindow);
+      expect((await tapped(other.token, s.kiosk.id, guesses(1, 300))).taps[0]!.outcome).toBe(
+        'UNKNOWN_CARD',
+      );
+      expect((await tapped(s.operator.token, back, guesses(1, 400))).taps[0]!.outcome).toBe(
+        'UNKNOWN_CARD',
+      );
+      // A window already running keeps its end when it is spent.
+      await h.redis.expire(kioskWindow, 100);
+      await tap(other.token, s.kiosk.id, guesses(KIOSK_UNKNOWN_LIMIT, 500)).expect(429);
+      expect(await h.redis.get(kioskWindow)).toBe(String(KIOSK_UNKNOWN_LIMIT));
+      expect(await h.redis.ttl(kioskWindow)).toBeLessThanOrEqual(100);
+      expect(await h.redis.ttl(kioskWindow)).toBeGreaterThan(0);
     });
 
     it('one operator has the same 30 across every kiosk of the institute, even at once', async () => {
@@ -919,12 +972,15 @@ describe('card kiosk API', () => {
       expect(results.every((r) => r.status === 200 || r.body.code === 'KIOSK_SLOW_DOWN')).toBe(
         true,
       );
-      // The operator is paused everywhere; the kiosks are not, for another operator.
+      // The operator is paused on every kiosk, a third one included; another operator is not.
+      // (Which of a and b answered depends on the race, so the check uses a kiosk neither used.)
+      const c = (await addKiosk(s.admin, { name: 'Side' })).id;
       expect(await h.redis.ttl(userPauseOf(s))).toBeGreaterThan(0);
-      await tap(s.operator.token, a, [{ id: 'k', cardNo: CARDS[0]! }]).expect(429);
-      await tap(s.operator.token, b, [{ id: 'k', cardNo: CARDS[0]! }]).expect(429);
+      for (const k of [a, b, c]) {
+        await tap(s.operator.token, k, [{ id: 'k', cardNo: CARDS[0]! }]).expect(429);
+      }
       expect(
-        (await tapped(second.token, b, [{ id: 'k', cardNo: CARDS[0]! }])).taps[0]!.outcome,
+        (await tapped(second.token, c, [{ id: 'k', cardNo: CARDS[0]! }])).taps[0]!.outcome,
       ).toBe('IN');
     });
 
