@@ -702,6 +702,38 @@ describe('card kiosk API', () => {
       expect((await one(s, CARDS[0]!, other.id)).outcome).toBe('IN');
     });
 
+    it('the kiosk id in upper case is the same kiosk: the same pause and minute budget', async () => {
+      const s = await setup();
+      const upper = s.kiosk.id.toUpperCase();
+      const unknown = [{ id: 'x', cardNo: '9999999' }];
+      const pauseKey = `rl:kiosk-pause:${s.tenantId}:${s.kiosk.id}`;
+      const tapsKey = `rl:kiosk-taps:${s.tenantId}:${s.kiosk.id}`;
+      // Paused (as too many unknown cards leave it): refused under any spelling of its id.
+      await h.redis.set(pauseKey, '1', 'EX', KIOSK_PAUSE_SEC);
+      const paused = await tap(s.operator.token, upper, unknown).expect(429);
+      expect(paused.body.code).toBe('KIOSK_SLOW_DOWN');
+      await h.redis.del(pauseKey);
+      // Its minute's share spent: the same.
+      await h.redis.set(tapsKey, String(KIOSK_TAPS_PER_MIN), 'EX', 60);
+      await tap(s.operator.token, upper, unknown).expect(429);
+      await h.redis.del(tapsKey);
+      // A tap through the upper-case id spends the kiosk's own budgets; no key has that spelling.
+      expect((await tapped(s.operator.token, upper, unknown)).taps[0]!.outcome).toBe(
+        'UNKNOWN_CARD',
+      );
+      expect(await h.redis.get(tapsKey)).toBe('1');
+      expect(await h.redis.get(`rl:kiosk-unknown:${s.tenantId}:${s.kiosk.id}`)).toBe('1');
+      expect(await h.redis.keys(`*${upper}*`)).toEqual([]);
+      // The other routes take it too.
+      expect(
+        (
+          (await get(s.operator.token, `/attendance/kiosk/${upper}/config`).expect(200))
+            .body as KioskConfig
+        ).kiosk.id,
+      ).toBe(s.kiosk.id);
+      await post(s.operator.token, `/attendance/kiosk/${upper}/seen`).expect(200);
+    });
+
     it(`${KIOSK_UNKNOWN_LIMIT} unknown cards in 10 minutes pause that kiosk (429 KIOSK_SLOW_DOWN)`, async () => {
       const s = await setup();
       const other = await addKiosk(s.admin, { name: 'Back' });
