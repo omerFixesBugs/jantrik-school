@@ -41,13 +41,17 @@ const setDirection = (owner: string, id: string, direction: 'IN' | 'BOTH') =>
 
 test.afterAll(async () => {
   const owner = await apiLogin(DEMO.shaplaOwner);
-  await setDirection(owner, (await demoKiosk(owner)).id, 'BOTH');
-  const { cards } = await api<PersonCardsList>(owner, `/attendance/cards?q=${ASSIGNED}`);
-  for (const card of cards.filter((c) => c.cardNo === ASSIGNED && !c.endedAt)) {
-    await api(owner, `/attendance/cards/${card.id}/end`, {
-      method: 'POST',
-      json: { reason: 'MISTAKE', updatedAt: card.updatedAt },
-    });
+  // Two cleanups, each run even if the other fails.
+  try {
+    await setDirection(owner, (await demoKiosk(owner)).id, 'BOTH');
+  } finally {
+    const { cards } = await api<PersonCardsList>(owner, `/attendance/cards?q=${ASSIGNED}`);
+    for (const card of cards.filter((c) => c.cardNo === ASSIGNED && !c.endedAt)) {
+      await api(owner, `/attendance/cards/${card.id}/end`, {
+        method: 'POST',
+        json: { reason: 'MISTAKE', updatedAt: card.updatedAt },
+      });
+    }
   }
 });
 
