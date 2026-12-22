@@ -473,12 +473,20 @@ export class KioskController {
       // The server is back while a retry waits: send now.
       if (wasOffline || this.timer) this.onWake();
     } catch (error) {
-      if (error instanceof NetworkError) this.set({ online: false });
-      else if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
+      if (error instanceof NetworkError) {
+        this.set({ online: false });
+        return;
+      }
+      if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
         this.set({ stopped: error.status === 404 ? 'NOT_FOUND' : 'FORBIDDEN' });
       } else if (error instanceof SignedOutError || error instanceof TenantChangedError) {
         this.set({ stopped: 'HALTED' });
+      } else {
+        return;
       }
+      // Stopped: nothing more is sent, so a live tap waiting behind a request waits like any
+      // other (its panel would say "sending" for ever).
+      this.liveNowWait(queuedPanel);
     }
   }
 }
