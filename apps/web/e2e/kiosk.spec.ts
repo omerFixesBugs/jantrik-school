@@ -93,6 +93,8 @@ test('the card kiosk: open, taps, a repeat, unknown, offline and back, then tap 
   await test.step('the kiosk fits 1366×768, 1280×800 and 800×1280', async () => {
     await tap(page, FIRST);
     await expect(panel).toHaveAttribute('data-kind', 'REPEAT');
+    // Start went full screen; the browser resizes only a normal window.
+    await page.evaluate(() => (document.fullscreenElement ? document.exitFullscreen() : null));
     for (const size of [
       { width: 1366, height: 768 },
       { width: 1280, height: 800 },
