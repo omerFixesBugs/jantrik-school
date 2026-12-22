@@ -5,10 +5,11 @@ import { findLayoutProblems } from './layout-check';
 
 // The card kiosk's pages (phase 2 item 9b-2): the owner opens the demo's kiosk from the picker,
 // presses Start and taps cards on a simulated USB reader (it types the number fast, then Enter):
-// slow typing is ignored, a tap records an entry or exit (by the clock: the kiosk records both),
-// the same card again is a repeat, an unassigned card is unknown, a tap while offline is saved
-// and sent once the network is back. Then tap to assign gives a card and undoes it. One sign-in
-// for the whole file; every card it gives is ended at the end (after a failure too).
+// slow typing is ignored, a tap records an entry, the same card again is a repeat, an unassigned
+// card is unknown, a tap while offline is saved and sent once the network is back. Then tap to
+// assign gives a card and undoes it. One sign-in for the whole file; the demo kiosk records
+// entries only while it runs (BOTH would depend on the hour), and every card it gives is ended at
+// the end (after a failure too).
 
 test.describe.configure({ mode: 'serial' });
 test.use({ viewport: { width: 1366, height: 768 } });
@@ -21,14 +22,26 @@ const STAMP = Date.now().toString().slice(-8);
 const UNKNOWN = `79${STAMP}`;
 const ASSIGNED = `78${STAMP}`;
 
-/** A USB reader: the whole number within the reader check's half second, then Enter. */
+/** A USB reader: the whole number well within the reader check's half second, then Enter. */
 async function tap(page: Page, cardNo: string) {
-  await page.keyboard.type(cardNo, { delay: 10 });
+  await page.keyboard.type(cardNo, { delay: 2 });
   await page.keyboard.press('Enter');
 }
 
+/** The demo's kiosk (it records both directions, by the clock). */
+async function demoKiosk(owner: string): Promise<KioskView> {
+  const kiosks = await api<KioskView[]>(owner, '/attendance/kiosks');
+  const kiosk = kiosks.find((k) => k.name === 'অফিসের কার্ড কিয়স্ক');
+  if (!kiosk) throw new Error('The demo kiosk is missing');
+  return kiosk;
+}
+
+const setDirection = (owner: string, id: string, direction: 'IN' | 'BOTH') =>
+  api(owner, `/attendance/devices/${id}`, { method: 'PATCH', json: { direction } });
+
 test.afterAll(async () => {
   const owner = await apiLogin(DEMO.shaplaOwner);
+  await setDirection(owner, (await demoKiosk(owner)).id, 'BOTH');
   const { cards } = await api<PersonCardsList>(owner, `/attendance/cards?q=${ASSIGNED}`);
   for (const card of cards.filter((c) => c.cardNo === ASSIGNED && !c.endedAt)) {
     await api(owner, `/attendance/cards/${card.id}/end`, {
@@ -44,9 +57,8 @@ test('the card kiosk: open, taps, a repeat, unknown, offline and back, then tap 
 }) => {
   test.slow();
   const owner = await apiLogin(DEMO.shaplaOwner);
-  const kiosks = await api<KioskView[]>(owner, '/attendance/kiosks');
-  const kiosk = kiosks.find((k) => k.name === 'অফিসের কার্ড কিয়স্ক');
-  if (!kiosk) throw new Error('The demo kiosk is missing');
+  const kiosk = await demoKiosk(owner);
+  await setDirection(owner, kiosk.id, 'IN');
   const holderOf = async (cardNo: string) => {
     const { cards } = await api<PersonCardsList>(owner, `/attendance/cards?q=${cardNo}`);
     const holder = cards.find((c) => c.cardNo === cardNo && !c.endedAt)!.holder;
@@ -79,9 +91,11 @@ test('the card kiosk: open, taps, a repeat, unknown, offline and back, then tap 
     await expect(panel).toHaveAttribute('data-kind', 'WAITING');
   });
 
-  await test.step('a tap records an entry or an exit with the name; again, a repeat', async () => {
+  await test.step('a tap records an entry with the name; again, a repeat', async () => {
     await tap(page, FIRST);
-    await expect(panel).toHaveAttribute('data-kind', /^(IN|OUT)$/);
+    // A retry of this test within the repeat minutes finds the first run's entry: a repeat. The
+    // name still proves the lookup.
+    await expect(panel).toHaveAttribute('data-kind', /^(IN|REPEAT)$/);
     await expect(panel.getByTestId('kiosk-name')).toHaveText(first);
     await expect(panel.getByTestId('kiosk-facts')).toBeVisible();
     await tap(page, FIRST);
