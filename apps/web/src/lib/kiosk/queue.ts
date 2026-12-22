@@ -65,17 +65,23 @@ export function pruneOld(q: KioskQueueState, now: number): KioskQueueState {
 /** The next taps to send, oldest first. */
 export const nextChunk = (q: KioskQueueState): QueuedTap[] => q.taps.slice(0, KIOSK_CHUNK);
 
+/** Refusals that mean a tap was never stored, though the card was right: counted as dropped. */
+const LOST: ReadonlySet<string> = new Set(['TOO_OLD', 'FUTURE', 'DROPPED']);
+
 /**
- * After the server answered a chunk: its taps leave the queue; those it refused as too old
- * (TOO_OLD, past 12 hours on its clock) are counted as dropped.
+ * After the server answered a chunk: its taps leave the queue; those it refused for their time
+ * (TOO_OLD past 12 hours, FUTURE ahead of its clock) or as a flood (DROPPED) are counted as
+ * dropped, so the page shows the operator taps that were lost.
  */
 export function settle(q: KioskQueueState, answers: readonly KioskTapAnswer[]): KioskQueueState {
   const answered = new Set(answers.map((a) => a.id));
-  const tooOld = answers.filter((a) => a.outcome === 'REFUSED' && a.reason === 'TOO_OLD').length;
+  const lost = answers.filter(
+    (a) => a.outcome === 'REFUSED' && a.reason !== undefined && LOST.has(a.reason),
+  ).length;
   return {
     ...q,
     taps: q.taps.filter((t) => !answered.has(t.id)),
-    dropped: q.dropped + tooOld,
+    dropped: q.dropped + lost,
   };
 }
 

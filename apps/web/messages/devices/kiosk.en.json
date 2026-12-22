@@ -36,7 +36,7 @@
       "online": "Online",
       "offline": "Offline: taps are saved here",
       "queued": "Saved, will send: {count}",
-      "dropped": "Taps that could not be kept (too old, or too many waiting): {count}",
+      "dropped": "Taps that could not be kept (too old, a wrong clock, too many at once or waiting): {count}",
       "droppedClear": "OK",
       "paused": "Waiting {seconds} s before sending"
     },

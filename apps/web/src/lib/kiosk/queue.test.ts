@@ -80,13 +80,15 @@ describe('the kiosk queue', () => {
     expect(more.taps.at(-1)!.id).toBe('t8');
   });
 
-  it('counts the taps the server refused as too old; the others simply leave', () => {
-    const q = settle(queueOf(3), [
+  it('counts the taps the server dropped (too old, in the future, a flood); the others simply leave', () => {
+    const q = settle(queueOf(5), [
       answer('t1', { outcome: 'REFUSED', reason: 'TOO_OLD' }),
       answer('t2', { outcome: 'REPEAT' }),
       answer('t3', { outcome: 'REFUSED', reason: 'CARD_FORMAT' }),
+      answer('t4', { outcome: 'REFUSED', reason: 'FUTURE' }),
+      answer('t5', { outcome: 'REFUSED', reason: 'DROPPED' }),
     ]);
-    expect(q).toEqual({ v: 1, taps: [], dropped: 1 });
+    expect(q).toEqual({ v: 1, taps: [], dropped: 3 });
   });
 
   it('drops and counts taps older than 12 hours by the corrected clock', () => {

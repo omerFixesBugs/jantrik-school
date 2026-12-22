@@ -47,7 +47,7 @@ export interface KioskState {
   recent: KioskShown[];
   /** Taps waiting on this computer. */
   queued: number;
-  /** Taps given up (older than 12 hours, refused as malformed, the queue full). */
+  /** Taps given up (older than 12 hours, refused for their time, a flood or as malformed, the queue full). */
   dropped: number;
   /** Whether the server answered the last request (and the browser says it is online). */
   online: boolean;

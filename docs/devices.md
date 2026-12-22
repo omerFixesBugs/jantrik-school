@@ -1082,7 +1082,8 @@ nothing.
   (an `online` event does not cut the pause short); a live tap shows "slow down".
 - **Limits:** at most 500 taps wait; past that a new tap is not kept ("queue full", counted), so
   the oldest (the morning's arrivals) are the ones sent. A tap older than 12 hours by the corrected
-  clock, or refused `TOO_OLD`, is dropped and counted; a chunk refused with 400 is dropped and
+  clock, or refused `TOO_OLD`, `FUTURE` or `DROPPED`, is dropped and counted; a chunk refused
+  with 400 is dropped and
   counted, so one bad entry cannot hold the queue for ever. The page shows the count until OK.
 - **A reload while offline** waits for the network to restore the session (the "connecting"
   screen); the queued taps stay and are sent once the kiosk is started again.

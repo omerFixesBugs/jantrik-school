@@ -1609,7 +1609,7 @@ tap to assign, Playwright `kiosk.spec.ts` and the demo kiosk. 9c (Tier C) follow
     read once and queues that decimal; it sends it with `format: 'DECIMAL'` (a tap's optional
     format, else the institute's), so a HEX institute never reads the decimal again as hex.
   - **The queue's limits:** a tap older than 12 hours by the corrected clock, or refused
-    `TOO_OLD`, is dropped and counted; past 500 queued taps a new tap is not kept ("queue full",
+    `TOO_OLD`, `FUTURE` or `DROPPED`, is dropped and counted; past 500 queued taps a new tap is not kept ("queue full",
     counted), so the oldest, the morning's arrivals, are the ones sent. A chunk refused with 400
     is dropped and counted, so one bad entry cannot hold the queue for ever.
   - **Language:** the bn/en switch is the usual one (saved for the operator); it is disabled
