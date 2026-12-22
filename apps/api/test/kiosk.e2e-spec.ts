@@ -734,12 +734,18 @@ describe('card kiosk API', () => {
       await post(s.operator.token, `/attendance/kiosk/${upper}/seen`).expect(200);
     });
 
+    /** `n` unknown numbers from `from` on, as one request's taps. */
+    const guesses = (n: number, from: number) =>
+      Array.from({ length: n }, (_, i) => ({ id: `g${i}`, cardNo: String(900000 + from + i) }));
+    const pauseOf = (s: Setup, kioskId = s.kiosk.id) => `rl:kiosk-pause:${s.tenantId}:${kioskId}`;
+    const userPauseOf = (s: Setup, userId = s.operator.userId) =>
+      `rl:kiosk-pause-user:${s.tenantId}:${userId}`;
+
     it(`${KIOSK_UNKNOWN_LIMIT} unknown cards in 10 minutes pause that kiosk (429 KIOSK_SLOW_DOWN)`, async () => {
       const s = await setup();
       const other = await addKiosk(s.admin, { name: 'Back' });
+      const second = await login(s.tenantId, ['STAFF']);
       clock.set(at('07:50:00'));
-      const guesses = (n: number, from: number) =>
-        Array.from({ length: n }, (_, i) => ({ id: `g${i}`, cardNo: String(900000 + from + i) }));
       // 29 unknown: still answered.
       const first = await tapped(s.operator.token, s.kiosk.id, guesses(29, 0));
       expect(new Set(first.taps.map((t) => t.outcome))).toEqual(new Set(['UNKNOWN_CARD']));
@@ -752,16 +758,130 @@ describe('card kiosk API', () => {
       const wait = Number(paused.headers['retry-after']);
       expect(wait).toBeGreaterThan(0);
       expect(wait).toBeLessThanOrEqual(KIOSK_PAUSE_SEC);
-      // Another kiosk is not paused.
-      expect((await one(s, CARDS[0]!, other.id)).outcome).toBe('IN');
-      // Once the pause is over (Redis's clock), known cards go through; while the 10 minutes still
-      // hold 30 unknown cards, the next unknown one pauses it again.
-      await h.redis.del(`rl:kiosk-pause:${s.tenantId}:${s.kiosk.id}`);
+      // Another kiosk is not paused, but this operator is (the same 30 across the institute's
+      // kiosks): another operator taps there.
+      await tap(s.operator.token, other.id, [{ id: 'k', cardNo: CARDS[0]! }]).expect(429);
+      expect(
+        (await tapped(second.token, other.id, [{ id: 'k', cardNo: CARDS[0]! }])).taps[0]!.outcome,
+      ).toBe('IN');
+      // Once the pauses are over (Redis's clock), known cards go through; while the 10 minutes
+      // still hold 30 unknown cards, a request with an unknown one is refused whole and pauses
+      // the kiosk again.
+      await h.redis.del(pauseOf(s), userPauseOf(s));
       expect((await one(s, CARDS[1]!)).outcome).toBe('IN');
-      expect((await one(s, '900100')).outcome).toBe('UNKNOWN_CARD');
+      const again = await tap(s.operator.token, s.kiosk.id, [
+        { id: 'k', cardNo: CARDS[2]! },
+        { id: 'u', cardNo: '900100' },
+      ]).expect(429);
+      expect(again.body.code).toBe('KIOSK_SLOW_DOWN');
+      expect(Number(again.headers['retry-after'])).toBe(KIOSK_PAUSE_SEC);
       await tap(s.operator.token, s.kiosk.id, [{ id: 'k', cardNo: CARDS[2]! }]).expect(429);
-      // Both at 07:50:00, so sorted by person.
+      // Both at 07:50:00, so sorted by person; CARDS[2]'s tap was never stored.
       expect((await punches(s.tenantId)).map((p) => p.deviceUserId).sort()).toEqual(['101', '102']);
+    });
+
+    it('a request with more unknown cards than the window has room for is refused whole', async () => {
+      const s = await setup();
+      clock.set(at('07:50:00'));
+      // 50 guesses at once: none answered, nothing counted, the kiosk paused.
+      const refused = await tap(s.operator.token, s.kiosk.id, guesses(50, 0)).expect(429);
+      expect(refused.body).toMatchObject({ code: 'KIOSK_SLOW_DOWN' });
+      expect(refused.body.taps).toBeUndefined();
+      expect(await h.redis.get(`rl:kiosk-unknown:${s.tenantId}:${s.kiosk.id}`)).toBeNull();
+      expect(await h.redis.ttl(pauseOf(s))).toBeGreaterThan(0);
+      // With a known card among them: that one is not stored either, and nobody is named.
+      await h.redis.del(pauseOf(s), userPauseOf(s));
+      const mixed = await tap(s.operator.token, s.kiosk.id, [
+        { id: 'k', cardNo: CARDS[0]! },
+        ...guesses(KIOSK_UNKNOWN_LIMIT + 1, 100),
+      ]).expect(429);
+      expect(JSON.stringify(mixed.body)).not.toContain('Student');
+      expect(await punches(s.tenantId)).toEqual([]);
+    });
+
+    it(`requests at the same time never answer more than ${KIOSK_UNKNOWN_LIMIT} unknown cards`, async () => {
+      const s = await setup();
+      clock.set(at('07:50:00'));
+      // Three requests of 20 at once: the first answered whole, the other two refused whole.
+      const results = await Promise.all(
+        [0, 100, 200].map((from) =>
+          tap(s.operator.token, s.kiosk.id, guesses(20, from)).then((r) => r),
+        ),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([200, 429, 429]);
+      const answered = results.flatMap((r) =>
+        r.status === 200 ? (r.body as KioskTapsResult).taps : [],
+      );
+      expect(answered.filter((t) => t.outcome === 'UNKNOWN_CARD')).toHaveLength(20);
+      expect(await h.redis.get(`rl:kiosk-unknown:${s.tenantId}:${s.kiosk.id}`)).toBe('20');
+    });
+
+    it('one operator has the same 30 across every kiosk of the institute, even at once', async () => {
+      const s = await setup();
+      const a = s.kiosk.id;
+      const b = (await addKiosk(s.admin, { name: 'Back' })).id;
+      const second = await login(s.tenantId, ['STAFF']);
+      clock.set(at('07:50:00'));
+      // Six requests of 12 at once, three on each kiosk: two answered (24), four refused whole.
+      const results = await Promise.all(
+        [a, b, a, b, a, b].map((k, i) =>
+          tap(s.operator.token, k, guesses(12, i * 100)).then((r) => r),
+        ),
+      );
+      expect(results.filter((r) => r.status === 200)).toHaveLength(2);
+      expect(results.filter((r) => r.status === 429)).toHaveLength(4);
+      expect(results.every((r) => r.status === 200 || r.body.code === 'KIOSK_SLOW_DOWN')).toBe(
+        true,
+      );
+      // The operator is paused everywhere; the kiosks are not, for another operator.
+      expect(await h.redis.ttl(userPauseOf(s))).toBeGreaterThan(0);
+      await tap(s.operator.token, a, [{ id: 'k', cardNo: CARDS[0]! }]).expect(429);
+      await tap(s.operator.token, b, [{ id: 'k', cardNo: CARDS[0]! }]).expect(429);
+      expect(
+        (await tapped(second.token, b, [{ id: 'k', cardNo: CARDS[0]! }])).taps[0]!.outcome,
+      ).toBe('IN');
+    });
+
+    it('a request waiting for the kiosk sees a pause set meanwhile', async () => {
+      const s = await setup();
+      clock.set(at('07:50:00'));
+      // Hold the kiosk's row (as a request storing taps does) until the request waits for it.
+      let release!: () => void;
+      const kept = new Promise<void>((resolve) => (release = resolve));
+      let taken!: () => void;
+      const lockTaken = new Promise<void>((resolve) => (taken = resolve));
+      const holder = withTenant(
+        h.prisma,
+        s.tenantId,
+        async (tx) => {
+          await tx.$queryRaw`
+            SELECT id FROM attendance_devices WHERE id = ${s.kiosk.id}::uuid FOR NO KEY UPDATE`;
+          taken();
+          await kept;
+        },
+        { timeout: 30_000 },
+      );
+      await lockTaken;
+      const failsafe = setTimeout(release, 15_000);
+      const waiting = tap(s.operator.token, s.kiosk.id, [{ id: 'k', cardNo: CARDS[0]! }]).then(
+        (r) => r,
+      );
+      await vi.waitFor(
+        async () => {
+          const [r] = await h.prisma.$queryRaw<{ n: number }[]>`
+            SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND locktype = 'transactionid'`;
+          if (r!.n < 1) throw new Error('the request does not wait yet');
+        },
+        { timeout: 10_000, interval: 50 },
+      );
+      // Meanwhile another request paused the kiosk.
+      await h.redis.set(pauseOf(s), '1', 'EX', KIOSK_PAUSE_SEC);
+      clearTimeout(failsafe);
+      release();
+      await holder;
+      const res = await waiting;
+      expect([res.status, res.body.code]).toEqual([429, 'KIOSK_SLOW_DOWN']);
+      expect(await punches(s.tenantId)).toEqual([]);
     });
   });
 
