@@ -141,7 +141,7 @@ export class KioskPairController {
     if (req.get(WEB_CLIENT_HEADER) !== KIOSK_LOGIN_CLIENT) {
       throw apiError(403, 'KIOSK_CLIENT_REQUIRED', 'Kiosk requests come from the kiosk page');
     }
-    const { result, cookie } = await this.logins.pair(dto.code, req.ip ?? 'unknown', res);
+    const { result, cookie } = await this.logins.pair(dto.institute, dto.code, req.ip, res);
     res.cookie(KIOSK_LOGIN_COOKIE, cookie, this.logins.cookieOptions());
     res.setHeader('Cache-Control', 'no-store');
     return result;

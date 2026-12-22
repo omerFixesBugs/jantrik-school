@@ -6,9 +6,9 @@ import {
   KIOSK_LOGIN_COOKIE,
   KIOSK_LOGIN_LIST_MAX,
   KIOSK_LOGIN_MAX,
+  KIOSK_PAIR_ADDRESS_TRIES,
   KIOSK_PAIR_CODE_SEC,
   KIOSK_PAIR_TRIES,
-  KIOSK_PAIR_TRIES_ALL,
   KIOSK_PAIR_WINDOW_SEC,
   type KioskLoginList,
   type KioskLoginView,
@@ -35,7 +35,10 @@ import { hashKioskToken } from './kiosk-login.guard.js';
 export const KIOSK_COOKIE_MAX_AGE_SEC = 400 * 24 * 3600;
 export const KIOSK_COOKIE_PATH = '/api/kiosk';
 
-/** What a pairing code stands for, in Redis under the code's HMAC for KIOSK_PAIR_CODE_SEC. */
+/**
+ * What a pairing code stands for, in Redis for KIOSK_PAIR_CODE_SEC under
+ * `kiosk-pair:<slug>:<HMAC of slug and code>`: the institute the tablet must name, then the code.
+ */
 interface Pairing {
   tenantId: string;
   deviceId: string;
@@ -52,13 +55,41 @@ interface Pairing {
 
 /** The kiosk's current code (its key), so a new code replaces it and a switch-off ends it. */
 const pointerKey = (tenantId: string, deviceId: string) => `kiosk-pair-of:${tenantId}:${deviceId}`;
+/** An institute's pending codes (their keys), ended together after KIOSK_PAIR_TRIES wrong ones. */
+const pendingKey = (slug: string) => `kiosk-pair-set:${slug}`;
+/** The wrong codes that named an institute (a slug nobody has too) in KIOSK_PAIR_WINDOW_SEC. */
+const triesKey = (slug: string) => `rl:kiosk-pair-tries:${slug}`;
 
 /** How a kiosk's pairing names it, to check a code a pointer names is still this kiosk's. */
 const kioskMark = (deviceId: string) => `"deviceId":${JSON.stringify(deviceId)}`;
 
 /**
+ * The address limits on wrong codes (review of 9c, finding 2 and round 2): an IPv4 address, or an
+ * IPv6 address's /64 (addressBucket, as the device receiver counts), /56 and /48, each with its
+ * own limit (KIOSK_PAIR_ADDRESS_TRIES). One host holds a /64; one customer often a /56 or a /48.
+ */
+export function pairAddressLimits(ip: string | undefined): { key: string; limit: number }[] {
+  const bucket = addressBucket(clientAddress(ip));
+  const rules = [{ key: `rl:kiosk-pair-ip:${bucket}`, limit: KIOSK_PAIR_ADDRESS_TRIES[64] }];
+  if (!bucket.endsWith('::/64')) return rules;
+  const [a, b, c, d] = bucket.slice(0, -'::/64'.length).split(':') as [
+    string,
+    string,
+    string,
+    string,
+  ];
+  const d56 = (parseInt(d, 16) & 0xff00).toString(16);
+  return [
+    ...rules,
+    { key: `rl:kiosk-pair-ip:${a}:${b}:${c}:${d56}::/56`, limit: KIOSK_PAIR_ADDRESS_TRIES[56] },
+    { key: `rl:kiosk-pair-ip:${a}:${b}:${c}::/48`, limit: KIOSK_PAIR_ADDRESS_TRIES[48] },
+  ];
+}
+
+/**
  * Drops the code the pointer (KEYS[1]) names if it is still this kiosk's (ARGV[1], its mark; a
- * spent code's value may have gone to another kiosk since), and the pointer too.
+ * spent code's value may have gone to another kiosk of the institute since), and the pointer too.
+ * The institute's pending set may keep the dead key: ending it later deletes nothing.
  */
 const DROP_CODE = `
 local old = redis.call('GET', KEYS[1])
@@ -71,44 +102,61 @@ return 1`;
 
 /**
  * Sets a new code (KEYS[1]) unless that code is live already (0: make another), dropping the
- * kiosk's previous code (KEYS[2] points at it). ARGV: the pairing, its life in seconds, the
- * kiosk's mark.
+ * kiosk's previous code (KEYS[2] points at it), adding it to the institute's pending codes
+ * (KEYS[3]) and starting the institute's wrong tries again (KEYS[4]). ARGV: the pairing, its life
+ * in seconds, the kiosk's mark.
  */
 const SET_CODE = `
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
 local old = redis.call('GET', KEYS[2])
 if old then
   local raw = redis.call('GET', old)
-  if raw and string.find(raw, ARGV[3], 1, true) then redis.call('DEL', old) end
+  if not raw or string.find(raw, ARGV[3], 1, true) then
+    redis.call('DEL', old)
+    redis.call('SREM', KEYS[3], old)
+  end
 end
 redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
 redis.call('SET', KEYS[2], KEYS[1], 'EX', ARGV[2])
+redis.call('SADD', KEYS[3], KEYS[1])
+redis.call('EXPIRE', KEYS[3], ARGV[2])
+redis.call('DEL', KEYS[4])
 return 1`;
 
 /**
- * One try at a code, atomically (review of 9c, finding 1: tries read before the code and counted
- * after a miss let guesses sent together all through). KEYS: the address's tries, everyone's
- * tries, the code. ARGV: their limits, the window. Either tries counter full: {'WAIT', seconds
- * left}, nothing read or counted. The code there: {'OK', its pairing}, spent. Else one try more on
- * both: {'WRONG', 0}.
+ * One try at a code, atomically (review of 9c, finding 1 and round 2). KEYS: the address limits'
+ * counters (ARGV[1] of them), the named institute's wrong tries, its pending codes, the code.
+ * ARGV: that count, each counter's limit, the window, KIOSK_PAIR_TRIES. An address counter full:
+ * {'WAIT', seconds left}, nothing read or counted. The code there: {'OK', its pairing}, spent.
+ * Else one more on each address counter and on the institute's tries: {'WRONG', 0}; at
+ * KIOSK_PAIR_TRIES the institute's pending codes all end. No global counter: wrong codes for one
+ * institute never hold up another's. A slug nobody has takes this same path.
  */
 const TRY_CODE = `
-for i = 1, 2 do
-  local n = tonumber(redis.call('GET', KEYS[i]) or '0')
-  if n >= tonumber(ARGV[i]) then
+local n = tonumber(ARGV[1])
+local window = tonumber(ARGV[n + 2])
+for i = 1, n do
+  local c = tonumber(redis.call('GET', KEYS[i]) or '0')
+  if c >= tonumber(ARGV[i + 1]) then
     local ttl = redis.call('TTL', KEYS[i])
-    if ttl < 1 then ttl = tonumber(ARGV[3]) end
+    if ttl < 1 then ttl = window end
     return {'WAIT', ttl}
   end
 end
-local raw = redis.call('GET', KEYS[3])
+local raw = redis.call('GET', KEYS[n + 3])
 if raw then
-  redis.call('DEL', KEYS[3])
+  redis.call('DEL', KEYS[n + 3])
+  redis.call('SREM', KEYS[n + 2], KEYS[n + 3])
   return {'OK', raw}
 end
-for i = 1, 2 do
-  redis.call('SET', KEYS[i], 0, 'EX', ARGV[3], 'NX')
+for i = 1, n do
+  redis.call('SET', KEYS[i], 0, 'EX', window, 'NX')
   redis.call('INCR', KEYS[i])
+end
+redis.call('SET', KEYS[n + 1], 0, 'EX', window, 'NX')
+if redis.call('INCR', KEYS[n + 1]) >= tonumber(ARGV[n + 3]) then
+  for _, key in ipairs(redis.call('SMEMBERS', KEYS[n + 2])) do redis.call('DEL', key) end
+  redis.call('DEL', KEYS[n + 2], KEYS[n + 1])
 end
 return {'WRONG', 0}`;
 
@@ -146,10 +194,11 @@ export class KioskLoginService {
   // ─────────────────────────── The devices screen (OWNER/ADMIN) ───────────────────────────
 
   /**
-   * A pairing code for one tablet (8 digits, 10 minutes, once): only its HMAC is kept, with the
-   * kiosk, the institute, the maker and the tablet's name. A new code replaces the kiosk's last.
-   * An active kiosk of this institute only (404); at most KIOSK_LOGIN_MAX active logins (409
-   * KIOSK_LOGIN_LIMIT: revoke one first).
+   * A pairing code for one tablet (8 digits, 10 minutes, once): only its HMAC (with the
+   * institute's slug) is kept, with the kiosk, the institute, the maker and the tablet's name. A
+   * new code replaces the kiosk's last and gives the institute its KIOSK_PAIR_TRIES again. An
+   * active kiosk of this institute only (404); at most KIOSK_LOGIN_MAX active logins (409
+   * KIOSK_LOGIN_LIMIT: revoke one first). Answers the slug too, for the link to /kiosk/pair.
    */
   async makePairing(deviceId: string, name: string): Promise<KioskPairingView> {
     const me = this.context.requirePrincipal();
@@ -160,6 +209,9 @@ export class KioskLoginService {
     });
     if (!kiosk) throw kioskNotFound();
     await this.assertRoom(kiosk.id);
+    const [institute] = await this.db.tx.$queryRaw<{ slug: string }[]>`
+      SELECT slug FROM public.tenants WHERE id = ${tenantId}::uuid`;
+    const slug = institute!.slug;
     const pairing: Pairing = {
       tenantId,
       deviceId: kiosk.id,
@@ -171,16 +223,18 @@ export class KioskLoginService {
       const code = String(randomInt(0, 100_000_000)).padStart(8, '0');
       const set = await this.redis.eval(
         SET_CODE,
-        2,
-        this.codeKey(code),
+        4,
+        this.codeKey(slug, code),
         pointerKey(tenantId, kiosk.id),
+        pendingKey(slug),
+        triesKey(slug),
         JSON.stringify(pairing),
         KIOSK_PAIR_CODE_SEC,
         kioskMark(kiosk.id),
       );
       if (Number(set) === 1) {
         const expiresAt = new Date(this.clock.now().getTime() + KIOSK_PAIR_CODE_SEC * 1000);
-        return { code, expiresAt: expiresAt.toISOString(), name };
+        return { code, expiresAt: expiresAt.toISOString(), name, institute: slug };
       }
     }
     throw apiError(503, 'SERVICE_UNAVAILABLE', 'Try again shortly');
@@ -238,29 +292,35 @@ export class KioskLoginService {
   // ─────────────────────────── The tablet (no session) ───────────────────────────
 
   /**
-   * POST /kiosk/pair: the code as typed. KIOSK_PAIR_TRIES wrong codes from an address (an IPv6
-   * one by its /64) in KIOSK_PAIR_WINDOW_SEC, or KIOSK_PAIR_TRIES_ALL from everyone, make pairing
-   * wait (429 KIOSK_PAIR_WAIT), a right code included; the check, the code and the count are one
-   * Redis script. A right code is spent at once, whatever follows. The login is made in the
-   * code's institute, signed as the person who made the code, who must still be an active OWNER
-   * or ADMIN there, the institute open with ATTENDANCE on, the kiosk active, unchanged since the
-   * code was made and with room for another login (403 KIOSK_PAIR_REFUSED otherwise: make a new
-   * code). Answers the cookie's value too.
+   * POST /kiosk/pair: the institute's slug and the code as typed, looked up under that slug only
+   * (no database read before: a slug nobody has gets the same answer, 400 KIOSK_PAIR_CODE_WRONG,
+   * by the same path). KIOSK_PAIR_TRIES wrong codes naming an institute in KIOSK_PAIR_WINDOW_SEC
+   * end all its pending codes; never another institute's. KIOSK_PAIR_ADDRESS_TRIES wrong codes
+   * from an address (an IPv6 one by its /64, /56 and /48) make it wait (429 KIOSK_PAIR_WAIT), a
+   * right code included. The check, the code and the counts are one Redis script. A right code is
+   * spent at once, whatever follows. The login is made in the code's institute, signed as the
+   * person who made the code, who must still be an active OWNER or ADMIN there, the institute open
+   * with ATTENDANCE on, the kiosk active, unchanged since the code was made and with room for
+   * another login (403 KIOSK_PAIR_REFUSED otherwise: make a new code). Answers the cookie's value.
    */
   async pair(
+    institute: string,
     code: string,
-    ip: string,
+    ip: string | undefined,
     res: Response,
   ): Promise<{ result: KioskPairResult; cookie: string }> {
+    const limits = pairAddressLimits(ip);
     const [outcome, value] = (await this.redis.eval(
       TRY_CODE,
-      3,
-      `rl:kiosk-pair-ip:${addressBucket(clientAddress(ip))}`,
-      'rl:kiosk-pair-all',
-      this.codeKey(code),
-      KIOSK_PAIR_TRIES,
-      KIOSK_PAIR_TRIES_ALL,
+      limits.length + 3,
+      ...limits.map((l) => l.key),
+      triesKey(institute),
+      pendingKey(institute),
+      this.codeKey(institute, code),
+      limits.length,
+      ...limits.map((l) => l.limit),
       KIOSK_PAIR_WINDOW_SEC,
+      KIOSK_PAIR_TRIES,
     )) as [string, string | number];
     if (outcome === 'WAIT') pairWait(res, Math.max(Number(value), 1));
     if (outcome !== 'OK') throw apiError(400, 'KIOSK_PAIR_CODE_WRONG', 'Wrong or expired code');
@@ -268,7 +328,7 @@ export class KioskLoginService {
     const token = randomBytes(32).toString('base64url');
     const result = await this.jobs.run(
       pairing.tenantId,
-      () => this.createLogin(pairing, hashKioskToken(token), ip),
+      () => this.createLogin(pairing, hashKioskToken(token), clientAddress(ip)),
       // The person who made the code, from our own record; checked again inside. A closed
       // institute is refused there (403), not as a job.
       { actorUserId: pairing.userId, allowClosed: true },
@@ -295,16 +355,19 @@ export class KioskLoginService {
 
   // ─────────────────────────── Helpers ───────────────────────────
 
-  private codeKey(code: string): string {
-    const mac = createHmac('sha256', this.pepper).update(`kiosk-pair:${code}`).digest('hex');
-    return `kiosk-pair:${mac}`;
+  /** A code's key: under its institute's slug, the HMAC of both (the code is never kept). */
+  private codeKey(slug: string, code: string): string {
+    const mac = createHmac('sha256', this.pepper)
+      .update(`kiosk-pair:${slug}:${code}`)
+      .digest('hex');
+    return `kiosk-pair:${slug}:${mac}`;
   }
 
   /** In the code's institute, as its maker (TenantJobRunner): the checks, the login, its audit. */
   private async createLogin(
     pairing: Pairing,
     tokenHash: string,
-    ip: string,
+    ip: string | null,
   ): Promise<KioskPairResult> {
     const tx = this.db.tx;
     const [access] = await tx.$queryRaw<{ status: string; admin: boolean; module: boolean }[]>`

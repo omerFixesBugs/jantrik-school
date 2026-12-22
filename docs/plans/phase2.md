@@ -1642,18 +1642,24 @@ the docs ride with it.
     credential must be an active one of that kiosk in the context's institute, else 42501
     `KIOSK_NO_CONTEXT`. `jantrik_ingest` (their owner) may read four columns of the new table.
   - **Pairing:** `POST /attendance/devices/:id/kiosk-pairing` (OWNER/ADMIN, a name for the tablet)
-    answers an 8-digit code and its expiry; a new code replaces the kiosk's last one. Redis keeps
-    only HMAC-SHA256(OTP_PEPPER, `kiosk-pair:<code>`), as the admission form keeps its codes (no
-    new `.env` line), for 10 minutes. `POST /kiosk/pair {code}` takes it once; the login is made
-    in the institute's context signed as the admin who made the code, checking again their role,
-    the institute, the module and the kiosk; audited (`kiosk_credential`).
-  - **Five tries:** a code typed on a tablet that has no login names no pairing, so the tries are
-    counted per address (an IPv6 one by its /64, as the device receiver counts): five wrong codes
-    in 10 minutes, then 429 until the 10 minutes end; and at most 100 wrong codes in 10 minutes
-    from every address together, then 429 for everyone until that window ends, so guessing a live
-    code stays below 1 in 100 000 a window. The limit check, the code's lookup and the wrong try's
-    count are one Redis script, so guesses sent at once count one by one. A full counter refuses a
-    right code too (it is not spent).
+    answers an 8-digit code, its expiry and the institute's slug; a new code replaces the kiosk's
+    last one. Redis keeps only HMAC-SHA256(OTP_PEPPER, `kiosk-pair:<slug>:<code>`) under the slug,
+    as the admission form keeps its codes (no new `.env` line), for 10 minutes. The tablet names
+    its institute: the devices screen shows the link `/kiosk/pair?i=<slug>`, and the page asks for
+    the institute's short name when the link has none. `POST /kiosk/pair {institute, code}` takes
+    the code once; the login is made in the institute's context signed as the admin who made the
+    code, checking again their role, the institute, the module and the kiosk; audited
+    (`kiosk_credential`).
+  - **Five tries per institute** (review of 9c, round 2): five wrong codes naming an institute in
+    10 minutes end all its pending codes (the office makes a new one, which starts the count
+    again); never another institute's. A slug nobody has takes the same path (one Redis script, no
+    database read) and gets the same answer (400 `KIOSK_PAIR_CODE_WRONG`), so the answer never
+    says whether an institute exists. No counter for everyone: wrong codes for one institute hold
+    up no other's pairing. Each address has its own limit on wrong codes, whatever institute they
+    name: 10 in 10 minutes for an IPv4 address or an IPv6 /64, 30 for an IPv6 /56 and 100 for a
+    /48, then 429 `KIOSK_PAIR_WAIT` until its window ends. The limit check, the code's lookup and
+    the counts are one Redis script, so guesses sent at once count one by one. A full counter
+    refuses a right code too (it is not spent).
   - **A switched-off kiosk's code ends:** switching a kiosk off drops its pending code after the
     commit, and a code names the kiosk's `updated_at` when made: a kiosk changed since (switched off
     and on again, or renamed) refuses it (403 `KIOSK_PAIR_REFUSED`), even if Redis lost the drop.
@@ -1672,27 +1678,33 @@ the docs ride with it.
   - **`last_used_at` and `last_ip`:** written at most once every 5 minutes per login.
   - **The cookie** lives 400 days (browsers' limit) and is set again by every config and
     heartbeat, so a kiosk in use stays paired; a login does not expire while it is used.
-  - **Web:** `/kiosk/pair` (8 digits; Bangla digits accepted) and `/kiosk`, the 9b-2 screen with
-    its API switched to `/api/kiosk/*`: no shell, no user menu, its queue
+  - **Web:** `/kiosk/pair?i=<slug>` (8 digits, Bangla digits accepted; the institute's short
+    name asked for when the link has none) and `/kiosk`, the 9b-2 screen with its API switched to
+    `/api/kiosk/*`: no shell, no user menu, its queue
     `jantrik.kiosk:login-<login>:<institute>:<kiosk>`. A revoked login stops the page ("pair this
     tablet again"). The kiosk's menu on the devices screen gains **Tablet logins**: Pair a tablet
-    (the code, large, with its countdown) and the logins (name, who paired it and when, last used
-    and from where) with Revoke.
+    (the code, large, with its countdown and the link) and the logins (name, who paired it and
+    when, last used and from where) with Revoke.
 
 **Open questions for the owner:**
 
 - 9c: the cookie carries the institute's id, so the token is found through RLS and `jantrik_app`
   can read the hashes. Default: as built. The other way: an opaque token and a definer function
   `kiosk_credential_find(hash)` (as `auth_find_refresh_token`), so no login reads a hash.
-- 9c: five wrong codes per address (and 100 for all) in 10 minutes, not per code. Default: as
-  built. The other way: the tablet types the institute's short name too, and each code counts
-  its own five tries.
+- 9c: the tablet names its institute (its slug) and five wrong codes naming it end all its
+  pending codes (review of 9c, round 2: one counter for every institute let anyone block all
+  pairing, a right code included). Default: as built. The cost: the slug is no secret, so anyone
+  can end one institute's pending codes with five wrong ones (each address only 10 a window), and
+  the office makes the code again; other institutes are untouched. The other ways: a longer code
+  (10 digits) with more tries per institute, or pairing only from an address the office trusts.
 - 9c: a login never expires while it is used. Default: as built (revoke it on the devices screen).
-- 9c: the shared budget of 100 wrong codes in 10 minutes, once spent, refuses everyone, a right
-  code included, even from an address with no wrong tries of its own. It stops guessing spread
-  over many addresses, but anyone can spend it and hold up a real pairing for up to 10 minutes.
-  Default: as built (make the code again after the wait). The other way: let an address with no
-  wrong tries through, which lets a botnet's fresh addresses guess beyond the 100.
+- 9c: the tablet's routes count an IPv6 address by its /64 only (300 requests a minute, before
+  the database); the /56 and /48 limits are the pairing's. Default: as built (a valid-looking
+  cookie is needed, and a wrong one costs one indexed lookup). The other way: /56 and /48 limits
+  there too.
+- 9c: taps still waiting on a tablet whose login is revoked (or whose kiosk is switched off) are
+  never sent, not even after it is paired again (its queue is the old login's). Default: as built
+  (a revoked tablet may be a stolen one). The other way: send them under the new login.
 - The queue called the kiosk Tier B, but storing a punch needs a definer function (`jantrik_app`
   has no INSERT on `device_punches`), so 9a is Tier C. Default: the owner reviews and merges 9a
   (small) first, then 9b is Tier B. The only all-B way, a second set of attendance rules beside

@@ -19,10 +19,11 @@ export const KIOSK_PAIR_CODE_LENGTH = 8;
 export const KIOSK_PAIR_CODE_RE = /^\d{8}$/;
 /** A pairing code lives this long and works once. */
 export const KIOSK_PAIR_CODE_SEC = 600;
-/** Wrong codes from one address within KIOSK_PAIR_WINDOW_SEC before it waits (429). */
+/**
+ * Wrong codes for one institute (the tablet names it) within KIOSK_PAIR_WINDOW_SEC: then all its
+ * pending codes end (make a new one). Never another institute's.
+ */
 export const KIOSK_PAIR_TRIES = 5;
-/** Wrong codes from everyone within KIOSK_PAIR_WINDOW_SEC before pairing waits for all (429). */
-export const KIOSK_PAIR_TRIES_ALL = 100;
 /**
  * Wrong codes from one address within KIOSK_PAIR_WINDOW_SEC, whatever institute they name, before
  * it waits (429): an IPv4 address or an IPv6 /64, and an IPv6 address's /56 and /48 together.
@@ -55,9 +56,20 @@ export const kioskLoginNameSchema = z
 export const kioskPairingSchema = z.object({ name: kioskLoginNameSchema }).strict();
 export type KioskPairingInput = z.input<typeof kioskPairingSchema>;
 
-/** POST /kiosk/pair (the tablet, no session): the code as typed (Bangla digits and spaces are fine). */
+/** An institute's slug, as tenants_slug_format allows it (no lookup: a shape only). */
+const INSTITUTE_SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/**
+ * POST /kiosk/pair (the tablet, no session): the institute's slug (from the link, or typed: any
+ * case, spaces around) and the code as typed (Bangla digits and spaces are fine).
+ */
 export const kioskPairSchema = z
   .object({
+    institute: z
+      .string()
+      .max(80)
+      .transform((v) => v.trim().toLowerCase())
+      .pipe(z.string().min(3).max(63).regex(INSTITUTE_SLUG_RE, "The institute's short name")),
     code: z
       .string()
       .max(40)
@@ -76,6 +88,8 @@ export interface KioskPairingView {
   expiresAt: string;
   /** The tablet's name, as the login will carry it. */
   name: string;
+  /** The institute's slug, which the tablet names when it pairs (`/kiosk/pair?i=<slug>`). */
+  institute: string;
 }
 
 /** POST /kiosk/pair: the tablet is paired (the cookie is set). */
