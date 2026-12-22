@@ -6,6 +6,7 @@ import {
   addDays,
   dateToDb,
   newTranId,
+  todayIn,
   type FeeClosing,
   type FeeCollections,
   type FeeReceipt,
@@ -20,7 +21,7 @@ import { PAYMENT_PROVIDER, type PaymentProvider } from '../src/payments/provider
 import { SettleService, type PaidOutcome } from '../src/payments/settle.service.js';
 import { startFakeSslcommerz, type FakeSslcommerz } from './support/fake-sslcommerz.js';
 import { ownerClient, platform, platformAdminCookie } from './support/platform.js';
-import { createHarness, http, randomIp, type Harness } from './support/harness.js';
+import { createHarness, http, randomIp, testToday, type Harness } from './support/harness.js';
 import {
   api,
   childFees,
@@ -165,6 +166,10 @@ describe('online payments: confirmation and settle', () => {
   });
 
   beforeEach(async () => {
+    // Today by the server's clock at the start of each case, not the setup's: the server dates
+    // what it records with its own clock, so a run that crosses Dhaka midnight (18:00 UTC) would
+    // otherwise compare the setup's date with the next day's.
+    s.today = testToday(h);
     await resetStartBudgets(h);
     // Whatever a failed case left in progress, abandoned.
     for (const [token, student] of [
@@ -1265,10 +1270,12 @@ describe('online payments: confirmation and settle', () => {
     await postIpn(h, s.slug, ipnFields(t)).expect(200);
     const paid = await waitStatus(h, s.tenantId, intent.id, 'PAID');
     const [payment] = await paymentsOf(intent.id);
+    // Recorded on the settle's own day: the server closes the intent and dates the payment with
+    // the same instant of its clock, so this holds even if the case itself crosses midnight.
     expect(payment).toMatchObject({
       amountPaisa: 54000,
       paidOn: dateToDb(yesterday),
-      recordedOn: dateToDb(s.today),
+      recordedOn: dateToDb(todayIn('Asia/Dhaka', paid.closedAt!)),
     });
     const allocation = await withTenant(h.prisma, s.tenantId, (tx) =>
       tx.feePaymentAllocation.findFirstOrThrow({ where: { paymentId: paid.feePaymentId! } }),
