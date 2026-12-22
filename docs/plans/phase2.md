@@ -1602,7 +1602,9 @@ tap to assign, Playwright `kiosk.spec.ts` and the demo kiosk. 9c (Tier C) follow
     sent, so a closed tab loses nothing. With nothing queued before it and the browser online, a
     tap is sent at once without `at` (the server's time) and its answer fills the panel; anything
     that waits is sent later with its `at` and shown as "saved, will send". Answers to taps sent
-    from the queue later only update the counts on the page, not the panel.
+    from the queue later only update the counts on the page, not the panel. The page normalises a
+    read once and queues that decimal; it sends it with `format: 'DECIMAL'` (a tap's optional
+    format, else the institute's), so a HEX institute never reads the decimal again as hex.
   - **The queue's limits:** a tap older than 12 hours by the corrected clock, or refused
     `TOO_OLD`, is dropped and counted; past 500 queued taps a new tap is not kept ("queue full",
     counted), so the oldest, the morning's arrivals, are the ones sent. A chunk refused with 400

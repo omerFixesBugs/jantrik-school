@@ -184,9 +184,10 @@ export class KioskService {
 
   /**
    * Up to 50 taps, answered in the order sent (P2-9.11). Decided in time order: the time (only in
-   * the past, up to 12 hours), the number (`normalizeCardNo`), the active card's holder, whether
-   * they are active, their device ID, the repeat (P2-9.7), the direction (P2-9.8); the rest are
-   * stored in one call under the kiosk's row lock, so one kiosk's requests run one at a time.
+   * the past, up to 12 hours), the number (`normalizeCardNo` with the tap's own format, else the
+   * institute's), the active card's holder, whether they are active, their device ID, the repeat
+   * (P2-9.7), the direction (P2-9.8); the rest are stored in one call under the kiosk's row lock,
+   * so one kiosk's requests run one at a time.
    * Limits (P2-9.13): a paused kiosk or operator is 429 KIOSK_SLOW_DOWN; 120 requests a minute
    * per kiosk; a request whose unknown cards would pass 30 in 10 minutes (the kiosk's or the
    * operator's) is refused whole.
@@ -211,7 +212,9 @@ export class KioskService {
         continue;
       }
       w.at = time.at;
-      const cardNo = normalizeCardNo(input.taps[w.index]!.cardNo, settings.kioskCardFormat);
+      // The tap's own format (the page sends its stored decimal as DECIMAL), else the institute's.
+      const sent = input.taps[w.index]!;
+      const cardNo = normalizeCardNo(sent.cardNo, sent.format ?? settings.kioskCardFormat);
       if (cardNo === null) {
         w.answer = { id: w.id, outcome: 'REFUSED', at: w.at.toISOString(), reason: 'CARD_FORMAT' };
         continue;

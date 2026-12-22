@@ -1,4 +1,9 @@
-import type { KioskTapAnswer, KioskTapsResult } from '@jantrik/shared';
+import {
+  normalizeCardNo,
+  type KioskCardFormat,
+  type KioskTapAnswer,
+  type KioskTapsResult,
+} from '@jantrik/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, NetworkError } from '@/lib/api/errors';
 import { KioskController, LIVE_MS, RECENT_MS } from './controller';
@@ -28,11 +33,11 @@ const T0 = Date.parse('2026-10-21T02:00:00Z');
 const KEY = queueKey('u1', 'ten1', 'dev1');
 const TAPS = '/attendance/kiosk/dev1/taps';
 
-type Sent = { taps: { id: string; cardNo: string; at?: string }[] };
+type Sent = { taps: { id: string; cardNo: string; format?: KioskCardFormat; at?: string }[] };
 type Handler = (body: Sent) => KioskTapsResult | Promise<KioskTapsResult>;
 
 /** A fake API: `/seen` answers the server time; taps go to `onTaps` (IN for each by default). */
-function harness(opts: { serverAhead?: number } = {}) {
+function harness(opts: { serverAhead?: number; cardFormat?: KioskCardFormat } = {}) {
   const ahead = opts.serverAhead ?? 0;
   const sent: Sent[] = [];
   const serverTime = () => new Date(Date.now() + ahead).toISOString();
@@ -53,7 +58,7 @@ function harness(opts: { serverAhead?: number } = {}) {
     userId: 'u1',
     tenantId: 'ten1',
     deviceId: 'dev1',
-    cardFormat: 'DECIMAL',
+    cardFormat: opts.cardFormat ?? 'DECIMAL',
     serverTime: serverTime(),
     sentAt: Date.now(),
     receivedAt: Date.now(),
@@ -90,12 +95,42 @@ describe('the kiosk at work', () => {
     expect(readQueue(KEY).taps.map((t) => t.cardNo)).toEqual(['3510000101']);
     expect(h.state().panel?.view.kind).toBe('SENDING');
     await settleAll();
-    expect(h.sent).toEqual([{ taps: [{ id: expect.any(String), cardNo: '3510000101' }] }]);
+    expect(h.sent).toEqual([
+      { taps: [{ id: expect.any(String), cardNo: '3510000101', format: 'DECIMAL' }] },
+    ]);
     expect(h.state().panel?.view).toMatchObject({ kind: 'IN', sound: 'IN' });
     expect(h.play).toHaveBeenCalledWith('IN');
     expect(h.state().queued).toBe(0);
     expect(store.has(KEY)).toBe(false);
     expect(h.state().recent).toHaveLength(1);
+    h.kiosk.dispose();
+  });
+
+  it('a HEX institute: the stored decimal goes with format DECIMAL, so the server reads the same card', async () => {
+    // A reader that types hex; the card is stored as 0xA60A0B95 in decimal.
+    const STORED = '2785676181';
+    const h = harness({ cardFormat: 'HEX' });
+    h.kiosk.start();
+    await settleAll();
+    h.kiosk.read('a6:0a:0b:95');
+    await settleAll();
+    // Then one queued while offline, sent later with its time.
+    h.answerWith(() => {
+      throw new NetworkError();
+    });
+    h.kiosk.read('A60A0B95');
+    await settleAll();
+    expect(readQueue(KEY).taps.map((t) => t.cardNo)).toEqual([STORED]);
+    h.answerWith((body) => ({
+      taps: body.taps.map((t) => ({ id: t.id, outcome: 'REPEAT', at: t.at! })),
+      serverTime: new Date().toISOString(),
+    }));
+    events.get('online')!();
+    await settleAll();
+    const posted = h.sent.flatMap((b) => b.taps);
+    expect(posted).toHaveLength(3);
+    // As the API normalises a tap: its own format, else the institute's (HEX here).
+    for (const t of posted) expect(normalizeCardNo(t.cardNo, t.format ?? 'HEX')).toBe(STORED);
     h.kiosk.dispose();
   });
 
@@ -141,7 +176,7 @@ describe('the kiosk at work', () => {
     }));
     events.get('online')!();
     await settleAll();
-    expect(h.sent.at(-1)).toEqual({ taps: stored });
+    expect(h.sent.at(-1)).toEqual({ taps: stored.map((t) => ({ ...t, format: 'DECIMAL' })) });
     expect(h.state().queued).toBe(0);
     expect(h.state().online).toBe(true);
     // A queued tap's answer comes long after: it does not take over the panel.
@@ -195,7 +230,7 @@ describe('the kiosk at work', () => {
       ['q6', 'q7', 'q8', 'q9', 'q10'],
       ['q11', 'q12'],
     ]);
-    expect(h.sent.flatMap((b) => b.taps)).toEqual(taps);
+    expect(h.sent.flatMap((b) => b.taps)).toEqual(taps.map((t) => ({ ...t, format: 'DECIMAL' })));
     expect(h.state().queued).toBe(0);
     h.kiosk.dispose();
   });

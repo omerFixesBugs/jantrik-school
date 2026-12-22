@@ -657,6 +657,43 @@ describe('card kiosk API', () => {
       expect((await punches(s.tenantId)).map((p) => p.deviceUserId)).toEqual(['103']);
     });
 
+    it('a HEX institute: the stored decimal with format DECIMAL and the hex as read find the same card', async () => {
+      const s = await setup({ kioskCardFormat: 'HEX' });
+      // The cards were added as a hex reader types them: stored in decimal.
+      const stored = BigInt(`0x${CARDS[0]}`).toString(10);
+      const card = await inTenant(s.tenantId, (tx) =>
+        tx.personCard.findFirstOrThrow({ where: { studentId: s.a[0]!.id, endedAt: null } }),
+      );
+      expect(card.cardNo).toBe(stored);
+      clock.set(at('07:50:00'));
+      // The page sends the number it stored, saying it is decimal: the right holder.
+      const [page] = (
+        await tapped(s.operator.token, s.kiosk.id, [
+          { id: 'page', cardNo: stored, format: 'DECIMAL' },
+        ])
+      ).taps;
+      expect(page).toMatchObject({
+        outcome: 'IN',
+        person: { kind: 'STUDENT', name: 'Student 1' },
+      });
+      clock.set(at('07:51:00'));
+      // The raw read without a format is read as the institute's (HEX): the same holder.
+      const [raw] = (await tapped(s.operator.token, s.kiosk.id, [{ id: 'raw', cardNo: CARDS[0]! }]))
+        .taps;
+      expect(raw).toMatchObject({
+        outcome: 'REPEAT',
+        at: iso('07:50:00'),
+        person: { kind: 'STUDENT', name: 'Student 1' },
+      });
+      // The decimal without its format would be read as hex: another number, nobody's.
+      expect((await one(s, stored)).outcome).toBe('UNKNOWN_CARD');
+      // A format of the tap's own outside the two is refused whole.
+      await tap(s.operator.token, s.kiosk.id, [
+        { id: 'bad', cardNo: stored, format: 'OCTAL' as 'HEX' },
+      ]).expect(400);
+      expect((await punches(s.tenantId)).map((p) => p.deviceUserId)).toEqual(['101']);
+    });
+
     it('a queued tap 15 minutes late is stored and makes an arrival, but sends no entry SMS', async () => {
       const s = await setup();
       clock.set(at('08:05:00'));

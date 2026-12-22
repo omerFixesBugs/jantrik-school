@@ -3,6 +3,7 @@ import {
   type KioskCardFormat,
   type KioskSeenResult,
   type KioskTapAnswer,
+  type KioskTapsInput,
   type KioskTapsResult,
 } from '@jantrik/shared';
 import { ApiError, NetworkError, SignedOutError, TenantChangedError } from '@/lib/api/errors';
@@ -221,6 +222,8 @@ export class KioskController {
   /** A number the reader typed (it passed the reader check). */
   read(raw: string) {
     if (this.disposed || this.state.stopped) return;
+    // Normalised once, with the format the kiosk opened with: queued as the decimal the API stores
+    // (so a format changed while taps wait cannot change them) and sent as DECIMAL.
     const cardNo = normalizeCardNo(raw, this.o.cardFormat);
     if (cardNo === null) {
       this.show(randomId(), badReadPanel(raw));
@@ -295,9 +298,13 @@ export class KioskController {
   private async send(chunk: QueuedTap[]): Promise<boolean> {
     this.inflight = true;
     const live = this.live && chunk.some((t) => t.id === this.live!.id) ? this.live : null;
-    // The tap sent at once takes the server's time; anything that waited sends its own.
-    const taps = chunk.map((t) =>
-      live && t.id === live.id && !live.tried ? { id: t.id, cardNo: t.cardNo } : t,
+    // The tap sent at once takes the server's time; anything that waited sends its own. The number
+    // is the one normalised and stored here (decimal): it says so, or a HEX institute would read
+    // it again as hex (another number, or someone else's card).
+    const taps: KioskTapsInput['taps'] = chunk.map((t) =>
+      live && t.id === live.id && !live.tried
+        ? { id: t.id, cardNo: t.cardNo, format: 'DECIMAL' }
+        : { id: t.id, cardNo: t.cardNo, format: 'DECIMAL', at: t.at },
     );
     if (live) live.tried = true;
     const sentAt = this.now();

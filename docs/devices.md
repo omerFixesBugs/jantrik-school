@@ -922,7 +922,7 @@ GUARDIAN 403). A kiosk that is switched off, a terminal or another institute's i
 | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /attendance/kiosks`                        | the active kiosks, by name: id, name, gate, direction, last seen                                                                                           |
 | `GET /attendance/kiosk/:deviceId/config`        | the kiosk, the three kiosk settings (repeat minutes, out from, card format), the server's time, the institute's words for class, section and roll (bn, en) |
-| `POST /attendance/kiosk/:deviceId/taps`         | `{taps: [{id, cardNo, at?}]}`, 1 to 50; each answered in the order sent, plus the server's time                                                            |
+| `POST /attendance/kiosk/:deviceId/taps`         | `{taps: [{id, cardNo, format?, at?}]}`, 1 to 50; each answered in the order sent, plus the server's time                                                   |
 | `POST /attendance/kiosk/:deviceId/seen`         | the page's heartbeat (every 60 s): `kiosk_seen`, so the cutoff counts the kiosk as a device seen recently                                                  |
 | `GET /attendance/kiosk/:deviceId/photo/:ticket` | the tapped student's photo, by a ticket from a tap's answer                                                                                                |
 
@@ -932,7 +932,11 @@ lock, so one kiosk's requests never interleave:
 1. **The time:** `at` (a queued tap's, ISO with an offset) or the server's now; not more than 12
    hours old (REFUSED `TOO_OLD`); up to a minute ahead (a drifting browser clock) taken as now,
    further ahead REFUSED `FUTURE`; kept to the second.
-2. **The number:** `normalizeCardNo` with the institute's card format (REFUSED `CARD_FORMAT`).
+2. **The number:** `normalizeCardNo` with the tap's `format` (`DECIMAL` or `HEX`), else the
+   institute's card format (REFUSED `CARD_FORMAT`). The kiosk page normalises a read once, queues
+   that decimal (so a format changed while taps wait cannot change them) and sends it with
+   `format: 'DECIMAL'`: sent without it, a HEX institute would read the decimal again as hex,
+   another number or someone else's card. A tap without `format` is a number as a reader types it.
 3. **The holder:** the active card with that number in this institute (`UNKNOWN_CARD`
    otherwise; another institute's card is unknown here). A student who is deleted, not ACTIVE or
    not enrolled this year, or a staff member with no active staff role, is `NOT_ACTIVE`, as
