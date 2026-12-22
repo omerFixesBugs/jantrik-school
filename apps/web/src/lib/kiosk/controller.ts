@@ -62,7 +62,10 @@ export interface KioskOptions {
   userId: string;
   tenantId: string;
   deviceId: string;
+  /** The institute's card format when the kiosk opened (the heartbeat answers it again). */
   cardFormat: KioskCardFormat;
+  /** The heartbeat answered another card format: the page reads its config again. */
+  onConfigChange?: () => void;
   /** The config's server time and when its request went and came back: the first correction. */
   serverTime: string;
   sentAt: number;
@@ -105,7 +108,7 @@ export const REQUEST_TIMEOUT_MS = 15_000;
  * - Network errors, 5xx and a request with no answer in REQUEST_TIMEOUT_MS retry with backoff
  *   (2 s … 60 s), on `online` and when the tab becomes visible; a 429 keeps the chunk and waits
  *   the pause it names.
- * - The clock is corrected by every answer's server time.
+ * - The clock is corrected by every answer's server time; the card format by every heartbeat.
  */
 export class KioskController {
   private queue: KioskQueueState;
@@ -126,11 +129,14 @@ export class KioskController {
    * are the tap on it. The value is when each was read (ms, this browser's clock).
    */
   private readonly live = new Map<string, number>();
+  /** The card format reads are normalised with: the config's, then each heartbeat's. */
+  private format: KioskCardFormat;
   private readonly now: () => number;
 
   constructor(private readonly o: KioskOptions) {
     this.now = o.now ?? Date.now;
     this.offset = clockOffset(o.serverTime, o.sentAt, o.receivedAt);
+    this.format = o.cardFormat;
     this.key = `jantrik.kiosk:${o.userId}:${o.tenantId}:${o.deviceId}`;
     this.queue = readQueue(this.key);
     this.state = {
@@ -235,9 +241,9 @@ export class KioskController {
   /** A number the reader typed (it passed the reader check). */
   read(raw: string) {
     if (this.disposed || this.state.stopped) return;
-    // Normalised once, with the format the kiosk opened with: queued as the decimal the API stores
-    // (so a format changed while taps wait cannot change them) and sent as DECIMAL.
-    const cardNo = normalizeCardNo(raw, this.o.cardFormat);
+    // Normalised once, with the institute's format as last heard: queued as the decimal the API
+    // stores (so a format changed while taps wait cannot change them) and sent as DECIMAL.
+    const cardNo = normalizeCardNo(raw, this.format);
     if (cardNo === null) {
       this.show(randomId(), badReadPanel(raw));
       return;
@@ -433,6 +439,11 @@ export class KioskController {
         method: 'POST',
       });
       this.offset = clockOffset(res.serverTime, sentAt, this.now());
+      // The format changed while the page stays open (it may for days): reads use the new one.
+      if (res.cardFormat && res.cardFormat !== this.format) {
+        this.format = res.cardFormat;
+        this.o.onConfigChange?.();
+      }
       const wasOffline = !this.state.online;
       this.set({ online: true });
       // The server is back while a retry waits: send now.

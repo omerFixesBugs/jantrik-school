@@ -167,7 +167,8 @@ export class KioskService {
 
   /**
    * The page's heartbeat (every 60 s): the kiosk's last_seen_at, so the cutoff counts an open
-   * kiosk as a device seen recently. Lists the institute for the minute tick again.
+   * kiosk as a device seen recently. Lists the institute for the minute tick again. Answers the
+   * card format, so a page left open for days reads with the institute's format of now.
    */
   async seen(deviceId: string): Promise<KioskSeenResult> {
     const now = this.clock.now();
@@ -179,7 +180,8 @@ export class KioskService {
       throw error;
     }
     await this.listInstitute(now);
-    return { serverTime: now.toISOString() };
+    const { settings } = await this.settings.load();
+    return { serverTime: now.toISOString(), cardFormat: settings.kioskCardFormat };
   }
 
   /**

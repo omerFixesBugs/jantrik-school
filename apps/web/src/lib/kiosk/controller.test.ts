@@ -6,7 +6,7 @@ import {
 } from '@jantrik/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, NetworkError } from '@/lib/api/errors';
-import { KioskController, LIVE_MS, RECENT_MS } from './controller';
+import { KioskController, LIVE_MS, RECENT_MS, SEEN_EVERY_MS } from './controller';
 import { queueKey, readQueue, writeQueue, type QueuedTap } from './queue';
 
 // The page's storage and events, as the controller uses them (no browser here).
@@ -40,19 +40,22 @@ type Handler = (body: Sent) => KioskTapsResult | Promise<KioskTapsResult>;
 function harness(opts: { serverAhead?: number; cardFormat?: KioskCardFormat } = {}) {
   const ahead = opts.serverAhead ?? 0;
   const sent: Sent[] = [];
+  // The institute's card format as the heartbeat answers it.
+  let format: KioskCardFormat = opts.cardFormat ?? 'DECIMAL';
   const serverTime = () => new Date(Date.now() + ahead).toISOString();
   let onTaps: Handler = (body) => ({
     taps: body.taps.map((t): KioskTapAnswer => ({ id: t.id, outcome: 'IN', at: serverTime() })),
     serverTime: serverTime(),
   });
   const api = vi.fn(async (path: string, init?: { json?: unknown }) => {
-    if (path.endsWith('/seen')) return { serverTime: serverTime() };
+    if (path.endsWith('/seen')) return { serverTime: serverTime(), cardFormat: format };
     expect(path).toBe(TAPS);
     const body = init!.json as Sent;
     sent.push(structuredClone(body));
     return onTaps(body);
   });
   const play = vi.fn();
+  const onConfigChange = vi.fn();
   const kiosk = new KioskController({
     api: api as never,
     userId: 'u1',
@@ -63,13 +66,16 @@ function harness(opts: { serverAhead?: number; cardFormat?: KioskCardFormat } = 
     sentAt: Date.now(),
     receivedAt: Date.now(),
     play,
+    onConfigChange,
   });
   return {
     kiosk,
     api,
     play,
+    onConfigChange,
     sent,
     answerWith: (h: Handler) => (onTaps = h),
+    setFormat: (f: KioskCardFormat) => (format = f),
     state: () => kiosk.getSnapshot(),
   };
 }
@@ -173,6 +179,31 @@ describe('the kiosk at work', () => {
     expect(posted).toHaveLength(3);
     // As the API normalises a tap: its own format, else the institute's (HEX here).
     for (const t of posted) expect(normalizeCardNo(t.cardNo, t.format ?? 'HEX')).toBe(STORED);
+    h.kiosk.dispose();
+  });
+
+  it('a card format changed while the kiosk runs is read with from the next heartbeat', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    expect(h.onConfigChange).not.toHaveBeenCalled();
+    // Still DECIMAL: a hex read is refused on the spot.
+    h.kiosk.read('A60A0B95');
+    expect(h.state().panel?.view).toMatchObject({ kind: 'REFUSED', reason: 'CARD_FORMAT' });
+    // The institute switches to HEX; the next heartbeat says so.
+    h.setFormat('HEX');
+    await vi.advanceTimersByTimeAsync(SEEN_EVERY_MS);
+    expect(h.onConfigChange).toHaveBeenCalledTimes(1);
+    h.kiosk.read('A60A0B95');
+    await settleAll();
+    expect(h.sent.at(-1)!.taps[0]).toMatchObject({ cardNo: '2785676181', format: 'DECIMAL' });
+    // An all-digit read is hex now too: not the decimal it used to be.
+    h.kiosk.read('12345678');
+    await settleAll();
+    expect(h.sent.at(-1)!.taps[0]).toMatchObject({ cardNo: '305419896', format: 'DECIMAL' });
+    // The same format again: no reload.
+    await vi.advanceTimersByTimeAsync(SEEN_EVERY_MS);
+    expect(h.onConfigChange).toHaveBeenCalledTimes(1);
     h.kiosk.dispose();
   });
 

@@ -927,7 +927,7 @@ GUARDIAN 403). A kiosk that is switched off, a terminal or another institute's i
 | `GET /attendance/kiosks`                        | the active kiosks, by name: id, name, gate, direction, last seen                                                                                           |
 | `GET /attendance/kiosk/:deviceId/config`        | the kiosk, the three kiosk settings (repeat minutes, out from, card format), the server's time, the institute's words for class, section and roll (bn, en) |
 | `POST /attendance/kiosk/:deviceId/taps`         | `{taps: [{id, cardNo, format?, at?}]}`, 1 to 50; each answered in the order sent, plus the server's time                                                   |
-| `POST /attendance/kiosk/:deviceId/seen`         | the page's heartbeat (every 60 s): `kiosk_seen`, so the cutoff counts the kiosk as a device seen recently                                                  |
+| `POST /attendance/kiosk/:deviceId/seen`         | the page's heartbeat (every 60 s): `kiosk_seen`, so the cutoff counts the kiosk as a device seen recently; answers the server's time and the card format   |
 | `GET /attendance/kiosk/:deviceId/photo/:ticket` | the tapped student's photo, by a ticket from a tap's answer                                                                                                |
 
 **A tap**, decided in time order (a queued batch may arrive in any order), under the kiosk's row
@@ -1068,9 +1068,10 @@ nothing.
   retry. A live tap whose answer is lost (the network drops after the server stored it) is sent
   again as the same punch: the server answers REPEAT ("already recorded") and stores nothing, and
   its direction does not change if `kiosk_out_from` has passed meanwhile.
-- **The number** is normalised once, with the format the kiosk opened with, and queued as the
-  decimal the API stores; the page sends it with `format: 'DECIMAL'` (above, "A tap"), so a format
-  changed while taps wait cannot change them.
+- **The number** is normalised once, with the institute's card format as last heard (the config,
+  then every `…/seen`, so a page left open for days follows a change within a minute), and queued
+  as the decimal the API stores; the page sends it with `format: 'DECIMAL'` (above, "A tap"), so a
+  format changed while taps wait cannot change them.
 - **The clock:** a tap's time is the browser's clock corrected by the server's time of the last
   answer (the config, every tap request and the 60-second `…/seen`), so a wrong PC clock does not
   move taps.

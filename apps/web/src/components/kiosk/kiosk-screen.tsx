@@ -96,6 +96,8 @@ export function KioskScreen({ deviceId }: { deviceId: string }) {
         sentAt,
         receivedAt,
         play: (sound) => playTone(audio, sound),
+        // The card format changed: the name, direction and words are read again too.
+        onConfigChange: () => void loaded.refetch(),
       }),
     );
     if (document.fullscreenEnabled && !document.fullscreenElement) {

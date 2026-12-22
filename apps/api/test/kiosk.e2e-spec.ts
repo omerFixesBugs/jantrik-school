@@ -472,7 +472,7 @@ describe('card kiosk API', () => {
       clock.set(at('07:20:00'));
       expect(
         (await post(s.operator.token, `/attendance/kiosk/${s.kiosk.id}/seen`).expect(200)).body,
-      ).toEqual({ serverTime: iso('07:20:00') });
+      ).toEqual({ serverTime: iso('07:20:00'), cardFormat: 'DECIMAL' });
       const [kiosk] = (await get(s.operator.token, '/attendance/kiosks').expect(200))
         .body as KioskView[];
       expect(kiosk!.lastSeenAt).toBe(iso('07:20:00'));
@@ -727,6 +727,10 @@ describe('card kiosk API', () => {
         { id: 'bad', cardNo: stored, format: 'OCTAL' as 'HEX' },
       ]).expect(400);
       expect((await punches(s.tenantId)).map((p) => p.deviceUserId)).toEqual(['101']);
+      // The heartbeat says the format, so a page left open reads with the institute's of now.
+      expect(
+        (await post(s.operator.token, `/attendance/kiosk/${s.kiosk.id}/seen`).expect(200)).body,
+      ).toMatchObject({ cardFormat: 'HEX' });
     });
 
     it('a queued tap 15 minutes late is stored and makes an arrival, but sends no entry SMS', async () => {
