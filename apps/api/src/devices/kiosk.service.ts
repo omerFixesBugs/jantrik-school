@@ -158,11 +158,11 @@ export class KioskService {
    */
   async taps(deviceId: string, input: KioskTaps, res: Response): Promise<KioskTapsResult> {
     const tenantId = this.context.requirePrincipal().tenantId!;
-    await this.checkLimits(tenantId, deviceId, res);
-    const now = this.clock.now();
-    const tenant = await this.settings.load();
+    // The limits' keys come from the database's id (lower case), never the route's spelling.
     const kiosk = await this.lockKiosk(deviceId);
-    const { settings, timezone } = tenant;
+    await this.checkLimits(tenantId, kiosk.id, res);
+    const now = this.clock.now();
+    const { settings, timezone } = await this.settings.load();
 
     const work: Work[] = input.taps.map((t, index) => ({ index, id: t.id, at: t.at ?? now }));
     const numbers = new Map<Work, string>();

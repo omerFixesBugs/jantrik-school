@@ -16,6 +16,7 @@ import {
   Res,
   UploadedFile,
   UseInterceptors,
+  type PipeTransform,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
@@ -429,6 +430,15 @@ export class PersonCardsController {
 }
 
 /**
+ * A kiosk's id, checked and in lower case as the database returns it (donations' pattern): the
+ * kiosk's limit keys and photo tickets compare ids as strings (review round 1 of #183).
+ */
+const lowerCase: PipeTransform<string, string> = {
+  transform: (value: string) => value.toLowerCase(),
+};
+const KioskId = () => Param('deviceId', ParseUUIDPipe, lowerCase);
+
+/**
  * The card kiosk (phase 2 item 9b-2, docs/devices.md → Card kiosk): OWNER, ADMIN and STAFF (P2-9.10:
  * a dedicated STAFF account per kiosk is advised; teachers are not operators), module ATTENDANCE.
  * A tap answers only what the kiosk's panel shows; the photo comes through a short ticket, since
@@ -450,7 +460,7 @@ export class KioskController {
   }
 
   @Get('kiosk/:deviceId/config')
-  config(@Param('deviceId', ParseUUIDPipe) deviceId: string): Promise<KioskConfig> {
+  config(@KioskId() deviceId: string): Promise<KioskConfig> {
     return this.kiosk.config(deviceId);
   }
 
@@ -458,7 +468,7 @@ export class KioskController {
   @Post('kiosk/:deviceId/taps')
   @HttpCode(200)
   taps(
-    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @KioskId() deviceId: string,
     @Body() dto: KioskTapsDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<KioskTapsResult> {
@@ -468,14 +478,14 @@ export class KioskController {
   /** The page's heartbeat, every 60 seconds. */
   @Post('kiosk/:deviceId/seen')
   @HttpCode(200)
-  seen(@Param('deviceId', ParseUUIDPipe) deviceId: string): Promise<KioskSeenResult> {
+  seen(@KioskId() deviceId: string): Promise<KioskSeenResult> {
     return this.kiosk.seen(deviceId);
   }
 
   /** The tapped student's photo (JPEG) through the tap's ticket (120 seconds, this user only). */
   @Get('kiosk/:deviceId/photo/:ticket')
   async photo(
-    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @KioskId() deviceId: string,
     @Param('ticket') ticket: string,
     @Req() req: Request,
     @Res() res: Response,
