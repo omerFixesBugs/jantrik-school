@@ -109,14 +109,6 @@ describe('card kiosk API', () => {
   /** One live tap of a card at the clock's time, on the setup's kiosk unless another is given. */
   const one = async (s: Setup, cardNo: string, kioskId = s.kiosk.id) =>
     (await tapped(s.operator.token, kioskId, [{ id: 't', cardNo }])).taps[0]!;
-  const putSettings = async (token: string, change: Partial<AttendanceSettings>) => {
-    const current = (await get(token, '/attendance/settings').expect(200)).body as object;
-    await http(h)
-      .put('/attendance/settings')
-      .set(bearer(token))
-      .send({ ...current, ...change })
-      .expect(200);
-  };
 
   const punches = (tenantId: string) =>
     inTenant(tenantId, (tx) =>
