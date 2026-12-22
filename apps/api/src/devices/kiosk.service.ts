@@ -62,9 +62,11 @@ const photoKey = (ticket: string) => `kiosk:photo:${ticket}`;
 /**
  * Reserves a request's unknown cards in two 10-minute windows at once, the kiosk's and the
  * operator's (KEYS[1], KEYS[2]; their pauses KEYS[3], KEYS[4]). ARGV: the count, the limit, the
- * window and the pause in seconds. When either window would pass the limit, nothing is counted,
- * that window's pause is set and 0 is returned: the request is refused whole. Otherwise both are
- * counted (a window reaching the limit pauses its owner) and 1 is returned.
+ * window and the pause in seconds. When either window would pass the limit, that window is spent
+ * to the limit (keeping its end; a new one runs its full length), its pause is set and 0 is
+ * returned: the request is refused whole. A refusal says every number in it is nobody's, so it is
+ * not free: for the rest of that window any request with an unknown card is refused. Otherwise
+ * both are counted (a window reaching the limit pauses its owner) and 1 is returned.
  */
 const RESERVE_UNKNOWN = `
 local n = tonumber(ARGV[1])
@@ -72,6 +74,11 @@ local limit = tonumber(ARGV[2])
 local refused = false
 for i = 1, 2 do
   if tonumber(redis.call('GET', KEYS[i]) or '0') + n > limit then
+    if redis.call('EXISTS', KEYS[i]) == 1 then
+      redis.call('SET', KEYS[i], limit, 'KEEPTTL')
+    else
+      redis.call('SET', KEYS[i], limit, 'EX', ARGV[3])
+    end
     redis.call('SET', KEYS[i + 2], '1', 'EX', ARGV[4])
     refused = true
   end
@@ -335,12 +342,15 @@ export class KioskService {
   /**
    * Reserves this request's unknown cards, atomically, in the kiosk's 10-minute window and the
    * operator's (the same 30 across every kiosk of the institute, so one account cannot multiply
-   * the budget; 9c keys a kiosk login's on its credential). When either would pass 30, nothing is
-   * counted, that one pauses for 2 minutes and the whole request is refused (P2-9.13): the
-   * transaction rolls back, so nothing is stored and nobody is named, and guessing numbers cannot
-   * fish out more than 30 names in 10 minutes. A window reaching 30 pauses its owner too; a pause
-   * does not reset the window. Counted before the commit: a request that then fails (409 BUSY,
-   * say) has its unknown cards counted again when retried, which errs on the safe side.
+   * the budget; 9c keys a kiosk login's on its credential). When either would pass 30, that one is
+   * spent to 30 for the rest of its window and pauses for 2 minutes, and the whole request is
+   * refused (P2-9.13): the transaction rolls back, so nothing is stored and nobody is named. So
+   * guessing numbers can neither fish out more than 30 names in 10 minutes nor learn, through
+   * refusals, more than about 31 unassigned numbers a window; known cards pass once the pause is
+   * over. A window reaching 30 pauses its owner too; a pause does not reset the window. Counted
+   * before the commit: a request that then fails (409 BUSY, say) has its unknown cards counted
+   * again when retried, which errs on the safe side. Redis is called under the kiosk's row lock:
+   * a hung Redis holds that kiosk's requests until the transaction's timeout, no other kiosk's.
    */
   private async reserveUnknown(keys: LimitKeys, n: number, res: Response): Promise<void> {
     const reserved = await this.redis.eval(
