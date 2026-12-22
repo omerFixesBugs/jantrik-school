@@ -1683,7 +1683,7 @@ the docs ride with it.
     tablet with a camera, fills them in: a fragment never reaches a server or its logs) and
     `/kiosk`, the 9b-2 screen with its API switched to `/api/kiosk/*`: no shell, no user menu, its
     queue
-    `jantrik.kiosk:login-<login>:<institute>:<kiosk>`. A revoked login stops the page ("pair this
+    `jantrik.kiosk:login-<login>:login:<kiosk>`. A revoked login stops the page ("pair this
     tablet again"). The kiosk's menu on the devices screen gains **Tablet logins**: Pair a tablet
     (the code, large, with its countdown, the link and its QR, then when it was used or that it
     expired unused) and the logins (name, who paired it and when, last used and from where) with

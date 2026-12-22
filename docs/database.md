@@ -344,7 +344,8 @@ references such as `sections.shift_id`. A row can only point at rows of its own 
   `import_store_punches` (device log import) takes a device id, but only inside the signed
   context: it finds the device by that id within `app_current_tenant_id()` (the uuid-argument
   exception list names it). So do the card kiosk's `kiosk_store_punches` and `kiosk_seen`
-  (phase 2 item 9a; `KIOSK_UUID_ARGS`). `test/schema-safety.test.ts` fails on any other definer function that takes a tenant/uuid
+  (phase 2 item 9a; `KIOSK_UUID_ARGS`; since 9c they also take a kiosk login's id, checked
+  within that institute). `test/schema-safety.test.ts` fails on any other definer function that takes a tenant/uuid
   argument or isn't scoped by context.
 - **Every definer function** pins exactly `search_path = pg_catalog, public, pg_temp`, and PUBLIC
   may not run it (`schema-safety.test.ts` checks every one).
@@ -748,9 +749,35 @@ composite keys, every foreign key `ON UPDATE RESTRICT`), migration `202610290000
     `last_flood_at`/`last_flood_dropped`. `stored` is true for the rows this call stored;
     `flags` is the stored punch's (this call's or an earlier one's), NULL for a dropped row.
   - **`kiosk_seen(device_id, now)`**: the kiosk page's heartbeat; sets `last_seen_at` only.
+- **Kiosk logins, 9c** (phase 2 item 9, Tier C, [devices.md](devices.md) → Kiosk login,
+  [auth.md](auth.md) → Kiosk logins; migration `20261222213030_kiosk_credentials`).
+  - **`kiosk_credentials`**: a tablet's login of a kiosk (`(tenant_id, device_id)` →
+    `attendance_devices`): `token_hash` (the SHA-256 of its token, `^[0-9a-f]{64}$`, unique), a
+    `name` (one plain line of 1 to 60, no control or direction marks), `created_by_id`,
+    `last_used_at`, `last_ip` (inet), and `revoked_at` with `revoked_by_id` (both or neither,
+    `kiosk_credentials_revoked`). Forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE
+(tenant_id, id)`, every key `ON DELETE RESTRICT ON UPDATE RESTRICT`. Grants: `jantrik_app`
+    `SELECT, INSERT` and `UPDATE (last_used_at, last_ip, revoked_at, revoked_by_id,
+updated_at)` only, **no DELETE** (a revoked login keeps its row); `jantrik_ingest` (the kiosk
+    functions' owner) `SELECT (id, tenant_id, device_id, revoked_at)` only. `jantrik_app` reads
+    `token_hash` (the login is found through RLS in the institute the cookie names, so no new
+    definer function reads a hash before any context exists): a hash of 256 random bits opens
+    nothing. Exit: `WORKING` with `token_hash` left out (`src/exit/tables.ts`); audit entity
+    `kiosk_credential`, NOT_YET_LISTED in the retention list.
+  - **`kiosk_store_punches` and `kiosk_seen` take the login**: a last argument `p_credential_id
+uuid DEFAULT NULL` (the old overloads dropped, as `jantrik_ingest`, so their grants go with
+    them; EXECUTE for `jantrik_app` only, pinned, as before). A person's request (the institute
+    and the person signed) passes no login, as in 9b-2; a kiosk login's request (the institute
+    signed, no person) passes its login, which must be an active one (not revoked) of that kiosk
+    in the context's institute, read under the kiosk's lock (which switching the kiosk off, and so
+    revoking its logins, waits for): otherwise 42501 `KIOSK_LOGIN_REFUSED`. Neither a person nor
+    a login (a job's context), or both: 42501 `KIOSK_NO_CONTEXT`. The rest of 9a's bodies is
+    unchanged. A login is a parameter, not part of the signed context: inside its institute any
+    request could already run them as its person, so naming one gives nothing more; it lets the
+    database refuse a revoked login.
 - Tests: `packages/db/test/devices-rls.test.ts`, `ingest-functions.test.ts`,
-  `device-log-import.test.ts`, `kiosk-punches.test.ts`; the table list and the ingest checks in
-  `schema-safety.test.ts`.
+  `device-log-import.test.ts`, `kiosk-punches.test.ts`, `kiosk-credentials-rls.test.ts`; the
+  table list and the ingest checks in `schema-safety.test.ts`.
 
 ### Staff attendance (step 11)
 
