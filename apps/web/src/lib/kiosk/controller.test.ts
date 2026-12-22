@@ -77,6 +77,39 @@ function harness(opts: { serverAhead?: number; cardFormat?: KioskCardFormat } = 
 /** Lets the fake API's promises settle. */
 const settleAll = () => vi.advanceTimersByTimeAsync(0);
 
+/** A student the fake server finds for a card. */
+const holder = (cardNo: string) => ({
+  kind: 'STUDENT' as const,
+  name: `Holder of ${cardNo}`,
+  nameBn: null,
+  classLevel: null,
+  section: null,
+  roll: null,
+  photo: null,
+});
+
+/** A server that answers each request only when the test says so (IN for every tap). */
+function heldAnswers(h: ReturnType<typeof harness>) {
+  const pending: (() => void)[] = [];
+  h.answerWith(
+    (body) =>
+      new Promise((resolve) =>
+        pending.push(() =>
+          resolve({
+            taps: body.taps.map((t): KioskTapAnswer => ({
+              id: t.id,
+              outcome: 'IN',
+              at: new Date().toISOString(),
+              person: holder(t.cardNo),
+            })),
+            serverTime: new Date().toISOString(),
+          }),
+        ),
+      ),
+  );
+  return { answerNext: () => pending.shift()!() };
+}
+
 describe('the kiosk at work', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -131,6 +164,49 @@ describe('the kiosk at work', () => {
     expect(posted).toHaveLength(3);
     // As the API normalises a tap: its own format, else the institute's (HEX here).
     for (const t of posted) expect(normalizeCardNo(t.cardNo, t.format ?? 'HEX')).toBe(STORED);
+    h.kiosk.dispose();
+  });
+
+  it('a busy gate: each tap keeps its own panel and tone; an earlier answer updates its row', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    const server = heldAnswers(h);
+    h.kiosk.read('3510000101'); // A: sent at once
+    await settleAll();
+    const a = h.state().panel!.id;
+    await vi.advanceTimersByTimeAsync(800);
+    h.kiosk.read('3510000102'); // B, while A's request is in flight: a normal tap, not "saved"
+    const b = h.state().panel!.id;
+    expect(h.state().panel?.view.kind).toBe('SENDING');
+    expect(h.play).not.toHaveBeenCalled();
+
+    server.answerNext(); // A's answer: A's row, not the panel, and no tone
+    await settleAll();
+    expect(h.state().panel).toMatchObject({ id: b, view: { kind: 'SENDING' } });
+    expect(h.state().recent.find((r) => r.id === a)?.view).toMatchObject({
+      kind: 'IN',
+      person: { name: 'Holder of 3510000101' },
+    });
+    expect(h.play).not.toHaveBeenCalled();
+    // B went right after A.
+    expect(h.sent.map((x) => x.taps.map((t) => t.cardNo))).toEqual([
+      ['3510000101'],
+      ['3510000102'],
+    ]);
+
+    server.answerNext(); // B's answer: B's panel and B's tone
+    await settleAll();
+    expect(h.state().panel).toMatchObject({
+      id: b,
+      view: { kind: 'IN', person: { name: 'Holder of 3510000102' } },
+    });
+    expect(h.play.mock.calls).toEqual([['IN']]);
+    expect(h.state().recent.map((r) => [r.id, r.view.kind])).toEqual([
+      [b, 'IN'],
+      [a, 'IN'],
+    ]);
+    expect(h.state().queued).toBe(0);
     h.kiosk.dispose();
   });
 
