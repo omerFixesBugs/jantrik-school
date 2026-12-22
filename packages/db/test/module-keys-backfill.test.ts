@@ -124,13 +124,7 @@ describe('module keys: the four on for existing institutes (migration)', () => {
       expect(s.platformLogs).toHaveLength(KEYS.length);
       expect(s.platformLogs.every((l) => l.ip === null)).toBe(true);
       expect(
-        s.instituteLogs.map((l) => [
-          l.actorUserId,
-          l.entityId,
-          l.action,
-          l.oldValues,
-          l.newValues,
-        ]),
+        s.instituteLogs.map((l) => [l.actorUserId, l.entityId, l.action, l.oldValues, l.newValues]),
       ).toEqual(
         expect.arrayContaining(
           KEYS.map((k) => [
