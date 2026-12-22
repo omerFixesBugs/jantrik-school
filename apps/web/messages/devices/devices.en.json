@@ -41,7 +41,9 @@
       "OFFLINE": "Offline",
       "OFFLINE_FOR": "Offline {duration}",
       "NEVER_CONNECTED": "Not connected yet",
-      "INACTIVE": "Switched off"
+      "INACTIVE": "Switched off",
+      "KIOSK_CLOSED": "Not open now",
+      "KIOSK_NEVER_OPENED": "Not opened yet"
     },
     "direction": {
       "IN": "Entry",
@@ -142,7 +144,7 @@
       "gateHint": "Optional, for example: Main building",
       "direction": "Attendance direction",
       "directionHint": "Both ways: the morning entry and the afternoon exit both happen on this device.",
-      "directionHintKiosk": "Both ways: a tap before noon (12:00, an attendance setting) is an entry, a later one an exit.",
+      "directionHintKiosk": "Both ways: a tap before the institute’s exit time (an attendance setting) is an entry, a later one an exit.",
       "connection": "How it connects",
       "connectionAdms": "ADMS (sends its punches over the internet)",
       "connectionFile": "No ADMS (file import only)",
