@@ -33,7 +33,7 @@ import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage } from '@/lib/hooks';
 import { KioskController, type KioskState } from '@/lib/kiosk/controller';
-import { queueKey, readQueue } from '@/lib/kiosk/queue';
+import { otherAccountsWaiting, queueKey, readQueue } from '@/lib/kiosk/queue';
 import { CardReader } from '@/lib/kiosk/reader';
 import { makeAudio, playTone } from '@/lib/kiosk/tones';
 import { cn } from '@/lib/utils';
@@ -120,6 +120,11 @@ export function KioskScreen({ deviceId }: { deviceId: string }) {
           ? readQueue(queueKey(userId, tenantId, loaded.data.config.kiosk.id)).taps.length
           : 0
       }
+      otherQueued={
+        userId && tenantId && loaded.data
+          ? otherAccountsWaiting(userId, tenantId, loaded.data.config.kiosk.id)
+          : 0
+      }
       onStart={start}
       onRetry={() => void loaded.refetch()}
     />
@@ -131,6 +136,7 @@ function StartScreen({
   error,
   pending,
   queued,
+  otherQueued,
   onStart,
   onRetry,
 }: {
@@ -138,6 +144,8 @@ function StartScreen({
   error: unknown;
   pending: boolean;
   queued: number;
+  /** Taps another account left here for this kiosk: only they can send them. */
+  otherQueued: number;
   onStart: () => void;
   onRetry: () => void;
 }) {
@@ -172,6 +180,12 @@ function StartScreen({
               <Pill tone="info">
                 <CloudUploadIcon aria-hidden className="size-3.5" />
                 {t('start.queued', { count: formatCount(queued, locale) })}
+              </Pill>
+            )}
+            {otherQueued > 0 && (
+              <Pill tone="warning" className="whitespace-normal">
+                <CloudUploadIcon aria-hidden className="size-3.5" />
+                {t('start.otherQueued', { count: formatCount(otherQueued, locale) })}
               </Pill>
             )}
             <Button

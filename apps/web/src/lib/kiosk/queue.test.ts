@@ -8,6 +8,7 @@ import {
   emptyQueue,
   enqueue,
   nextChunk,
+  otherAccountsWaiting,
   pruneOld,
   queueKey,
   readQueue,
@@ -25,6 +26,10 @@ Object.assign(globalThis, {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
       removeItem: (k: string) => void store.delete(k),
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() {
+        return store.size;
+      },
     },
   },
 });
@@ -166,5 +171,21 @@ describe('the kiosk queue', () => {
       }),
     );
     expect(readQueue(key)).toEqual({ v: 1, taps: [tap(1)], dropped: 0 });
+  });
+});
+
+describe("another account's taps in this browser", () => {
+  beforeEach(() => store.clear());
+
+  it("counts the taps other accounts left for this kiosk, not this account's or other kiosks'", () => {
+    writeQueue(queueKey('u1', 'ten1', 'dev1'), queueOf(2));
+    writeQueue(queueKey('u2', 'ten1', 'dev1'), queueOf(3));
+    writeQueue(queueKey('u3', 'ten1', 'dev1'), queueOf(1));
+    writeQueue(queueKey('u2', 'ten1', 'dev2'), queueOf(4));
+    writeQueue(queueKey('u2', 'ten2', 'dev1'), queueOf(5));
+    store.set('jantrik.other', 'x');
+    expect(otherAccountsWaiting('u1', 'ten1', 'dev1')).toBe(4);
+    expect(otherAccountsWaiting('u2', 'ten1', 'dev1')).toBe(3);
+    expect(otherAccountsWaiting('u1', 'ten1', 'dev3')).toBe(0);
   });
 });

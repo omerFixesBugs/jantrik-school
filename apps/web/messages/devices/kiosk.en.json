@@ -26,6 +26,7 @@
       "start": "Start",
       "back": "Back to the kiosks",
       "queued": "Taps saved on this computer, to be sent: {count}",
+      "otherQueued": "Taps waiting from another account: {count} (sign in as them to send)",
       "loadFailed": "The kiosk could not be opened.",
       "notFound": "This kiosk is switched off or no longer exists. Ask the office.",
       "retry": "Try again"

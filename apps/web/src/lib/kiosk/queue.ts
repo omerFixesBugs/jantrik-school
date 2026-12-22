@@ -138,6 +138,30 @@ export function readQueue(key: string): KioskQueueState {
   }
 }
 
+/**
+ * Taps waiting in this browser for this kiosk under other accounts (each account's queue is its
+ * own: only it can send them). A count only: the Start screen says to sign in as them.
+ */
+export function otherAccountsWaiting(userId: string, tenantId: string, deviceId: string): number {
+  const s = storage();
+  if (!s) return 0;
+  const own = queueKey(userId, tenantId, deviceId);
+  const suffix = `:${tenantId}:${deviceId}`;
+  let count = 0;
+  try {
+    for (let i = 0; i < s.length; i++) {
+      const key = s.key(i);
+      if (key === null || key === own) continue;
+      if (key.startsWith('jantrik.kiosk:') && key.endsWith(suffix)) {
+        count += readQueue(key).taps.length;
+      }
+    }
+  } catch {
+    return count;
+  }
+  return count;
+}
+
 /** Writes the queue at once (a killed tab keeps every tap); an empty one is removed. */
 export function writeQueue(key: string, q: KioskQueueState): void {
   const s = storage();

@@ -1028,6 +1028,8 @@ ATTENDANCE) or a kiosk's menu on the devices page ("Open the kiosk").
   when a refetch fails, so it works through a dropped network. **Start** is a gesture, so the page
   can go full screen and make sound; then a wake lock keeps the screen on (taken again when the
   tab is shown), and focus stays on a hidden input (`inputMode="none"`: no on-screen keyboard).
+  The Start screen shows the taps waiting on this computer, and, as a count only, those another
+  account left for this kiosk in this browser (only that account can send them: sign in as it).
 - **The reader check.** A USB reader is a keyboard that types the number and presses Enter. Every
   key on the page goes through `CardReader`: a number counts only when every character and the
   Enter come within 500 ms of the first; slower typing is dropped silently (nobody types a
