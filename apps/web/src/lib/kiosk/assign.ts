@@ -1,4 +1,5 @@
 import type { CardAssignPerson, PersonCardView } from '@jantrik/shared';
+import { ApiError } from '@/lib/api/errors';
 
 /*
  * Tap to assign's order (phase 2 item 9b-2, P2-9.17): the page starts at the first person
@@ -40,3 +41,10 @@ export function withCard(
     };
   });
 }
+
+/**
+ * An undo the server refused for good: the card was changed (409 STALE) or ended (409 CARD_ENDED)
+ * elsewhere meanwhile. The entry leaves the undo list, or Undo would stay stuck on it.
+ */
+export const undoGone = (e: unknown): boolean =>
+  e instanceof ApiError && e.status === 409 && (e.code === 'STALE' || e.code === 'CARD_ENDED');

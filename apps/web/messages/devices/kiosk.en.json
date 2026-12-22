@@ -103,6 +103,7 @@
       "assigned": "Card {number} given to {name}",
       "assignedWithId": "Card {number} given to {name}; device ID {id} given",
       "undone": "Card {number} of {name} ended (added by mistake)",
+      "undoGone": "Card {number} of {name} was changed or ended elsewhere meanwhile, so it is not undone here: check it in the person's cards",
       "colName": "Name",
       "colRoll": "Roll",
       "colCards": "Cards",

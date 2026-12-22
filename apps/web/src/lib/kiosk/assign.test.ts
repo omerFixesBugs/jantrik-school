@@ -1,6 +1,7 @@
 import type { CardAssignPerson } from '@jantrik/shared';
 import { describe, expect, it } from 'vitest';
-import { assignKey, nextWithoutCard, withCard } from './assign';
+import { ApiError, NetworkError } from '@/lib/api/errors';
+import { assignKey, nextWithoutCard, undoGone, withCard } from './assign';
 
 const person = (
   id: string,
@@ -49,5 +50,15 @@ describe('tap to assign: who is next', () => {
     const back = withCard(given, 'STUDENT:b', card, true);
     expect(back[1]!.cards).toEqual([]);
     expect(back[0]).toBe(people[0]);
+  });
+});
+
+describe('an undo refused for good', () => {
+  it('a card changed or ended meanwhile leaves the undo list; other errors keep it', () => {
+    expect(undoGone(new ApiError(409, 'STALE', 'changed'))).toBe(true);
+    expect(undoGone(new ApiError(409, 'CARD_ENDED', 'ended'))).toBe(true);
+    expect(undoGone(new ApiError(409, 'CARD_TAKEN', 'taken'))).toBe(false);
+    expect(undoGone(new ApiError(500, undefined, 'down'))).toBe(false);
+    expect(undoGone(new NetworkError())).toBe(false);
   });
 });

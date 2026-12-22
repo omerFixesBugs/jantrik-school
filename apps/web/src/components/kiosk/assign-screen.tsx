@@ -37,7 +37,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { cardKeys } from '@/lib/devices/cards';
 import { deviceKeys } from '@/lib/devices/keys';
 import { useLabel } from '@/lib/hooks';
-import { assignKey, nextWithoutCard, withCard } from '@/lib/kiosk/assign';
+import { assignKey, nextWithoutCard, undoGone, withCard } from '@/lib/kiosk/assign';
 import { cn } from '@/lib/utils';
 
 /*
@@ -165,8 +165,17 @@ export function AssignScreen({ deviceId }: { deviceId: string }) {
       invalidate();
       focusInput();
     },
-    onError: (e) => {
-      setSaid({ ok: false, text: cardsError(e) });
+    onError: (e, g) => {
+      if (undoGone(e)) {
+        // Changed or ended elsewhere: it leaves the undo list (Undo moves to the one before).
+        setGiven((list) => list.filter((x) => x !== g));
+        setSaid({
+          ok: false,
+          text: t('undoGone', { number: formatIdentifier(g.card.cardNo), name: g.name }),
+        });
+      } else {
+        setSaid({ ok: false, text: cardsError(e) });
+      }
       invalidate();
     },
   });
