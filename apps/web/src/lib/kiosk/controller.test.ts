@@ -1,0 +1,343 @@
+import type { KioskTapAnswer, KioskTapsResult } from '@jantrik/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, NetworkError } from '@/lib/api/errors';
+import { KioskController, LIVE_MS, RECENT_MS } from './controller';
+import { queueKey, readQueue, writeQueue, type QueuedTap } from './queue';
+
+// The page's storage and events, as the controller uses them (no browser here).
+const store = new Map<string, string>();
+const events = new Map<string, () => void>();
+Object.assign(globalThis, {
+  window: {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    },
+    addEventListener: (name: string, fn: () => void) => events.set(name, fn),
+    removeEventListener: (name: string) => events.delete(name),
+  },
+  document: {
+    visibilityState: 'visible',
+    addEventListener: (name: string, fn: () => void) => events.set(name, fn),
+    removeEventListener: (name: string) => events.delete(name),
+  },
+});
+
+const T0 = Date.parse('2026-10-21T02:00:00Z');
+const KEY = queueKey('u1', 'ten1', 'dev1');
+const TAPS = '/attendance/kiosk/dev1/taps';
+
+type Sent = { taps: { id: string; cardNo: string; at?: string }[] };
+type Handler = (body: Sent) => KioskTapsResult | Promise<KioskTapsResult>;
+
+/** A fake API: `/seen` answers the server time; taps go to `onTaps` (IN for each by default). */
+function harness(opts: { serverAhead?: number } = {}) {
+  const ahead = opts.serverAhead ?? 0;
+  const sent: Sent[] = [];
+  const serverTime = () => new Date(Date.now() + ahead).toISOString();
+  let onTaps: Handler = (body) => ({
+    taps: body.taps.map((t): KioskTapAnswer => ({ id: t.id, outcome: 'IN', at: serverTime() })),
+    serverTime: serverTime(),
+  });
+  const api = vi.fn(async (path: string, init?: { json?: unknown }) => {
+    if (path.endsWith('/seen')) return { serverTime: serverTime() };
+    expect(path).toBe(TAPS);
+    const body = init!.json as Sent;
+    sent.push(structuredClone(body));
+    return onTaps(body);
+  });
+  const play = vi.fn();
+  const kiosk = new KioskController({
+    api: api as never,
+    userId: 'u1',
+    tenantId: 'ten1',
+    deviceId: 'dev1',
+    cardFormat: 'DECIMAL',
+    serverTime: serverTime(),
+    sentAt: Date.now(),
+    receivedAt: Date.now(),
+    play,
+  });
+  return {
+    kiosk,
+    api,
+    play,
+    sent,
+    answerWith: (h: Handler) => (onTaps = h),
+    state: () => kiosk.getSnapshot(),
+  };
+}
+
+/** Lets the fake API's promises settle. */
+const settleAll = () => vi.advanceTimersByTimeAsync(0);
+
+describe('the kiosk at work', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+    store.clear();
+    events.clear();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('a live tap is written first, sent at once without `at`, and its answer fills the panel', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    h.kiosk.read('0003510000101');
+    // On this computer before anything is sent (a killed tab keeps it).
+    expect(readQueue(KEY).taps.map((t) => t.cardNo)).toEqual(['3510000101']);
+    expect(h.state().panel?.view.kind).toBe('SENDING');
+    await settleAll();
+    expect(h.sent).toEqual([{ taps: [{ id: expect.any(String), cardNo: '3510000101' }] }]);
+    expect(h.state().panel?.view).toMatchObject({ kind: 'IN', sound: 'IN' });
+    expect(h.play).toHaveBeenCalledWith('IN');
+    expect(h.state().queued).toBe(0);
+    expect(store.has(KEY)).toBe(false);
+    expect(h.state().recent).toHaveLength(1);
+    h.kiosk.dispose();
+  });
+
+  it('a read that is no card number here is refused on the spot, never sent', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    h.kiosk.read('12');
+    await settleAll();
+    expect(h.state().panel?.view).toMatchObject({ kind: 'REFUSED', reason: 'CARD_FORMAT' });
+    expect(h.sent).toEqual([]);
+    expect(store.has(KEY)).toBe(false);
+    h.kiosk.dispose();
+  });
+
+  it('offline: saved, will send (its own tone); sent with its time once the network is back', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    h.answerWith(() => {
+      throw new NetworkError();
+    });
+    h.kiosk.read('3510000101');
+    await settleAll();
+    expect(h.state().panel?.view).toMatchObject({ kind: 'QUEUED', last4: '0101' });
+    expect(h.play).toHaveBeenLastCalledWith('QUEUED');
+    expect(h.state().online).toBe(false);
+    // The next tap while offline: queued at once, not sent ahead of the first.
+    vi.advanceTimersByTime(500);
+    h.kiosk.read('3510000102');
+    expect(h.state().panel?.view.kind).toBe('QUEUED');
+    expect(h.state().queued).toBe(2);
+    const stored = readQueue(KEY).taps;
+    expect(stored.map((t) => t.at)).toEqual([
+      new Date(T0).toISOString(),
+      new Date(T0 + 500).toISOString(),
+    ]);
+
+    // Back online: both in order, each with its own time.
+    h.answerWith((body) => ({
+      taps: body.taps.map((t) => ({ id: t.id, outcome: 'IN', at: t.at! })),
+      serverTime: new Date().toISOString(),
+    }));
+    events.get('online')!();
+    await settleAll();
+    expect(h.sent.at(-1)).toEqual({ taps: stored });
+    expect(h.state().queued).toBe(0);
+    expect(h.state().online).toBe(true);
+    // A queued tap's answer comes long after: it does not take over the panel.
+    expect(h.state().panel?.view.kind).toBe('QUEUED');
+    h.kiosk.dispose();
+  });
+
+  it('retries with backoff while the server cannot be reached', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    let fail = 3;
+    h.answerWith((body) => {
+      if (fail-- > 0) throw new ApiError(503, undefined, 'down');
+      return {
+        taps: body.taps.map((t) => ({ id: t.id, outcome: 'IN', at: t.at! })),
+        serverTime: new Date().toISOString(),
+      };
+    });
+    h.kiosk.read('3510000101');
+    await settleAll();
+    expect(h.sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(h.sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.sent).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(h.sent).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(h.sent).toHaveLength(4);
+    expect(h.state().queued).toBe(0);
+    // The first attempt went without `at`; the retries carry the tap's own time.
+    expect(h.sent[0]!.taps[0]!.at).toBeUndefined();
+    expect(h.sent[3]!.taps[0]!.at).toBe(new Date(T0).toISOString());
+    h.kiosk.dispose();
+  });
+
+  it('sends a backlog in chunks of five, in order', async () => {
+    const taps: QueuedTap[] = Array.from({ length: 12 }, (_, i) => ({
+      id: `q${i + 1}`,
+      cardNo: String(3510000101 + i),
+      at: new Date(T0 - 3_600_000 + i * 1000).toISOString(),
+    }));
+    writeQueue(KEY, { v: 1, taps, dropped: 0 });
+    const h = harness();
+    expect(h.state().queued).toBe(12);
+    h.kiosk.start();
+    await settleAll();
+    expect(h.sent.map((b) => b.taps.map((t) => t.id))).toEqual([
+      ['q1', 'q2', 'q3', 'q4', 'q5'],
+      ['q6', 'q7', 'q8', 'q9', 'q10'],
+      ['q11', 'q12'],
+    ]);
+    expect(h.sent.flatMap((b) => b.taps)).toEqual(taps);
+    expect(h.state().queued).toBe(0);
+    h.kiosk.dispose();
+  });
+
+  it('a 429 keeps the chunk queued and tries again after the pause; a live tap says slow down', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    let refuse = true;
+    h.answerWith((body) => {
+      if (refuse) {
+        throw new ApiError(429, 'KIOSK_SLOW_DOWN', 'slow down', 120, {
+          code: 'KIOSK_SLOW_DOWN',
+          retryAfter: 120,
+        });
+      }
+      return {
+        taps: body.taps.map((t) => ({ id: t.id, outcome: 'UNKNOWN_CARD', at: t.at! })),
+        serverTime: new Date().toISOString(),
+      };
+    });
+    h.kiosk.read('9990000001');
+    await settleAll();
+    expect(h.state().panel?.view).toMatchObject({ kind: 'SLOW_DOWN', retryAfter: 120 });
+    expect(h.state().queued).toBe(1);
+    expect(h.state().pausedUntil).toBe(T0 + 120_000);
+    // While paused, a tap waits too and says so; going online does not cut the pause short.
+    h.kiosk.read('9990000002');
+    expect(h.state().panel?.view.kind).toBe('SLOW_DOWN');
+    events.get('online')!();
+    await settleAll();
+    expect(h.sent).toHaveLength(1);
+    refuse = false;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(h.sent).toHaveLength(2);
+    expect(h.sent[1]!.taps.map((t) => t.cardNo)).toEqual(['9990000001', '9990000002']);
+    expect(h.state().queued).toBe(0);
+    expect(h.state().pausedUntil).toBeNull();
+    h.kiosk.dispose();
+  });
+
+  it("a tap's time is the browser's clock corrected by the server's", async () => {
+    // The server is 90 s ahead of this browser.
+    const h = harness({ serverAhead: 90_000 });
+    h.answerWith(() => {
+      throw new NetworkError();
+    });
+    h.kiosk.start();
+    await settleAll();
+    h.kiosk.read('3510000101');
+    await settleAll();
+    expect(readQueue(KEY).taps[0]!.at).toBe(new Date(T0 + 90_000).toISOString());
+    expect(h.kiosk.clockNow()).toBe(T0 + 90_000);
+    h.kiosk.dispose();
+  });
+
+  it('drops and counts queued taps older than 12 hours, and a tap past 500 queued', async () => {
+    const old: QueuedTap = {
+      id: 'old',
+      cardNo: '3510000101',
+      at: new Date(T0 - 13 * 3_600_000).toISOString(),
+    };
+    writeQueue(KEY, { v: 1, taps: [old], dropped: 0 });
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    expect(h.sent).toEqual([]);
+    expect(h.state().dropped).toBe(1);
+    h.kiosk.clearDropped();
+    expect(h.state().dropped).toBe(0);
+    h.kiosk.dispose();
+
+    const full: QueuedTap[] = Array.from({ length: 500 }, (_, i) => ({
+      id: `f${i}`,
+      cardNo: '3510000101',
+      at: new Date(T0).toISOString(),
+    }));
+    writeQueue(KEY, { v: 1, taps: full, dropped: 0 });
+    const g = harness();
+    g.answerWith(() => {
+      throw new NetworkError();
+    });
+    g.kiosk.start();
+    await settleAll();
+    g.kiosk.read('3510000102');
+    expect(g.state().panel?.view.kind).toBe('FULL');
+    expect(g.state().queued).toBe(500);
+    expect(g.state().dropped).toBe(1);
+    g.kiosk.dispose();
+  });
+
+  it('the last taps stay listed for 10 seconds; a late answer does not take the panel', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    h.kiosk.read('3510000101');
+    await settleAll();
+    vi.advanceTimersByTime(3_000);
+    h.kiosk.read('3510000102');
+    await settleAll();
+    expect(h.state().recent.map((r) => r.view.kind)).toEqual(['IN', 'IN']);
+    await vi.advanceTimersByTimeAsync(RECENT_MS - 3_000 + 1_000);
+    expect(h.state().recent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(h.state().recent).toHaveLength(0);
+    expect(h.state().panel).toBeNull();
+
+    // An answer slower than LIVE_MS: the panel goes back to waiting instead.
+    let release!: () => void;
+    h.answerWith(
+      (body) =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({
+              taps: body.taps.map((t) => ({ id: t.id, outcome: 'IN', at: T0.toString() })),
+              serverTime: new Date().toISOString(),
+            });
+        }),
+    );
+    h.kiosk.read('3510000103');
+    await settleAll();
+    expect(h.state().panel?.view.kind).toBe('SENDING');
+    await vi.advanceTimersByTimeAsync(LIVE_MS + 1);
+    release();
+    await settleAll();
+    expect(h.state().panel).toBeNull();
+    h.kiosk.dispose();
+  });
+
+  it('a kiosk switched off (404) stops taking taps; they stay queued', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    h.answerWith(() => {
+      throw new ApiError(404, 'NOT_FOUND', 'Kiosk not found');
+    });
+    h.kiosk.read('3510000101');
+    await settleAll();
+    expect(h.state().stopped).toBe('NOT_FOUND');
+    expect(h.state().queued).toBe(1);
+    h.kiosk.read('3510000102');
+    expect(h.state().queued).toBe(1);
+    h.kiosk.dispose();
+  });
+});
