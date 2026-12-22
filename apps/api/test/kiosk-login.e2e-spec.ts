@@ -16,6 +16,8 @@ import {
   type KioskTapsResult,
 } from '@jantrik/shared';
 import sharp from 'sharp';
+import { KIOSK_REQUESTS_PER_IP_PER_MIN } from '../src/devices/kiosk-login.guard.js';
+import { addressBucket } from '../src/ingest/ingest.service.js';
 import { FakeClock } from './support/clock.js';
 import {
   addMember,
@@ -257,6 +259,77 @@ describe('kiosk login API (9c)', () => {
       await pairReq(code).expect(200);
     });
 
+    it('wrong codes at once are counted one by one: at most 5 are checked, the rest wait', async () => {
+      // Review of 9c, finding 1: the tries were read before the code and counted after a miss, so
+      // guesses sent together all got through.
+      const s = await setup();
+      const { code } = await makeCode(s);
+      const ip = randomIp();
+      const wrong = code === '00000000' ? '00000001' : '00000000';
+      const n = KIOSK_PAIR_TRIES + 7;
+      const answers = await Promise.all(Array.from({ length: n }, () => pairReq(wrong, ip)));
+      const statuses = answers.map((r) => r.status);
+      expect(statuses.filter((x) => x === 400)).toHaveLength(KIOSK_PAIR_TRIES);
+      expect(statuses.filter((x) => x === 429)).toHaveLength(n - KIOSK_PAIR_TRIES);
+      // The right code from that address waits too; it is not spent.
+      await pairReq(code, ip).expect(429);
+      await pairReq(code).expect(200);
+    });
+
+    it('an IPv6 address counts by its /64: for wrong codes and for the tablet’s routes', async () => {
+      // Review of 9c, finding 2: one host holds a whole /64, so single addresses were no limit.
+      const s = await setup();
+      const { code } = await makeCode(s);
+      const hex = () => randomUUID().slice(0, 4);
+      const net = `2001:db8:${hex()}:${hex()}`;
+      const wrong = code === '00000000' ? '00000001' : '00000000';
+      for (let i = 0; i < KIOSK_PAIR_TRIES; i++) {
+        await pairReq(wrong, `${net}::${i + 1}`).expect(400);
+      }
+      const waiting = await pairReq(code, `${net}:1:2:3:4`).expect(429);
+      expect(waiting.body).toMatchObject({ code: 'KIOSK_PAIR_WAIT' });
+      const paired = await pairReq(code).expect(200);
+      const cookie = cookieOf(paired)!.split(';')[0]!;
+      // The routes' limit before the database: another address of the /64 spends the same.
+      const bucket = addressBucket(`${net}::7`);
+      expect(bucket).toBe(`${net}::/64`);
+      await h.redis.set(`rl:kiosk-ip:${bucket}`, KIOSK_REQUESTS_PER_IP_PER_MIN, 'EX', 60);
+      await http(h)
+        .get('/kiosk/config')
+        .set(KIOSK)
+        .set('Cookie', cookie)
+        .set('X-Forwarded-For', `${net}:aa:bb:cc:dd`)
+        .expect(429);
+      await as(cookie).get('/kiosk/config').expect(200);
+    });
+
+    it('switching the kiosk off ends its pending code; on again, the old code stays refused', async () => {
+      // Review of 9c, finding 3: a code made before the switch-off paired a tablet after it.
+      const s = await setup();
+      const { code } = await makeCode(s);
+      const pointer = `kiosk-pair-of:${s.tenantId}:${s.kiosk.id}`;
+      const codeKey = (await h.redis.get(pointer))!;
+      const pairing = (await h.redis.get(codeKey))!;
+      const switchTo = (isActive: boolean) =>
+        http(h)
+          .patch(`/attendance/devices/${s.kiosk.id}`)
+          .set(bearer(s.office.token))
+          .send({ isActive })
+          .expect(200);
+      await switchTo(false);
+      expect(await h.redis.exists(codeKey, pointer)).toBe(0);
+      await pairReq(code).expect(400);
+      await switchTo(true);
+      // As if the cleanup after the switch-off had failed (Redis down then): the code made before
+      // it is still refused, by the kiosk's own record.
+      await h.redis.set(codeKey, pairing, 'EX', KIOSK_PAIR_CODE_SEC);
+      const refused = await pairReq(code).expect(403);
+      expect(refused.body).toMatchObject({ code: 'KIOSK_PAIR_REFUSED' });
+      expect(await inTenant(s.tenantId, (tx) => tx.kioskCredential.count())).toBe(0);
+      // A code made now pairs.
+      await pair(s);
+    });
+
     it('takes Bangla digits; refuses a malformed code (400) without counting it as a wrong try', async () => {
       const s = await setup();
       const { code } = await makeCode(s);
@@ -334,7 +407,7 @@ describe('kiosk login API (9c)', () => {
       await pair(s, 'Again');
     });
 
-    it('the code maker no longer an ADMIN, the kiosk off or the institute suspended: 403, code spent', async () => {
+    it('the code maker no longer an ADMIN, the kiosk off or the institute suspended: refused, code spent', async () => {
       const s = await setup();
       const { code } = await makeCode(s);
       await inTenant(s.tenantId, (tx) =>
@@ -355,7 +428,8 @@ describe('kiosk login API (9c)', () => {
         .set(bearer(t.admin))
         .send({ isActive: false })
         .expect(200);
-      await pairReq(next.code).expect(403);
+      // Switching the kiosk off ends its pending code too (review of 9c, finding 3).
+      await pairReq(next.code).expect(400);
 
       const u = await setup();
       const third = await makeCode(u);
