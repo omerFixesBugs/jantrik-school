@@ -2,7 +2,6 @@ import {
   normalizeCardNo,
   type KioskCardFormat,
   type KioskSeenResult,
-  type KioskTapAnswer,
   type KioskTapsInput,
   type KioskTapsResult,
 } from '@jantrik/shared';
@@ -91,9 +90,12 @@ const DEFAULT_PAUSE_SEC = 60;
  * computer, the requests to the server, and what the page shows. Plain TypeScript (no React), so
  * the rules live in one place; the page renders `getSnapshot()`.
  *
- * - Every read that is a card number is written to the queue first, then sent: at once, without
- *   `at` (the server's time), when nothing waits before it and the browser is online; otherwise
- *   later, in order, KIOSK_CHUNK at a time, each with its `at` (the corrected clock).
+ * - Every read that is a card number is written to the queue first, then sent. With the way
+ *   clear (online, not paused, nothing waiting but other live taps) it is a live tap: sent at
+ *   once, or right after the request in flight, and its answer fills the panel while it is the
+ *   tap shown. Otherwise it is "saved, will send" and goes later, in order, KIOSK_CHUNK at a time.
+ * - An answer for a tap no longer on the panel only updates its row in the last taps: at a busy
+ *   gate the panel and the tone are always the newest tap's.
  * - Network errors and 5xx retry with backoff (2 s … 60 s), on `online` and when the tab becomes
  *   visible; a 429 keeps the chunk and waits the pause it names.
  * - The clock is corrected by every answer's server time.
@@ -111,8 +113,14 @@ export class KioskController {
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private disposed = true;
   private halted = false;
-  /** The tap sent at once and waiting for its answer. */
-  private live: { id: string; readAt: number; tried: boolean } | null = null;
+  /**
+   * Taps read while the way was clear (online, not paused, nothing waiting but other such taps):
+   * sent at once or right after the request in flight; their answers fill the panel while they
+   * are the tap on it. The value is when each was read (ms, this browser's clock).
+   */
+  private readonly live = new Map<string, number>();
+  /** Live taps already sent once (a retry carries the tap's own `at`). */
+  private readonly sentOnce = new Set<string>();
   private readonly now: () => number;
 
   constructor(private readonly o: KioskOptions) {
@@ -234,7 +242,8 @@ export class KioskController {
       cardNo,
       at: new Date(this.clockNow()).toISOString(),
     };
-    const waiting = this.queue.taps.length > 0;
+    // Only live taps ahead of it (in flight, or going right after): the way is clear.
+    const clear = this.queue.taps.every((t) => this.live.has(t.id));
     const { queue, kept } = enqueue(this.queue, tap);
     this.save(queue);
     if (!kept) {
@@ -243,9 +252,9 @@ export class KioskController {
     }
     const pausedUntil = this.state.pausedUntil;
     const paused = pausedUntil !== null && pausedUntil > this.now();
-    if (!waiting && this.state.online && !paused && !this.inflight && !this.timer) {
-      this.live = { id: tap.id, readAt: this.now(), tried: false };
-      this.show(tap.id, sendingPanel(cardNo), false);
+    if (clear && this.state.online && !paused && !this.timer) {
+      this.live.set(tap.id, this.now());
+      this.show(tap.id, sendingPanel(cardNo));
     } else if (paused) {
       this.show(tap.id, slowDownPanel(cardNo, Math.ceil((pausedUntil - this.now()) / 1000)));
     } else {
@@ -254,23 +263,44 @@ export class KioskController {
     void this.flush();
   }
 
-  /** A tap on the panel (with its tone), and in the list of the last ones unless it waits. */
-  private show(id: string, view: KioskPanelView, listed = true) {
+  /** A tap on the panel (with its tone) and at the top of the last taps. */
+  private show(id: string, view: KioskPanelView) {
     const shown: KioskShown = { id, view, shownAt: this.now() };
-    const recent = listed
-      ? [shown, ...this.state.recent.filter((r) => r.id !== id)].slice(0, RECENT_MAX)
-      : this.state.recent;
+    const recent = [shown, ...this.state.recent.filter((r) => r.id !== id)].slice(0, RECENT_MAX);
     this.set({ panel: shown, recent });
     if (view.sound) this.o.play(view.sound);
   }
 
-  /** The panel for the tap sent at once, if it is still the one shown or recent enough. */
-  private showLive(id: string, view: KioskPanelView) {
-    const live = this.live;
-    if (!live || live.id !== id) return;
-    this.live = null;
-    if (this.now() - live.readAt <= LIVE_MS) this.show(id, view);
-    else if (this.state.panel?.id === id) this.set({ panel: null });
+  /**
+   * What became of a tap (its answer, or that it now waits). A live tap still on the panel takes
+   * it again, with its tone, within LIVE_MS (later, the panel goes back to waiting). Otherwise
+   * only its row in the last taps changes, quietly: at a busy gate the panel and the tone are
+   * always the newest tap's.
+   */
+  private update(id: string, view: KioskPanelView) {
+    const readAt = this.live.get(id);
+    this.live.delete(id);
+    const onPanel = this.state.panel?.id === id;
+    if (onPanel && readAt !== undefined && this.now() - readAt <= LIVE_MS) {
+      this.show(id, view);
+      return;
+    }
+    const patch: Partial<KioskState> = {};
+    if (this.state.recent.some((r) => r.id === id)) {
+      patch.recent = this.state.recent.map((r) => (r.id === id ? { ...r, view } : r));
+    }
+    if (onPanel && readAt !== undefined) patch.panel = null;
+    if (Object.keys(patch).length > 0) this.set(patch);
+  }
+
+  /** The live taps still waiting, after a failure that stops sending: they wait like any other. */
+  private liveNowWait(view: (cardNo: string) => KioskPanelView) {
+    const cards = new Map(this.queue.taps.map((t) => [t.id, t.cardNo]));
+    for (const id of [...this.live.keys()]) {
+      const cardNo = cards.get(id);
+      if (cardNo === undefined) this.live.delete(id);
+      else this.update(id, view(cardNo));
+    }
   }
 
   // ── sending ──
@@ -297,16 +327,15 @@ export class KioskController {
   /** One request; true when the queue may go on at once. */
   private async send(chunk: QueuedTap[]): Promise<boolean> {
     this.inflight = true;
-    const live = this.live && chunk.some((t) => t.id === this.live!.id) ? this.live : null;
-    // The tap sent at once takes the server's time; anything that waited sends its own. The number
+    // A live tap's first attempt takes the server's time; anything else sends its own. The number
     // is the one normalised and stored here (decimal): it says so, or a HEX institute would read
     // it again as hex (another number, or someone else's card).
     const taps: KioskTapsInput['taps'] = chunk.map((t) =>
-      live && t.id === live.id && !live.tried
+      this.live.has(t.id) && !this.sentOnce.has(t.id)
         ? { id: t.id, cardNo: t.cardNo, format: 'DECIMAL' }
         : { id: t.id, cardNo: t.cardNo, format: 'DECIMAL', at: t.at },
     );
-    if (live) live.tried = true;
+    for (const t of chunk) if (this.live.has(t.id)) this.sentOnce.add(t.id);
     const sentAt = this.now();
     try {
       const res = await this.o.api<KioskTapsResult>(`/attendance/kiosk/${this.o.deviceId}/taps`, {
@@ -317,27 +346,27 @@ export class KioskController {
       this.attempt = 0;
       this.save(settle(this.queue, res.taps));
       this.set({ online: true, pausedUntil: null });
-      if (live) {
-        const answer = res.taps.find((a: KioskTapAnswer) => a.id === live.id);
-        if (answer) this.showLive(live.id, answerPanel(answer, cardOf(chunk, live.id)));
+      for (const answer of res.taps) {
+        this.sentOnce.delete(answer.id);
+        this.update(answer.id, answerPanel(answer, cardOf(chunk, answer.id)));
       }
       return true;
     } catch (error) {
-      return this.failed(error, chunk, live?.id ?? null);
+      return this.failed(error, chunk);
     } finally {
       this.inflight = false;
     }
   }
 
   /** What a failed request means for the queue; true when the queue may go on at once. */
-  private failed(error: unknown, chunk: QueuedTap[], liveId: string | null): boolean {
+  private failed(error: unknown, chunk: QueuedTap[]): boolean {
     if (error instanceof ApiError && error.status === 429) {
       // KIOSK_SLOW_DOWN, or the kiosk's requests a minute: the chunk stays and waits.
       const body = error.body as { retryAfter?: number } | undefined;
       const wait = body?.retryAfter ?? error.retryAfter ?? DEFAULT_PAUSE_SEC;
       this.set({ online: true, pausedUntil: this.now() + wait * 1000 });
       this.schedule(wait * 1000);
-      if (liveId) this.showLive(liveId, slowDownPanel(cardOf(chunk, liveId), wait));
+      this.liveNowWait((cardNo) => slowDownPanel(cardNo, wait));
       return false;
     }
     if (error instanceof ApiError && error.status === 400) {
@@ -348,27 +377,28 @@ export class KioskController {
           chunk.map((t) => t.id),
         ),
       );
-      if (liveId) {
-        this.showLive(liveId, answerPanel({ id: liveId, outcome: 'REFUSED', at: '' }, ''));
+      for (const t of chunk) {
+        this.update(t.id, answerPanel({ id: t.id, outcome: 'REFUSED', at: '' }, t.cardNo));
       }
       return true;
     }
     if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
       // Switched off, removed, the module off or the role gone: the taps stay queued.
       this.set({ online: true, stopped: error.status === 404 ? 'NOT_FOUND' : 'FORBIDDEN' });
-      if (liveId) this.showLive(liveId, queuedPanel(cardOf(chunk, liveId)));
+      this.liveNowWait(queuedPanel);
       return false;
     }
     if (error instanceof SignedOutError || error instanceof TenantChangedError) {
       // The app takes over (the login page, the "institute changed" dialog); the queue stays.
       this.halted = true;
+      this.liveNowWait(queuedPanel);
       return false;
     }
     // The network, 5xx, a busy server: try again with backoff.
     this.set({ online: !(error instanceof NetworkError) && browserOnline() });
     this.schedule(retryDelay(this.attempt));
     this.attempt += 1;
-    if (liveId) this.showLive(liveId, queuedPanel(cardOf(chunk, liveId)));
+    this.liveNowWait(queuedPanel);
     return false;
   }
 
