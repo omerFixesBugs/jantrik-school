@@ -36,19 +36,24 @@ const TAPS = '/attendance/kiosk/dev1/taps';
 type Sent = { taps: { id: string; cardNo: string; format?: KioskCardFormat; at?: string }[] };
 type Handler = (body: Sent) => KioskTapsResult | Promise<KioskTapsResult>;
 
-/** A fake API: `/seen` answers the server time; taps go to `onTaps` (IN for each by default). */
+/**
+ * A fake API: `/seen` answers the server time (or what `seenWith` says); taps go to `onTaps` (IN
+ * for each by default). The server's clock is its own: T0 plus the time passed, whatever this
+ * computer's clock (Date) is set to.
+ */
 function harness(opts: { serverAhead?: number; cardFormat?: KioskCardFormat } = {}) {
   const ahead = opts.serverAhead ?? 0;
   const sent: Sent[] = [];
   // The institute's card format as the heartbeat answers it.
   let format: KioskCardFormat = opts.cardFormat ?? 'DECIMAL';
-  const serverTime = () => new Date(Date.now() + ahead).toISOString();
+  const serverTime = () => new Date(T0 + performance.now() + ahead).toISOString();
+  let onSeen: () => unknown = () => ({ serverTime: serverTime(), cardFormat: format });
   let onTaps: Handler = (body) => ({
     taps: body.taps.map((t): KioskTapAnswer => ({ id: t.id, outcome: 'IN', at: serverTime() })),
     serverTime: serverTime(),
   });
   const api = vi.fn(async (path: string, init?: { json?: unknown }) => {
-    if (path.endsWith('/seen')) return { serverTime: serverTime(), cardFormat: format };
+    if (path.endsWith('/seen')) return onSeen();
     expect(path).toBe(TAPS);
     const body = init!.json as Sent;
     sent.push(structuredClone(body));
@@ -76,6 +81,7 @@ function harness(opts: { serverAhead?: number; cardFormat?: KioskCardFormat } = 
     sent,
     answerWith: (h: Handler) => (onTaps = h),
     setFormat: (f: KioskCardFormat) => (format = f),
+    seenWith: (fn: () => unknown) => (onSeen = fn),
     state: () => kiosk.getSnapshot(),
   };
 }
@@ -246,6 +252,25 @@ describe('the kiosk at work', () => {
       [b, 'IN'],
       [a, 'IN'],
     ]);
+    expect(h.state().queued).toBe(0);
+    h.kiosk.dispose();
+  });
+
+  it("a step of this computer's clock (time sync) does not move a tap's time", async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    // A dead CMOS battery: Windows time sync steps the clock five minutes ahead.
+    vi.setSystemTime(Date.now() + 300_000);
+    h.kiosk.read('3510000101');
+    await settleAll();
+    expect(h.sent.at(-1)!.taps[0]!.at).toBe(new Date(T0).toISOString());
+    // Then ten minutes back; two seconds pass.
+    vi.setSystemTime(Date.now() - 600_000);
+    await vi.advanceTimersByTimeAsync(2_000);
+    h.kiosk.read('3510000102');
+    await settleAll();
+    expect(h.sent.at(-1)!.taps[0]!.at).toBe(new Date(T0 + 2_000).toISOString());
     expect(h.state().queued).toBe(0);
     h.kiosk.dispose();
   });
@@ -558,6 +583,31 @@ describe('the kiosk at work', () => {
     expect(h.state().queued).toBe(1);
     h.kiosk.read('3510000102');
     expect(h.state().queued).toBe(1);
+    h.kiosk.dispose();
+  });
+
+  it('stopped by the heartbeat while a live tap waits behind a request: it waits, not "sending"', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    const server = heldAnswers(h);
+    // Five seconds before the next heartbeat.
+    await vi.advanceTimersByTimeAsync(SEEN_EVERY_MS - 5_000);
+    h.kiosk.read('3510000101'); // A: in flight, its answer held
+    await settleAll();
+    h.kiosk.read('3510000102'); // B: live, going right after A
+    expect(h.state().panel?.view.kind).toBe('SENDING');
+    h.seenWith(() => {
+      throw new ApiError(404, 'NOT_FOUND', 'Kiosk not found');
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.state().stopped).toBe('NOT_FOUND');
+    server.answerNext(); // A's answer comes; B is not sent (the kiosk stopped)
+    await settleAll();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.sent).toHaveLength(1);
+    expect(h.state().queued).toBe(1);
+    expect(h.state().panel?.view.kind).not.toBe('SENDING');
     h.kiosk.dispose();
   });
 
