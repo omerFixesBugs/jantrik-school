@@ -979,15 +979,24 @@ that one set:
 - **Unknown cards are reserved before anything is stored or anyone named:** once a request's
   unknown cards are known, one Lua script counts them in the kiosk's 10-minute window and the
   operator's (the same 30 across every kiosk of the institute, so one account cannot multiply
-  the budget; 9c keys a kiosk login's on its credential). If either would pass 30, nothing is
-  counted, that one pauses and the whole request is refused; the transaction rolls back, so none
-  of its taps is stored and no person is shown. So at most 30 unknown numbers are answered in 10
-  minutes, whether they come one by one, in a batch of 50 or in requests at the same time. A
-  window reaching 30 pauses its owner too; a pause does not reset the window.
+  the budget; 9c keys a kiosk login's on its credential). If either would pass 30, that window is
+  spent to 30 for the rest of its 10 minutes (a new one runs its full length), it pauses, and the
+  whole request is refused; the transaction rolls back, so none of its taps is stored and no
+  person is shown. So at most 30 unknown numbers are answered in 10 minutes, whether they come one
+  by one, in a batch of 50 or in requests at the same time. A window reaching 30 pauses its owner
+  too; a pause does not reset the window.
+- **A refusal is not free:** a 429 says the request's numbers are nobody's, so it spends the rest
+  of the window. Until the window ends, any request with an unknown card is refused; requests
+  with only known cards pass once the 2-minute pause is over. At most about 31 unassigned numbers
+  are learnt per window, besides the 30 answered.
 - Counted before the commit: a request that then fails (409 `BUSY`, say) counts its unknown cards
   again when retried, which errs on the safe side.
-- A request with more than 30 unknown cards can never be answered: the kiosk page (9b-2b) sends a
-  long queue a few taps at a time.
+- The Redis calls run while the kiosk's row lock is held: a hung Redis holds that kiosk's requests
+  until the 15-second transaction timeout; other kiosks are unaffected.
+- **For the kiosk page (9b-2b):** during a full window any request with an unknown card is refused
+  whole, and one with more than 30 can never be answered. So the page sends queued taps in small
+  chunks (say 5); on a 429 it keeps the chunk queued and retries after `Retry-After`. A live tap
+  that gets a 429 shows "slow down" and stays queued.
 - Another kiosk is not paused by this one, but the operator who passed 30 is, on every kiosk.
 
 **The cutoff with a kiosk** (P2-9.14). `NOT_ON_DEVICE` counts a student as able to punch when an
