@@ -1074,6 +1074,9 @@ nothing.
 - **The clock:** a tap's time is the browser's clock corrected by the server's time of the last
   answer (the config, every tap request and the 60-second `…/seen`), so a wrong PC clock does not
   move taps.
+- **A hung request:** a tap request or `…/seen` with no answer in 15 s is aborted and counts as
+  offline; the taps stay queued and go again (the same `at`, so one the server did store is a
+  repeat).
 - **429 `KIOSK_SLOW_DOWN`:** the chunk stays queued and is sent again after the pause it names
   (an `online` event does not cut the pause short); a live tap shows "slow down".
 - **Limits:** at most 500 taps wait; past that a new tap is not kept ("queue full", counted), so

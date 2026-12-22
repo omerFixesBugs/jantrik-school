@@ -323,6 +323,51 @@ describe('the kiosk at work', () => {
     h.kiosk.dispose();
   });
 
+  it('a request with no answer in 15 s is given up as offline; the tap stays and goes again', async () => {
+    const h = harness();
+    h.kiosk.start();
+    await settleAll();
+    // A hung connection: the POST never answers.
+    h.answerWith(() => new Promise<KioskTapsResult>(() => undefined));
+    h.kiosk.read('3510000101');
+    await settleAll();
+    expect(h.sent).toHaveLength(1);
+    const init = h.api.mock.calls.at(-1)![1] as { signal?: AbortSignal };
+    expect(init.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(h.state().online).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    // Given up: the request is aborted, the page says offline, the tap waits.
+    expect(init.signal?.aborted).toBe(true);
+    expect(h.state().online).toBe(false);
+    expect(h.state().queued).toBe(1);
+    // The panel no longer says "sending" (the tap is past LIVE_MS: back to "tap your card").
+    expect(h.state().panel).toBeNull();
+    // The server answers again: the retry (2 s later) sends the same tap, the same time.
+    h.answerWith((body) => ({
+      taps: body.taps.map((t) => ({ id: t.id, outcome: 'IN', at: t.at! })),
+      serverTime: new Date().toISOString(),
+    }));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(h.sent).toHaveLength(2);
+    expect(h.sent[1]).toEqual(h.sent[0]);
+    expect(h.state().queued).toBe(0);
+    expect(h.state().online).toBe(true);
+    h.kiosk.dispose();
+  });
+
+  it('a heartbeat with no answer in 15 s counts as offline', async () => {
+    const h = harness();
+    h.api.mockImplementation(() => new Promise(() => undefined));
+    h.kiosk.start();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(h.state().online).toBe(false);
+    const init = h.api.mock.calls[0]![1] as { signal?: AbortSignal };
+    expect(h.api.mock.calls[0]![0]).toBe('/attendance/kiosk/dev1/seen');
+    expect(init.signal?.aborted).toBe(true);
+    h.kiosk.dispose();
+  });
+
   it('sends a backlog in chunks of five, in order', async () => {
     const taps: QueuedTap[] = Array.from({ length: 12 }, (_, i) => ({
       id: `q${i + 1}`,

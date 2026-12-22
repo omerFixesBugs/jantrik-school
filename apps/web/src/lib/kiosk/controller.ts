@@ -84,6 +84,11 @@ export const LIVE_MS = 10_000;
 export const SEEN_EVERY_MS = 60_000;
 /** A 429 without a wait in it waits this long (s). */
 const DEFAULT_PAUSE_SEC = 60;
+/**
+ * A request with no answer by then is aborted and counts as the network down: the taps stay
+ * queued and go again (the same `at`, so a tap the server did store is answered as a repeat).
+ */
+export const REQUEST_TIMEOUT_MS = 15_000;
 
 /**
  * One kiosk page at work (phase 2 item 9, P2-9.6, P2-9.9, P2-9.17): reads in, the queue on this
@@ -97,8 +102,9 @@ const DEFAULT_PAUSE_SEC = 60;
  *   Every tap goes with `at`, its read time in whole seconds, the same on every retry.
  * - An answer for a tap no longer on the panel only updates its row in the last taps: at a busy
  *   gate the panel and the tone are always the newest tap's.
- * - Network errors and 5xx retry with backoff (2 s … 60 s), on `online` and when the tab becomes
- *   visible; a 429 keeps the chunk and waits the pause it names.
+ * - Network errors, 5xx and a request with no answer in REQUEST_TIMEOUT_MS retry with backoff
+ *   (2 s … 60 s), on `online` and when the tab becomes visible; a 429 keeps the chunk and waits
+ *   the pause it names.
  * - The clock is corrected by every answer's server time.
  */
 export class KioskController {
@@ -307,6 +313,21 @@ export class KioskController {
 
   // ── sending ──
 
+  /** One API call, aborted after REQUEST_TIMEOUT_MS: a hung connection must not stop the gate. */
+  private request<T>(path: string, init: RequestInit & { json?: unknown }): Promise<T> {
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        abort.abort();
+        reject(new NetworkError());
+      }, REQUEST_TIMEOUT_MS);
+    });
+    return Promise.race([this.o.api<T>(path, { ...init, signal: abort.signal }), timeout]).finally(
+      () => clearTimeout(timer),
+    );
+  }
+
   private schedule(ms: number) {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
@@ -340,7 +361,7 @@ export class KioskController {
     }));
     const sentAt = this.now();
     try {
-      const res = await this.o.api<KioskTapsResult>(`/attendance/kiosk/${this.o.deviceId}/taps`, {
+      const res = await this.request<KioskTapsResult>(`/attendance/kiosk/${this.o.deviceId}/taps`, {
         method: 'POST',
         json: { taps },
       });
@@ -408,7 +429,7 @@ export class KioskController {
     if (this.disposed || this.halted || this.state.stopped) return;
     const sentAt = this.now();
     try {
-      const res = await this.o.api<KioskSeenResult>(`/attendance/kiosk/${this.o.deviceId}/seen`, {
+      const res = await this.request<KioskSeenResult>(`/attendance/kiosk/${this.o.deviceId}/seen`, {
         method: 'POST',
       });
       this.offset = clockOffset(res.serverTime, sentAt, this.now());
