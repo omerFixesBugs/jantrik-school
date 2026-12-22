@@ -1620,8 +1620,68 @@ tap to assign, Playwright `kiosk.spec.ts` and the demo kiosk. 9c (Tier C) follow
     picker; OWNER/ADMIN, module ATTENDANCE. The page starts at the first person without an active
     card and, after each card, moves to the next one without; anyone can be chosen from the list.
 
+**Building 9c (22 Dec).** One Tier C draft (the owner merges it): a kiosk login without a person
+(P2-9.12), on top of 9b-2. **The Tier C areas it touches, and no others:** (1) the new table
+`kiosk_credentials` and its migration; (2) the two 9a functions, `kiosk_store_punches` and
+`kiosk_seen`, redefined in that migration; (3) a request context with the institute and no
+person, for a kiosk login's requests (the API's request context gains the login; the signed
+database context's format and `app_verified_context()` do not change); (4) the kiosk guard and
+its routes under `/kiosk`, with `/kiosk` joining the Fetch Metadata and JSON-only rules of `/auth`;
+(5) the cookie `jantrik_kiosk`. The pages, the devices screen's dialog, the alert, the tests and
+the docs ride with it.
+
+- **P2-9.18 Building 9c (details P2-9.12 leaves open).** Default:
+  - **The cookie names the institute:** `jantrik_kiosk=<institute id>.<token>` (32 random bytes,
+    base64url). The guard looks the token's SHA-256 up through RLS in that institute's signed
+    context, so no new definer function reads a token before any context exists (each is a hole
+    in RLS, database.md). The institute's id is no secret (every access token carries it).
+    `jantrik_app` may therefore read `token_hash`, a hash of 256 random bits that opens nothing.
+  - **The database's own check:** a login's request runs in a signed context with the institute
+    and no person. `kiosk_store_punches` and `kiosk_seen` gain `p_credential_id` (default NULL;
+    the old overloads dropped). With a person, as 9b-2, and no credential; without one, the
+    credential must be an active one of that kiosk in the context's institute, else 42501
+    `KIOSK_NO_CONTEXT`. `jantrik_ingest` (their owner) may read four columns of the new table.
+  - **Pairing:** `POST /attendance/devices/:id/kiosk-pairing` (OWNER/ADMIN, a name for the tablet)
+    answers an 8-digit code and its expiry; a new code replaces the kiosk's last one. Redis keeps
+    only HMAC-SHA256(OTP_PEPPER, `kiosk-pair:<code>`), as the admission form keeps its codes (no
+    new `.env` line), for 10 minutes. `POST /kiosk/pair {code}` takes it once; the login is made
+    in the institute's context signed as the admin who made the code, checking again their role,
+    the institute, the module and the kiosk; audited (`kiosk_credential`).
+  - **Five tries:** a code typed on a tablet that has no login names no pairing, so the tries are
+    counted per address: five wrong codes in 10 minutes, then 429 until the 10 minutes end; and
+    at most 100 wrong codes in 10 minutes from every address together, then 429 for everyone
+    until that window ends, so guessing a live code stays below 1 in 100 000 a window.
+  - **At most five active logins per kiosk** (409 `KIOSK_LOGIN_LIMIT`: revoke one first).
+  - **Routes:** `GET /kiosk/config`, `POST /kiosk/taps`, `POST /kiosk/seen` and
+    `GET /kiosk/photo/:ticket`, 9b-2's service with the kiosk taken from the login, each request
+    with `X-Jantrik-Client: kiosk`. Limits: 300 requests a minute per address before the lookup
+    (instead of the per-user limit), the kiosk's 120 requests a minute, and the login's 60 taps a
+    minute and 600 an hour (each tap counts).
+  - **The lock:** 30 unknown cards in 10 minutes lock the login for 10 minutes (429
+    `KIOSK_SLOW_DOWN`), and the devices screen and the dashboard show a `KIOSK_LOCKED` alert for
+    24 hours (kept in Redis: the refused request's transaction rolls back; no queue, no SMS).
+  - **Revoking:** on the devices screen, or every login of a kiosk when it is switched off
+    (switched on again, they stay revoked: pair again); audited. The database refuses a revoked
+    login from the next request on; a Redis deny-list refuses it before any database work.
+  - **`last_used_at` and `last_ip`:** written at most once every 5 minutes per login.
+  - **The cookie** lives 400 days (browsers' limit) and is set again by every config and
+    heartbeat, so a kiosk in use stays paired; a login does not expire while it is used.
+  - **Web:** `/kiosk/pair` (8 digits; Bangla digits accepted) and `/kiosk`, the 9b-2 screen with
+    its API switched to `/api/kiosk/*`: no shell, no user menu, its queue
+    `jantrik.kiosk:login-<login>:<institute>:<kiosk>`. A revoked login stops the page ("pair this
+    tablet again"). The kiosk's menu on the devices screen gains **Tablet logins**: Pair a tablet
+    (the code, large, with its countdown) and the logins (name, who paired it and when, last used
+    and from where) with Revoke.
+
 **Open questions for the owner:**
 
+- 9c: the cookie carries the institute's id, so the token is found through RLS and `jantrik_app`
+  can read the hashes. Default: as built. The other way: an opaque token and a definer function
+  `kiosk_credential_find(hash)` (as `auth_find_refresh_token`), so no login reads a hash.
+- 9c: five wrong codes per address (and 100 for all) in 10 minutes, not per code. Default: as
+  built. The other way: the tablet types the institute's short name too, and each code counts
+  its own five tries.
+- 9c: a login never expires while it is used. Default: as built (revoke it on the devices screen).
 - The queue called the kiosk Tier B, but storing a punch needs a definer function (`jantrik_app`
   has no INSERT on `device_punches`), so 9a is Tier C. Default: the owner reviews and merges 9a
   (small) first, then 9b is Tier B. The only all-B way, a second set of attendance rules beside
