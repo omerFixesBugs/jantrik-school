@@ -332,15 +332,24 @@ describe('the demo device seed in the database', () => {
     expect(await snapshot(seeded[1]!)).toEqual(first);
   });
 
-  it('adds the two devices, registered now and never connected', async () => {
+  it('adds the two devices and the card kiosk, registered now and never connected', async () => {
     const devices = await withTenant(app, institute().tenantId, (tx) =>
-      tx.attendanceDevice.findMany({ orderBy: { serialNo: 'asc' } }),
+      tx.attendanceDevice.findMany({ orderBy: { serialNo: { sort: 'asc', nulls: 'last' } } }),
     );
     expect(
-      devices.map((d) => [d.serialNo, d.name, d.gate, d.direction, d.isActive, d.lastSeenAt]),
+      devices.map((d) => [
+        d.kind,
+        d.serialNo,
+        d.name,
+        d.gate,
+        d.direction,
+        d.isActive,
+        d.lastSeenAt,
+      ]),
     ).toEqual([
-      ['DEMO00000001', 'প্রধান ফটক', 'প্রধান ফটক', 'BOTH', true, null],
-      ['DEMO00000002', 'শিক্ষকদের কক্ষ', 'শিক্ষকদের কক্ষ', 'BOTH', true, null],
+      ['TERMINAL', 'DEMO00000001', 'প্রধান ফটক', 'প্রধান ফটক', 'BOTH', true, null],
+      ['TERMINAL', 'DEMO00000002', 'শিক্ষকদের কক্ষ', 'শিক্ষকদের কক্ষ', 'BOTH', true, null],
+      ['KIOSK', null, 'অফিসের কার্ড কিয়স্ক', 'অফিস', 'BOTH', true, null],
     ]);
     for (const d of devices) {
       expect(Date.now() - d.createdAt.getTime()).toBeLessThan(10 * 60_000);
