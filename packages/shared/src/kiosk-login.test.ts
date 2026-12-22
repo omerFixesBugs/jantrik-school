@@ -1,39 +1,57 @@
 import { describe, expect, it } from 'vitest';
-import { kioskLoginNameSchema, kioskPairSchema, kioskPairingSchema } from './kiosk-login.js';
+import {
+  formatKioskPairCode,
+  KIOSK_PAIR_ALPHABET,
+  KIOSK_PAIR_CODE_LENGTH,
+  kioskLoginNameSchema,
+  kioskPairSchema,
+  kioskPairingSchema,
+  normalizeKioskPairCode,
+} from './kiosk-login.js';
 
-describe('kioskPairSchema', () => {
-  const institute = 'green-field';
-
-  it('takes 8 digits as typed: Bangla digits, spaces and dashes are fine', () => {
-    expect(kioskPairSchema.parse({ institute, code: '12345678' })).toEqual({
-      institute,
-      code: '12345678',
-    });
-    expect(kioskPairSchema.parse({ institute, code: '১২৩৪ ৫৬৭৮' }).code).toBe('12345678');
-    expect(kioskPairSchema.parse({ institute, code: ' 1234-5678 ' }).code).toBe('12345678');
+describe('the pairing code (review of 9c, round 3)', () => {
+  it('is 12 characters of Crockford base32: upper case, no I, L, O or U (60 bits)', () => {
+    expect(KIOSK_PAIR_CODE_LENGTH).toBe(12);
+    expect(KIOSK_PAIR_ALPHABET).toBe('0123456789ABCDEFGHJKMNPQRSTVWXYZ');
+    expect(new Set(KIOSK_PAIR_ALPHABET).size).toBe(32);
+    for (const c of 'ILOU') expect(KIOSK_PAIR_ALPHABET).not.toContain(c);
   });
 
-  it('names the institute by its slug, in any case, spaces around', () => {
-    expect(kioskPairSchema.parse({ institute: ' Green-Field ', code: '12345678' })).toEqual({
-      institute,
-      code: '12345678',
-    });
-    for (const bad of ['', 'ab', 'a_b', '-ab', 'ab-', 'a--b', 'স্কুল', `a${'b'.repeat(63)}`]) {
-      expect(kioskPairSchema.safeParse({ institute: bad, code: '12345678' }).success, bad).toBe(
-        false,
-      );
-    }
-    expect(kioskPairSchema.safeParse({ code: '12345678' }).success).toBe(false);
+  it('reads as typed: any case, hyphens and spaces, Bangla digits; I and L as 1, O as 0', () => {
+    expect(normalizeKioskPairCode('abcd-efgh-jkmn')).toBe('ABCDEFGHJKMN');
+    expect(normalizeKioskPairCode(' ABCD EFGH  JKMN ')).toBe('ABCDEFGHJKMN');
+    expect(normalizeKioskPairCode('০১২৩-৪৫৬৭-৮৯AB')).toBe('0123456789AB');
+    expect(normalizeKioskPairCode('iLoO-1234-5678')).toBe('1100' + '12345678');
+    // Partial input too (the page cleans as it is typed).
+    expect(normalizeKioskPairCode('ab-c')).toBe('ABC');
+  });
+
+  it('is shown in three groups of four', () => {
+    expect(formatKioskPairCode('ABCDEFGHJKMN')).toBe('ABCD-EFGH-JKMN');
+  });
+});
+
+describe('kioskPairSchema', () => {
+  it('takes the code as typed, normalised', () => {
+    expect(kioskPairSchema.parse({ code: 'abcd-efgh-jkmn' })).toEqual({ code: 'ABCDEFGHJKMN' });
+    expect(kioskPairSchema.parse({ code: 'ABCD EFGH JKMO' })).toEqual({ code: 'ABCDEFGHJKM0' });
   });
 
   it('refuses anything else', () => {
-    for (const code of ['1234567', '123456789', '1234567a', '', '１２３４５６７８']) {
-      expect(kioskPairSchema.safeParse({ institute, code }).success, code).toBe(false);
+    for (const code of [
+      'ABCDEFGHJKM',
+      'ABCDEFGHJKMNP',
+      'ABCDEFGHJKMU',
+      'ABCDEFGHJKM!',
+      'ABCDEFGHJKMÄ',
+      '12345678',
+      '',
+    ]) {
+      expect(kioskPairSchema.safeParse({ code }).success, code).toBe(false);
     }
-    expect(kioskPairSchema.safeParse({ institute, code: '12345678', extra: 1 }).success).toBe(
-      false,
-    );
-    expect(kioskPairSchema.safeParse({ institute, code: 12345678 }).success).toBe(false);
+    expect(kioskPairSchema.safeParse({ code: 'ABCDEFGHJKMN', extra: 1 }).success).toBe(false);
+    expect(kioskPairSchema.safeParse({ code: 'ABCDEFGHJKMN', institute: 'x' }).success).toBe(false);
+    expect(kioskPairSchema.safeParse({ code: 123456789012 }).success).toBe(false);
   });
 });
 
