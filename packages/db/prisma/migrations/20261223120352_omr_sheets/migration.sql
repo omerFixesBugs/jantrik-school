@@ -35,6 +35,7 @@ CREATE TABLE "omr_scans" (
     "entered_by_id" UUID NOT NULL,
     "confirmed_at" TIMESTAMPTZ(3),
     "confirmed_by_id" UUID,
+    "score_h" INTEGER,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -106,11 +107,12 @@ CREATE POLICY tenant_isolation ON omr_scans
 -- DELETE: it goes only with its exam subject (the CASCADE runs as the table's owner).
 GRANT SELECT, INSERT ON omr_keys TO jantrik_app;
 GRANT UPDATE (question_count, answers, source, updated_by_id, updated_at) ON omr_keys TO jantrik_app;
--- A student's answers are replaced by a later confirm (ET-3a.4); the exam subject, the student and
--- the part never change. No DELETE: like the marks they were written into.
+-- A student's answers are replaced by a later confirm (ET-3a.4), their mark by a re-score
+-- (ET-3a.11); the exam subject, the student and the part never change. No DELETE: like the marks
+-- they were written into.
 GRANT SELECT, INSERT ON omr_scans TO jantrik_app;
-GRANT UPDATE (set_code, answers, source, entered_by_id, confirmed_at, confirmed_by_id, updated_at)
-  ON omr_scans TO jantrik_app;
+GRANT UPDATE (set_code, answers, source, entered_by_id, confirmed_at, confirmed_by_id, score_h,
+  updated_at) ON omr_scans TO jantrik_app;
 
 -- ───────────────────────────── CHECKs ─────────────────────────────
 -- Sets A–D (ক–ঘ, ET-3a.1); a part's key as the exam subject's parts have it; arrays of one
@@ -133,4 +135,7 @@ ALTER TABLE omr_scans
     array_ndims(answers) = 1 AND cardinality(answers) BETWEEN 1 AND 100
       AND array_position(answers, NULL) IS NULL AND answers <@ '{-2,-1,0,1,2,3}'::smallint[], false)),
   -- Confirmed exactly with who confirmed it.
-  ADD CONSTRAINT omr_scans_confirmed_by CHECK ((confirmed_at IS NULL) = (confirmed_by_id IS NULL));
+  ADD CONSTRAINT omr_scans_confirmed_by CHECK ((confirmed_at IS NULL) = (confirmed_by_id IS NULL)),
+  -- Confirmed exactly with the MCQ mark it wrote (hundredths, ET-3a.11); pending: none yet.
+  ADD CONSTRAINT omr_scans_score
+    CHECK ((confirmed_at IS NULL) = (score_h IS NULL) AND COALESCE(score_h >= 0, true));

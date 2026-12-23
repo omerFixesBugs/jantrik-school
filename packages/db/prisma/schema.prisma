@@ -2411,6 +2411,9 @@ model OmrScan {
   /// When the answers were written into the marks; null: awaiting review (3b).
   confirmedAt   DateTime?     @map("confirmed_at") @db.Timestamptz(3)
   confirmedById String?       @map("confirmed_by_id") @db.Uuid
+  /// The MCQ mark the confirm wrote, in hundredths (CHECK: exactly when confirmed; ET-3a.11): a
+  /// re-score after a key change rewrites only marks that are still this.
+  scoreH        Int?          @map("score_h")
   createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
