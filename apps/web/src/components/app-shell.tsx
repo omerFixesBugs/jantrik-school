@@ -456,7 +456,13 @@ function Shell({ context, children }: { context: MeContext; children: ReactNode 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const helpPage = useHelpPage();
-  const [helpOpen, setHelpOpen] = useState(false);
+  // The help sheet belongs to the screen it was opened on: open only while that screen is shown,
+  // so Back (or any other way off the screen) closes it. Once left, it is forgotten, so it never
+  // opens by itself later, not even on coming back to that screen.
+  const [helpAt, setHelpAt] = useState<string | null>(null);
+  if (helpAt !== null && helpAt !== pathname) setHelpAt(null);
+  const helpOpen = helpAt === pathname;
+  const setHelpOpen = (open: boolean) => setHelpAt(open ? pathname : null);
   const userMenu = useRef<HTMLButtonElement>(null);
   // AppShell only renders in the browser (it needs the session), so reading storage here is safe.
   const [collapsed, setCollapsed] = useState(readCollapsed);
