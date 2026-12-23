@@ -3,7 +3,7 @@
 import { useTranslations } from 'next-intl';
 import { useLabel, useMeContext } from '@/lib/hooks';
 import type { NavKey } from '@/lib/navigation';
-import { binSeesAll } from '@/lib/recycle-bin';
+import { binSeesAll } from '@/lib/recycle-bin-roles';
 
 /**
  * Nav item text. Uses tenant labels, so a coaching centre reads "Course & Batch". The recycle bin

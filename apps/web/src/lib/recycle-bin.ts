@@ -11,6 +11,7 @@ import {
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { idPart } from '@/lib/documents/ids';
+import { binSeesAll } from '@/lib/recycle-bin-roles';
 
 /** The recycle bin's queries (phase 2 item 7a), keyed by the institute after this. */
 export const RECYCLE_BIN_KEY = 'recycle-bin';
@@ -45,12 +46,8 @@ export function restoredHref(item: Pick<RecycleBinItemView, 'entityId' | 'summar
   }
 }
 
-/**
- * The whole bin is an owner's or an admin's; anyone else the bin lets in (a teacher, the owner's
- * decision of 20 Dec 2026) sees only what they deleted, titled "Items you deleted".
- */
-export const binSeesAll = (roles: readonly Role[]): boolean =>
-  roles.includes('OWNER') || roles.includes('ADMIN');
+/** Who sees the whole bin (lib/recycle-bin-roles.ts). */
+export { binSeesAll };
 
 /** The kinds to filter by: every kind for the whole bin, else the kinds a teacher deletes. */
 export const binKinds = (roles: readonly Role[]): readonly RecycleBinKind[] =>
