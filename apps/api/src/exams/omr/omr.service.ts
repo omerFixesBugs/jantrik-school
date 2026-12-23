@@ -974,14 +974,15 @@ export class OmrService {
 
   /**
    * A change of these sets' keys (their answers change; the caller holds the part's key rows FOR
-   * UPDATE). A set with confirmed answers keeps its question count (409 KEY_COUNT_IN_USE): the
-   * answers were entered for it, and a re-score cannot add or drop questions. A change is refused
-   * while a sheet holding marks of the set is submitted or locked (409 KEY_IN_USE, the sections
-   * said; ET-3a.11): the office returns the sheet first, then a re-score follows the change. The
-   * sheets are read FOR SHARE in their ids' order (as every lock of several sheets takes them),
-   * whatever their state, so a submit in progress is waited for and seen; a submit after the
-   * change can still close a sheet with the old key's marks, and the re-score then says that
-   * sheet is refused.
+   * UPDATE). A set with confirmed answers keeps its question count (409 KEY_COUNT_IN_USE, its
+   * `confirmed` counting every confirmed row of the set, a student who no longer sits the subject
+   * included): the answers were entered for it, and a re-score cannot add or drop questions. A
+   * change is refused while a sheet holding marks of the set is submitted or locked (409
+   * KEY_IN_USE, the sections said; ET-3a.11): the office returns the sheet first, then a re-score
+   * follows the change. The sheets are read FOR SHARE in their ids' order (as every lock of
+   * several sheets takes them), whatever their state, so a submit in progress is waited for and
+   * seen; a submit after the change can still close a sheet with the old key's marks, and the
+   * re-score then says that sheet is refused.
    */
   private async keyFree(
     es: ExamSubjectRow,

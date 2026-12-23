@@ -55,7 +55,7 @@
       "confirmed": "Answers confirmed with this key: {count}",
       "changeNote": "{count} students’ answers were marked with this key. After a change, re-score their marks (it is offered under the key).",
       "inUse": "A submitted or locked marks sheet has marks of this key (section {sections}). The office returns the sheet first; then change the key and re-score.",
-      "countInUse": "Answers of {confirmed} students were confirmed for set {set}’s {count} questions, so its key keeps {count} questions. Correct its answers; if the paper really had a different number of questions, type those marks on the marks sheet."
+      "countInUse": "Answers were confirmed for set {set}’s {count} questions ({confirmed} students’ answers, perhaps including students who no longer sit this subject), so its key keeps {count} questions. Correct its answers; if the paper really had a different number of questions, type those marks on the marks sheet."
     },
     "rescore": {
       "text": "{count} marks of set {set} were worked out with an earlier key.",

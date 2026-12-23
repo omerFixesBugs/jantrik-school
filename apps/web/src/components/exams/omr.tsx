@@ -957,20 +957,30 @@ function StudentAnswers({
       student.scan?.setCode === setCode ? (student.scan.answers[i] ?? OMR_BLANK) : OMR_BLANK,
     ),
   );
-  // One submission per answers entered: a retry after a lost answer is the same submission.
+  // One submission per entry: the same entry sent again after a lost answer is the same
+  // submission (said "already saved"); a changed one (answers, set, the absent tick) is a new one,
+  // so an edited retry is written, never taken for the first.
   const [submissionId, setSubmissionId] = useState(() => randomId());
+  const renew = () => setSubmissionId(randomId());
   const [next, setNext] = useState(false);
   const [lineBad, setLineBad] = useState(false);
   const [overAbsent, setOverAbsent] = useState(false);
+  const changeAnswers = (a: number[]) => {
+    if (a.length === answers.length && a.every((x, i) => x === answers[i])) return;
+    setAnswers(a);
+    renew();
+  };
   const score = scoreOmr(answers, key.answers, part.fullMarks);
   // What the save writes over (ET-3a.10): an absent only when ticked; a typed mark, said.
   const over = omrOverwrite(student.mark, student.scan?.writtenH ?? null, score.scoreH);
   const blocked = lineBad || (over === 'ABSENT' && !overAbsent);
   const pickSet = (code: OmrSetCode) => {
+    if (code === setCode) return;
     const k = part.keys.find((x) => x.setCode === code)!;
     setSetCode(code);
     setLineBad(false);
     setAnswers((a) => Array.from({ length: k.questionCount }, (_, i) => a[i] ?? OMR_BLANK));
+    renew();
   };
   const save = useExamMutation(
     (input: OmrConfirmInput) =>
@@ -986,7 +996,7 @@ function StudentAnswers({
               ? t('unchanged')
               : t('saved', { marks: formatMarks(out.results[0]!.scoreH, locale) }),
       onSuccess: () => {
-        setSubmissionId(randomId());
+        renew();
         if (next && onNext) onNext();
         else onClose();
       },
@@ -1030,7 +1040,7 @@ function StudentAnswers({
         key={`${setCode}:${answers.length}`}
         id="omr-answers-pad"
         answers={answers}
-        onChange={setAnswers}
+        onChange={changeAnswers}
         onProblem={setLineBad}
         studentAnswers
       />
@@ -1063,7 +1073,10 @@ function StudentAnswers({
             type="checkbox"
             className="accent-primary size-4 shrink-0"
             checked={overAbsent}
-            onChange={(e) => setOverAbsent(e.target.checked)}
+            onChange={(e) => {
+              setOverAbsent(e.target.checked);
+              renew();
+            }}
             data-testid="omr-answers-over-absent"
           />
           {t('overAbsent')}
@@ -1316,6 +1329,8 @@ function CsvResults({
                           else next.delete(id);
                           return next;
                         });
+                        // A changed confirm is a new submission (never a lost one's replay).
+                        setSubmissionId(randomId());
                       }}
                       data-testid="omr-csv-over-absent"
                     />

@@ -943,7 +943,8 @@ Decisions ET-3a.1 to ET-3a.11 are in the plan.
   (`refused`); a teacher re-scores their own sections (`notYours`: the rest); a retry writes
   nothing again; each row is audited (`omr_scan`, `rescore: true`; the sheet's `exam_mark_sheet`
   with source OMR). A set with confirmed answers keeps its number of questions: a key change that
-  adds or drops questions is 409 `KEY_COUNT_IN_USE` (the set, its count, the confirmed answers),
+  adds or drops questions is 409 `KEY_COUNT_IN_USE` (the set, its count, the confirmed answers,
+  a student who no longer sits the subject included, as the message says),
   since the answers were entered for that count and a re-score cannot add or drop questions (marks
   for a paper that really had another count are typed on the marks sheet). A key change of a set
   (typed or from the paper) is refused (409 `KEY_IN_USE`, the sections and their states) while a
