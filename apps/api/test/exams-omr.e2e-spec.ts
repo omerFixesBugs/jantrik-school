@@ -999,4 +999,35 @@ describe('OMR sheets (exam tools 3a)', () => {
     expect(await audits('exam_mark_sheet')).toHaveLength(before + 1);
     expect(await audits('omr_scan')).toHaveLength(scanAudits);
   });
+
+  it('an upper-case id in the path is the same exam subject: two new keys of a set wait for each other', async () => {
+    const upper = `/exams/${exam.id.toUpperCase()}/subjects/${math.toUpperCase()}/omr`;
+    await http(h).get(upper).set(bearer(s.tokens.teacher)).expect(200);
+    // Set C has no key yet: two people add it at once, one through each spelling of the path.
+    const add = (base: string) =>
+      http(h)
+        .put(`${base}/keys`)
+        .set(bearer(s.tokens.teacher))
+        .send({ partKey: 'MCQ', setCode: 'C', answers: cycle(2), updatedAt: null });
+    const both = await Promise.all([add(omr()), add(upper)]);
+    expect(both.map((r) => [r.status, (r.body as { code?: string }).code]).sort()).toEqual([
+      [200, undefined],
+      [409, 'STALE'],
+    ]);
+    expect((await keysOf()).map((k) => k.setCode)).toEqual(['A', 'B', 'C']);
+  });
+
+  it('prints only while the exam is open', async () => {
+    await http(h).post(`/exams/${exam.id}/archive`).set(bearer(s.tokens.admin)).expect(200);
+    expect((await overview(s.tokens.admin)).can.print).toBe(false);
+    await code(
+      http(h)
+        .get(`${omr()}/print`)
+        .query({ sectionId: s.sections.six })
+        .set(bearer(s.tokens.admin))
+        .expect(409),
+      'NOT_OPEN',
+    );
+    await http(h).post(`/exams/${exam.id}/reopen`).set(bearer(s.tokens.admin)).expect(200);
+  });
 });
