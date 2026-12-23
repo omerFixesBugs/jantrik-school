@@ -8,6 +8,7 @@
 **/*.tsbuildinfo
 **/next-env.d.ts
 packages/db/src/generated
+apps/web/public/help
 apps/web/playwright-report
 apps/web/test-results
 apps/web/.impeccable
