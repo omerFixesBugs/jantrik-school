@@ -555,8 +555,10 @@ export interface OmrSubjectView {
     seeKeys: boolean;
     /** `seeKeys`, and the exam is not archived. */
     editKeys: boolean;
-    /** The exam is open (its roster is taken): results and print. */
+    /** `seeKeys`, and the exam is open: results scored against the keys (typed or a CSV). */
     results: boolean;
+    /** The exam is open (its roster is taken): the sheets' print. */
+    print: boolean;
   };
 }
 

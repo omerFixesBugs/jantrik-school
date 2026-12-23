@@ -627,25 +627,28 @@ export class OmrService {
   }
 
   /**
-   * The keys' routes (ET-3a.5): a teacher whose only sections of the subject are inactive enters
-   * those sections' results (the marks sheet's rule) but neither sees nor changes a key, as the
-   * question papers refuse them the paper.
+   * The keys and whatever scores against them (ET-3a.5): a teacher whose only sections of the
+   * subject are inactive neither sees nor changes a key, as the question papers refuse them the
+   * paper, nor has answers scored (they type the marks on the marks sheet); they print the sheets.
    */
   private keysAllowed(loaded: Loaded): Loaded {
     if (!loaded.seesKeys) {
       throw apiError(
         403,
-        'NOT_ASSIGNED',
-        'The keys are for the subject’s teachers of an active section',
+        'OMR_KEY_NOT_YOURS',
+        'The keys, and the scores against them, are for the subject’s teachers of an active section',
       );
     }
     return loaded;
   }
 
   /**
-   * A section's results: the section of the exam's class and year (404), the caller's (403
-   * NOT_ASSIGNED, as the marks sheet), the exam's roster taken (409 NOT_OPEN in setup) and the
-   * MCQ part asked for (422; skipped with `partKey` null).
+   * A section's results or print: the section of the exam's class and year (404), the caller's
+   * (403 NOT_ASSIGNED, as the marks sheet) and the exam's roster taken (409 NOT_OPEN in setup).
+   * With a `partKey` (the results, the preview, the confirm: each scores answers against the part's
+   * keys) the caller needs key access as well (403 OMR_KEY_NOT_YOURS): scores of guessed answers
+   * would give a key away, and a confirmed score is read back on the marks sheet. The MCQ part
+   * asked for: 422.
    */
   private async sectionLoad(
     examId: string,
@@ -681,11 +684,10 @@ export class OmrService {
     if (loaded.es.examClass.exam.status === 'SETUP') {
       throw apiError(409, 'NOT_OPEN', 'The exam is not open yet: its students are not listed');
     }
-    return {
-      ...loaded,
-      section,
-      ...(partKey === null ? {} : { part: this.mcqPart(loaded.es, partKey) }),
-    };
+    if (partKey === null) return { ...loaded, section };
+    // A part's results are scored against its keys: key access too, on top of the section.
+    this.keysAllowed(loaded);
+    return { ...loaded, section, part: this.mcqPart(loaded.es, partKey) };
   }
 
   private mcqParts(es: ExamSubjectRow): Part[] {
@@ -878,7 +880,8 @@ export class OmrService {
       can: {
         seeKeys: seesKeys,
         editKeys: seesKeys && exam.status !== 'ARCHIVED',
-        results: exam.status === 'OPEN',
+        results: seesKeys && exam.status === 'OPEN',
+        print: exam.status === 'OPEN',
       },
     };
   }
