@@ -1368,6 +1368,7 @@
     "errorCode": "That code is not right",
     "errorCodeLeft": "That code is not right. {left} tries left.",
     "errorExpired": "Time ran out or too many wrong codes. Start again with your password.",
+    "enrolTitle": "Set up your authenticator app",
     "enrolText": "Scan the QR code with an authenticator app on your phone (Google or Microsoft Authenticator and others), then type the 6-digit code it shows.",
     "qrAlt": "QR code for the authenticator app",
     "enrolManual": "Can't scan? Type this key into the app:",
