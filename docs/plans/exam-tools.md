@@ -146,9 +146,12 @@ or imported (this build), and **3b**, reading sheets with a camera or a scanner 
   phone, the CSV preview is computed and not stored); a later confirm for the same student replaces
   the earlier answers. `confirmed_at` is null only for 3b's camera reads awaiting review: the
   table takes one confirmed and one pending row per candidate and part.
-- **ET-3a.5. Who.** Default: keys by OWNER/ADMIN and the subject's teachers in a section of the
-  exam's class and year (a key serves every section); results and print by the marks sheet's rule
-  (the section's subject teachers, OWNER/ADMIN).
+- **ET-3a.5. Who.** Default: keys by OWNER/ADMIN and the subject's teachers in an active section
+  of the exam's class and year (a key serves every section; the question papers' rule); print by
+  the marks sheet's rule (the section's subject teachers, OWNER/ADMIN); results (typed, CSV
+  preview, confirm) by both rules at once, since they score against the keys (scores of guessed
+  answers would give a key away; 403 `OMR_KEY_NOT_YOURS`). A teacher without key access types the
+  marks on the marks sheet as before.
 - **ET-3a.6. A submitted sheet.** Default: refused like a locked one (409 `SHEET_SUBMITTED`: the
   office returns it first), so a submitted sheet never changes behind the office's back.
 - **ET-3a.7. CSV.** Default: a header row is required; confirm only when no row has a problem (as

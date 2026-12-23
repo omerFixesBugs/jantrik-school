@@ -5,6 +5,7 @@
     "examLabel": "Exam",
     "noParts": "This subject has no MCQ, creative or written part in the exam.",
     "new": "New paper",
+    "omr": "OMR sheets",
     "empty": {
       "title": "No exam to build papers for",
       "adminText": "Exams in setup or open show here once they have classes and subjects.",

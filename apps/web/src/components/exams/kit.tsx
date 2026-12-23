@@ -34,8 +34,9 @@ export function ExamsTabs() {
   const boards = pathname.startsWith('/exams/boards');
   const assessments = pathname.startsWith('/exams/assessments');
   const questions = pathname.startsWith('/exams/questions');
-  // The tab's list and a paper's builder (/exams/<id>/papers/<paperId>).
-  const papers = pathname.startsWith('/exams/papers') || /^\/exams\/[^/]+\/papers\//.test(pathname);
+  // The tab's list, a paper's builder (/exams/<id>/papers/<paperId>) and OMR (/exams/<id>/omr).
+  const papers =
+    pathname.startsWith('/exams/papers') || /^\/exams\/[^/]+\/(papers\/|omr)/.test(pathname);
   const tabs = [
     {
       key: 'exams',
