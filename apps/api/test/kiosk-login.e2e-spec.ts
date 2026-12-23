@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { withContext, withTenant, type TenantTx } from '@jantrik/db';
 import {
   formatKioskPairCode,
+  KIOSK_LOGIN_IDLE_DAYS,
   KIOSK_LOGIN_LOCK_SEC,
   KIOSK_LOGIN_MAX,
   KIOSK_PAIR_ADDRESS_TRIES,
@@ -984,6 +985,45 @@ describe('kiosk login API (9c)', () => {
       expect(device.newValues).toMatchObject({ isActive: false, revokedLogins: 2 });
       const [, revoked] = await audits(s.tenantId, t.loginId);
       expect(revoked!.newValues).toMatchObject({ reason: 'KIOSK_SWITCHED_OFF' });
+    });
+
+    it('a login unused for 30 days is refused as a revoked one: 401, nothing stored; listed as expired, out of the limit, still revoked by hand (the owner’s answer of 23 Dec)', async () => {
+      const s = await setup();
+      const t = await pair(s);
+      const kept = await pair(s, 'Kept tablet');
+      await as(t).get('/kiosk/config').expect(200);
+      // Its last use KIOSK_LOGIN_IDLE_DAYS days and a second before the database's clock (written
+      // as a job may write a use).
+      await inTenant(
+        s.tenantId,
+        (tx) => tx.$executeRaw`
+          UPDATE kiosk_credentials
+          SET last_used_at = now() - make_interval(days => ${KIOSK_LOGIN_IDLE_DAYS}::int)
+                                   - interval '1 second'
+          WHERE id = ${t.loginId}::uuid`,
+      );
+      clock.set(at('07:50:00'));
+      await as(t).get('/kiosk/config').expect(401);
+      await tap(t, [CARDS[0]!]).expect(401);
+      await as(t).post('/kiosk/seen').expect(401);
+      expect(await inTenant(s.tenantId, (tx) => tx.devicePunch.count())).toBe(0);
+      // The other tablet goes on.
+      await as(kept).get('/kiosk/config').expect(200);
+      const list = await logins(s);
+      expect(list.logins.map((l) => [l.name, l.revokedAt, l.expired])).toEqual([
+        ['Kept tablet', null, false],
+        ['Gate tablet', null, true],
+      ]);
+      // It no longer counts toward the kiosk's KIOSK_LOGIN_MAX: with it, five are unrevoked.
+      for (let i = 2; i < KIOSK_LOGIN_MAX; i++) await pair(s, `Tablet ${i}`);
+      await makeCode(s, 'One more');
+      // Revoking it still works, and is audited.
+      const done = (await revoke(s, t.loginId).expect(200)).body as KioskLoginView;
+      expect(done).toMatchObject({ revokedBy: { id: s.office.userId }, expired: false });
+      const [, revoked] = await audits(s.tenantId, t.loginId);
+      expect(revoked).toMatchObject({ action: 'UPDATE', actorUserId: s.office.userId });
+      expect(revoked!.newValues).toMatchObject({ reason: 'REVOKED' });
+      await as(t).get('/kiosk/config').expect(401);
     });
 
     it('a suspended institute or ATTENDANCE switched off: 403', async () => {

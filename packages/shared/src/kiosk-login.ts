@@ -36,6 +36,14 @@ export const KIOSK_PAIR_ADDRESS_TRIES = { 64: 10, 56: 30, 48: 100 } as const;
 export const KIOSK_PAIR_WINDOW_SEC = 600;
 /** Active logins a kiosk may have (409 KIOSK_LOGIN_LIMIT): revoke one to pair another tablet. */
 export const KIOSK_LOGIN_MAX = 5;
+/**
+ * A login unused this many days stops working (the owner's answer of 23 Dec 2026), refused as a
+ * revoked one (401: the tablet asks to pair again). Its last use is last_used_at, or created_at
+ * when it was never used; a tablet in use writes its use at most every 5 minutes, so it never
+ * expires. The database's kiosk_credential_active() says the same number (a test ties them); the
+ * state is computed, never written.
+ */
+export const KIOSK_LOGIN_IDLE_DAYS = 30;
 /** Taps a login may send (P2-9.18), beside the kiosk's own request limit. */
 export const KIOSK_LOGIN_TAPS_PER_MIN = 60;
 export const KIOSK_LOGIN_TAPS_PER_HOUR = 600;

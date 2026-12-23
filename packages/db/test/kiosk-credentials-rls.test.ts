@@ -12,7 +12,7 @@ import { appClient, createTenant, ownerClient, randomPhone } from './helpers.js'
 // Phase 2 item 9c, a kiosk login without a person (Tier C; docs/plans/phase2.md → P2-9.18):
 // forced RLS on kiosk_credentials in two institutes; the composite key to the kiosk stays inside
 // the institute; the grants (never deleted; only the use and revoke columns change; the receiver's
-// role reads four columns, never the hash); the CHECKs. Runs as jantrik_app, a login paired by
+// role reads six columns, never the hash); the CHECKs. Runs as jantrik_app, a login paired by
 // an ADMIN in their own request (the guard: kiosk-context.test.ts).
 
 const DENIED = /permission denied/i;
@@ -207,7 +207,7 @@ describe('kiosk credentials RLS', () => {
     await expect(add(a, { name: '' })).rejects.toThrow(CHECK);
   });
 
-  it('the grants: jantrik_app reads and adds; the receiver role reads four columns, never the hash; no other login role', async () => {
+  it('the grants: jantrik_app reads and adds; the receiver role reads six columns, never the hash; no other login role', async () => {
     const rows = await owner.$queryRaw<{ role: string; col: string; sel: boolean; upd: boolean }[]>`
       SELECT r.role, a.attname AS col,
              has_column_privilege(r.role, 'kiosk_credentials', a.attname, 'SELECT') AS sel,
@@ -228,7 +228,16 @@ describe('kiosk credentials RLS', () => {
       'revoked_by_id',
       'updated_at',
     ]);
-    expect(of('jantrik_ingest', 'sel')).toEqual(['device_id', 'id', 'revoked_at', 'tenant_id']);
+    // The kiosk functions' owner reads what kiosk_credential_active() needs (the idle rule of
+    // 23 Dec), never the hash.
+    expect(of('jantrik_ingest', 'sel')).toEqual([
+      'created_at',
+      'device_id',
+      'id',
+      'last_used_at',
+      'revoked_at',
+      'tenant_id',
+    ]);
     expect(of('jantrik_ingest', 'upd')).toEqual([]);
     const [table] = await owner.$queryRaw<Record<string, boolean>[]>`
       SELECT has_table_privilege('jantrik_app', 'kiosk_credentials', 'INSERT') AS app_insert,
