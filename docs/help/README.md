@@ -37,23 +37,31 @@ walked through and marked `verified`.
 ## In the app (the "?" button)
 
 - **Where:** a "?" in the top bar, right after the screen's title, on every screen whose route is
-  in a page's `routes` (accessible name "সাহায্য" / "Help"). It opens the page in a sheet: full
-  height and width on a phone, a 512 px panel on a desk, with a close button and Escape.
+  in a page's `routes` (accessible name "সাহায্য" / "Help"). Under 360 px it leaves the bar (the
+  title keeps its room) and the user menu's "সাহায্য" opens it instead. It opens the page in a
+  sheet: full height and width on a phone, a 512 px panel on a desk, with a close button and Escape.
+- **Routes are screens:** each route in `routes` must be a screen of the app, written as its folder
+  is (`'/students/[id]'`, a `page.tsx` under `apps/web/src/app`); any other stops the build.
 - **Build step:** `apps/web/scripts/build-help.mjs` runs before `next dev` and `next build`
   (`predev`, `prebuild`; by hand: `pnpm --filter @jantrik/web help:build`). It writes each page as
-  `apps/web/public/help/bn/<page>.json` and a route index, `index.json` (route pattern → page);
-  both are git-ignored. A page it cannot read (no front matter or title, a bad date, a route on
-  two pages) stops the build. In `pnpm dev`, run it again (or restart) after editing a page.
+  `apps/web/public/help/bn/<page>.json` and a route index, `index.json`: each route in `routes` →
+  its page, and each other screen that such a route would also match (`/students/import` beside
+  `/students/[id]`) → no page, so that screen shows no "?" rather than the wrong page. Both are
+  git-ignored. A page it cannot read (no front matter or title, a bad date, a route on two pages or
+  on no screen, the name `index`) stops `next build`; before `next dev` it is reported and left
+  out, and the other pages are written. In `pnpm dev`, run it again (or restart) after editing a
+  page.
 - **What it understands:** `##` and `###` headings, paragraphs, numbered and bulleted lists,
   `**bold**`, a link to another help page (`[শব্দের মানে](glossary.md)`, opened in the sheet with
   "আগের পাতা" to go back) and a link to a screen (`[হাজিরা](/attendance)`, which goes there and
-  closes the sheet). Everything else is shown as plain text: HTML (never run), tables, quotes,
-  code, `#` or `####` headings, nested lists (flattened), and any other link (a website,
-  `javascript:`). The unit test over these pages (`apps/web/scripts/help-markdown.test.mjs`) fails
+  closes the sheet; plain path segments only, the rule in `apps/web/src/lib/help/screen-link.mjs`).
+  Everything else is shown as plain text: HTML (never run), tables, quotes, code, `#` or `####`
+  headings, nested lists (flattened), and any other link (a website, `javascript:`, `/.//x`). The unit test over these pages (`apps/web/scripts/help-markdown.test.mjs`) fails
   on any of them, so a page with one fails CI.
 - **Drawn safely:** the sheet builds React elements from the JSON tree; no page text is ever
   inserted as HTML (`react/no-danger` is an error in the help code).
-- **Cost:** the route index (under 1 KB, about 0.3 KB compressed) is fetched once per visit; the
+- **Cost:** the shell grows by about 1 KB compressed (the button and the matcher); the route index
+  (about 1 KB, 0.35 KB compressed) is fetched once per visit, never retried; the
   sheet's code and a page's JSON (5 to 13 KB, a few KB compressed) load only when "?" is pressed
   (the code also when a pointer or focus reaches it).
 - **English:** the sheet shows the Bangla page with a note that the English page is not written
