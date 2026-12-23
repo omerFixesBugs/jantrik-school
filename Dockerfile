@@ -97,6 +97,9 @@ ENV PORT=3000 \
     NEXT_TELEMETRY_DISABLED=1
 COPY --from=build-web --chown=root:root /repo/apps/web/.next/standalone ./
 COPY --from=build-web --chown=root:root /repo/apps/web/.next/static ./apps/web/.next/static
+# public/ holds the in-app help pages the build made (public/help/bn); the standalone output
+# leaves it out, as it does .next/static.
+COPY --from=build-web --chown=root:root /repo/apps/web/public ./apps/web/public
 # Next's own cache is the only place the server writes to.
 RUN mkdir -p apps/web/.next/cache && chown node:node apps/web/.next/cache
 USER node

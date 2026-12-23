@@ -22,7 +22,10 @@ deploy
 .superpowers
 .vscode
 .idea
-docs
+# docs/ stays out, except the help pages: the web build turns them into its in-app help
+# (apps/web/scripts/build-help.mjs, docs/help/README.md).
+docs/*
+!docs/help
 *.log
 Dockerfile
 .dockerignore
