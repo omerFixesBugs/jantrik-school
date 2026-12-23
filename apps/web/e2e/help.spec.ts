@@ -7,7 +7,7 @@ import { findLayoutProblems, findSmallTargets } from './layout-check';
  * /attendance/today opens that screen's Bangla page in a sheet that fills the screen, with the
  * draft label (no page has been checked in the app yet). A link to another help page opens it in
  * the sheet and "Back" returns; Escape and the close button shut it. A screen without a page has
- * no "?", nor a fixed screen beside an [id] one. Under 360 px the user menu opens it. One sign-in.
+ * no "?", nor a fixed screen beside an [id] one. Under 390 px the user menu opens it. One sign-in.
  */
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -65,7 +65,8 @@ test('the "?" opens the screen\'s help page at 390 px', async ({ page }) => {
   await page.waitForLoadState('networkidle');
   await expect(page.getByTestId('help-button')).toHaveCount(0);
 
-  // Under 360 px the title keeps the bar: "?" moves into the user menu, which opens the sheet.
+  // Under 390 px the title keeps the bar: "?" moves into the user menu, which opens the sheet,
+  // and focus goes back to the menu's button when it closes.
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto('/attendance/today');
   await expect(page.getByTestId('today-section').first()).toBeVisible();
@@ -78,4 +79,5 @@ test('the "?" opens the screen\'s help page at 390 px', async ({ page }) => {
   await expect(sheet.getByTestId('help-draft')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(sheet).toBeHidden();
+  await expect(page.getByTestId('user-menu')).toBeFocused();
 });

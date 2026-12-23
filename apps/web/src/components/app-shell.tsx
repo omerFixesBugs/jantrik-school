@@ -20,7 +20,7 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode, type Ref } from 'react';
 import { AppCommands, PaletteButton } from '@/components/app-commands';
 import { Logo } from '@/components/brand';
 import { HelpButton, useHelpPage } from '@/components/help/help-button';
@@ -273,7 +273,15 @@ function SchemeToggle() {
   );
 }
 
-function UserMenu({ context, onHelp }: { context: MeContext; onHelp?: () => void }) {
+function UserMenu({
+  context,
+  onHelp,
+  trigger,
+}: {
+  context: MeContext;
+  onHelp?: () => void;
+  trigger: Ref<HTMLButtonElement>;
+}) {
   const t = useTranslations('shell');
   const tRoles = useTranslations('roles');
   const locale = useLocale() as Locale;
@@ -288,6 +296,7 @@ function UserMenu({ context, onHelp }: { context: MeContext; onHelp?: () => void
       <DropdownMenuTrigger
         render={
           <Button
+            ref={trigger}
             variant="ghost"
             className="min-w-(--control-h) gap-2 rounded-full ps-1 pe-1 sm:pe-2.5"
             aria-label={t('userMenu')}
@@ -344,9 +353,9 @@ function UserMenu({ context, onHelp }: { context: MeContext; onHelp?: () => void
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
-        {/* Under 360 px the bar has no room for "?": this screen's help page is here instead. */}
+        {/* Under 390 px the bar has no room for "?": this screen's help page is here instead. */}
         {onHelp && (
-          <DropdownMenuItem className="min-[360px]:hidden" onClick={onHelp} data-testid="menu-help">
+          <DropdownMenuItem className="min-[390px]:hidden" onClick={onHelp} data-testid="menu-help">
             <CircleHelpIcon aria-hidden />
             {t('help.button')}
           </DropdownMenuItem>
@@ -448,6 +457,7 @@ function Shell({ context, children }: { context: MeContext; children: ReactNode 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const helpPage = useHelpPage();
   const [helpOpen, setHelpOpen] = useState(false);
+  const userMenu = useRef<HTMLButtonElement>(null);
   // AppShell only renders in the browser (it needs the session), so reading storage here is safe.
   const [collapsed, setCollapsed] = useState(readCollapsed);
 
@@ -583,7 +593,14 @@ function Shell({ context, children }: { context: MeContext; children: ReactNode 
 
           {/* This screen's help page, where it has one. Right after the title, so its arrival
               (the route index loads after the shell) moves nothing else in the bar. */}
-          {helpPage && <HelpButton slug={helpPage} open={helpOpen} onOpenChange={setHelpOpen} />}
+          {helpPage && (
+            <HelpButton
+              slug={helpPage}
+              open={helpOpen}
+              onOpenChange={setHelpOpen}
+              menu={userMenu}
+            />
+          )}
           <PaletteButton onClick={() => setPaletteOpen(true)} />
           {yearText && (
             // A fact, not a control: plain text, so it never looks clickable.
@@ -597,7 +614,11 @@ function Shell({ context, children }: { context: MeContext; children: ReactNode 
           )}
           <SchemeToggle />
           <LanguageToggle />
-          <UserMenu context={context} onHelp={helpPage ? () => setHelpOpen(true) : undefined} />
+          <UserMenu
+            context={context}
+            onHelp={helpPage ? () => setHelpOpen(true) : undefined}
+            trigger={userMenu}
+          />
         </header>
         <main
           id="main"

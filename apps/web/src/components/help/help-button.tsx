@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { CircleHelpIcon } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useEffect } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { fetchHelpRoutes, helpPageFor } from '@/lib/help/route-match';
@@ -34,18 +34,22 @@ export function useHelpPage(): string | null {
 
 /**
  * The top bar's "?" and its sheet (docs/help/README.md → In the app), for a screen that has a
- * help page. The sheet fills a phone. Under 360 px the "?" leaves the bar (the title keeps its
- * room) and the user menu's "সাহায্য" opens the same sheet: hence `open` from the shell.
+ * help page. The sheet fills a phone. Under 390 px the "?" leaves the bar (the title keeps its
+ * room) and the user menu's "সাহায্য" opens the same sheet: hence `open` from the shell, and
+ * `menu`, where focus goes back to when the sheet closes then.
  */
 export function HelpButton({
   slug,
   open,
   onOpenChange,
+  menu,
 }: {
   slug: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  menu: RefObject<HTMLElement | null>;
 }) {
+  const trigger = useRef<HTMLButtonElement>(null);
   const t = useTranslations('shell.help');
   const tCommon = useTranslations('common');
   const part = useOnDemand(content);
@@ -60,9 +64,10 @@ export function HelpButton({
       <SheetTrigger
         render={
           <Button
+            ref={trigger}
             variant="ghost"
             size="icon"
-            className="rounded-full max-[359px]:hidden"
+            className="rounded-full max-[389px]:hidden"
             aria-label={t('button')}
             title={t('button')}
             onPointerEnter={content.preload}
@@ -76,6 +81,8 @@ export function HelpButton({
       <SheetContent
         side="right"
         className="gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-lg"
+        // Back to "?", or to the user menu when "?" is not in the bar.
+        finalFocus={() => (trigger.current?.offsetParent ? true : (menu.current ?? true))}
         data-testid="help-sheet"
       >
         {Content ? (

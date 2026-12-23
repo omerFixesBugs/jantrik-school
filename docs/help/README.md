@@ -37,7 +37,7 @@ walked through and marked `verified`.
 ## In the app (the "?" button)
 
 - **Where:** a "?" in the top bar, right after the screen's title, on every screen whose route is
-  in a page's `routes` (accessible name "সাহায্য" / "Help"). Under 360 px it leaves the bar (the
+  in a page's `routes` (accessible name "সাহায্য" / "Help"). Under 390 px it leaves the bar (the
   title keeps its room) and the user menu's "সাহায্য" opens it instead. It opens the page in a
   sheet: full height and width on a phone, a 512 px panel on a desk, with a close button and Escape.
 - **Routes are screens:** each route in `routes` must be a screen of the app, written as its folder

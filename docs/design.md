@@ -318,9 +318,10 @@ Desktop (≥ 1024 px)                                Phone (< 1024 px)
   (`src/components/help/help-button.tsx`, docs/help/README.md → In the app). A ghost icon button
   that opens the page in the kit's sheet (full screen on a phone, 512 px on a desk); a draft page
   carries a `warning` badge under the title. It sits there so that its late arrival (the route
-  index loads after the shell) moves nothing else in the bar. Under 360 px it leaves the bar and
-  the user menu's "সাহায্য" opens the sheet, so the title keeps its room; the phone's year line
-  has no icon, so the year's number fits at 390 px.
+  index loads after the shell) moves nothing else in the bar. Under 390 px (360 px Androids
+  included, where it left the title two letters) it leaves the bar and the user menu's "সাহায্য"
+  opens the sheet, so the title keeps its room; the phone's year line has no icon, so the year's
+  number fits at 390 px.
 - **Skip link:** the first stop on every page jumps to `#main`.
 - **Loading:** `ShellSkeleton` draws the same frame (sidebar card, top bar, card skeletons).
 
