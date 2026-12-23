@@ -12,6 +12,11 @@ const config = [
     ],
     rules: { 'react/no-danger': 'error' },
   },
+  {
+    // The help sheet draws pages from docs/help with React elements only, never their HTML.
+    files: ['src/components/help/**/*.{ts,tsx}', 'src/lib/help/**/*.{ts,tsx}'],
+    rules: { 'react/no-danger': 'error' },
+  },
 ];
 
 export default config;
