@@ -151,7 +151,8 @@ function Blocks({ blocks, ...links }: { blocks: HelpBlock[] } & Links) {
       case 'ol': {
         const items = (Array.isArray(block.items) ? block.items : []).map((item, j) => (
           <li key={j} className="ps-1">
-            <Inline nodes={item} {...links} />
+            {/* A link on its own (the "আরও দেখুন" list) is a full 44 px target on a phone. */}
+            <Inline nodes={item} {...links} alone={Array.isArray(item) && item.length === 1} />
           </li>
         ));
         // Bangla numbers for the steps, as the app shows counts.
@@ -172,8 +173,14 @@ function Blocks({ blocks, ...links }: { blocks: HelpBlock[] } & Links) {
 }
 
 /** Text as text (React escapes it), bold, and the two kinds of link; anything else is dropped. */
-function Inline({ nodes, open, leave }: { nodes: HelpInline[] } & Links): ReactNode {
+function Inline({
+  nodes,
+  open,
+  leave,
+  alone = false,
+}: { nodes: HelpInline[]; alone?: boolean } & Links): ReactNode {
   if (!Array.isArray(nodes)) return null;
+  const link = alone ? `${LINK} inline-flex min-h-(--control-h) items-center text-start` : LINK;
   return nodes.map((node, i) => {
     if (typeof node === 'string') return node;
     const inner = <Inline nodes={node?.c} open={open} leave={leave} />;
@@ -186,7 +193,7 @@ function Inline({ nodes, open, leave }: { nodes: HelpInline[] } & Links): ReactN
         );
       case 'page':
         return PAGE.test(node.page) ? (
-          <button key={i} type="button" className={LINK} onClick={() => open(node.page)}>
+          <button key={i} type="button" className={link} onClick={() => open(node.page)}>
             {inner}
           </button>
         ) : (
@@ -194,7 +201,7 @@ function Inline({ nodes, open, leave }: { nodes: HelpInline[] } & Links): ReactN
         );
       case 'route':
         return SCREEN.test(node.href) ? (
-          <Link key={i} href={node.href} className={LINK} onClick={leave}>
+          <Link key={i} href={node.href} className={link} onClick={leave}>
             {inner}
           </Link>
         ) : (
