@@ -667,6 +667,10 @@ export class OmrService {
       })),
       source: 'OMR',
     });
+    if (written.replayed) {
+      // A retry of a confirm whose answer was lost: saved before, its counts not known again.
+      return { replayed: true, results: [], marksChanged: 0, keptAbsent: 0, sheet: written.sheet };
+    }
     const results = scored.map((e) => ({
       studentId: e.studentId,
       scoreH: e.score.scoreH,
@@ -674,9 +678,6 @@ export class OmrService {
       keptAbsent: written.kept.has(e.studentId),
     }));
     const keptAbsent = written.kept.size;
-    if (written.replayed) {
-      return { replayed: true, results, marksChanged: 0, keptAbsent, sheet: written.sheet };
-    }
     // A student kept absent has nothing written: no mark, no answers kept.
     const kept = scored.filter((e) => !written.kept.has(e.studentId));
     const existing = await tx.omrScan.findMany({
