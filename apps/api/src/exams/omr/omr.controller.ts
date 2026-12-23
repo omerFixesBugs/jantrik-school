@@ -14,11 +14,13 @@ import {
   omrKeysFromPaperSchema,
   omrPreviewSchema,
   omrPrintQuerySchema,
+  omrRescoreSchema,
   omrResultsQuerySchema,
   saveOmrKeySchema,
   type OmrConfirmResult,
   type OmrCsvPreview,
   type OmrPrintView,
+  type OmrRescoreResult,
   type OmrResultsView,
   type OmrSubjectView,
 } from '@jantrik/shared';
@@ -32,6 +34,7 @@ class OmrResultsQueryDto extends zodDto(omrResultsQuerySchema) {}
 class OmrPreviewDto extends zodDto(omrPreviewSchema) {}
 class OmrConfirmDto extends zodDto(omrConfirmSchema) {}
 class OmrPrintQueryDto extends zodDto(omrPrintQuerySchema) {}
+class OmrRescoreDto extends zodDto(omrRescoreSchema) {}
 
 const Id = (name = 'id') => Param(name, ParseUUIDPipe);
 const OMR = ':id/subjects/:examSubjectId/omr';
@@ -70,6 +73,16 @@ export class OmrController {
     @Body() dto: OmrKeysFromPaperDto,
   ): Promise<OmrSubjectView> {
     return this.omr.keysFromPaper(id, examSubjectId, dto);
+  }
+
+  @Post(`${OMR}/keys/rescore`)
+  @HttpCode(200)
+  rescore(
+    @Id() id: string,
+    @Id('examSubjectId') examSubjectId: string,
+    @Body() dto: OmrRescoreDto,
+  ): Promise<OmrRescoreResult> {
+    return this.omr.rescore(id, examSubjectId, dto);
   }
 
   @Get(`${OMR}/results`)

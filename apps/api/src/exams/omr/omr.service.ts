@@ -16,12 +16,16 @@ import {
   type OmrConfirm,
   type OmrConfirmResult,
   type OmrCsvPreview,
+  type OmrKeyInUse,
   type OmrKeySource,
   type OmrKeyInfo,
+  type OmrKeyUse,
   type OmrKeyView,
   type OmrKeysFromPaper,
   type OmrPaperRef,
   type OmrPrintView,
+  type OmrRescore,
+  type OmrRescoreResult,
   type OmrResultsView,
   type OmrScanView,
   type OmrSectionRef,
@@ -171,6 +175,7 @@ export class OmrService {
     if (current && sameAnswers(current.answers, input.answers)) {
       return this.view(loaded);
     }
+    await this.keyFree(loaded.es, part.key, [input.setCode]);
     const data = {
       questionCount: input.answers.length,
       answers: input.answers,
@@ -268,6 +273,16 @@ export class OmrService {
         keys: await this.keyViews(current),
       });
     }
+    await this.keyFree(
+      loaded.es,
+      part.key,
+      wanted
+        .filter((s) => {
+          const before = bySet.get(s.setCode);
+          return before && !sameAnswers(before.answers, s.answers as number[]);
+        })
+        .map((s) => s.setCode),
+    );
     for (const s of wanted) {
       const answers = s.answers as number[];
       const before = bySet.get(s.setCode);
@@ -309,6 +324,155 @@ export class OmrService {
       });
     }
     return this.view(loaded);
+  }
+
+  /**
+   * POST …/omr/keys/rescore (ET-3a.11): after a key change, a set's confirmed answers scored again
+   * with its key as the screen showed it (409 KEY_CHANGED otherwise) and written into the MCQ part
+   * through each section's marks sheet save (`submissionId`: a retry writes nothing again; the
+   * audit with source OMR). Only marks that are still what the confirm wrote are rewritten; a mark
+   * changed on the sheet since (or absent) is left and counted (`kept`). A submitted or locked
+   * sheet is said (`refused`), nothing written there; a teacher's re-score covers their own
+   * sections (`notYours`: the others'). The marks' lock order, as a confirm.
+   */
+  async rescore(
+    examId: string,
+    examSubjectId: string,
+    input: OmrRescore,
+  ): Promise<OmrRescoreResult> {
+    const loaded = this.keysAllowed(await this.load(examId, examSubjectId));
+    const { es, sectionIds } = loaded;
+    const tx = this.db.tx;
+    this.mcqPart(es, input.partKey);
+    await this.lockExam(es.examId, 'marks');
+    await tx.$queryRaw`SELECT id FROM omr_keys
+      WHERE exam_subject_id = ${es.id}::uuid AND part_key = ${input.partKey} FOR SHARE`;
+    const part = await this.freshPart(es.id, input.partKey);
+    const keys = await tx.omrKey.findMany({
+      where: { examSubjectId: es.id, partKey: part.key },
+      select: KEY,
+    });
+    const key = keys.find((k) => k.setCode === input.setCode);
+    if (!key) {
+      throw apiError(422, 'NO_KEY_FOR_SET', 'The set has no key', { setCode: input.setCode });
+    }
+    if (!sameStamp(input.updatedAt, key)) {
+      throw apiError(409, 'KEY_CHANGED', 'The key changed since it was shown', {
+        keys: stamps(keys),
+      });
+    }
+    const scans = await tx.omrScan.findMany({
+      where: {
+        examSubjectId: es.id,
+        partKey: part.key,
+        setCode: key.setCode,
+        confirmedAt: { not: null },
+      },
+      select: { id: true, studentId: true, answers: true, scoreH: true },
+    });
+    // The sheets' students (the marks sheet's roster): who sits the subject in which section.
+    const sectionOf = new Map(
+      (await this.roster.candidates(es.examId, es.classLevelId))
+        .filter((c) => sits(es, c))
+        .map((c) => [c.studentId, c.sectionId]),
+    );
+    const marks = await this.currentMarks(
+      es.id,
+      part.key,
+      scans.map((x) => x.studentId),
+    );
+    const bySection = new Map<string, { scan: (typeof scans)[number]; todayH: number }[]>();
+    /** The caller's sections with answers of this set (a retry finds its submission there). */
+    const touched = new Set<string>();
+    let kept = 0;
+    let notYours = 0;
+    for (const scan of scans) {
+      const sectionId = sectionOf.get(scan.studentId);
+      if (!sectionId) continue;
+      const writtenH = scan.scoreH ?? 0;
+      const todayH = scoreOmr(scan.answers, key.answers, part.fullMarks).scoreH;
+      const state = omrScanState(marks.get(scan.studentId) ?? null, writtenH, todayH);
+      const mine = !sectionIds || sectionIds.has(sectionId);
+      if (mine) touched.add(sectionId);
+      if (state === 'MARK_CHANGED' && mine) kept++;
+      if (state !== 'RESCORE') continue;
+      if (!mine) {
+        notYours++;
+        continue;
+      }
+      bySection.set(sectionId, [...(bySection.get(sectionId) ?? []), { scan, todayH }]);
+    }
+    const [sections, sheets] = await Promise.all([
+      tx.section.findMany({
+        where: { id: { in: [...bySection.keys()] } },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        select: { id: true, name: true },
+      }),
+      tx.examMarkSheet.findMany({
+        where: { examSubjectId: es.id, sectionId: { in: [...touched] } },
+        select: { sectionId: true, lastSubmissionId: true },
+      }),
+    ]);
+    // A section this re-score already wrote (a retry): nothing again.
+    const done = new Set(
+      sheets.filter((x) => x.lastSubmissionId === input.submissionId).map((x) => x.sectionId),
+    );
+    const refused: OmrRescoreResult['refused'] = [];
+    const audits: AuditEntry[] = [];
+    let replayed = done.size > 0;
+    let marksChanged = 0;
+    for (const section of sections) {
+      if (done.has(section.id)) continue;
+      const rows = bySection.get(section.id)!;
+      const written = await this.marks.savePart({
+        examSubjectId: es.id,
+        sectionId: section.id,
+        submissionId: input.submissionId,
+        key: part.key,
+        cells: rows.map((r) => ({
+          studentId: r.scan.studentId,
+          scoreH: r.todayH,
+          was: marks.get(r.scan.studentId) ?? null,
+          overwriteAbsent: false,
+        })),
+        source: 'OMR',
+        reportClosed: true,
+      });
+      if (written.replayed) continue;
+      replayed = false;
+      if (written.closed) {
+        refused.push({
+          sectionId: section.id,
+          name: section.name,
+          status: written.sheet.status,
+          count: rows.length,
+        });
+        continue;
+      }
+      marksChanged += written.changed.size;
+      for (const { scan, todayH } of rows) {
+        await tx.omrScan.update({ where: { id: scan.id }, data: { scoreH: todayH } });
+        audits.push({
+          entity: 'omr_scan',
+          entityId: scan.id,
+          action: 'UPDATE',
+          oldValues: { scoreH: scan.scoreH },
+          newValues: {
+            examSubjectId: es.id,
+            sectionId: section.id,
+            studentId: scan.studentId,
+            partKey: part.key,
+            setCode: key.setCode,
+            scoreH: todayH,
+            rescore: true,
+            keyUpdatedAt: key.updatedAt.toISOString(),
+            submissionId: input.submissionId,
+          },
+        });
+      }
+    }
+    if (audits.length > 0) await this.audit.recordMany(audits);
+    return { replayed: replayed && marksChanged === 0, marksChanged, refused, kept, notYours };
   }
 
   // ─────────────────────────── Results ───────────────────────────
@@ -760,6 +924,62 @@ export class OmrService {
     }
   }
 
+  /**
+   * A key change of these sets (their answers change) is refused while a sheet holding marks they
+   * scored is submitted or locked (409 KEY_IN_USE, the sections said; ET-3a.11): the office
+   * returns the sheet first, then a re-score follows the change. The keys' rows FOR UPDATE first,
+   * then the sheets FOR SHARE: a confirm (keys FOR SHARE, then its sheet FOR UPDATE) waits at the
+   * keys, and a submit waits for the change or is seen.
+   */
+  private async keyFree(es: ExamSubjectRow, partKey: string, setCodes: string[]): Promise<void> {
+    if (setCodes.length === 0) return;
+    const tx = this.db.tx;
+    await tx.$queryRaw`SELECT id FROM omr_keys WHERE exam_subject_id = ${es.id}::uuid
+      AND part_key = ${partKey} AND set_code = ANY(${setCodes}::text[]) FOR UPDATE`;
+    const scans = await tx.omrScan.findMany({
+      where: {
+        examSubjectId: es.id,
+        partKey,
+        setCode: { in: setCodes },
+        confirmedAt: { not: null },
+      },
+      select: { studentId: true },
+    });
+    if (scans.length === 0) return;
+    const candidates = await tx.examCandidate.findMany({
+      where: { examId: es.examId, studentId: { in: [...new Set(scans.map((x) => x.studentId))] } },
+      select: { sectionId: true },
+    });
+    const sectionIds = [...new Set(candidates.map((c) => c.sectionId))];
+    const closed = await tx.$queryRaw<{ section_id: string; status: MarkSheetStatus }[]>`
+      SELECT section_id, status::text AS status FROM exam_mark_sheets
+      WHERE exam_subject_id = ${es.id}::uuid AND section_id = ANY(${sectionIds}::uuid[])
+        AND status <> 'DRAFT'
+      FOR SHARE`;
+    if (closed.length === 0) return;
+    const names = await tx.section.findMany({
+      where: { id: { in: closed.map((c) => c.section_id) } },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      select: { id: true, name: true },
+    });
+    const status = new Map(closed.map((c) => [c.section_id, c.status]));
+    throw apiError(
+      409,
+      'KEY_IN_USE',
+      'A submitted or locked sheet has marks of this key: the office returns the sheet first',
+      { sections: names.map((n): OmrKeyInUse => ({ ...n, status: status.get(n.id)! })) },
+    );
+  }
+
+  /** The MCQ part read again once the exam is locked (its full marks as setup left them). */
+  private async freshPart(examSubjectId: string, partKey: string): Promise<Part> {
+    const es = await this.db.tx.examSubject.findFirstOrThrow({
+      where: { id: examSubjectId },
+      select: EXAM_SUBJECT,
+    });
+    return this.mcqPart(es, partKey);
+  }
+
   /** One key write at a time per part: two people saving a new set's key wait for each other. */
   private async lockKeys(examSubjectId: string, partKey: string): Promise<void> {
     await this.db.tx.$executeRaw`
@@ -812,6 +1032,57 @@ export class OmrService {
     };
   }
 
+  /**
+   * Per MCQ part, the sets with confirmed answers (every section) and how many of their marks are
+   * still an older key's score (ET-3a.11; `omrScanState`).
+   */
+  private async keyUse(es: ExamSubjectRow, parts: Part[]): Promise<Map<string, OmrKeyUse[]>> {
+    const tx = this.db.tx;
+    const partKeys = parts.map((p) => p.key);
+    const [scans, keys, marks] = await Promise.all([
+      tx.omrScan.findMany({
+        where: { examSubjectId: es.id, partKey: { in: partKeys }, confirmedAt: { not: null } },
+        select: { studentId: true, partKey: true, setCode: true, answers: true, scoreH: true },
+      }),
+      tx.omrKey.findMany({
+        where: { examSubjectId: es.id },
+        select: { partKey: true, setCode: true, answers: true },
+      }),
+      tx.examMark.findMany({
+        where: { examSubjectId: es.id, component: { key: { in: partKeys } } },
+        select: {
+          studentId: true,
+          scoreH: true,
+          absent: true,
+          component: { select: { key: true } },
+        },
+      }),
+    ]);
+    const markOf = new Map(
+      marks.map((m) => [
+        `${m.studentId}:${m.component.key}`,
+        { scoreH: m.scoreH, absent: m.absent },
+      ]),
+    );
+    const keyOf = new Map(keys.map((k) => [`${k.partKey}:${k.setCode}`, k.answers]));
+    const out = new Map<string, OmrKeyUse[]>();
+    for (const p of parts) {
+      const use = OMR_SET_CODES.flatMap((setCode): OmrKeyUse[] => {
+        const of = scans.filter((x) => x.partKey === p.key && x.setCode === setCode);
+        if (of.length === 0) return [];
+        const key = keyOf.get(`${p.key}:${setCode}`);
+        const rescore = of.filter((x) => {
+          const todayH = key ? scoreOmr(x.answers, key, p.fullMarks).scoreH : null;
+          const mark = markOf.get(`${x.studentId}:${p.key}`) ?? null;
+          return omrScanState(mark, x.scoreH ?? 0, todayH) === 'RESCORE';
+        }).length;
+        return [{ setCode, confirmed: of.length, rescore }];
+      });
+      out.set(p.key, use);
+    }
+    return out;
+  }
+
   private async keyViews(rows: KeyRow[]): Promise<OmrKeyView[]> {
     const names = await staffNames(this.db.tx, [...new Set(rows.map((r) => r.updatedById))]);
     return rows.map((r) => ({
@@ -829,7 +1100,7 @@ export class OmrService {
     const tx = this.db.tx;
     const exam = es.examClass.exam;
     const parts = this.mcqParts(es);
-    const [keys, papers, sections, sheets] = await Promise.all([
+    const [keys, papers, sections, sheets, used] = await Promise.all([
       seesKeys
         ? tx.omrKey.findMany({
             where: { examSubjectId: es.id },
@@ -865,6 +1136,7 @@ export class OmrService {
         where: { examSubjectId: es.id },
         select: { sectionId: true, status: true },
       }),
+      seesKeys ? this.keyUse(es, parts) : new Map<string, OmrKeyUse[]>(),
     ]);
     const candidates =
       exam.status === 'SETUP' ? [] : await this.roster.candidates(exam.id, es.classLevelId);
@@ -891,7 +1163,7 @@ export class OmrService {
         nameEn: p.nameEn,
         fullMarks: p.fullMarks,
         keys: keyViews.filter((_, i) => keys[i]!.partKey === p.key),
-        used: [],
+        used: used.get(p.key) ?? [],
       })),
       papers: papers.flatMap((p): OmrPaperRef[] => {
         const mcqParts = p.coveredParts.filter((k) => mcqKeys.has(k));
