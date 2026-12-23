@@ -337,6 +337,35 @@ function StaffRangeWarning({ start }: { start: string }) {
   );
 }
 
+/**
+ * The card kiosk's two settings (phase 2 item 9b-2), inside the settings page's Card readers
+ * card: the repeat minutes and, for a kiosk recording both ways, when exits start.
+ */
+export function KioskSettingsFields(props: CardProps) {
+  const t = useTranslations('attendanceSettings');
+  return (
+    <fieldset className="flex flex-col gap-3" data-testid="settings-kiosk">
+      <legend className="mb-2 text-sm font-medium">{t('kioskTitle')}</legend>
+      <FormGrid>
+        <NumberField
+          id="kiosk-repeat"
+          field="kioskRepeatMinutes"
+          label={t('kioskRepeat')}
+          hint={t('kioskRepeatHint')}
+          {...props}
+        />
+        <TimeSetting
+          id="kiosk-out-from"
+          field="kioskOutFrom"
+          label={t('kioskOutFrom')}
+          hint={t('kioskOutFromHint')}
+          {...props}
+        />
+      </FormGrid>
+    </fieldset>
+  );
+}
+
 interface FieldProps<F> extends CardProps {
   id: string;
   field: F;

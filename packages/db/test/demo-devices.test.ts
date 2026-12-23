@@ -332,15 +332,24 @@ describe('the demo device seed in the database', () => {
     expect(await snapshot(seeded[1]!)).toEqual(first);
   });
 
-  it('adds the two devices, registered now and never connected', async () => {
+  it('adds the two devices and the card kiosk, registered now and never connected', async () => {
     const devices = await withTenant(app, institute().tenantId, (tx) =>
-      tx.attendanceDevice.findMany({ orderBy: { serialNo: 'asc' } }),
+      tx.attendanceDevice.findMany({ orderBy: { serialNo: { sort: 'asc', nulls: 'last' } } }),
     );
     expect(
-      devices.map((d) => [d.serialNo, d.name, d.gate, d.direction, d.isActive, d.lastSeenAt]),
+      devices.map((d) => [
+        d.kind,
+        d.serialNo,
+        d.name,
+        d.gate,
+        d.direction,
+        d.isActive,
+        d.lastSeenAt,
+      ]),
     ).toEqual([
-      ['DEMO00000001', 'প্রধান ফটক', 'প্রধান ফটক', 'BOTH', true, null],
-      ['DEMO00000002', 'শিক্ষকদের কক্ষ', 'শিক্ষকদের কক্ষ', 'BOTH', true, null],
+      ['TERMINAL', 'DEMO00000001', 'প্রধান ফটক', 'প্রধান ফটক', 'BOTH', true, null],
+      ['TERMINAL', 'DEMO00000002', 'শিক্ষকদের কক্ষ', 'শিক্ষকদের কক্ষ', 'BOTH', true, null],
+      ['KIOSK', null, 'অফিসের কার্ড কিয়স্ক', 'অফিস', 'BOTH', true, null],
     ]);
     for (const d of devices) {
       expect(Date.now() - d.createdAt.getTime()).toBeLessThan(10 * 60_000);
@@ -368,6 +377,36 @@ describe('the demo device seed in the database', () => {
       '  B-123: no device ID (no default, or shared), skipped',
       '  NOCODE: no device ID (no default, or shared), skipped',
     ]);
+  });
+
+  it('gives a card to the first ten students with a device ID and two staff who are not the owner', async () => {
+    const cards = await withTenant(app, institute().tenantId, (tx) =>
+      tx.personCard.findMany({
+        orderBy: { cardNo: 'asc' },
+        select: {
+          cardNo: true,
+          staffUserId: true,
+          student: { select: { studentCode: true } },
+          createdById: true,
+          endedAt: true,
+          note: true,
+        },
+      }),
+    );
+    const phoneOf = new Map(institute().staff.map((m) => [m.userId, m.phone]));
+    // Here only three students have a device ID (fewer than ten): each gets one.
+    expect(
+      cards.map((c) => [c.cardNo, c.student?.studentCode ?? phoneOf.get(c.staffUserId!)]),
+    ).toEqual([
+      ['3510000101', 'SHS-2026-0001'],
+      ['3510000102', 'SHS-2026-0102'],
+      ['3510000103', 'X-9002'],
+      ['3510000104', phone('01711000002')],
+      ['3510000105', phone('01711000003')],
+    ]);
+    for (const c of cards) {
+      expect(c).toMatchObject({ createdById: userIdOf('01711000003'), endedAt: null, note: null });
+    }
   });
 
   it('dates the staff profiles to the first day of the history, keeping their order', async () => {

@@ -38,6 +38,7 @@ import {
 } from './demo-staff-leave.js';
 import { seedShaplaAssets, type AssetSeedResult } from './demo-assets.js';
 import { seedShaplaLibrary, type LibrarySeedResult } from './demo-library.js';
+import { seedShaplaTransport, type TransportSeedResult } from './demo-transport.js';
 import { seedPastAttendance } from './past-attendance.js';
 
 // Four demo tenants for local development (the Qawmi madrasa since the madrasa pack, 1a; the Aliya
@@ -141,6 +142,8 @@ interface DemoTenant {
   staffLeave?: (tx: TenantTx, ctx: DemoContext) => Promise<StaffLeaveSeedResult>;
   /** The library's titles, copies, a keeper and a few loans (phase 2 item 4): docs/library.md. */
   library?: (tx: TenantTx, ctx: DemoContext) => Promise<LibrarySeedResult>;
+  /** Vehicles, routes with their stops and students riding (phase 2 item 5): docs/transport.md. */
+  transport?: (tx: TenantTx, ctx: DemoContext) => Promise<TransportSeedResult>;
   /** The asset register: locations, assets and a few log entries (phase 2 item 6): docs/assets.md. */
   assets?: (tx: TenantTx, ctx: DemoContext) => Promise<AssetSeedResult>;
 }
@@ -334,6 +337,7 @@ const DEMO_TENANTS: DemoTenant[] = [
     routine: seedShaplaRoutine,
     staffLeave: seedShaplaStaffLeave,
     library: seedShaplaLibrary,
+    transport: seedShaplaTransport,
     assets: seedShaplaAssets,
     sectionTeachers: [
       { phone: '01711000002', section: 'CLASS_6/ক', classTeacher: true },
@@ -900,6 +904,12 @@ async function seedTenantData(
   if (def.library) {
     const l = await def.library(tx, ctx);
     notes.push(`a library of ${l.titles} titles, ${l.copies} copies and ${l.loans} loans`);
+  }
+  if (def.transport) {
+    const tr = await def.transport(tx, ctx);
+    notes.push(
+      `transport: ${tr.vehicles} vehicles, ${tr.routes} routes, ${tr.stops} stops and ${tr.riders} students riding`,
+    );
   }
   if (def.assets) {
     const a = await def.assets(tx, ctx);

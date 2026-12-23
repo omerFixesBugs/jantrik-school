@@ -46,6 +46,7 @@ import { PlanModule } from './plan/plan.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { PromotionModule } from './promotion/promotion.module.js';
 import { LibraryModule } from './library/library.module.js';
+import { TransportModule } from './transport/transport.module.js';
 import { AssetsModule } from './assets/assets.module.js';
 import { SupportModule } from './support/support.module.js';
 import { LogRetentionModule } from './retention/log-retention.module.js';
@@ -123,6 +124,8 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     NoticesModule,
     // Phase 2 item 4: the library (docs/library.md).
     LibraryModule,
+    // Phase 2 item 5: transport (docs/transport.md).
+    TransportModule,
     // Phase 2 item 6: the asset register (docs/assets.md).
     AssetsModule,
     // Phase 2 item 7b: support tickets, the institute's side (docs/platform.md → Support tickets).

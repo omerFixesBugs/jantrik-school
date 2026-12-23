@@ -87,6 +87,8 @@ export const ROUTE_MESSAGES = {
     'students',
     // Students needing attention (workload item d).
     'studentsAttention',
+    // The child's bus or van (phase 2 item 5).
+    'transport.guardian',
   ],
 
   /** The institute's plan (phase 2 item 1): the trial, the modules, the checklist's switch. */
@@ -102,6 +104,10 @@ export const ROUTE_MESSAGES = {
     'documents.register',
     'profile',
     'setup',
+    // The student's route and stop (phase 2 item 5).
+    'transport.student',
+    // The Cards panel (phase 2 item 9b-1), loaded on demand for owners and admins.
+    'devices.cards',
   ],
   studentImport: ['import', 'setup'],
   /** The government lists (workload item 4). */
@@ -121,6 +127,12 @@ export const ROUTE_MESSAGES = {
   devices: ['devices.devices', 'fees.common.period', 'fees.common.status', 'fees.reports', 'setup'],
   devicePeople: ['devices.people'],
   deviceImport: ['devices.import'],
+  /** RFID cards (phase 2 item 9b-1): the list, the CSV, the Test reader. */
+  deviceCards: ['devices.cards', 'setup'],
+  /** The card kiosk (phase 2 item 9b-2): its picker and the kiosk itself. */
+  kiosk: ['devices.kiosk'],
+  /** Tap to assign: the cards' words too (the Test reader box, the errors). */
+  kioskAssign: ['devices.cards', 'setup'],
 
   fees: ['fees.common', 'fees.counter', 'setup'],
   feeLedger: ['dashboard'],
@@ -232,6 +244,8 @@ export const ROUTE_MESSAGES = {
 
   /** The library (phase 2 item 4): home, catalogue, labels, desk, members, overdue, settings. */
   library: ['library', 'setup'],
+  /** Transport (phase 2 item 5): routes, vehicles, a route's stops and students, assign, print. */
+  transport: ['transport', 'setup'],
 
   /** The asset register (phase 2 item 6): the list, an asset, labels, summary, settings. */
   assets: ['assets', 'setup'],
@@ -335,7 +349,8 @@ export const ROUTE_MESSAGES = {
   /** The new-year wizard and a promotion run (P5). */
   newYear: ['promotion'],
   setupWelcome: ['attendanceSettings', 'dashboard', 'onboarding', 'staff'],
-  staff: ['setup', 'staff'],
+  // The Cards panel opens from a staff member's card (phase 2 item 9b-1).
+  staff: ['devices.cards', 'setup', 'staff'],
   /**
    * Admission for staff (sprint 1 P3a): cycles, applications, approval; the enquiries and their
    * follow-ups (phase 2 item 3).

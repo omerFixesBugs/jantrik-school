@@ -11,7 +11,7 @@ import {
 } from '../attendance/attendance-settings.service.js';
 import { Clock } from '../common/clock.js';
 import { Db } from '../tenancy/db.service.js';
-import { REVIEW_WINDOW_MS } from './devices.constants.js';
+import { ADMS_DEVICES, REVIEW_WINDOW_MS } from './devices.constants.js';
 
 const MINUTE = 60_000;
 /** A device offline (or never connected) this long is an alert. */
@@ -25,7 +25,10 @@ const seconds = (hhmm: string): number => {
 
 /**
  * What needs an admin's eye on the devices screen and the dashboard, for active devices:
- * OFFLINE, NEW_IP, FLOOD, HELD and CLOCK, in that order.
+ * OFFLINE, NEW_IP, FLOOD, HELD and CLOCK, in that order. ADMS terminals get every alert; a card
+ * kiosk only FLOOD and HELD (its taps go through the same per-minute cap), never OFFLINE: it is
+ * closed after the gate hours (the owner's answer of 22 Dec), and it has no addresses or clock. A
+ * file-import terminal gets none.
  */
 @Injectable()
 export class DeviceAlertsService {
@@ -38,12 +41,13 @@ export class DeviceAlertsService {
   async alerts(): Promise<DeviceAlert[]> {
     const tx = this.db.tx;
     const now = this.clock.now();
-    // Only devices that connect: a file-import device (no serial number) never calls.
+    // Devices that connect: ADMS terminals and card kiosks (a file-import terminal never calls).
     const devices = await tx.attendanceDevice.findMany({
-      where: { isActive: true, serialNo: { not: null } },
+      where: { isActive: true, OR: [ADMS_DEVICES, { kind: 'KIOSK' }] },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: {
         id: true,
+        kind: true,
         name: true,
         lastSeenAt: true,
         createdAt: true,
@@ -59,6 +63,7 @@ export class DeviceAlertsService {
 
     if (await this.watchingForOffline(now)) {
       for (const d of devices) {
+        if (d.kind === 'KIOSK') continue;
         const state = deviceState(d.lastSeenAt, now, true);
         const since = d.lastSeenAt ?? d.createdAt;
         if (state === 'ONLINE' || state === 'INACTIVE') continue;

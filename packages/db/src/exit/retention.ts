@@ -222,6 +222,12 @@ export const AUDIT_ENTITIES = {
   library_settings: 'NOT_YET_LISTED',
   library_keeper: 'NOT_YET_LISTED',
   library_category: 'NOT_YET_LISTED',
+  // Phase 2 item 5: transport's vehicles, routes, stops and assignments (assigned, moved,
+  // removed, with any capacity override; 2 years once listed: no money and no marks).
+  transport_vehicle: 'NOT_YET_LISTED',
+  transport_route: 'NOT_YET_LISTED',
+  transport_stop: 'NOT_YET_LISTED',
+  transport_assignment: 'NOT_YET_LISTED',
   // Phase 2 item 6: the asset register (assets, their log entries and problems closed, the tag
   // prefix, categories and locations; 2 years once listed: no money and no marks).
   asset: 'NOT_YET_LISTED',
@@ -233,6 +239,10 @@ export const AUDIT_ENTITIES = {
   // (each written by the institute or Jantrik; 2 years once listed: no money and no marks).
   support_ticket: 'NOT_YET_LISTED',
   support_message: 'NOT_YET_LISTED',
+  // Phase 2 item 9b-1: RFID cards (one added or ended, and a CSV upload's batch; 2 years once
+  // listed, like the device IDs' own entries would be: no money and no marks).
+  person_card: 'NOT_YET_LISTED',
+  person_cards_batch: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

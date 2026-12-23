@@ -47,6 +47,11 @@ describe('schema safety net', () => {
         'library_titles',
         'library_copies',
         'library_loans',
+        // Phase 2 item 5: transport.
+        'transport_vehicles',
+        'transport_routes',
+        'transport_stops',
+        'transport_assignments',
         // Phase 2 item 6: the asset register.
         'asset_settings',
         'asset_categories',
@@ -105,6 +110,8 @@ describe('schema safety net', () => {
         'device_punches',
         'device_source_ips',
         'device_log_imports',
+        // Phase 2 item 9b-1: RFID cards.
+        'person_cards',
         'staff_attendance_days',
         'stored_files',
         'stored_file_usage',
@@ -382,6 +389,10 @@ describe('schema safety net', () => {
   // signed context's institute (another institute's device is refused, device-log-import.test.ts);
   // the institute and the person come from the context only.
   const IMPORT_UUID_ARGS = ['import_store_punches'];
+  // The card-punch kiosk (phase 2 item 9a, Tier C): a kiosk device id, checked inside the same
+  // way (an active KIOSK device of the signed context's institute; another institute's is refused,
+  // kiosk-punches.test.ts); the institute and the person come from the context only.
+  const KIOSK_UUID_ARGS = ['kiosk_seen', 'kiosk_store_punches'];
 
   it('no SECURITY DEFINER function takes a tenant id parameter', async () => {
     // Parameters it takes: OUT parameters are results (app_verified_context() returns an
@@ -395,7 +406,8 @@ describe('schema safety net', () => {
         (r) =>
           !isPlatform(r.fn) &&
           !ADMISSION_UUID_ARGS.includes(r.fn) &&
-          !IMPORT_UUID_ARGS.includes(r.fn),
+          !IMPORT_UUID_ARGS.includes(r.fn) &&
+          !KIOSK_UUID_ARGS.includes(r.fn),
       )
       .map((r) => ({
         fn: r.fn,
@@ -435,6 +447,9 @@ describe('schema safety net', () => {
       'auth_my_pending_exits',
       // The device log import: the context's institute and person only.
       'import_store_punches',
+      // The card-punch kiosk (9a): the context's institute and person only.
+      'kiosk_seen',
+      'kiosk_store_punches',
       // Log retention (X3): the context's institute only.
       'retention_audit_delete',
       'retention_sms_delete',
@@ -784,9 +799,10 @@ describe('schema safety net', () => {
     'ingest_store_punches',
     'ingest_take_commands',
   ];
-  // The one jantrik_ingest function the app runs (the device log import, Tier C, 12 Dec 2026):
-  // inside the app's signed context, never by the receiver's login.
-  const APP_INGEST_ENTRY_POINTS = ['import_store_punches'];
+  // The jantrik_ingest functions the app runs, inside its signed context, never by the receiver's
+  // login: the device log import (Tier C, 12 Dec 2026) and the card-punch kiosk's store and
+  // heartbeat (phase 2 item 9a, Tier C).
+  const APP_INGEST_ENTRY_POINTS = ['import_store_punches', 'kiosk_seen', 'kiosk_store_punches'];
 
   // By name and by owner: an ingest_* function owned by someone else would escape the context
   // check above, and a jantrik_ingest function under another name would escape this one.
@@ -819,7 +835,7 @@ describe('schema safety net', () => {
 
   // By owner, like the platform check: a migration that copies `GRANT EXECUTE … TO jantrik_app`
   // fails here.
-  it('only jantrik_ingest_app may run the ingest functions, jantrik_app only the import, and nobody the helpers', async () => {
+  it('only jantrik_ingest_app may run the ingest functions, jantrik_app only the import and the kiosk, and nobody the helpers', async () => {
     const rows = await app.$queryRaw<
       {
         fn: string;

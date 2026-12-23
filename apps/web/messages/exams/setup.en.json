@@ -315,7 +315,19 @@
         "ELECTIVES": "{class}: the electives {a} and {b} at the same time ({when}); nobody has chosen both yet, but whoever does would have both at once."
       },
       "sheetTitle": "Make the routine",
-      "sheetHint": "Give the rules, preview, then apply the routine. The rules are not saved.",
+      "sheetHint": "Start from the last exam's date sheet or from rules, preview, then apply the routine. The rules are not saved.",
+      "startFrom": "Start from",
+      "fromPattern": "Last exam's date sheet",
+      "fromRules": "Rules",
+      "patternTitle": "Date sheet to start from",
+      "patternHint": "Laid out as before from this exam's first day: papers of a day stay together, and the free days between them and the start times are kept. Days off are skipped in the count.",
+      "sourceLine": "{days} · dates {matched} of this exam's subjects",
+      "changeSource": "Change",
+      "pickSource": "Choose another exam",
+      "notInPatternTitle": "Not in that date sheet",
+      "notInPatternHint": "These subjects keep their date and time; set them later with the subject's Edit or with rules.",
+      "keptLine": "{class} · {subject}: {when}",
+      "keptNoDate": "no date yet",
       "startTimes": "Start times",
       "startTimesHint": "Up to 3 shifts a day (morning and afternoon, say).",
       "startTime": "Start time {n}",
@@ -362,7 +374,8 @@
       "withMarksHint": "These subjects already have marks, so this routine cannot be applied. Keep their dates by hand or change the rules.",
       "applyBlocked": {
         "unplaced": "Not every subject was placed, so the routine cannot be applied.",
-        "withMarks": "Subjects with marks would move, so the routine cannot be applied."
+        "withMarks": "Subjects with marks would move, so the routine cannot be applied.",
+        "nothingInPattern": "No subject of this exam is in that date sheet, so there is nothing to apply. Choose another exam or start from rules."
       },
       "summary": "{placed} of {total} subjects placed over {n, plural, one {{days} exam day} other {{days} exam days}}.",
       "unplacedTitle": "Subjects that could not be placed",
@@ -371,7 +384,11 @@
         "NO_EXAM_DAYS": "Every one of the exam's dates is a day off.",
         "TOO_MANY_CANDIDATES": "More students than the rooms' seats (or than the rooms the invigilators can cover).",
         "GAP_TOO_LONG": "With the free days, no day is left in the exam's dates.",
-        "WINDOW_FULL": "Out of days: add exam days, another start time or more papers a day."
+        "WINDOW_FULL": "Out of days: add exam days, another start time or more papers a day.",
+        "NOT_IN_PATTERN": "That date sheet has no date for this subject."
+      },
+      "reasonPattern": {
+        "WINDOW_FULL": "Out of days: give the exam more days, or start from rules instead."
       },
       "applied": "Routine applied",
       "errors": {
@@ -381,7 +398,11 @@
         "ARCHIVED": "The exam is archived; its routine cannot change.",
         "UNKNOWN_PAPER": "A rule names a subject this exam no longer has. Choose again.",
         "TOGETHER_SAME_CLASS": "A combined paper cannot hold two subjects of one class.",
-        "WINDOW_TOO_LONG": "The exam's dates run over more than {days} days. Correct its first and last day before making the routine."
+        "WINDOW_TOO_LONG": "The exam's dates run over more than {days} days. Correct its first and last day before making the routine.",
+        "SOURCE_NOT_FOUND": "The exam to start from was not found. Choose another.",
+        "SAME_EXAM": "An exam cannot start from its own routine. Choose another exam.",
+        "NO_PATTERN": "That exam has no subject with a date. Choose another or use rules.",
+        "PATTERN_TOO_LONG": "That exam's subjects run over more than {days} days (a date is probably wrong). Choose another."
       }
     }
   },

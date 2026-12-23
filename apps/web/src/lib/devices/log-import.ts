@@ -68,9 +68,14 @@ export function mappingFromDraft(draft: MappingDraft): DeviceLogMapping | null {
   return new Set(used).size === used.length ? mapping : null;
 }
 
-/** The device the screen opens with: the linked one if it is active here, else the only one. */
+/** The devices a log file can come from: the active terminals (a card kiosk has no log). */
+export function importDevices(devices: DeviceView[]): DeviceView[] {
+  return devices.filter((d) => d.isActive && d.kind === 'TERMINAL');
+}
+
+/** The device the screen opens with: the linked one if it can import here, else the only one. */
 export function initialImportDevice(devices: DeviceView[], linked: string | null): string {
-  const active = devices.filter((d) => d.isActive);
+  const active = importDevices(devices);
   if (linked !== null) return active.some((d) => d.id === linked) ? linked : '';
   return active.length === 1 ? active[0]!.id : '';
 }

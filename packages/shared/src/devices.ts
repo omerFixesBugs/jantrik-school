@@ -43,6 +43,28 @@ export type VerifyKind = (typeof VERIFY_KINDS)[number];
 export const DEVICE_STATES = ['ONLINE', 'OFFLINE', 'NEVER_CONNECTED', 'INACTIVE'] as const;
 export type DeviceState = (typeof DEVICE_STATES)[number];
 
+/**
+ * A ZKTeco terminal, or a card kiosk (a full-screen page with a USB card reader, phase 2 item 9:
+ * docs/devices.md → Card kiosk). Set when the device is added, never changed.
+ */
+export const DEVICE_KINDS = ['TERMINAL', 'KIOSK'] as const;
+export type DeviceKind = (typeof DEVICE_KINDS)[number];
+
+/**
+ * How a device's punches reach Jantrik: ADMS (a terminal that calls the receiver: commands, sync
+ * states, the setup guide, addresses and every alert), FILE (a terminal without ADMS, no serial
+ * number: its log file is uploaded) or KIOSK (taps on the kiosk page; no serial number either, so
+ * the kind, never a missing serial number, tells a kiosk from a file-import terminal).
+ */
+export type DeviceConnection = 'ADMS' | 'FILE' | 'KIOSK';
+export function deviceConnection(d: {
+  kind: DeviceKind;
+  serialNo: string | null;
+}): DeviceConnection {
+  if (d.kind === 'KIOSK') return 'KIOSK';
+  return d.serialNo === null ? 'FILE' : 'ADMS';
+}
+
 // ---------------------------------------------------------------------------------------------
 // ATTLOG parsing
 

@@ -10,6 +10,8 @@ export const deviceKeys = {
   imports: (tenantId?: string) => ['attendance-device-imports', tenantId] as const,
   collisions: (tenantId?: string) => ['attendance-device-collisions', tenantId] as const,
   stale: (tenantId?: string) => ['attendance-device-stale', tenantId] as const,
+  /** The card kiosks' picker (phase 2 item 9b-2). */
+  kiosks: (tenantId?: string) => ['attendance-kiosks', tenantId] as const,
 };
 
 /** Alerts are polled this often while the devices screen is visible. */

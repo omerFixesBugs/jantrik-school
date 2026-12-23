@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import type { DeviceList, DeviceView } from '@jantrik/shared';
+import { deviceConnection, type DeviceList, type DeviceView } from '@jantrik/shared';
 import { FileUpIcon, LockIcon, PlusIcon, RouterIcon, UsersIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useMemo, useRef, useState } from 'react';
@@ -176,7 +176,7 @@ function DevicesScreen() {
             device={editing === 'new' ? 'new' : (live(editing) ?? editing)}
             onOpenChange={(open) => !open && setEditing(null)}
             // A device without ADMS has no setup to guide; its log is uploaded instead.
-            onCreated={(d) => d.serialNo !== null && setGuide(d)}
+            onCreated={(d) => deviceConnection(d) === 'ADMS' && setGuide(d)}
           />
         )}
       </div>

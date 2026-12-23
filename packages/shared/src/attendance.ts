@@ -1,4 +1,5 @@
 import type { IsoDate } from './dates.js';
+import type { KioskSettings } from './person-cards.js';
 
 export const ATTENDANCE_STATUSES = ['PRESENT', 'ABSENT', 'LATE', 'LEAVE'] as const;
 export type AttendanceStatus = (typeof ATTENDANCE_STATUSES)[number];
@@ -66,7 +67,8 @@ export const DEVICE_SETTINGS_DEFAULTS: DeviceAttendanceSettings = {
 
 // ─────────────────────────── Responses ───────────────────────────
 
-export interface AttendanceSettings extends DeviceAttendanceSettings {
+/** The card kiosk's three settings (person-cards.ts) come with the device ones. */
+export interface AttendanceSettings extends DeviceAttendanceSettings, KioskSettings {
   mode: AttendanceMode;
   weeklyOffDays: number[];
   editWindowDays: number;

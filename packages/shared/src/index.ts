@@ -61,6 +61,10 @@ export * from './devices-api.js';
 export * from './device-people.js';
 export * from './device-log.js';
 export * from './device-log-schema.js';
+export * from './person-cards.js';
+export * from './person-cards-schema.js';
+export * from './kiosk.js';
+export * from './kiosk-schema.js';
 export * from './staff-attendance.js';
 export * from './staff-attendance-api.js';
 export * from './staff-attendance-schema.js';
@@ -134,3 +138,5 @@ export * from './code128.js';
 // Phase 2 item 7b: support tickets.
 export * from './support.js';
 export * from './support-schema.js';
+export * from './transport.js';
+export * from './transport-schema.js';

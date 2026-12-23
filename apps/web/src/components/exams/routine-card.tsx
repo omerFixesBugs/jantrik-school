@@ -13,18 +13,23 @@ import {
   examRoutineWindowTooLong,
   formatCount,
   formatDate,
+  formatDayMonth,
   formatWallClock,
   type ExamDetail,
   type ExamRoutineConflict,
   type ExamRoutineConflicts,
+  type ExamRoutinePatternSource,
+  type ExamRoutinePatternSources,
   type ExamRoutinePreview,
   type ExamRoutineRulesInput,
   type IsoDate,
 } from '@jantrik/shared';
 import {
+  ArrowLeftRightIcon,
   CalendarCogIcon,
   CircleCheckIcon,
   EyeIcon,
+  InfoIcon,
   PlusIcon,
   TriangleAlertIcon,
   XIcon,
@@ -33,6 +38,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { SectionCard, SelectField, TextField } from '@/components/form-kit';
+import { SegmentedControl } from '@/components/kit/segmented-control';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -47,17 +53,29 @@ import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useExamError, useExamMutation, useExamQuery } from '@/lib/exams/api';
+import {
+  applyBlock,
+  blocking,
+  previewFor,
+  unplacedReasonKey,
+  type Ask,
+  type Shown,
+  type StartFrom,
+} from '@/lib/exams/routine-sheet';
 import { LoadError, useName } from './kit';
 
 // The exam routine (exam tools part 4, docs/exams.md → Routine generator): the saved routine's
-// conflicts, and a sheet that drafts the date sheet from rules (never kept, ET-6), previews it
-// and applies it. Hand changes stay in each subject's dialog.
+// conflicts, and a sheet that drafts the date sheet from the last exam's (ET-6) or from rules
+// (never kept, ET-6), previews it and applies it. Hand changes stay in each subject's dialog.
 
 interface PaperName {
   examClassId: string;
   className: string;
   subjectName: string;
   isElective: boolean;
+  /** The saved routine (a paper the last exam's pattern leaves out keeps it). */
+  examDate: IsoDate | null;
+  startTime: string | null;
 }
 
 /** The exam's papers (exam subjects) by id, with their class and subject in the UI language. */
@@ -71,6 +89,8 @@ function usePapers(exam: ExamDetail) {
         className: name(c.classLevel),
         subjectName: name(s.subject),
         isElective: s.isElective,
+        examDate: s.examDate,
+        startTime: s.startTime,
       });
     }
   }
@@ -92,8 +112,15 @@ function useConflictLine(papers: Map<string, PaperName>) {
   const tNone = useTranslations('exams.setupPanel.routine.conflictNone');
   const locale = useLocale() as Locale;
   const when = useWhen();
-  const paper = (id: string) =>
-    papers.get(id) ?? { examClassId: '', className: '', subjectName: '', isElective: false };
+  const paper = (id: string): PaperName =>
+    papers.get(id) ?? {
+      examClassId: '',
+      className: '',
+      subjectName: '',
+      isElective: false,
+      examDate: null,
+      startTime: null,
+    };
   return (c: ExamRoutineConflict): string => {
     switch (c.type) {
       case 'CLASH': {
@@ -298,11 +325,29 @@ function RoutineSheet({
   const locale = useLocale() as Locale;
   const { client } = useAuth();
   const explain = useExamError();
-  const [form, setFormState] = useState<RulesForm>(INITIAL);
-  const [shown, setShown] = useState<{
-    rules: ExamRoutineRulesInput;
-    preview: ExamRoutinePreview;
-  } | null>(null);
+  // ET-6: the exams whose date sheet this one can start from, read when the sheet opens.
+  const sourcesQ = useExamQuery<ExamRoutinePatternSources>(
+    open ? `/exams/${exam.id}/routine/pattern-sources` : null,
+  );
+  const list = sourcesQ.data?.sources ?? [];
+  const defaultId = sourcesQ.data?.defaultId ?? null;
+  const [startFrom, setStartFrom] = useState<StartFrom | null>(null);
+  const [sourceId, setSourceId] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  // The last exam is chosen when there is a default; with no exam to start from, only rules.
+  const mode: StartFrom =
+    list.length === 0 ? 'rules' : (startFrom ?? (defaultId ? 'pattern' : 'rules'));
+  const picked = list.find((x) => x.id === sourceId) ?? null;
+  const source = picked ?? list.find((x) => x.id === defaultId) ?? list[0] ?? null;
+  // The rules start from the chosen exam's start times until they are changed.
+  const [edited, setFormState] = useState<RulesForm | null>(null);
+  const timesFrom = picked ?? list.find((x) => x.id === defaultId);
+  const form: RulesForm = edited ?? {
+    ...INITIAL,
+    startTimes: timesFrom?.startTimes.length ? timesFrom.startTimes : INITIAL.startTimes,
+  };
+  const [stored, setShown] = useState<Shown | null>(null);
+  const shown = previewFor(stored, mode);
   const [confirming, setConfirming] = useState(false);
   // Bumped by every change to the rules and by closing: a preview answered after that is dropped,
   // so what is shown (and applied) is always the current rules' draft.
@@ -320,6 +365,10 @@ function RoutineSheet({
       .map((p) => `${p.className} · ${p.subjectName}`)
       .join(', ');
   const errors: Record<string, string | ((e: ApiError) => string)> = {
+    SOURCE_NOT_FOUND: t('errors.SOURCE_NOT_FOUND'),
+    SAME_EXAM: t('errors.SAME_EXAM'),
+    NO_PATTERN: t('errors.NO_PATTERN'),
+    PATTERN_TOO_LONG: t('errors.PATTERN_TOO_LONG', { days: maxDays }),
     PREVIEW_CHANGED: t('errors.PREVIEW_CHANGED'),
     ROUTINE_INCOMPLETE: t('errors.ROUTINE_INCOMPLETE'),
     MARKS_EXIST: (e) => {
@@ -346,15 +395,26 @@ function RoutineSheet({
     if (!next) drop();
     onOpenChange(next);
   };
+  /** Another start (the last exam or rules, or another exam): the preview goes. */
+  const choose = (next: { startFrom?: StartFrom; sourceId?: string }) => {
+    if (next.startFrom) setStartFrom(next.startFrom);
+    if (next.sourceId) setSourceId(next.sourceId);
+    drop();
+  };
   const preview = useMutation({
-    mutationFn: (v: { rules: ExamRoutineRulesInput; round: number }) =>
-      client.api<ExamRoutinePreview>(`/exams/${exam.id}/routine/preview`, {
-        method: 'POST',
-        json: v.rules,
-      }),
+    mutationFn: (v: { ask: Ask; round: number }) =>
+      v.ask.kind === 'rules'
+        ? client.api<ExamRoutinePreview>(`/exams/${exam.id}/routine/preview`, {
+            method: 'POST',
+            json: v.ask.rules,
+          })
+        : client.api<ExamRoutinePreview>(`/exams/${exam.id}/routine/pattern/preview`, {
+            method: 'POST',
+            json: { sourceExamId: v.ask.sourceExamId },
+          }),
     onSuccess: (out, v) => {
       if (v.round !== round.current) return;
-      setShown({ rules: v.rules, preview: out });
+      setShown({ ask: v.ask, preview: out });
       setConfirming(false);
     },
     onError: (e) => {
@@ -364,8 +424,16 @@ function RoutineSheet({
     },
   });
   const apply = useExamMutation(
-    (input: { rules: ExamRoutineRulesInput; version: string }) =>
-      client.api(`/exams/${exam.id}/routine/apply`, { method: 'POST', json: input }),
+    ({ ask, version }: { ask: Ask; version: string }) =>
+      ask.kind === 'rules'
+        ? client.api(`/exams/${exam.id}/routine/apply`, {
+            method: 'POST',
+            json: { rules: ask.rules, version },
+          })
+        : client.api(`/exams/${exam.id}/routine/pattern/apply`, {
+            method: 'POST',
+            json: { sourceExamId: ask.sourceExamId, version },
+          }),
     {
       success: t('applied'),
       errors,
@@ -385,17 +453,12 @@ function RoutineSheet({
     value,
     label: `${p.className} · ${p.subjectName}`,
   }));
-  const found = problems(form, papers);
+  const found = mode === 'rules' ? problems(form, papers) : [];
   const tooLong = examRoutineWindowTooLong(exam.startsOn, exam.endsOn);
   const result = shown?.preview;
   // Why apply would be refused, as the preview already shows.
-  const blocked = !result
-    ? null
-    : result.unplaced.length > 0
-      ? t('applyBlocked.unplaced')
-      : result.withMarks.length > 0
-        ? t('applyBlocked.withMarks')
-        : null;
+  const block = shown ? applyBlock(shown.preview, shown.ask.kind) : null;
+  const blocked = block ? t(`applyBlocked.${block}`) : null;
   const canApply = !!result && !blocked && !apply.isPending;
   const doApply = () => {
     if (!shown) return;
@@ -403,8 +466,14 @@ function RoutineSheet({
       setConfirming(true);
       return;
     }
-    apply.mutate({ rules: shown.rules, version: shown.preview.version });
+    apply.mutate({ ask: shown.ask, version: shown.preview.version });
   };
+  const ask = (): Ask | null =>
+    mode === 'rules'
+      ? { kind: 'rules', rules: toRules(form) }
+      : source
+        ? { kind: 'pattern', sourceExamId: source.id }
+        : null;
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -418,162 +487,73 @@ function RoutineSheet({
           <SheetDescription>{t('sheetHint')}</SheetDescription>
         </SheetHeader>
         <div className="flex min-w-0 flex-col gap-5 px-4 pb-6">
-          <Block title={t('startTimes')} hint={t('startTimesHint')}>
-            {form.startTimes.map((time, i) => (
-              <div key={i} className="flex items-end gap-2">
-                <TextField
-                  id={`routine-time-${i}`}
-                  label={t('startTime', { n: formatCount(i + 1, locale) })}
-                  type="time"
-                  value={time}
-                  onChange={(v) =>
-                    setForm({
-                      ...form,
-                      startTimes: form.startTimes.map((x, j) => (j === i ? v : x)),
-                    })
-                  }
-                  className="flex-1"
+          {sourcesQ.isLoading ? (
+            <Skeleton className="h-24 rounded-lg" />
+          ) : sourcesQ.error ? (
+            <LoadError error={sourcesQ.error} onRetry={() => void sourcesQ.refetch()} />
+          ) : (
+            list.length > 0 && (
+              <div className="flex min-w-0 flex-col gap-2">
+                <span className="font-medium" aria-hidden>
+                  {t('startFrom')}
+                </span>
+                <SegmentedControl<StartFrom>
+                  value={mode}
+                  onChange={(v) => choose({ startFrom: v })}
+                  label={t('startFrom')}
+                  options={[
+                    { value: 'pattern', label: t('fromPattern') },
+                    { value: 'rules', label: t('fromRules') },
+                  ]}
+                  className="self-start"
+                  testId="routine-start-from"
                 />
-                {form.startTimes.length > 1 && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t('removeStartTime', { n: formatCount(i + 1, locale) })}
-                    onClick={() =>
-                      setForm({ ...form, startTimes: form.startTimes.filter((_, j) => j !== i) })
-                    }
-                  >
-                    <XIcon aria-hidden />
-                  </Button>
-                )}
               </div>
-            ))}
-            {form.startTimes.length < EXAM_ROUTINE_MAX_START_TIMES && (
-              <AddButton
-                onClick={() => setForm({ ...form, startTimes: [...form.startTimes, ''] })}
-                testId="routine-add-time"
-              >
-                {t('addStartTime')}
-              </AddButton>
-            )}
-          </Block>
+            )
+          )}
 
-          <SelectField
-            id="routine-per-day"
-            label={t('papersPerDay')}
-            hint={t('papersPerDayHint')}
-            value={String(form.papersPerDay)}
-            onChange={(v) => setForm({ ...form, papersPerDay: Number(v) })}
-            options={Array.from({ length: EXAM_ROUTINE_MAX_PAPERS_PER_DAY }, (_, i) => ({
-              value: String(i + 1),
-              label: t('papersPerDayOption', { count: formatCount(i + 1, locale) }),
-            }))}
-          />
+          {mode === 'pattern' && source && (
+            <PatternSource
+              source={source}
+              list={list}
+              academicYearId={exam.academicYearId}
+              picking={picking}
+              onPicking={setPicking}
+              onPick={(id) => {
+                choose({ sourceId: id });
+                setPicking(false);
+              }}
+            />
+          )}
 
-          <Block title={t('gaps')} hint={t('gapsHint')}>
-            {form.gaps.map((g, i) => (
-              <div
-                key={g.key}
-                className="flex flex-col gap-2 rounded-lg border p-3"
-                data-testid="routine-gap"
-              >
-                <SelectField
-                  id={`routine-gap-paper-${g.key}`}
-                  label={t('gapPaper')}
-                  value={g.paperId}
-                  placeholder={t('choosePaper')}
-                  options={options}
-                  onChange={(v) =>
-                    setForm({
-                      ...form,
-                      gaps: form.gaps.map((x, j) => (j === i ? { ...x, paperId: v } : x)),
-                    })
-                  }
-                />
-                <div className="flex items-end gap-2">
-                  <SelectField
-                    id={`routine-gap-days-${g.key}`}
-                    label={t('gapDays')}
-                    value={String(g.days)}
-                    options={Array.from({ length: EXAM_ROUTINE_MAX_GAP_DAYS }, (_, d) => ({
-                      value: String(d + 1),
-                      label: t('gapDaysOption', { count: formatCount(d + 1, locale), n: d + 1 }),
-                    }))}
-                    onChange={(v) =>
-                      setForm({
-                        ...form,
-                        gaps: form.gaps.map((x, j) => (j === i ? { ...x, days: Number(v) } : x)),
-                      })
-                    }
-                    className="flex-1"
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t('removeGap')}
-                    onClick={() => setForm({ ...form, gaps: form.gaps.filter((_, j) => j !== i) })}
-                  >
-                    <XIcon aria-hidden />
-                  </Button>
-                </div>
-              </div>
-            ))}
-            <AddButton
-              onClick={() =>
-                setForm({ ...form, gaps: [...form.gaps, { key: nextKey++, paperId: '', days: 1 }] })
-              }
-              testId="routine-add-gap"
-            >
-              {t('addGap')}
-            </AddButton>
-          </Block>
-
-          <Block title={t('together')} hint={t('togetherHint')}>
-            {form.together.map((g, i) => (
-              <fieldset
-                key={g.key}
-                className="flex min-w-0 flex-col gap-2 rounded-lg border p-3"
-                data-testid="routine-together"
-              >
-                <legend className="px-1 text-sm font-medium">
-                  {t('togetherGroup', { n: formatCount(i + 1, locale) })}
-                </legend>
-                {g.paperIds.map((paperId, k) => (
-                  <div key={k} className="flex items-end gap-2">
-                    <SelectField
-                      id={`routine-together-${g.key}-${k}`}
-                      label={t('togetherPaper', { n: formatCount(k + 1, locale) })}
-                      value={paperId}
-                      placeholder={t('choosePaper')}
-                      options={options}
+          {mode === 'rules' && !sourcesQ.isLoading && (
+            <>
+              <Block title={t('startTimes')} hint={t('startTimesHint')}>
+                {form.startTimes.map((time, i) => (
+                  <div key={i} className="flex items-end gap-2">
+                    <TextField
+                      id={`routine-time-${i}`}
+                      label={t('startTime', { n: formatCount(i + 1, locale) })}
+                      type="time"
+                      value={time}
                       onChange={(v) =>
                         setForm({
                           ...form,
-                          together: form.together.map((x, j) =>
-                            j === i
-                              ? { ...x, paperIds: x.paperIds.map((y, m) => (m === k ? v : y)) }
-                              : x,
-                          ),
+                          startTimes: form.startTimes.map((x, j) => (j === i ? v : x)),
                         })
                       }
                       className="flex-1"
                     />
-                    {g.paperIds.length > 2 && (
+                    {form.startTimes.length > 1 && (
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon"
-                        aria-label={t('removeTogetherPaper', { n: formatCount(k + 1, locale) })}
+                        aria-label={t('removeStartTime', { n: formatCount(i + 1, locale) })}
                         onClick={() =>
                           setForm({
                             ...form,
-                            together: form.together.map((x, j) =>
-                              j === i
-                                ? { ...x, paperIds: x.paperIds.filter((_, m) => m !== k) }
-                                : x,
-                            ),
+                            startTimes: form.startTimes.filter((_, j) => j !== i),
                           })
                         }
                       >
@@ -582,48 +562,193 @@ function RoutineSheet({
                     )}
                   </div>
                 ))}
-                <div className="flex flex-wrap gap-2">
-                  {g.paperIds.length < exam.classes.length && (
-                    <AddButton
-                      onClick={() =>
+                {form.startTimes.length < EXAM_ROUTINE_MAX_START_TIMES && (
+                  <AddButton
+                    onClick={() => setForm({ ...form, startTimes: [...form.startTimes, ''] })}
+                    testId="routine-add-time"
+                  >
+                    {t('addStartTime')}
+                  </AddButton>
+                )}
+              </Block>
+
+              <SelectField
+                id="routine-per-day"
+                label={t('papersPerDay')}
+                hint={t('papersPerDayHint')}
+                value={String(form.papersPerDay)}
+                onChange={(v) => setForm({ ...form, papersPerDay: Number(v) })}
+                options={Array.from({ length: EXAM_ROUTINE_MAX_PAPERS_PER_DAY }, (_, i) => ({
+                  value: String(i + 1),
+                  label: t('papersPerDayOption', { count: formatCount(i + 1, locale) }),
+                }))}
+              />
+
+              <Block title={t('gaps')} hint={t('gapsHint')}>
+                {form.gaps.map((g, i) => (
+                  <div
+                    key={g.key}
+                    className="flex flex-col gap-2 rounded-lg border p-3"
+                    data-testid="routine-gap"
+                  >
+                    <SelectField
+                      id={`routine-gap-paper-${g.key}`}
+                      label={t('gapPaper')}
+                      value={g.paperId}
+                      placeholder={t('choosePaper')}
+                      options={options}
+                      onChange={(v) =>
                         setForm({
                           ...form,
-                          together: form.together.map((x, j) =>
-                            j === i ? { ...x, paperIds: [...x.paperIds, ''] } : x,
-                          ),
+                          gaps: form.gaps.map((x, j) => (j === i ? { ...x, paperId: v } : x)),
                         })
                       }
-                    >
-                      {t('addTogetherPaper')}
-                    </AddButton>
-                  )}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() =>
-                      setForm({ ...form, together: form.together.filter((_, j) => j !== i) })
-                    }
+                    />
+                    <div className="flex items-end gap-2">
+                      <SelectField
+                        id={`routine-gap-days-${g.key}`}
+                        label={t('gapDays')}
+                        value={String(g.days)}
+                        options={Array.from({ length: EXAM_ROUTINE_MAX_GAP_DAYS }, (_, d) => ({
+                          value: String(d + 1),
+                          label: t('gapDaysOption', {
+                            count: formatCount(d + 1, locale),
+                            n: d + 1,
+                          }),
+                        }))}
+                        onChange={(v) =>
+                          setForm({
+                            ...form,
+                            gaps: form.gaps.map((x, j) =>
+                              j === i ? { ...x, days: Number(v) } : x,
+                            ),
+                          })
+                        }
+                        className="flex-1"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={t('removeGap')}
+                        onClick={() =>
+                          setForm({ ...form, gaps: form.gaps.filter((_, j) => j !== i) })
+                        }
+                      >
+                        <XIcon aria-hidden />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+                <AddButton
+                  onClick={() =>
+                    setForm({
+                      ...form,
+                      gaps: [...form.gaps, { key: nextKey++, paperId: '', days: 1 }],
+                    })
+                  }
+                  testId="routine-add-gap"
+                >
+                  {t('addGap')}
+                </AddButton>
+              </Block>
+
+              <Block title={t('together')} hint={t('togetherHint')}>
+                {form.together.map((g, i) => (
+                  <fieldset
+                    key={g.key}
+                    className="flex min-w-0 flex-col gap-2 rounded-lg border p-3"
+                    data-testid="routine-together"
                   >
-                    <XIcon aria-hidden />
-                    {t('removeTogether')}
-                  </Button>
-                </div>
-              </fieldset>
-            ))}
-            {exam.classes.length > 1 && (
-              <AddButton
-                onClick={() =>
-                  setForm({
-                    ...form,
-                    together: [...form.together, { key: nextKey++, paperIds: ['', ''] }],
-                  })
-                }
-                testId="routine-add-together"
-              >
-                {t('addTogether')}
-              </AddButton>
-            )}
-          </Block>
+                    <legend className="px-1 text-sm font-medium">
+                      {t('togetherGroup', { n: formatCount(i + 1, locale) })}
+                    </legend>
+                    {g.paperIds.map((paperId, k) => (
+                      <div key={k} className="flex items-end gap-2">
+                        <SelectField
+                          id={`routine-together-${g.key}-${k}`}
+                          label={t('togetherPaper', { n: formatCount(k + 1, locale) })}
+                          value={paperId}
+                          placeholder={t('choosePaper')}
+                          options={options}
+                          onChange={(v) =>
+                            setForm({
+                              ...form,
+                              together: form.together.map((x, j) =>
+                                j === i
+                                  ? { ...x, paperIds: x.paperIds.map((y, m) => (m === k ? v : y)) }
+                                  : x,
+                              ),
+                            })
+                          }
+                          className="flex-1"
+                        />
+                        {g.paperIds.length > 2 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={t('removeTogetherPaper', { n: formatCount(k + 1, locale) })}
+                            onClick={() =>
+                              setForm({
+                                ...form,
+                                together: form.together.map((x, j) =>
+                                  j === i
+                                    ? { ...x, paperIds: x.paperIds.filter((_, m) => m !== k) }
+                                    : x,
+                                ),
+                              })
+                            }
+                          >
+                            <XIcon aria-hidden />
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                    <div className="flex flex-wrap gap-2">
+                      {g.paperIds.length < exam.classes.length && (
+                        <AddButton
+                          onClick={() =>
+                            setForm({
+                              ...form,
+                              together: form.together.map((x, j) =>
+                                j === i ? { ...x, paperIds: [...x.paperIds, ''] } : x,
+                              ),
+                            })
+                          }
+                        >
+                          {t('addTogetherPaper')}
+                        </AddButton>
+                      )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() =>
+                          setForm({ ...form, together: form.together.filter((_, j) => j !== i) })
+                        }
+                      >
+                        <XIcon aria-hidden />
+                        {t('removeTogether')}
+                      </Button>
+                    </div>
+                  </fieldset>
+                ))}
+                {exam.classes.length > 1 && (
+                  <AddButton
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        together: [...form.together, { key: nextKey++, paperIds: ['', ''] }],
+                      })
+                    }
+                    testId="routine-add-together"
+                  >
+                    {t('addTogether')}
+                  </AddButton>
+                )}
+              </Block>
+            </>
+          )}
 
           {tooLong && (
             <Alert variant="destructive" data-testid="routine-window-too-long">
@@ -643,15 +768,25 @@ function RoutineSheet({
           <Button
             type="button"
             variant={result ? 'outline' : 'default'}
-            disabled={tooLong || found.length > 0 || preview.isPending}
-            onClick={() => preview.mutate({ rules: toRules(form), round: round.current })}
+            disabled={tooLong || found.length > 0 || preview.isPending || sourcesQ.isLoading}
+            onClick={() => {
+              const next = ask();
+              if (next) preview.mutate({ ask: next, round: round.current });
+            }}
             data-testid="routine-preview"
           >
             <EyeIcon aria-hidden />
             {t('preview')}
           </Button>
 
-          {result && <PreviewResult exam={exam} papers={papers} preview={result} />}
+          {shown && (
+            <PreviewResult
+              exam={exam}
+              papers={papers}
+              preview={shown.preview}
+              kind={shown.ask.kind}
+            />
+          )}
 
           {result && (
             <div className="flex flex-col gap-3 border-t pt-4">
@@ -732,20 +867,108 @@ function AddButton({
   );
 }
 
+/** ET-6: the exam whose date sheet the draft starts from, and a picker for another. */
+function PatternSource({
+  source,
+  list,
+  academicYearId,
+  picking,
+  onPicking,
+  onPick,
+}: {
+  source: ExamRoutinePatternSource;
+  list: ExamRoutinePatternSource[];
+  /** This exam's year: a source of another year names its year. */
+  academicYearId: string;
+  picking: boolean;
+  onPicking: (picking: boolean) => void;
+  onPick: (id: string) => void;
+}) {
+  const t = useTranslations('exams.setupPanel.routine');
+  const locale = useLocale() as Locale;
+  const name = useName();
+  // "১ – ১১ নভে, ২০২৬": the first day's year only when it differs from the last's.
+  const days = (x: ExamRoutinePatternSource) =>
+    x.firstDay === x.lastDay
+      ? formatDate(x.firstDay, locale)
+      : `${
+          x.firstDay.slice(0, 4) === x.lastDay.slice(0, 4)
+            ? formatDayMonth(x.firstDay, locale)
+            : formatDate(x.firstDay, locale)
+        } – ${formatDate(x.lastDay, locale)}`;
+  const line = (x: ExamRoutinePatternSource) =>
+    x.academicYear.id === academicYearId ? days(x) : `${x.academicYear.name} · ${days(x)}`;
+  return (
+    <section className="flex min-w-0 flex-col gap-3" data-testid="routine-pattern">
+      <div className="flex flex-col gap-0.5">
+        <h3 className="font-medium">{t('patternTitle')}</h3>
+        <p className="text-muted-foreground text-sm">{t('patternHint')}</p>
+      </div>
+      <div
+        className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border p-3"
+        data-testid="routine-source"
+      >
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="font-medium break-words" data-testid="routine-source-name">
+            {name(source)}
+          </span>
+          <span className="text-muted-foreground text-sm">
+            {t('sourceLine', {
+              days: line(source),
+              matched: formatCount(source.matched, locale),
+            })}
+          </span>
+        </div>
+        {list.length > 1 && (
+          <Button
+            type="button"
+            variant="outline"
+            aria-expanded={picking}
+            // The picker exists only while open, so the button points at it only then.
+            aria-controls={picking ? 'routine-source-pick' : undefined}
+            onClick={() => onPicking(!picking)}
+            data-testid="routine-source-change"
+          >
+            <ArrowLeftRightIcon aria-hidden />
+            {t('changeSource')}
+          </Button>
+        )}
+      </div>
+      {picking && (
+        <SelectField
+          id="routine-source-pick"
+          label={t('pickSource')}
+          value={source.id}
+          options={list.map((x) => ({
+            value: x.id,
+            label: `${name(x)} · ${line(x)}`,
+          }))}
+          onChange={onPick}
+        />
+      )}
+    </section>
+  );
+}
+
 /** The draft: what could not be placed and why, its conflicts, and each class's date sheet. */
 function PreviewResult({
   exam,
   papers,
   preview,
+  kind,
 }: {
   exam: ExamDetail;
   papers: Map<string, PaperName>;
   preview: ExamRoutinePreview;
+  /** What it was drafted from: the reasons' advice differs. */
+  kind: StartFrom;
 }) {
   const t = useTranslations('exams.setupPanel.routine');
   const locale = useLocale() as Locale;
   const name = useName();
   const when = useWhen();
+  const left = blocking(preview.unplaced);
+  const kept = preview.unplaced.filter((u) => u.reason === 'NOT_IN_PATTERN');
   return (
     <div className="flex min-w-0 flex-col gap-4" aria-live="polite" data-testid="routine-result">
       <p className="text-sm font-medium" data-testid="routine-summary">
@@ -756,20 +979,43 @@ function PreviewResult({
           total: formatCount(papers.size, locale),
         })}
       </p>
-      {preview.unplaced.length > 0 && (
+      {left.length > 0 && (
         <Alert variant="destructive" data-testid="routine-unplaced">
           <TriangleAlertIcon aria-hidden />
           <AlertTitle>{t('unplacedTitle')}</AlertTitle>
           <AlertDescription>
             <ul className="flex flex-col gap-1">
-              {preview.unplaced.map((u) => {
+              {left.map((u) => {
                 const p = papers.get(u.paperId);
                 return (
                   <li key={u.paperId}>
                     {t('unplacedLine', {
                       class: p?.className ?? '',
                       subject: p?.subjectName ?? '',
-                      reason: t(`reason.${u.reason}`),
+                      reason: t(unplacedReasonKey(u.reason, kind)),
+                    })}
+                  </li>
+                );
+              })}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
+      {kept.length > 0 && (
+        <Alert data-testid="routine-not-in-pattern">
+          <InfoIcon aria-hidden />
+          <AlertTitle>{t('notInPatternTitle')}</AlertTitle>
+          <AlertDescription>
+            <p>{t('notInPatternHint')}</p>
+            <ul className="flex flex-col gap-1">
+              {kept.map((u) => {
+                const p = papers.get(u.paperId);
+                return (
+                  <li key={u.paperId}>
+                    {t('keptLine', {
+                      class: p?.className ?? '',
+                      subject: p?.subjectName ?? '',
+                      when: p?.examDate ? when(p.examDate, p.startTime) : t('keptNoDate'),
                     })}
                   </li>
                 );
