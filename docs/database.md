@@ -2410,7 +2410,7 @@ index leads with `tenant_id`. Neither grants DELETE: a key goes with its exam su
 cascade runs as the table owner).
 
 - **`omr_keys`**: `(tenant_id, exam_subject_id)` → `exam_subjects` (CASCADE: dropping the subject
-  from the exam takes its keys), `part_key` (the MCQ part's key text, as the components are made
+  from the exam takes its keys; the API writes a DELETE audit row for each first), `part_key` (the MCQ part's key text, as the components are made
   again by the setup), `set_code` (A–D), `question_count`, `answers` (smallint[], one option 0–3 per
   question), `source`, `updated_by_id` → users. `UNIQUE (tenant_id, exam_subject_id, part_key,
 set_code)`. CHECKs `omr_keys_set_code`, `_part_key` (1–40 characters, trimmed), `_answers` (one

@@ -926,7 +926,9 @@ Decisions ET-3a.1 to ET-3a.11 are in the plan.
   MCQ parts, 422 `PAPER_NO_MCQ`, 422 `TOO_MANY_QUESTIONS` past 100) with every set's stamp (409
   `STALE`); it reads the paper FOR SHARE, so an unlock waits. Key writes take a per-part advisory
   lock (named by the exam subject's id as stored). Each write is audited (`omr_key`: the questions
-  changed, or the paper and its version).
+  changed, or the paper and its version). A key deleted with its exam subject (the subject or its
+  class dropped from the exam, or the exam deleted in setup) gets a `DELETE` row first, in the same
+  transaction: its part, set, question count and source, not its answers (the owner, 24 Dec 2026).
 - **A key changed after a confirm (ET-3a.11):** a confirmed row keeps the mark it wrote
   (`score_h`). The overview's parts say per set `used`: the confirmed answers and how many marks an
   earlier key worked out (`rescore`), so a key save's answer says it and the keys tab shows a
