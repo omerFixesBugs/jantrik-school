@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { findOrCreateUser, withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
+import {
+  AUDIT_ENTITIES,
+  AUDIT_TWO_YEAR_ENTITIES,
+  findOrCreateUser,
+  withTenant,
+  type PrismaClient,
+  type TenantTx,
+} from '../src/index.js';
 import type { Prisma } from '../src/generated/prisma/client.js';
 import { appClient, createTenant, randomPhone } from './helpers.js';
 
@@ -389,5 +396,17 @@ describe('OMR keys and answers RLS', () => {
       ),
     ).rejects.toThrow(CHECK('omr_scans_answers'));
     await scan(a, { partKey: part(), answers: [-2, -1, 0, 1, 2, 3] });
+  });
+
+  it("their audit entries are kept with the marks' (the owner, 24 Dec 2026)", async () => {
+    for (const e of ['omr_key', 'omr_scan'] as const) {
+      expect(AUDIT_ENTITIES[e], e).toBe(AUDIT_ENTITIES.exam_mark_sheet);
+      expect(AUDIT_TWO_YEAR_ENTITIES, e).not.toContain(e);
+    }
+    // The database keeps every entity not on its two-year list 7 years: nothing to change there.
+    const [row] = await app.$queryRaw<{ list: string[] }[]>`
+      SELECT audit_two_year_entities() AS list`;
+    expect(row!.list).not.toContain('omr_key');
+    expect(row!.list).not.toContain('omr_scan');
   });
 });
