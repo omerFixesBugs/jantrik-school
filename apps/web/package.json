@@ -4,8 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node scripts/build-help.mjs",
     "dev": "next dev -H 0.0.0.0 --port 3000",
+    "prebuild": "node scripts/build-help.mjs",
     "build": "next build",
+    "help:build": "node scripts/build-help.mjs",
     "start": "next start --port 3000",
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
