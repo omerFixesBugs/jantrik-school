@@ -116,18 +116,21 @@ or imported (this build), and **3b**, reading sheets with a camera or a scanner 
   letters for more than one) → a preview with each row's problems in words, nothing saved
   (ET-3a.7). **Confirm** scores each against its set's key (ET-3a.3) and writes only the MCQ part
   of the student's mark through the marks sheet's save (its `submissionId`, its audit; 409 when the
-  sheet is submitted or locked, ET-3a.6); the answers are kept, confirmed (ET-3a.4).
+  sheet is submitted or locked, ET-3a.6); the answers are kept, confirmed (ET-3a.4), with the
+  mark they wrote. A confirm writes over only the marks it showed, an absent only when told
+  (ET-3a.10); a key changed after a confirm is followed by a re-score (ET-3a.11).
 - **Print:** A4, CSS print, one sheet per student of a section pre-filled (name, roll, student
   code, set bubbles, a QR of the candidate id; ET-3a.8) plus blank sheets; four corner markers for
   3b; up to 100 questions of ক খ গ ঘ in columns.
 - **API** (EXAMS, OWNER/ADMIN/TEACHER; ET-3a.5): `GET /exams/:id/subjects/:examSubjectId/omr`,
-  `PUT …/omr/keys`, `POST …/omr/keys/from-paper`, `GET …/omr/results?sectionId=&part=`, `POST
-…/omr/results/preview`, `POST …/omr/results/confirm`, `GET …/omr/print?sectionId=`.
+  `PUT …/omr/keys`, `POST …/omr/keys/from-paper`, `POST …/omr/keys/rescore`, `GET
+…/omr/results?sectionId=&part=`, `POST …/omr/results/preview`, `POST …/omr/results/confirm`, `GET
+…/omr/print?sectionId=`.
 - **Tables** (each: `tenant_id`, forced RLS with the wrapped `tenant_isolation` policy, composite
   keys, grants, CHECKs, an isolation test, `EXIT_TABLES` INSTITUTE, audit entities NOT_YET_LISTED):
   `omr_keys` (exam subject CASCADE, part key, set code, count, key `smallint[]`), `omr_scans`
   (exam subject and candidate RESTRICT, part key, set code, answers `smallint[]`, source, who,
-  `confirmed_at`; no picture column, ET-5).
+  `confirmed_at`, the mark written `score_h`; no picture column, ET-5).
 - **Tier B, size L** (one PR: the tables and API, the screens, the print).
 
 **Decisions (pre-approved defaults, 23 Dec 2026):**
@@ -164,6 +167,22 @@ or imported (this build), and **3b**, reading sheets with a camera or a scanner 
 - **ET-3a.9. The key from a paper.** Default: one press copies every set's key of the locked paper,
   audited like a print (who, which paper, its version). A key is shown to whoever may edit it, not
   audited per view (the same people print the paper with its keys).
+- **ET-3a.10. What a confirm writes over** (review of #190, 24 Dec 2026). Each entry sends the MCQ
+  mark the screen showed; under the sheet's lock a mark that moved on refuses the whole confirm
+  (409 `MARKS_CHANGED`, with the marks now; nothing written). The preview and the typed screen say
+  when a row writes over an absent or over a mark the OMR did not write (typed on the marks sheet,
+  or changed there since). An absent is never written over unless that row says so
+  (`overwriteAbsent`, ticked per row); otherwise the student stays absent, with no answers kept,
+  and the answer says how many (`keptAbsent`).
+- **ET-3a.11. A key changed after a confirm** (review of #190). A confirmed row keeps the mark it
+  wrote (`score_h`). The overview says per set how many answers are confirmed and how many marks
+  an earlier key worked out (a key save answers with it, and the screens show it); the results say
+  each row's state (current, to re-score, changed on the sheet). `POST …/omr/keys/rescore` writes
+  today's key's marks for that part and set through each section's marks sheet save (its locks,
+  `submissionId` and audit with source OMR): a submitted or locked sheet is said and skipped, a
+  mark changed on the sheet since (or absent) is left, a teacher covers their own sections. A key
+  change is refused (409 `KEY_IN_USE`, the sections said) while a sheet holding marks of that set
+  is submitted or locked: the office returns it first, so a re-score can follow.
 
 ### 3b. Reading with a camera or a scanner (plan only, not built)
 

@@ -215,7 +215,9 @@ load the same way, only for OWNER/ADMIN, together with the sheet view they read.
 Every marks write takes, in this order: the `exams` row FOR SHARE (setup changes and archive take
 it FOR UPDATE), then the `exam_classes` row FOR SHARE (publish and unpublish take it FOR UPDATE),
 then the sheet FOR UPDATE. Remarks take the exam (and require it OPEN) and the exam class FOR
-SHARE. See `lockForMarks` in
+SHARE. OMR confirms and re-scores take the exam FOR SHARE, then the part's keys FOR SHARE, then
+this order; an OMR key change takes the keys' rows FOR UPDATE, then the sheets with that key's
+marks FOR SHARE (docs below → OMR sheets). See `lockForMarks` in
 [mark-sheet.service.ts](../apps/api/src/exams/marks/mark-sheet.service.ts).
 
 ### Published results for documents (sprint 1 P9b)
@@ -898,11 +900,12 @@ rules are `packages/shared/src/omr.ts` (codes, answers, scoring, the CSV; reques
 `omr-schema.ts`); the API is `apps/api/src/exams/omr/` (module EXAMS); the screens are
 `/exams/[id]/omr?subject=` (keys, results, print; linked from each subject with an MCQ part in the
 "প্রশ্নপত্র" tab) and the print `/exams/[id]/omr/print?subject=&section=&part=&count=&blank=`.
-Decisions ET-3a.1 to ET-3a.9 are in the plan.
+Decisions ET-3a.1 to ET-3a.11 are in the plan.
 
 - **Who (ET-3a.5):** OWNER and ADMIN every exam subject. A teacher of the subject sees and edits
-  its keys when they teach it in an active section of the exam's class and year (the question
-  papers' rule), and prints the sheets of their own sections (the marks sheet's rule). Results
+  its keys when they teach the subject in an active section of the exam's class and year (the
+  question papers' rule, narrowed to the exam's class), and prints the sheets of their own sections
+  (the marks sheet's rule). Results
   (the typed answers, the CSV preview, the confirm) need both at once: they score answers against
   the keys, and the scores of guessed answers (or a confirmed mark read back on the marks sheet)
   would give a key away, so a teacher whose sections of the subject are all inactive gets 403
@@ -921,7 +924,21 @@ Decisions ET-3a.1 to ET-3a.9 are in the plan.
   paper (409 `NOT_LOCKED`, 422 `PAPER_NOT_FOR_PART`, 422 `PAPER_MANY_MCQ_PARTS` when it covers two
   MCQ parts, 422 `PAPER_NO_MCQ`, 422 `TOO_MANY_QUESTIONS` past 100) with every set's stamp (409
   `STALE`); it reads the paper FOR SHARE, so an unlock waits. Key writes take a per-part advisory
-  lock. Each write is audited (`omr_key`: the questions changed, or the paper and its version).
+  lock (named by the exam subject's id as stored). Each write is audited (`omr_key`: the questions
+  changed, or the paper and its version).
+- **A key changed after a confirm (ET-3a.11):** a confirmed row keeps the mark it wrote
+  (`score_h`). The overview's parts say per set `used`: the confirmed answers and how many marks an
+  earlier key worked out (`rescore`), so a key save's answer says it and the keys tab shows a
+  banner. `POST …/omr/keys/rescore` (the part, the set, the key's `updatedAt` as shown, else 409
+  `KEY_CHANGED`, and a `submissionId`) writes today's key's marks through each section's marks
+  sheet save (`savePart`): only marks that are still what the confirm wrote; a mark changed on the
+  sheet since, or absent, is left (`kept`); a submitted or locked sheet is said and skipped
+  (`refused`); a teacher re-scores their own sections (`notYours`: the rest); a retry writes
+  nothing again; each row is audited (`omr_scan`, `rescore: true`; the sheet's `exam_mark_sheet`
+  with source OMR). A key change of a set (typed or from the paper) is refused (409 `KEY_IN_USE`,
+  the sections and their states) while a sheet holding marks of that set is submitted or locked:
+  the office returns it first. It locks the keys' rows FOR UPDATE, then those sheets FOR SHARE (a
+  confirm takes the keys FOR SHARE before its sheet, so the two wait in one order).
 - **Results (`omr_scans`, ET-3a.3, ET-3a.4, ET-3a.7):** `GET …/omr/results?sectionId=&part=` lists
   the section's students who sit the subject (the marks sheet's roster) with their MCQ mark, their
   confirmed answers and score, the sheet's state and the keys' stamps (no answers).
@@ -931,10 +948,13 @@ Decisions ET-3a.1 to ET-3a.9 are in the plan.
   `QUESTION_GAP`, `TOO_MANY_QUESTIONS`, `TOO_MANY_ROWS`, `DUPLICATE_COLUMN`), each row is matched
   and scored or has its problems (`UNKNOWN_STUDENT`, `ROLL_CODE_MISMATCH`, `DUPLICATE_STUDENT`,
   `BAD_SET`, `NO_KEY_FOR_SET`, `BAD_ANSWER`, `MISSING_ANSWERS`, `TOO_MANY_ANSWERS`…), with the
-  student's mark today and whether it replaces confirmed answers. Nothing is saved.
+  student's mark today, whether it replaces confirmed answers, and what it writes over
+  (`overwrites`: `ABSENT`, or `TYPED`, a mark the OMR did not write; ET-3a.10). Nothing is saved.
   `POST …/omr/results/confirm` takes the answers (typed: one student; CSV: the previewed rows, only
   when every row is ready) with the keys' stamps the screen showed (409 `KEY_CHANGED` when one moved
-  on; 422 `NO_KEY_FOR_SET`, 422 `WRONG_ANSWER_COUNT`) and a `submissionId`. Scoring
+  on; 422 `NO_KEY_FOR_SET`, 422 `WRONG_ANSWER_COUNT`) and a `submissionId`. Each entry sends the
+  MCQ mark the screen showed (`mark`) and, to write over an absent, `overwriteAbsent` (ET-3a.10).
+  Scoring
   (`scoreOmr`): a right answer earns the part's full marks shared by the key's questions, a wrong,
   blank or doubly marked one 0 (no negative marking), the total rounded half up to hundredths.
 - **Only the MCQ part, through the marks sheet (ET-3a.6):** the confirm writes the scores with
@@ -943,10 +963,15 @@ Decisions ET-3a.1 to ET-3a.9 are in the plan.
   and its audit row (`exam_mark_sheet`, `source: OMR`, only the MCQ cells that changed). The other
   parts and students are left as they are, and the sheet's state does not change: a submitted
   sheet is 409 `SHEET_SUBMITTED` (the office returns it first), a locked one 409 `SHEET_LOCKED`;
-  marks change only while the exam is open (409 `NOT_OPEN`). The answers are kept confirmed (one
-  per student and part; `confirmed_at` null is for 3b's pending camera reads), each change audited
-  (`omr_scan`); the same answers again change nothing.
-- **Print (ET-3a.8):** `GET …/omr/print?sectionId=` (the exam open) gives the letterhead, the
+  marks change only while the exam is open (409 `NOT_OPEN`; the part's full marks are read under
+  the exam's lock). Under the sheet's lock, after the replay check, each entry's `mark` must still
+  be the cell's (else 409 `MARKS_CHANGED` with the marks now, nothing written); a student absent
+  there whose entry lacks `overwriteAbsent` is kept absent: no mark, no answers kept, said as
+  `keptAbsent`. The answers are kept confirmed with the mark they wrote (one per student and part;
+  `confirmed_at` null is for 3b's pending camera reads), each change audited (`omr_scan`); the
+  same answers again change nothing.
+- **Print (ET-3a.8):** `GET …/omr/print?sectionId=` (only while the exam is open, else 409
+  `NOT_OPEN`, as `can.print`) gives the letterhead, the
   section and its students with their candidate ids. The page prints A4 portrait sheets at their
   real size in millimetres (CSS print only, `components/exams/omr-print.css`, loaded by the print
   route alone; `@page` with no margin): four black corner markers, the institute, exam, class,
@@ -957,11 +982,15 @@ Decisions ET-3a.1 to ET-3a.9 are in the plan.
 - **The screens:** a part picker (when the subject has more than one MCQ part) and three views.
   Keys: each set's key with its source and who changed it last; the editor takes a line typed at
   once (ক খ গ ঘ, a–d or 1–4) or a pad (tap a question, then its answer; the next follows), and
-  "Fill from the paper" when the part has a locked paper. Results: the section's students with
-  their MCQ mark; a student's answers by the same line or pad (blank "-", marked twice "*") with the
-  score worked out as they are typed, "Save" or "Save and next"; or a CSV with a template to
-  download, the preview's problems in words and one confirm. Print: the section, the number of
-  questions (the key's) and the blank sheets.
+  "Fill from the paper" when the part has a locked paper; per set, how many answers are confirmed
+  and, after a key change, a banner with the re-score (its answer in words). Results: the section's
+  students with their MCQ mark and, for confirmed answers, whether the mark is to re-score or was
+  changed on the sheet; a student's answers by the same line or pad (blank "-", marked twice "*")
+  with the score worked out as they are typed, what the save writes over (a typed mark said; an
+  absent only once ticked), "Save" or "Save and next"; or a CSV with a template to download, the
+  preview's problems and what each row writes over in words (a tick per absent row), and one
+  confirm (a `MARKS_CHANGED` reads the file again). Print: the section, the number of questions
+  (the key's) and the blank sheets.
 
 ## Students needing attention: falling marks
 
@@ -1022,6 +1051,8 @@ question-papers-rls.test.ts` (isolation, composite keys, RESTRICT and CASCADE, g
   confirmed and pending uniques, CASCADE and RESTRICT, grants, CHECKs), `apps/api/test/
 exams-omr.e2e-spec.ts` (who, a teacher of inactive sections only: no key and no score, `STALE`,
   fill from the paper, typed and CSV results writing only the MCQ part, replay, `KEY_CHANGED`,
-  submitted and locked sheets, the print), `apps/web/e2e/exam-omr.spec.ts` (a teacher types a key
-  and one student's answers at 390 px, the mark is on the marks sheet, the print is one A4 page per
-  sheet at 100 questions).
+  `MARKS_CHANGED` and absents kept or written over when told, a key change counted, flagged,
+  re-scored and refused while in use (`KEY_IN_USE`), submitted and locked sheets, an upper-case
+  path id, the print only while open), `apps/web/e2e/exam-omr.spec.ts` (a teacher types a key and
+  one student's answers at 390 px, the mark is on the marks sheet, the print is one A4 page per
+  sheet at 100 questions, a key change is said and re-scored).

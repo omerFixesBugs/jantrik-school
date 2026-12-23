@@ -2421,11 +2421,13 @@ INSERT` and `UPDATE (question_count, answers, source, updated_by_id, updated_at)
 exam_id, student_id)` → `exam_candidates` (both RESTRICT: a subject or a candidate with answers is
   not dropped), `part_key`, `set_code`, `answers` (smallint[], each −2 marked twice, −1 blank or
   0–3), `source`, `entered_by_id`, `confirmed_at`, `confirmed_by_id` (both or neither: CHECK
-  `omr_scans_confirmed_by`). Partial uniques: one confirmed (`omr_scans_confirmed`) and one pending
-  (`omr_scans_pending`, for 3b's camera reads) per `(tenant_id, exam_subject_id, part_key,
-student_id)`. CHECKs `omr_scans_set_code`, `_part_key`, `_answers` (1–100, none NULL, each −2–3).
-  Grants `SELECT, INSERT` and `UPDATE (set_code, answers, source, entered_by_id, confirmed_at,
-confirmed_by_id, updated_at)`.
+  `omr_scans_confirmed_by`), `score_h` (the MCQ mark the confirm wrote, hundredths: exactly when
+  confirmed, never below 0, CHECK `omr_scans_score`; a re-score after a key change rewrites only
+  marks still equal to it, docs/exams.md → OMR sheets). Partial uniques: one confirmed
+  (`omr_scans_confirmed`) and one pending (`omr_scans_pending`, for 3b's camera reads) per
+  `(tenant_id, exam_subject_id, part_key, student_id)`. CHECKs `omr_scans_set_code`, `_part_key`,
+  `_answers` (1–100, none NULL, each −2–3). Grants `SELECT, INSERT` and `UPDATE (set_code, answers,
+source, entered_by_id, confirmed_at, confirmed_by_id, score_h, updated_at)`.
 - Exit: INSTITUTE (`src/exit/tables.ts`, `part_key` reviewed: a part's name, not a secret). Audit
   entities `omr_key` and `omr_scan`, NOT_YET_LISTED in the retention list. Tests:
   `omr-rls.test.ts`; `schema-safety.test.ts` lists the two tables.
