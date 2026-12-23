@@ -99,7 +99,8 @@ admin must restore it first"; their own items are named with their ids, as for a
 
 ## Restore (P2-7a.3)
 
-`POST /recycle-bin/:id/restore`, OWNER/ADMIN and a teacher for their own, one transaction under the
+`POST /recycle-bin/:id/restore` (an optional body `{ overrideCapacity: true }`, below), OWNER/ADMIN
+and a teacher for their own, one transaction under the
 item's row lock (a second restore waits, then gets 409 `ALREADY_RESTORED`; the purge waits too),
 taken with the teacher's filter so an item not theirs is never locked. In order: 404 (not theirs),
 403 `RESTORE_ADMIN_ONLY` (a kind they do not restore), 409 `ALREADY_RESTORED`, 409
@@ -114,7 +115,8 @@ text). The answer is the item with `rollsLeftOut` and `notEnrolledIn` (`RecycleB
 and null but for a student).
 
 **"Within 30 days" binds owners and admins too** (a change made with the owner's decision of 20 Dec
-2026; before it an OWNER/ADMIN could restore an item until the nightly purge took it). So an item
+2026, approved as built on 22 Dec 2026; before it an OWNER/ADMIN could restore an item until the
+nightly purge took it). So an item
 whose last day passed while the purge was late or failing, or while the institute was read-only
 (the purge skips it then, and a restore is 403), can no longer be restored once the institute is
 back; it waits for the next night's purge. The screen shows no Restore button after the last day.
@@ -122,8 +124,9 @@ back; it waits for the next night's purge. The screen shows no Restore button af
 **A student** comes back under the student's row lock only if still as the deactivation left them
 (INACTIVE with its `deleted_at`), else 409 `STUDENT_CHANGED` (nothing else can change a deactivated
 student today; the check keeps it so). Back to ACTIVE counts against the plan's limit, as a return
-does (422 `STUDENT_LIMIT`, `students/student-limit.ts`, the same lock); section capacity is not
-checked (a return does not either). The status before comes back and `deleted_at` is cleared. Each
+does (422 `STUDENT_LIMIT`, `students/student-limit.ts`, the same lock), and takes a seat of the
+section of their current year's class (below). The status before comes back and `deleted_at` is
+cleared. Each
 released roll comes back where its enrolment is still in that section without a roll and no other
 student holds the number; else it is left out, and the answer (`rollsLeftOut`: year, section,
 roll), the preview (`free: false`) and the audit say so: the deactivation told the user the roll
@@ -131,7 +134,8 @@ could be given to someone else, and the student is not kept out for it (a 409 wo
 way back). A roll taken by a write committing at that moment is 409 `RESTORE_TAKEN` (`taken:
 'roll'`) with nothing changed; a retry leaves it out. Audited as the student's UPDATE
 (`oldValues` INACTIVE and `deletedAt`, `newValues` the status, `softDeleted: false`, the rolls back
-and left out, `notEnrolledIn`, `restoredFrom`). Fees: nothing changes; an ACTIVE student is billed
+and left out, `notEnrolledIn`, `restoredFrom`, and an override's `capacityOverridden`). Fees:
+nothing changes; an ACTIVE student is billed
 as any other, as after a return. The restore makes no enrolment and marks no attendance: the days
 while deactivated stay unmarked in the registers. **A student deactivated before a new year began**
 (review round 3 of #168): the promotion's apply skipped them (`SKIPPED_DEACTIVATED`), so they come
@@ -142,6 +146,23 @@ come back ACTIVE without a class in it). Adding them to a class of it from the p
 <year>", over the existing `POST /students/:id/enrolments`) is left for its own later Tier B PR (the
 owner's decision of 22 Dec 2026); until it is added to one they stay out of its registers and dues.
 
+**Section capacity** (the owner's decision of 22 Dec 2026). A student coming back ACTIVE takes a
+seat again in the section of their enrolment in the current year (the restore changes no
+enrolment; a leaver coming back as a leaver takes none, and a student with no section, or no class,
+in the current year is not checked). That section is checked as an admission or a transfer checks
+it: its row locked first (`FOR UPDATE`, as `checkEnrolment` does), then its seats counted by the
+same rule (`students/section-seats.ts`: enrolments of students ACTIVE and not deactivated; the one
+restored is not counted yet). At or over its `capacity`, the restore is refused with 409
+`SECTION_FULL` and `sectionId`, `sectionName`, `capacity` and `enrolled`, nothing changed. With
+`overrideCapacity: true` an OWNER or ADMIN restores anyway, and the student's audit row adds
+`capacityOverridden: true` with `sectionId`, `capacity` and `enrolled` (an override sent while the
+section has room is not recorded as one). A section with no capacity set is never full. A teacher
+never reaches it: a student's item is an owner's or admin's to restore (404 when not theirs, 403
+`RESTORE_ADMIN_ONLY` when they deactivated it as an admin), and the service passes the override on
+only for OWNER/ADMIN. The order of locks (the student's row, the plan's limit, the section) is an
+admission's (the limit, then the section), so the two never wait on each other in a cycle; two
+restores into one free seat take it one at a time (the race test). The screen asks first (below).
+
 Refused with nothing changed (409, each with what the screen needs to say it):
 
 | Code                     | When                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -151,6 +172,7 @@ Refused with nothing changed (409, each with what the screen needs to say it):
 | `RESTORE_PARENT_GONE`    | `parent`: `subject`, `chapter` (with its name), `picture`, `examSubject`, `part` (a part the paper covers), `question` (with `missing`, `inBin`: those in the bin the caller may restore, "restore them first", and `inBinNotYours`: how many are another person's, for an owner or admin), `academicYear`, `shift`, `section`, `subject`, `room` (with `missing`); `null` from a foreign key the adapter did not name |
 | `RESTORE_TOO_LATE`       | its last day is over (`lastDay`, any kind); a routine version whose start day has come (it would rewrite days past), by the institute's today (`validFrom`)                                                                                                                                                                                                                                                            |
 | `STUDENT_CHANGED`        | a student no longer as the deactivation left them                                                                                                                                                                                                                                                                                                                                                                      |
+| `SECTION_FULL`           | a student back ACTIVE into a section of the current year already at or over its capacity, without `overrideCapacity` (`sectionId`, `sectionName`, `capacity`, `enrolled`)                                                                                                                                                                                                                                            |
 | `OUTSIDE_YEAR`           | a routine version whose start day is no longer in its academic year (the year's dates edited since; the create's rule), with `validFrom`, `startDate`, `endDate`                                                                                                                                                                                                                                                       |
 | `RESTORE_SCHEMA_CHANGED` | a table's columns or types differ from the snapshot's, a row's keys from its columns, or the kind's table list changed; checked for every table before the kind's own checks, and for a preview (`GET /recycle-bin/:id`) too                                                                                                                                                                                           |
 | `ARCHIVED`               | a paper whose exam is archived                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -175,9 +197,11 @@ classes, a student's status to come back as, each roll given back or not, a warn
 since and when they would have no class in the current year. Never the kept rows. "Restore"
 answers under the item: a link to the restored work (a question: its subject's bank; a paper: its
 builder; a routine: the routine setup; a student: the profile, with each roll left out and the
-missing class of the current year in words), or the refusal in words. The intros say a deactivated
-student is not removed after the 30 days (they stay deactivated); a teacher's speaks of anything
-they deleted (a former admin may have a routine or a student there).
+missing class of the current year in words), or the refusal in words. A student's restore into a
+full section asks first: "<section> <name> is full: <enrolled> of <capacity>" (Bangla digits, the
+institute's word for section), with "Restore anyway" (sends `overrideCapacity: true`) and Cancel.
+The intros say a deactivated student is not removed after the 30 days (they stay deactivated); a
+teacher's speaks of anything they deleted (a former admin may have a routine or a student there).
 
 ## The purge (P2-7a.5, P2-7a.6)
 
@@ -211,8 +235,11 @@ the preview and the restore, a teacher's paper with their own and an admin's que
 deactivated, previewed and restored with the roll, one with no class in the current year
 (`notEnrolledIn`), a leaver back as a leaver, a roll given away left out, `STUDENT_CHANGED`, two
 deactivations at once, `STUDENT_LIMIT`, a teacher's 403/404, the purge leaving the student,
-read-only), `apps/web/src/lib/recycle-bin.test.ts` (the links, the role helpers, no Restore after
-the last day),
+read-only; the owner's decision of 22 Dec 2026: a full section's 409 `SECTION_FULL` with its
+numbers, over capacity too, the override restored and audited, a section with room or no capacity
+not asked, a teacher's override refused, two restores into one free seat),
+`apps/web/src/lib/recycle-bin.test.ts` (the links, the role helpers, no Restore after the last day,
+the `SECTION_FULL` numbers),
 `apps/web/e2e/recycle-bin.spec.ts` (a question deleted and restored on a phone by the owner and by
 a teacher in "Items you deleted"), `apps/web/e2e/students.spec.ts` (a student deactivated and
 restored with the roll).
