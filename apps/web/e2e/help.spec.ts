@@ -59,4 +59,9 @@ test('the "?" opens the screen\'s help page at 390 px', async ({ page }) => {
   await expect(page.getByTestId('settings-teachers')).toBeVisible();
   await page.waitForLoadState('networkidle'); // the route index is in
   await expect(page.getByTestId('help-button')).toHaveCount(0);
+  // Nor a fixed screen beside an [id] one: /students/import is not a student's profile.
+  await page.goto('/students/import');
+  await expect(page.getByTestId('import-page')).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByTestId('help-button')).toHaveCount(0);
 });

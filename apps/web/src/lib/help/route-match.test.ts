@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 // The converter itself (plain Node, run before next build): the real pages' route index.
-import { buildHelp } from '../../../scripts/help-markdown.mjs';
+import { buildHelp, splitFrontMatter } from '../../../scripts/help-markdown.mjs';
 import { helpPageFor, type HelpRoutes } from './route-match';
 
 const ROUTES: HelpRoutes = {
@@ -50,20 +50,55 @@ describe('helpPageFor', () => {
   });
 });
 
-describe('the real pages (docs/help/bn)', () => {
+describe('the real pages (docs/help/bn) and the real screens (src/app)', () => {
   const dir = path.resolve(import.meta.dirname, '../../../../../docs/help/bn');
   const files = readdirSync(dir)
     .filter((name) => name.endsWith('.md'))
     .map((name) => ({ name, text: readFileSync(path.join(dir, name), 'utf8') }));
-  const { index } = buildHelp(files);
+
+  /** Every page.tsx under src/app as its route (route groups left out). */
+  function appRoutes(root: string): string[] {
+    const out: string[] = [];
+    const walk = (abs: string, segs: string[]) => {
+      for (const e of readdirSync(abs, { withFileTypes: true })) {
+        if (e.isDirectory()) {
+          walk(path.join(abs, e.name), /^\(.*\)$/.test(e.name) ? segs : [...segs, e.name]);
+        } else if (/^page\.(tsx|ts|jsx|js)$/.test(e.name)) out.push(`/${segs.join('/')}`);
+      }
+    };
+    walk(root, []);
+    return out;
+  }
+  const screens = appRoutes(path.resolve(import.meta.dirname, '../../app'));
+  const { index } = buildHelp(files, screens);
+
+  /** The page whose front matter names this screen, from the pages themselves. */
+  const own = new Map<string, string>();
+  for (const { name, text } of files) {
+    const routes = splitFrontMatter(text).fields['routes'] ?? [];
+    for (const route of Array.isArray(routes) ? routes : []) own.set(route, name.slice(0, -3));
+  }
 
   it('every route pattern, with its [params] filled in, finds its own page', () => {
-    const routes = Object.entries(index.routes);
+    const routes = Object.entries(index.routes).filter(([, slug]) => slug !== null);
     expect(routes.length).toBeGreaterThan(10);
     for (const [pattern, slug] of routes) {
       const url = pattern.replace(/\[[^\]]+\]/g, 'x1');
       expect(helpPageFor(url, index.routes), pattern).toBe(slug);
     }
     expect(helpPageFor('/students/new', index.routes)).toBe('students-new');
+  });
+
+  it('every screen of the app opens its own page, or none (a fixed screen beside an [id] one)', () => {
+    expect(screens.length).toBeGreaterThan(200);
+    expect(own.size).toBeGreaterThan(10);
+    const wrong: string[] = [];
+    for (const screen of screens) {
+      const url = screen.replace(/\[[^\]]+\]/g, 'x1');
+      const got = helpPageFor(url, index.routes);
+      const want = own.get(screen) ?? null;
+      if (got !== want) wrong.push(`${screen}: ${got} (want ${want})`);
+    }
+    expect(wrong).toEqual([]);
   });
 });
