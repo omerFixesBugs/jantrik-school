@@ -200,7 +200,8 @@ or imported (this build), and **3b**, reading sheets with a camera or a scanner 
 - **Straightening and reading:** a homography from the four markers' centres to the sheet's own
   millimetres (pure JavaScript, no OpenCV); each bubble's darkness is the mean of its inner disc
   against the paper's white near it; marked, blank, too light (unclear) or more than one per
-  question. The student from the roll and code bubbles (the QR when a decoder is approved, ET-3b.1).
+  question. The student from the QR (ET-3b.1), else from the roll and code bubbles within the
+  section.
 - **Review:** the picture with what was read drawn on it; unclear bubbles highlighted for the
   teacher to settle; saved as a pending `omr_scans` row (`source` CAMERA, `confirmed_at` null),
   then **the same confirm as 3a** (a pending read never replaces a confirmed one before its
@@ -209,10 +210,11 @@ or imported (this build), and **3b**, reading sheets with a camera or a scanner 
   of photographed sample sheets (light, shadow, tilt, crumpled, pencil and pen) in the repo with
   their true answers; CI records the pass rate and fails under an agreed floor; no live camera.
 - **Tier B, size L** (reader M; camera page and review M; samples S).
-- **ET-3b.1. Reading the QR.** Default: no new dependency; the student comes from the roll and code
-  bubbles within the section; a QR decoder (about 40 KB, loaded on the scan page only) needs the
-  owner's yes.
-- **ET-3b.2. Thresholds.** Default: one fixed set, tuned on the samples; none per institute.
+- **ET-3b.1. Reading the QR.** Answered by the owner (24 Dec 2026): a QR decoder package is
+  allowed if it is well maintained and pinned to an exact version (chosen in 3b). As planned, it
+  is loaded on the scan page only.
+- **ET-3b.2. Thresholds.** Answered by the owner (24 Dec 2026): fixed bubble thresholds for now
+  (one set, tuned on the samples; none per institute).
 
 ## 3. Item analysis
 
