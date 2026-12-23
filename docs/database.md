@@ -2429,7 +2429,9 @@ exam_id, student_id)` → `exam_candidates` (both RESTRICT: a subject or a candi
   `_answers` (1–100, none NULL, each −2–3). Grants `SELECT, INSERT` and `UPDATE (set_code, answers,
 source, entered_by_id, confirmed_at, confirmed_by_id, score_h, updated_at)`.
 - Exit: INSTITUTE (`src/exit/tables.ts`, `part_key` reviewed: a part's name, not a secret). Audit
-  entities `omr_key` and `omr_scan`, NOT_YET_LISTED in the retention list. Tests:
+  entities `omr_key` and `omr_scan`, kept with the marks (MONEY_MARKS, 7 years; the owner, 24 Dec
+  2026; nothing changes in the database, which keeps every entity off its two-year list 7 years).
+  Tests:
   `omr-rls.test.ts`; `schema-safety.test.ts` lists the two tables.
 
 ### The admission CRM (phase 2 item 3, docs/admission.md → Leads)
