@@ -255,11 +255,14 @@ function AnswerPad({
   id,
   answers,
   onChange,
+  onProblem,
   studentAnswers,
 }: {
   id: string;
   answers: number[];
   onChange: (answers: number[]) => void;
+  /** Whether the typed line has a problem (it is shown here; the form does not save meanwhile). */
+  onProblem: (problem: boolean) => void;
   /** A student's answers (blank and marked twice allowed), not a key's. */
   studentAnswers: boolean;
 }) {
@@ -273,28 +276,33 @@ function AnswerPad({
   const [text, setText] = useState(() => trimmed(answers));
   const [active, setActive] = useState(0);
   const count = answers.length;
-  const parsed = parseOmrLine(text);
-  const bad =
-    parsed.invalidAt !== null
-      ? t('lineBad', {
-          n: formatCount(parsed.invalidAt + 1, locale),
-          text: (/[\s,]/.test(text.trim()) ? text.trim().split(/[\s,]+/) : Array.from(text.trim()))[
-            parsed.invalidAt
-          ]!,
-        })
-      : parsed.answers.length > count
-        ? t('tooLong', {
-            count: formatCount(parsed.answers.length, locale),
-            max: formatCount(count, locale),
-          })
-        : !studentAnswers && parsed.answers.some((a) => a === OMR_MULTI)
-          ? t('lineBad', {
-              n: formatCount(parsed.answers.indexOf(OMR_MULTI) + 1, locale),
-              text: '*',
-            })
-          : null;
+  /** What is wrong with a typed line, in words; null: nothing. */
+  const problemOf = (line: string): string | null => {
+    const parsed = parseOmrLine(line);
+    const tokens = /[\s,]/.test(line.trim())
+      ? line.trim().split(/[\s,]+/)
+      : Array.from(line.trim());
+    if (parsed.invalidAt !== null)
+      return t('lineBad', {
+        n: formatCount(parsed.invalidAt + 1, locale),
+        text: tokens[parsed.invalidAt]!,
+      });
+    if (parsed.answers.length > count)
+      return t('tooLong', {
+        count: formatCount(parsed.answers.length, locale),
+        max: formatCount(count, locale),
+      });
+    if (!studentAnswers && parsed.answers.includes(OMR_MULTI))
+      return t('lineBad', {
+        n: formatCount(parsed.answers.indexOf(OMR_MULTI) + 1, locale),
+        text: tokens[parsed.answers.indexOf(OMR_MULTI)]!,
+      });
+    return null;
+  };
+  const bad = problemOf(text);
   const typed = (v: string) => {
     setText(v);
+    onProblem(problemOf(v) !== null);
     const p = parseOmrLine(v).answers;
     onChange(
       Array.from({ length: count }, (_, i) => {
@@ -307,6 +315,7 @@ function AnswerPad({
     const next = answers.map((a, i) => (i === active ? answer : a));
     onChange(next);
     setText(trimmed(next));
+    onProblem(false);
     setActive(Math.min(active + 1, count - 1));
   };
   const options = [
@@ -539,12 +548,16 @@ function KeyEditor({
     Array.from({ length: startCount }, (_, i) => current?.answers[i] ?? OMR_BLANK),
   );
   const [countText, setCountText] = useState(String(startCount));
+  const [lineBad, setLineBad] = useState(false);
   const [tried, setTried] = useState(false);
   const count = wholeIn(countText, 1, OMR_LIMITS.questions);
   const resize = (text: string) => {
     setCountText(text);
     const n = wholeIn(text, 1, OMR_LIMITS.questions);
-    if (n !== null) setAnswers((a) => Array.from({ length: n }, (_, i) => a[i] ?? OMR_BLANK));
+    if (n !== null) {
+      setAnswers((a) => Array.from({ length: n }, (_, i) => a[i] ?? OMR_BLANK));
+      setLineBad(false);
+    }
   };
   const missing = answers.findIndex((a) => a < 0 || a > 3);
   const save = useExamMutation(
@@ -567,7 +580,7 @@ function KeyEditor({
       onSubmit={(e) => {
         e.preventDefault();
         setTried(true);
-        if (count === null || missing >= 0) return;
+        if (count === null || missing >= 0 || lineBad) return;
         save.mutate({
           partKey: part.key,
           setCode,
@@ -593,6 +606,7 @@ function KeyEditor({
         id={`omr-key-pad-${setCode}`}
         answers={answers}
         onChange={setAnswers}
+        onProblem={setLineBad}
         studentAnswers={false}
       />
       {tried && missing >= 0 && (
@@ -663,7 +677,9 @@ function ResultsPanel({
         <Alert data-testid="omr-results-no-keys">
           <AlertDescription>{t('noKeys')}</AlertDescription>
         </Alert>
-      ) : results.isLoading || !path ? (
+      ) : !path ? (
+        <p className="text-muted-foreground text-sm">{t('noStudents')}</p>
+      ) : results.isLoading ? (
         <Skeleton className="h-40 rounded-xl" />
       ) : results.error || !view ? (
         <LoadError error={results.error} onRetry={() => void results.refetch()} />
@@ -803,10 +819,12 @@ function StudentAnswers({
   // One submission per answers entered: a retry after a lost answer is the same submission.
   const [submissionId, setSubmissionId] = useState(() => randomId());
   const [next, setNext] = useState(false);
+  const [lineBad, setLineBad] = useState(false);
   const score = scoreOmr(answers, key.answers, part.fullMarks);
   const pickSet = (code: OmrSetCode) => {
     const k = part.keys.find((x) => x.setCode === code)!;
     setSetCode(code);
+    setLineBad(false);
     setAnswers((a) => Array.from({ length: k.questionCount }, (_, i) => a[i] ?? OMR_BLANK));
   };
   const save = useExamMutation(
@@ -853,6 +871,7 @@ function StudentAnswers({
         id="omr-answers-pad"
         answers={answers}
         onChange={setAnswers}
+        onProblem={setLineBad}
         studentAnswers
       />
       <p className="text-sm" aria-live="polite" data-testid="omr-answers-score">
@@ -876,13 +895,17 @@ function StudentAnswers({
       <div className="flex flex-wrap gap-2">
         <Button
           onClick={() => submit(false)}
-          disabled={save.isPending}
+          disabled={save.isPending || lineBad}
           data-testid="omr-answers-save"
         >
           {t('save')}
         </Button>
         {onNext && (
-          <Button variant="outline" onClick={() => submit(true)} disabled={save.isPending}>
+          <Button
+            variant="outline"
+            onClick={() => submit(true)}
+            disabled={save.isPending || lineBad}
+          >
             {t('saveNext')}
           </Button>
         )}
