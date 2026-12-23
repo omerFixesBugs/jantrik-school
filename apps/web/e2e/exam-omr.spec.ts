@@ -5,16 +5,21 @@ import { findLayoutProblems, findSmallTargets } from './layout-check';
 // Exam tools part 3a: OMR sheets (docs/exams.md → OMR sheets). Nasrin (Shapla) on a 390 px phone
 // opens the annual exam's class 6 Bangla from the papers tab, types set ক's key (30 questions),
 // types the second student's answers (2 wrong of 30: marks 28), confirms, and finds 28 in the MCQ
-// part of her marks sheet. The print at 100 questions is one A4 page per sheet. She signs in once.
+// part of her marks sheet. The print at 100 questions is one A4 page per sheet. Then she changes
+// the key's first answer: the keys tab says one mark was worked out with the earlier key, the
+// results row says so too, and the re-score makes it 29. She signs in once.
 // The seed leaves 6 ক Bangla empty for exams.spec, which fills only the cells still empty and
 // marks the last student absent, so the second student's MCQ mark set here is left alone.
-// Retry-safe: the key and the answers are the same on a retry (the confirm then changes nothing).
+// Retry-safe: a retry types the first key again (one mark to re-score, which the typed answers
+// then write over: 28), and changes it again (29).
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 /** Set ক's key: ক খ গ ঘ over and over, 30 questions. */
 const KEY = 'কখগঘ'.repeat(8).slice(0, 30);
 /** The student's answers: questions 1 and 2 wrong. */
 const ANSWERS = `খক${KEY.slice(2)}`;
+/** The key changed later: question 1's answer is খ (the student's). */
+const CHANGED_KEY = `খ${KEY.slice(1)}`;
 
 /** Nothing clipped or overlapping, every control at least 44 px. */
 async function expectClean(page: Page, where: string) {
@@ -107,5 +112,27 @@ test('a teacher types a key and one student’s answers; the mark reaches the ma
   );
   expect(pdf.match(/\/Type\s*\/Page[^s]/g)?.length).toBe(count);
   expect(pdf).toMatch(/\/MediaBox\s*\[\s*0\s+0\s+(594|595)(\.\d+)?\s+(841|842)(\.\d+)?\s*\]/);
+
+  // ── The key changes after the confirm: said, flagged, re-scored ──
+  await page.goto(`/exams/${examId}/omr?${new URLSearchParams({ subject, tab: 'keys' })}`);
+  await page.getByTestId('omr-key-edit-A').click();
+  await page.getByTestId('omr-key-editor-A').getByTestId('omr-key-pad-A-line').fill(CHANGED_KEY);
+  await page.getByTestId('omr-key-save').click();
+  await expect(page.getByTestId('omr-key-editor-A')).toHaveCount(0);
+  const banner = page.getByTestId('omr-rescore-A');
+  await expect(banner).toContainText('১টি');
+  await expectClean(page, 'the keys with a re-score, 390');
+  await page.getByTestId('omr-tabs').getByRole('radio', { name: 'ফলাফল' }).click();
+  await expect(
+    page.getByTestId('omr-student').nth(1).getByTestId('omr-student-state'),
+  ).toContainText('২৯');
+  await page.getByTestId('omr-rescore-A').getByTestId('omr-rescore').click();
+  await expect(page.getByTestId('omr-rescore-A')).toHaveCount(0);
+  await expect(
+    page.getByTestId('omr-student').nth(1).getByTestId('omr-student-mark'),
+  ).toContainText('বহুনির্বাচনি নম্বর ২৯');
+  await expect(page.getByTestId('omr-student').nth(1).getByTestId('omr-student-state')).toHaveCount(
+    0,
+  );
   await context.close();
 });
