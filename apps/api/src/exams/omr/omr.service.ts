@@ -155,7 +155,7 @@ export class OmrService {
     const tx = this.db.tx;
     await this.lockExam(examId, 'keys');
     const part = this.mcqPart(loaded.es, input.partKey);
-    await this.lockKeys(examSubjectId, part.key);
+    await this.lockKeys(loaded.es.id, part.key);
     const current = await tx.omrKey.findUnique({
       where: {
         tenantId_examSubjectId_partKey_setCode: {
@@ -258,7 +258,7 @@ export class OmrService {
         max: OMR_LIMITS.questions,
       });
     }
-    await this.lockKeys(examSubjectId, part.key);
+    await this.lockKeys(loaded.es.id, part.key);
     const current = await tx.omrKey.findMany({
       where: { examSubjectId, partKey: part.key },
       select: KEY,
@@ -610,17 +610,19 @@ export class OmrService {
     examSubjectId: string,
     input: OmrConfirm,
   ): Promise<OmrConfirmResult> {
-    const { caller, part } = await this.sectionLoad(
+    const { caller, es } = await this.sectionLoad(
       examId,
       examSubjectId,
       input.sectionId,
       input.partKey,
     );
     const tx = this.db.tx;
-    // The marks' lock order (docs/exams.md → Lock order): the exam row first, then the keys.
-    await this.lockExam(examId, 'marks');
+    // The marks' lock order (docs/exams.md → Lock order): the exam row first, then the keys; the
+    // part (its full marks) read again under the exam's lock.
+    await this.lockExam(es.examId, 'marks');
+    const part = await this.freshPart(es.id, input.partKey);
     await tx.$queryRaw`SELECT id FROM omr_keys
-      WHERE exam_subject_id = ${examSubjectId}::uuid AND part_key = ${part.key} FOR SHARE`;
+      WHERE exam_subject_id = ${es.id}::uuid AND part_key = ${part.key} FOR SHARE`;
     const keys = await tx.omrKey.findMany({
       where: { examSubjectId, partKey: part.key },
       select: KEY,
@@ -762,9 +764,15 @@ export class OmrService {
 
   // ─────────────────────────── Print ───────────────────────────
 
-  /** GET …/omr/print?sectionId=: the section's students and the letterhead (ET-3a.8). */
+  /**
+   * GET …/omr/print?sectionId=: the section's students and the letterhead (ET-3a.8), while the
+   * exam is open (409 NOT_OPEN otherwise, as `can.print`): the sheets are for its exam days.
+   */
   async print(examId: string, examSubjectId: string, sectionId: string): Promise<OmrPrintView> {
     const { es, section } = await this.sectionLoad(examId, examSubjectId, sectionId, null);
+    if (es.examClass.exam.status !== 'OPEN') {
+      throw apiError(409, 'NOT_OPEN', 'The sheets print while the exam is open');
+    }
     const students = await this.students(es, sectionId);
     const candidates = await this.db.tx.examCandidate.findMany({
       where: { examId, studentId: { in: students.map((s) => s.studentId) } },
@@ -980,7 +988,10 @@ export class OmrService {
     return this.mcqPart(es, partKey);
   }
 
-  /** One key write at a time per part: two people saving a new set's key wait for each other. */
+  /**
+   * One key write at a time per part: two people saving a new set's key wait for each other. The
+   * lock's name has the database's id (lower case), never the path's spelling of it.
+   */
   private async lockKeys(examSubjectId: string, partKey: string): Promise<void> {
     await this.db.tx.$executeRaw`
       SELECT pg_advisory_xact_lock(hashtextextended(${`omr-keys:${this.tenantId}:${examSubjectId}:${partKey}`}, 0))`;
