@@ -37,6 +37,47 @@ test('language toggle switches to English and is remembered for the user', async
   await expect(page.getByRole('link', { name: 'শিক্ষার্থী তালিকা' })).toBeVisible();
 });
 
+test('the user menu loads after the first screen: a tap before it arrives opens it', async ({
+  page,
+}) => {
+  // The menu's code is the chunk with its items (app-shell.tsx → UserMenu, lib/on-demand.ts):
+  // first it cannot load, then it is held back until the test lets it through.
+  let menuChunk: 'fail' | 'hold' | 'pass' = 'fail';
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/\/_next\/static\/chunks\/.*\.js/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    if (!body.includes('menu-password')) return route.fulfill({ response, body });
+    if (menuChunk === 'fail') return route.abort('internetdisconnected');
+    if (menuChunk === 'hold') await released;
+    return route.fulfill({ response, body });
+  });
+  await passwordLogin(page, DEMO.shaplaOwner);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  const button = page.getByTestId('user-menu');
+
+  // No code: the tap says so, and nothing opens.
+  await button.click();
+  await expect(page.getByText('মেনুটি আনা গেল না।')).toBeVisible();
+  await expect(page.getByTestId('logout')).toHaveCount(0);
+
+  // The next tap tries again; the menu opens once its code is here, with the focus in it.
+  menuChunk = 'hold';
+  await button.click();
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId('logout')).toHaveCount(0);
+  release();
+  await expect(page.getByTestId('logout')).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.closest('[role="menu"]') !== null))
+    .toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('logout')).toBeHidden();
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+});
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 

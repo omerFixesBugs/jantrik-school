@@ -300,21 +300,25 @@ function UserMenu({
     () => (userMenuPart.value ? { Menu: userMenuPart.value, focus: false, open: false } : null),
   );
   const tapped = useRef(false);
+  // A press on the stand-in is under way: the menu takes over only after it (and its click).
+  const pressed = useRef(false);
+  const takeOver = useCallback(
+    (Menu: UserMenuPart) => {
+      if (pressed.current) return;
+      const focus = document.activeElement !== null && document.activeElement === trigger.current;
+      const open = tapped.current;
+      tapped.current = false;
+      setLoaded((was) => was ?? { Menu, focus, open });
+    },
+    [trigger],
+  );
   const load = useCallback(() => {
-    userMenuPart.load().then(
-      (Menu) => {
-        const focus = document.activeElement !== null && document.activeElement === trigger.current;
-        const open = tapped.current;
-        tapped.current = false;
-        setLoaded((was) => was ?? { Menu, focus, open });
-      },
-      () => {
-        if (!tapped.current) return; // an idle or hover load: the next one tries again
-        tapped.current = false;
-        toast.error(t('menuFailed'));
-      },
-    );
-  }, [t, trigger]);
+    userMenuPart.load().then(takeOver, () => {
+      if (!tapped.current) return; // an idle, hover or focus load: the next one tries again
+      tapped.current = false;
+      toast.error(t('menuFailed'));
+    });
+  }, [t, takeOver]);
   useEffect(() => (loaded ? undefined : whenIdle(load)), [loaded, load]);
   useLayoutEffect(() => {
     if (loaded?.focus) trigger.current?.focus();
@@ -328,8 +332,22 @@ function UserMenu({
         'aria-haspopup': 'menu' as const,
         'aria-expanded': false,
         onPointerEnter: load,
-        onPointerDown: load,
         onFocus: load,
+        onPointerDown: () => {
+          pressed.current = true;
+          const ended = new AbortController();
+          const end = () => {
+            ended.abort();
+            pressed.current = false;
+            // After this press's click, if there is one: that tap then opens the menu.
+            setTimeout(() => {
+              if (userMenuPart.value) takeOver(userMenuPart.value);
+            });
+          };
+          window.addEventListener('pointerup', end, { capture: true, signal: ended.signal });
+          window.addEventListener('pointercancel', end, { capture: true, signal: ended.signal });
+          load();
+        },
         onClick: () => {
           tapped.current = true;
           load();
