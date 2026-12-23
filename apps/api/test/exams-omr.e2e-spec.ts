@@ -1083,4 +1083,203 @@ describe('OMR sheets (exam tools 3a)', () => {
     );
     await http(h).post(`/exams/${exam.id}/reopen`).set(bearer(s.tokens.admin)).expect(200);
   });
+
+  it('fill from a paper with another question count: refused for a set with confirmed answers (KEY_COUNT_IN_USE)', async () => {
+    // Another open exam whose Mathematics paper has 29 MCQs (one worth 2): its sets' keys have 29,
+    // while set ক's typed key has 30 and one student's answers confirmed with it.
+    const admin = s.tokens.admin;
+    const teacher = s.tokens.teacher;
+    let model = (
+      await http(h)
+        .post('/exams')
+        .set(bearer(admin))
+        .send({
+          academicYearId: s.yearId,
+          kind: 'MODEL_TEST',
+          nameBn: 'মডেল টেস্ট',
+          nameEn: 'Model test',
+          startsOn: `${s.year}-10-01`,
+          endsOn: `${s.year}-10-10`,
+          resultMode: 'GPA',
+        })
+        .expect(201)
+    ).body as ExamDetail;
+    await http(h)
+      .put(`/exams/${model.id}/classes`)
+      .set(bearer(admin))
+      .send({ classLevelIds: [s.class6] })
+      .expect(200);
+    model = (await http(h).post(`/exams/${model.id}/open`).set(bearer(admin)).expect(200))
+      .body as ExamDetail;
+    const es = model.classes[0]!.subjects.find((x) => x.subject.code === 'MATH')!.id;
+    const base = `/exams/${model.id}/subjects/${es}`;
+    const created = (
+      await http(h)
+        .post(`${base}/papers`)
+        .set(bearer(teacher))
+        .send({
+          title: 'মডেল টেস্ট — গণিত',
+          mcqMinutes: 30,
+          cqMinutes: 150,
+          cqAnswerCount: 7,
+          setCount: 2,
+        })
+        .expect(201)
+    ).body as QuestionPaperView;
+    const cqs = paper.items.filter((i) => i.section === 'CQ');
+    const mcqs = paper.items.filter((i) => i.section === 'MCQ').slice(0, 29);
+    const filled = (
+      await http(h)
+        .put(`${base}/papers/${created.id}/items`)
+        .set(bearer(teacher))
+        .send({
+          version: created.version,
+          items: [
+            ...cqs.map((i) => ({ questionId: i.question.id, marks: 10 })),
+            ...mcqs.map((i, n) => ({ questionId: i.question.id, marks: n === 0 ? 2 : 1 })),
+          ],
+        })
+        .expect(200)
+    ).body as QuestionPaperView;
+    const other = (
+      await http(h)
+        .post(`${base}/papers/${created.id}/lock`)
+        .set(bearer(admin))
+        .send({ version: filled.version, questionsVersion: filled.questionsVersion })
+        .expect(200)
+    ).body as QuestionPaperView;
+    await http(h)
+      .put(`${base}/omr/keys`)
+      .set(bearer(teacher))
+      .send({ partKey: 'MCQ', setCode: 'A', updatedAt: null, answers: cycle() })
+      .expect(200);
+    const keysNow = async () =>
+      ((await http(h).get(`${base}/omr`).set(bearer(teacher)).expect(200)).body as OmrSubjectView)
+        .parts[0]!.keys;
+    const before = await keysNow();
+    const roster = (
+      await http(h)
+        .get(`${base}/omr/results`)
+        .query({ sectionId: s.sections.six, part: 'MCQ' })
+        .set(bearer(teacher))
+        .expect(200)
+    ).body as OmrResultsView;
+    await http(h)
+      .post(`${base}/omr/results/confirm`)
+      .set(bearer(teacher))
+      .send({
+        sectionId: s.sections.six,
+        partKey: 'MCQ',
+        submissionId: randomUUID(),
+        source: 'TYPED',
+        entries: [
+          { studentId: roster.students[0]!.studentId, setCode: 'A', answers: cycle(), mark: null },
+        ],
+        keys: omrStamps(before),
+      })
+      .expect(200);
+    const res = await http(h)
+      .post(`${base}/omr/keys/from-paper`)
+      .set(bearer(teacher))
+      .send({ partKey: 'MCQ', paperId: other.id, keys: omrStamps(before) })
+      .expect(409);
+    expect(res.body).toMatchObject({
+      code: 'KEY_COUNT_IN_USE',
+      setCode: 'A',
+      questionCount: 30,
+      confirmed: 1,
+    });
+    // Nothing changed: set ক keeps its key, set খ got none.
+    expect(await keysNow()).toEqual(before);
+  });
+
+  it('removing a subject, its class or the exam writes an audit row for each OMR key deleted with it (the owner, 24 Dec 2026)', async () => {
+    const admin = s.tokens.admin;
+    const setup = (
+      await http(h)
+        .post('/exams')
+        .set(bearer(admin))
+        .send({
+          academicYearId: s.yearId,
+          kind: 'PRE_TEST',
+          nameBn: 'প্রাক-নির্বাচনী',
+          nameEn: 'Pre-test',
+          startsOn: `${s.year}-09-01`,
+          endsOn: `${s.year}-09-10`,
+          resultMode: 'GPA',
+        })
+        .expect(201)
+    ).body as ExamDetail;
+    const setClasses = async (classLevelIds: string[]) =>
+      (
+        await http(h)
+          .put(`/exams/${setup.id}/classes`)
+          .set(bearer(admin))
+          .send({ classLevelIds })
+          .expect(200)
+      ).body as ExamDetail;
+    const mathOf = (d: ExamDetail) =>
+      d.classes[0]!.subjects.find((x) => x.subject.code === 'MATH')!.id;
+    /** Set ক's key of the exam's Mathematics, typed. */
+    const addKey = async (d: ExamDetail) => {
+      const es = mathOf(d);
+      await http(h)
+        .put(`/exams/${setup.id}/subjects/${es}/omr/keys`)
+        .set(bearer(admin))
+        .send({ partKey: 'MCQ', setCode: 'A', updatedAt: null, answers: cycle(1) })
+        .expect(200);
+      const keys = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.omrKey.findMany({ where: { examSubjectId: es } }),
+      );
+      expect(keys).toHaveLength(1);
+      return keys[0]!;
+    };
+    /** The key is gone, with one DELETE row saying what it was (not its answers). */
+    const gone = async (key: { id: string; examSubjectId: string }) => {
+      const rows = (await audits('omr_key')).filter(
+        (r) => r.entityId === key.id && r.action === 'DELETE',
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.oldValues).toEqual({
+        examSubjectId: key.examSubjectId,
+        partKey: 'MCQ',
+        setCode: 'A',
+        questionCount: 30,
+        source: 'TYPED',
+      });
+      const left = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.omrKey.count({ where: { id: key.id } }),
+      );
+      expect(left).toBe(0);
+    };
+
+    // The subject dropped from the class.
+    let detail = await setClasses([s.class6]);
+    const examClassId = detail.classes[0]!.id;
+    const subjectIds = detail.classes[0]!.subjects.map((x) => x.subject.id);
+    const first = await addKey(detail);
+    await http(h)
+      .put(`/exams/${setup.id}/classes/${examClassId}/subjects`)
+      .set(bearer(admin))
+      .send({ subjectIds: subjectIds.filter((id) => id !== s.subjects.six['MATH']) })
+      .expect(200);
+    await gone(first);
+
+    // The class dropped from the exam.
+    detail = (
+      await http(h)
+        .put(`/exams/${setup.id}/classes/${examClassId}/subjects`)
+        .set(bearer(admin))
+        .send({ subjectIds })
+        .expect(200)
+    ).body as ExamDetail;
+    const second = await addKey(detail);
+    await setClasses([]);
+    await gone(second);
+
+    // The exam deleted (in setup).
+    const third = await addKey(await setClasses([s.class6]));
+    await http(h).delete(`/exams/${setup.id}`).set(bearer(admin)).expect(204);
+    await gone(third);
+  });
 });
