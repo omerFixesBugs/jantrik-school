@@ -8,6 +8,7 @@ import {
   type OmrConfirmResult,
   type OmrCsvPreview,
   type OmrPrintView,
+  type OmrRescoreResult,
   type OmrResultsView,
   type OmrSubjectView,
   type QuestionChapters,
@@ -118,6 +119,40 @@ describe('OMR sheets (exam tools 3a)', () => {
       })
       .expect(200);
   };
+  /** The marks sheet submitted as it is (a CQ mark not entered yet: 40). */
+  const submitSheet = async (sectionId: string, token: string) => {
+    const current = await sheet(sectionId, token);
+    await http(h)
+      .put('/exams/sheets')
+      .set(bearer(token))
+      .send({
+        examSubjectId: math,
+        sectionId,
+        action: 'SUBMIT',
+        submissionId: randomUUID(),
+        baseVersion: current.sheet.version,
+        entries: current.students.flatMap((st) =>
+          (['CQ', 'MCQ'] as const).map((key) => {
+            const m = st.marks[key];
+            const value = m?.absent ? 'a' : m?.scoreH != null ? String(m.scoreH / 100) : '40';
+            return { studentId: st.studentId, key, value };
+          }),
+        ),
+      })
+      .expect(200);
+    return current.sheet.id!;
+  };
+  const returnSheet = (id: string) =>
+    http(h)
+      .post(`/exams/sheets/${id}/return`)
+      .set(bearer(s.tokens.admin))
+      .send({ note: 'কী বদলাবে' })
+      .expect(200);
+  const rescore = (body: Record<string, unknown>, token = s.tokens.teacher) =>
+    http(h)
+      .post(`${omr()}/keys/rescore`)
+      .set(bearer(token))
+      .send({ partKey: 'MCQ', setCode: 'B', submissionId: randomUUID(), ...body });
   const audits = (entity: string) =>
     withTenant(h.prisma, s.tenantId, (tx) =>
       tx.auditLog.findMany({ where: { entity }, orderBy: { createdAt: 'asc' } }),
@@ -440,6 +475,10 @@ describe('OMR sheets (exam tools 3a)', () => {
       notYours,
     );
     await code(fromPaper({ keys: stamps }, token).expect(403), notYours);
+    await code(
+      rescore({ setCode: 'A', updatedAt: stamps[0]!.updatedAt }, token).expect(403),
+      notYours,
+    );
     // Whatever scores answers against a key is a key route too (else guessed answers and their
     // scores would give the key away): the results, the preview and the confirm.
     await code(resultsOf(sectionId, token).expect(403), notYours);
@@ -782,6 +821,117 @@ describe('OMR sheets (exam tools 3a)', () => {
     expect(await scansOf()).toMatchObject([{ setCode: 'B', scoreH: 3000, source: 'CSV' }]);
   });
 
+  it('a key changed after a confirm: counted, flagged, re-scored; refused while a sheet with its marks is submitted (ET-3a.11)', async () => {
+    const [one, two, three] = s.students.six;
+    const absentee = s.students.sixB[0]!;
+    // Confirmed so far: one (set A), two and three (B) in 6 ক; the absentee (B) in 6 খ. Three's
+    // mark is then typed over on the marks sheet.
+    await saveSheet({ [three!.id]: '28' });
+    expect((await overview()).parts[0]!.used).toEqual([
+      { setCode: 'A', confirmed: 1, rescore: 0 },
+      { setCode: 'B', confirmed: 3, rescore: 0 },
+    ]);
+    const keys = await keysOf();
+    const b = keys[1]!;
+    const changedB = [(b.answers[0]! + 1) % 4, ...b.answers.slice(1)];
+    // 6 খ's sheet is submitted with the absentee's B mark on it: B's key stays until the office
+    // returns the sheet.
+    const sixBSheet = await submitSheet(s.sections.sixB, s.tokens.admin);
+    const inUse = await putKey({ setCode: 'B', answers: changedB, updatedAt: b.updatedAt }).expect(
+      409,
+    );
+    expect(inUse.body).toMatchObject({
+      code: 'KEY_IN_USE',
+      sections: [{ id: s.sections.sixB, name: expect.any(String), status: 'SUBMITTED' }],
+    });
+    expect(omrStamps(await keysOf())).toEqual(omrStamps(keys));
+    await returnSheet(sixBSheet);
+    const saved = (
+      await putKey({ setCode: 'B', answers: changedB, updatedAt: b.updatedAt }).expect(200)
+    ).body as OmrSubjectView;
+    // The answer says how many marks are the old key's (two's and the absentee's; three's mark is
+    // typed over).
+    expect(saved.parts[0]!.used).toEqual([
+      { setCode: 'A', confirmed: 1, rescore: 0 },
+      { setCode: 'B', confirmed: 3, rescore: 2 },
+    ]);
+    // The results flag each row against the sheet.
+    const view = await results();
+    expect(
+      view.students.map((x) => [
+        x.roll,
+        x.mark?.scoreH,
+        x.scan?.writtenH,
+        x.scan?.score?.scoreH,
+        x.scan?.state,
+      ]),
+    ).toEqual([
+      [1, 3000, 3000, 3000, 'CURRENT'],
+      [2, 2400, 2400, 2500, 'RESCORE'],
+      [3, 2800, 3000, 2900, 'MARK_CHANGED'],
+    ]);
+
+    // The re-score, from the key as shown (409 otherwise): the teacher's own section; three's
+    // typed mark is left; audited with source OMR.
+    const stamp = saved.parts[0]!.keys[1]!.updatedAt;
+    await code(rescore({ updatedAt: b.updatedAt }).expect(409), 'KEY_CHANGED');
+    const submissionId = randomUUID();
+    const sheetAudits = (await audits('exam_mark_sheet')).length;
+    const done = (await rescore({ updatedAt: stamp, submissionId }).expect(200))
+      .body as OmrRescoreResult;
+    expect(done).toEqual({ replayed: false, marksChanged: 1, refused: [], kept: 1, notYours: 1 });
+    expect((await sheet()).students.map((x) => x.marks['MCQ']?.scoreH)).toEqual([3000, 2500, 2800]);
+    const sheetAudit = (await audits('exam_mark_sheet')).at(-1)!;
+    expect(sheetAudit.newValues).toMatchObject({ action: 'SAVE', source: 'OMR' });
+    expect(JSON.stringify(sheetAudit.newValues)).toContain(two!.id);
+    expect((await audits('omr_scan')).at(-1)!.newValues).toMatchObject({
+      studentId: two!.id,
+      setCode: 'B',
+      scoreH: 2500,
+      rescore: true,
+    });
+    expect((await scans()).find((x) => x.studentId === two!.id)!.scoreH).toBe(2500);
+    // A retry writes nothing again.
+    expect((await rescore({ updatedAt: stamp, submissionId }).expect(200)).body).toMatchObject({
+      replayed: true,
+      marksChanged: 0,
+    });
+    expect(await audits('exam_mark_sheet')).toHaveLength(sheetAudits + 1);
+
+    // The office's re-score: 6 খ's sheet was submitted again meanwhile, so it is refused there, in
+    // words; B's key cannot change meanwhile (from the paper either).
+    await submitSheet(s.sections.sixB, s.tokens.admin);
+    const refused = (await rescore({ updatedAt: stamp }, s.tokens.admin).expect(200))
+      .body as OmrRescoreResult;
+    expect(refused).toEqual({
+      replayed: false,
+      marksChanged: 0,
+      refused: [
+        { sectionId: s.sections.sixB, name: expect.any(String), status: 'SUBMITTED', count: 1 },
+      ],
+      kept: 1,
+      notYours: 0,
+    });
+    await code(
+      fromPaper({ keys: omrStamps(saved.parts[0]!.keys) }, s.tokens.admin).expect(409),
+      'KEY_IN_USE',
+    );
+    await returnSheet(sixBSheet);
+    const office = (await rescore({ updatedAt: stamp }, s.tokens.admin).expect(200))
+      .body as OmrRescoreResult;
+    expect(office).toEqual({ replayed: false, marksChanged: 1, refused: [], kept: 1, notYours: 0 });
+    expect((await sheet(s.sections.sixB, s.tokens.admin)).students[0]!.marks['MCQ']).toEqual({
+      scoreH: 2900,
+      absent: false,
+    });
+    expect((await scans()).find((x) => x.studentId === absentee.id)!.scoreH).toBe(2900);
+    expect((await overview()).parts[0]!.used).toEqual([
+      { setCode: 'A', confirmed: 1, rescore: 0 },
+      { setCode: 'B', confirmed: 3, rescore: 0 },
+    ]);
+    expect(one).toBeDefined();
+  });
+
   it('prints the section’s sheets: name, roll, code and the candidate id', async () => {
     const print = (
       await http(h)
@@ -838,6 +988,7 @@ describe('OMR sheets (exam tools 3a)', () => {
     ];
     const stamps = omrStamps(view.keys);
     const before = (await audits('exam_mark_sheet')).length;
+    const scanAudits = (await audits('omr_scan')).length;
     await code(confirm({ entries, keys: stamps }).expect(409), 'SHEET_SUBMITTED');
     await http(h)
       .post(`/exams/sheets/${view.sheet.id}/lock`)
@@ -846,6 +997,6 @@ describe('OMR sheets (exam tools 3a)', () => {
     await code(confirm({ entries, keys: stamps }, s.tokens.admin).expect(409), 'SHEET_LOCKED');
     expect((await sheet()).students[0]!.marks['MCQ']).toEqual({ scoreH: 3000, absent: false });
     expect(await audits('exam_mark_sheet')).toHaveLength(before + 1);
-    expect(await audits('omr_scan')).toHaveLength(4);
+    expect(await audits('omr_scan')).toHaveLength(scanAudits);
   });
 });
