@@ -75,6 +75,7 @@
     "openMenu": "Open menu",
     "navigation": "Navigation",
     "userMenu": "User menu",
+    "menuFailed": "The menu could not be loaded. Check the internet connection and try again.",
     "switchInstitute": "Switch institute",
     "logout": "Log out",
     "academicYear": "{label} {name}",

@@ -1,16 +1,13 @@
 'use client';
 
-import { isColorScheme, isDensity, toBanglaDigits, type MeContext } from '@jantrik/shared';
+import { toBanglaDigits, type MeContext } from '@jantrik/shared';
 import {
   Building2Icon,
   CalendarDaysIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  CircleHelpIcon,
   HouseIcon,
-  KeyRoundIcon,
   LockIcon,
-  LogOutIcon,
   MenuIcon,
   MoonIcon,
   PanelLeftCloseIcon,
@@ -18,50 +15,56 @@ import {
   SunIcon,
 } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useRef, useState, type ReactNode, type Ref } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { toast } from 'sonner';
 import { AppCommands, PaletteButton } from '@/components/app-commands';
 import { Logo } from '@/components/brand';
 import { HelpButton, useHelpPage } from '@/components/help/help-button';
 import { LanguageToggle } from '@/components/language-toggle';
 import { PersonAvatar } from '@/components/person-avatar';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { DensityProvider, useDensity } from '@/lib/density';
+import { DensityProvider } from '@/lib/density';
 import { ThemeProvider, useTheme } from '@/lib/theme';
-import { clearRecents } from '@/lib/recents';
 import { useLabel } from '@/lib/hooks';
 import { displayUserName } from '@/lib/names';
 import { useNavLabel } from '@/lib/nav-label';
 import {
   canSee,
-  isStaff,
   NAV_GROUPS,
   NAV_ITEMS,
   navItemForPath,
   PASSWORD_PATH,
   primaryRole,
 } from '@/lib/navigation';
+import { onDemand, whenIdle } from '@/lib/on-demand';
 import { NoticeUnreadBadge } from '@/components/notices/notice-unread-badge';
 import { LeaveBadge } from '@/components/staff-leave/leave-badge';
 import { cn } from '@/lib/utils';
 
 const COLLAPSED_KEY = 'jantrik.sidebar.collapsed';
+
+/**
+ * The user menu's code (the menu, its positioning and keyboard handling, its items: about 30 KB
+ * gzipped) is not in any page's first load (docs/design.md → Performance budget). It loads with
+ * plain import() (lib/on-demand.ts) once the browser is idle after the first screen, or as soon
+ * as a pointer or focus reaches the button; until then the same button stands in for it.
+ */
+const userMenuPart = onDemand(() => import('@/components/user-menu').then((m) => m.UserMenu));
+type UserMenuPart = NonNullable<typeof userMenuPart.value>;
 
 /** "শিক্ষাবর্ষ ২০২৬" / "Session 2026" — year names are dates, so Bangla digits in Bangla. */
 function useYearText(context: MeContext): string | null {
@@ -273,6 +276,12 @@ function SchemeToggle() {
   );
 }
 
+/**
+ * The user menu's button, and the menu once its code is here (`userMenuPart`). Before that the
+ * same button stands in: a pointer or focus on it starts the load, and a tap or Enter opens the
+ * menu as soon as it arrives (the menu's own button takes over the focus, then gets the click).
+ * If the code cannot load, a tap says so and the next one tries again.
+ */
 function UserMenu({
   context,
   onHelp,
@@ -280,112 +289,68 @@ function UserMenu({
 }: {
   context: MeContext;
   onHelp?: () => void;
-  trigger: Ref<HTMLButtonElement>;
+  trigger: RefObject<HTMLButtonElement | null>;
 }) {
   const t = useTranslations('shell');
-  const tRoles = useTranslations('roles');
   const locale = useLocale() as Locale;
-  const { client, session } = useAuth();
-  const router = useRouter();
-  const { density, setDensity } = useDensity();
-  const { scheme, setScheme } = useTheme();
+  const { session } = useAuth();
   const name = displayUserName(session?.user, locale);
-  const role = primaryRole(context.roles);
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            ref={trigger}
-            variant="ghost"
-            className="min-w-(--control-h) gap-2 rounded-full ps-1 pe-1 sm:pe-2.5"
-            aria-label={t('userMenu')}
-            data-testid="user-menu"
-          >
-            <PersonAvatar name={name} size="sm" className="size-7 data-[size=sm]:size-7" />
-            <span className="hidden max-w-36 truncate text-sm font-medium xl:inline">{name}</span>
-            <ChevronDownIcon aria-hidden className="text-muted-foreground hidden sm:block" />
-          </Button>
-        }
-      />
-      <DropdownMenuContent align="end" className="w-64">
-        {/* Base UI: a menu label must live inside a group. */}
-        <DropdownMenuGroup>
-          <DropdownMenuLabel className="flex items-center gap-3 px-2.5 py-2">
-            <PersonAvatar name={name} size="lg" />
-            <span className="flex min-w-0 flex-col">
-              <span className="text-foreground truncate text-sm font-semibold">{name}</span>
-              {role && <span className="truncate text-xs">{tRoles(role)}</span>}
-            </span>
-          </DropdownMenuLabel>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup
-          value={density}
-          onValueChange={(value) => {
-            if (isDensity(value)) setDensity(value);
-          }}
-        >
-          <DropdownMenuLabel>{t('density')}</DropdownMenuLabel>
-          <DropdownMenuRadioItem value="compact" data-testid="density-compact">
-            {t('densityCompact')}
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="comfortable" data-testid="density-comfortable">
-            {t('densityComfortable')}
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup
-          value={scheme}
-          onValueChange={(value) => {
-            if (isColorScheme(value)) setScheme(value);
-          }}
-        >
-          <DropdownMenuLabel>{t('colorScheme')}</DropdownMenuLabel>
-          <DropdownMenuRadioItem value="LIGHT" data-testid="scheme-light">
-            {t('schemeLight')}
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="DARK" data-testid="scheme-dark">
-            {t('schemeDark')}
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="SYSTEM" data-testid="scheme-system">
-            {t('schemeSystem')}
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        {/* Under 390 px the bar has no room for "?": this screen's help page is here instead. */}
-        {onHelp && (
-          <DropdownMenuItem className="min-[390px]:hidden" onClick={onHelp} data-testid="menu-help">
-            <CircleHelpIcon aria-hidden />
-            {t('help.button')}
-          </DropdownMenuItem>
-        )}
-        {/* Passwords are for staff (sprint 1 P1); guardians and students sign in with a code. */}
-        {isStaff(context.roles) && (
-          <DropdownMenuItem onClick={() => router.push(PASSWORD_PATH)} data-testid="menu-password">
-            <KeyRoundIcon aria-hidden />
-            {t('password')}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem onClick={() => router.push('/select-institute')}>
-          <Building2Icon aria-hidden />
-          {t('switchInstitute')}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          variant="destructive"
-          onClick={() => {
-            // Office computers are shared: the palette's recent records go with the person.
-            clearRecents();
-            void client.logout();
-          }}
-          data-testid="logout"
-        >
-          <LogOutIcon aria-hidden />
-          {t('logout')}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+  // The menu, and what the stand-in hands over to its button: the focus, and a tap still to answer.
+  const [loaded, setLoaded] = useState<{ Menu: UserMenuPart; focus: boolean; open: boolean } | null>(
+    () => (userMenuPart.value ? { Menu: userMenuPart.value, focus: false, open: false } : null),
   );
+  const tapped = useRef(false);
+  const load = useCallback(() => {
+    userMenuPart.load().then(
+      (Menu) => {
+        const focus = document.activeElement !== null && document.activeElement === trigger.current;
+        const open = tapped.current;
+        tapped.current = false;
+        setLoaded((was) => was ?? { Menu, focus, open });
+      },
+      () => {
+        if (!tapped.current) return; // an idle or hover load: the next one tries again
+        tapped.current = false;
+        toast.error(t('menuFailed'));
+      },
+    );
+  }, [t, trigger]);
+  useEffect(() => (loaded ? undefined : whenIdle(load)), [loaded, load]);
+  useLayoutEffect(() => {
+    if (loaded?.focus) trigger.current?.focus();
+    if (loaded?.open) trigger.current?.click();
+  }, [loaded, trigger]);
+
+  // The stand-in looks and reads like the menu's button (closed), and loads the menu.
+  const standIn = loaded
+    ? {}
+    : {
+        'aria-haspopup': 'menu' as const,
+        'aria-expanded': false,
+        onPointerEnter: load,
+        onPointerDown: load,
+        onFocus: load,
+        onClick: () => {
+          tapped.current = true;
+          load();
+        },
+      };
+  const button = (
+    <Button
+      ref={trigger}
+      variant="ghost"
+      className="min-w-(--control-h) gap-2 rounded-full ps-1 pe-1 sm:pe-2.5"
+      aria-label={t('userMenu')}
+      data-testid="user-menu"
+      {...standIn}
+    >
+      <PersonAvatar name={name} size="sm" className="size-7 data-[size=sm]:size-7" />
+      <span className="hidden max-w-36 truncate text-sm font-medium xl:inline">{name}</span>
+      <ChevronDownIcon aria-hidden className="text-muted-foreground hidden sm:block" />
+    </Button>
+  );
+  if (!loaded) return button;
+  return <loaded.Menu context={context} name={name} onHelp={onHelp} trigger={button} />;
 }
 
 /**
