@@ -2,6 +2,7 @@ import type { DeviceLogPreview, DeviceView } from '@jantrik/shared';
 import { describe, expect, it } from 'vitest';
 import {
   draftFromMapping,
+  importDevices,
   initialImportDevice,
   logImportQuery,
   mappingFromDraft,
@@ -13,7 +14,9 @@ import {
 const ID = '018f0000-0000-7000-8000-000000000001';
 const OTHER = '018f0000-0000-7000-8000-000000000002';
 const OFF = '018f0000-0000-7000-8000-000000000003';
-const device = (id: string, isActive = true) => ({ id, isActive }) as DeviceView;
+const KIOSK = '018f0000-0000-7000-8000-000000000004';
+const device = (id: string, isActive = true, kind: DeviceView['kind'] = 'TERMINAL') =>
+  ({ id, isActive, kind }) as DeviceView;
 
 describe('logImportQuery', () => {
   it('sends only the device when the columns are detected', () => {
@@ -111,17 +114,27 @@ describe('the mapping step', () => {
   });
 });
 
+describe('importDevices', () => {
+  it('lists the active terminals, with or without ADMS; never a card kiosk', () => {
+    const devices = [device(ID), device(OFF, false), device(KIOSK, true, 'KIOSK'), device(OTHER)];
+    expect(importDevices(devices).map((d) => d.id)).toEqual([ID, OTHER]);
+  });
+});
+
 describe('initialImportDevice', () => {
-  const devices = [device(ID), device(OTHER), device(OFF, false)];
+  const devices = [device(ID), device(OTHER), device(OFF, false), device(KIOSK, true, 'KIOSK')];
 
   it('takes the linked device when it is active here', () => {
     expect(initialImportDevice(devices, OTHER)).toBe(OTHER);
     expect(initialImportDevice(devices, OFF)).toBe('');
+    expect(initialImportDevice(devices, KIOSK)).toBe('');
     expect(initialImportDevice(devices, 'nope')).toBe('');
   });
 
   it('takes the only active device, else none', () => {
     expect(initialImportDevice([device(ID), device(OFF, false)], null)).toBe(ID);
+    expect(initialImportDevice([device(ID), device(KIOSK, true, 'KIOSK')], null)).toBe(ID);
+    expect(initialImportDevice([device(KIOSK, true, 'KIOSK')], null)).toBe('');
     expect(initialImportDevice(devices, null)).toBe('');
     expect(initialImportDevice([], null)).toBe('');
   });

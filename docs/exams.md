@@ -584,8 +584,9 @@ A part of kind `LESSON_EVAL` takes its marks from the daily lesson evaluation
 
 The routine (date sheet) is each paper's `exam_date` and `start_time` (admit cards, seats and
 invigilation use them). The office can still type them one by one in the subject dialog; the
-generator drafts them all from a few rules. The pure logic is `draftExamRoutine` and
-`examRoutineConflicts` in `packages/shared/src/exam-routine.ts`; the API is
+generator drafts them all from a few rules, or from the last exam's date sheet (below). The pure
+logic is `draftExamRoutine`, `examRoutineFromPattern` and `examRoutineConflicts` in
+`packages/shared/src/exam-routine.ts`; the API is
 `apps/api/src/exams/routine/` (OWNER/ADMIN, module EXAMS); the screen is the "পরীক্ষার রুটিন" card on
 the exam's setup tab (not on an archived exam).
 
@@ -644,6 +645,44 @@ the exam's setup tab (not on an archived exam).
   marks and keeps "রুটিন বসান" off while any would move or any paper is left over, asks first when
   applying would move dated papers, and drops a preview when the rules change, when it closes and
   when apply is refused with `PREVIEW_CHANGED` or `MARKS_EXIST`.
+
+### Starting from the last exam (ET-6, [plan](plans/exam-tools.md))
+
+The rules are never kept; instead the sheet starts from another exam's date sheet. It opens on
+"শুরু করুন": **গত পরীক্ষার রুটিন** (the last exam's, named, "বদলান" picks another) or **নিয়ম** (the
+form above, whose start times begin as that exam's three most used). The last exam is chosen when
+there is a default; with no exam to start from the sheet is the rules form alone.
+
+- **Sources:** `GET /exams/:id/routine/pattern-sources` lists the institute's other exams (archived
+  ones and other years too) that date at least one of this exam's papers (same class level,
+  subject and group), newest first by their last dated paper, at most 20: name, year, first and
+  last dated day, dated papers, this exam's papers it dates (`matched`), start times. `defaultId`
+  is the latest whose last dated paper is before this exam's first day (null when none), listed
+  first. An exam whose dated papers span more than 120 days (a mistyped year) is left out.
+- **Placing** (`examRoutineFromPattern`, pure): the source's days holding a paper this exam
+  matches get offsets, their index among the source's counted days from the first such day (so
+  papers another class sat earlier leave no empty days at the start; a counted day is not off by
+  today's calendar, or a source paper sat on it, so a holiday added since never merges two days).
+  Each paper goes to this window's exam day of its source paper's offset, at that paper's time (a
+  paper saved without a time takes the source's most used, 10:00 when none). So the order, the
+  papers of a day, the free days, the times and combined papers carry over. A paper the source
+  does not date is `NOT_IN_PATTERN`; past the last exam day `WINDOW_FULL`; a window with no exam
+  day `NO_EXAM_DAYS`.
+- **Preview and apply:** `POST /exams/:id/routine/pattern/preview` (`{ sourceExamId }`) answers
+  like the generator's preview; its conflicts check the draft with the saved dates of the
+  `NOT_IN_PATTERN` papers, which apply leaves as they are. `POST …/pattern/apply`
+  (`{ sourceExamId, version }`) runs the generator's write (one service path): archived 409, window
+  422, version 409 `PREVIEW_CHANGED` (the version covers this exam's inputs and the source's dated
+  papers and days off, so a change to either refuses), `WINDOW_FULL`/`NO_EXAM_DAYS` 422
+  `ROUTINE_INCOMPLETE`, marks 409 `MARKS_EXIST`; audit rows say `source: 'routine-pattern'` and the
+  `sourceExamId`. The source: not a uuid, missing or another institute's 404 `SOURCE_NOT_FOUND`;
+  this exam 422 `SAME_EXAM`; no dated paper 422 `NO_PATTERN`; over 120 days 422 `PATTERN_TOO_LONG`.
+- **The sheet:** the list loads when it opens (a failed load offers a retry; the rules still work);
+  the papers not in the pattern are listed apart with their current date and do not block apply,
+  but a source that dates none of this exam's papers keeps apply off with that reason; out of days
+  under a pattern advises more exam days or rules (a start time or papers a day cannot help); a
+  preview drafted in one mode is never shown under the other; the preview, conflicts, inline
+  confirm and apply are the generator's.
 
 ## Invigilation (workload item 9, [plan](plans/workload-items.md))
 
@@ -882,14 +921,18 @@ module:
 ## Tests
 
 - Pure rules: `packages/shared/src/exams.test.ts`, `exams-results.test.ts` (GPA edge cases,
-  COMBINED, rounding, merit ties), `exam-routine.test.ts` (the routine generator).
+  COMBINED, rounding, merit ties), `exam-routine.test.ts` (the routine generator and the last
+  exam's pattern).
 - Tables: `packages/db/test/exams-*-rls.test.ts` (isolation, grants, triggers).
 - API: `apps/api/test/exams-*.e2e-spec.ts` (roles, assignments, drafts, lock and corrections,
-  publish, guardians, SMS, privacy; `exams-partless` for a subject without parts).
+  publish, guardians, SMS, privacy; `exams-partless` for a subject without parts);
+  `exam-routine.e2e-spec.ts` (the generator), `exam-routine-pattern.e2e-spec.ts` (the last exam's
+  pattern: sources, preview, apply, `PREVIEW_CHANGED`, kept papers, roles).
 - Browser: `apps/web/e2e/exams.spec.ts` (bn and en: a teacher at 360 px, the office at 1366 px, a
   guardian at 390 px, PDFs and CSV), plus the exam screens in `layout`, `themes` and `numerals`;
-  `exam-routine.spec.ts` (the routine generator at 390 px), `question-bank.spec.ts` (a teacher
-  adds a chapter, an MCQ and an NCTB CQ at 390 px and finds them by filter).
+  `exam-routine.spec.ts` (the routine from the last exam's date sheet, then from rules, at 390
+  px), `question-bank.spec.ts` (a teacher adds a chapter, an MCQ and an NCTB CQ at 390 px and finds
+  them by filter).
 - Question bank: `packages/shared/src/question-bank.test.ts` (schemas), `packages/db/test/
 question-bank-rls.test.ts` (isolation, keys, grants, CHECKs), `apps/api/test/
 question-bank.e2e-spec.ts` (teacher scoping, other institute, chapters, archive, delete,

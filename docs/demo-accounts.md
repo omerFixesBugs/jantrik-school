@@ -102,6 +102,17 @@ they owe from the start month and no admission fee; a student admitted now pays 
   9001 in the order they were added: Abdul Karim `9001`, Nasrin `9002`, Rafiqul `9003`, Shahana
   `9004`, Sharmin `9005`. Nothing is on the devices yet (People and device IDs → Send to
   devices).
+- **RFID cards** (phase 2 item 9b-1): the first ten students by code hold cards `3510000101` to
+  `3510000110`, Nasrin `3510000111` and Rafiqul `3510000112` (Attendance → Cards, a student's
+  page, the staff list's card icon; owners and admins only).
+- **A card kiosk** (phase 2 item 9b-2), "Office card kiosk": **অফিসের কার্ড কিয়স্ক** (gate অফিস,
+  BOTH: entries before 12:00, exits from then on), never opened. Open it from the sidebar's
+  **Card kiosk** (owner, admin or a STAFF account) and press Start. It needs a USB reader, or a
+  tool that types a number and Enter at reader speed (every character and the Enter within half a
+  second): typing by hand is ignored on purpose. The ten students and two staff with cards tap in
+  and out;
+  **Tap to assign** gives cards to the rest. With an active kiosk, a student with a card and a
+  device ID counts as able to punch for the cutoff.
 - **A month of staff attendance:** in and out punches at শিক্ষকদের কক্ষ for the working days of
   the 30 days before the seed date, judged by the office hours 08:00–16:00 (10 minutes' grace
   each way). Some days are late (in after 08:10); Nasrin and Rafiqul each leave early once (3rd

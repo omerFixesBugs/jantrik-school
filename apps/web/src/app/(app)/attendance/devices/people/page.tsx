@@ -23,7 +23,12 @@ import { ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { deviceKeys } from '@/lib/devices/keys';
-import { peopleFilterFromUrl, peopleFilterUrl, type PeopleFilter } from '@/lib/devices/people';
+import {
+  peopleFilterFromUrl,
+  peopleFilterUrl,
+  sendableDevices,
+  type PeopleFilter,
+} from '@/lib/devices/people';
 import { useMeContext } from '@/lib/hooks';
 
 export default function DevicePeoplePage() {
@@ -83,7 +88,7 @@ function PeopleScreen() {
     queryKey: deviceKeys.list(tenantId),
     queryFn: () => client.api<DeviceList>('/attendance/devices'),
   });
-  const activeDevices = devices.data?.devices.filter((d) => d.isActive).length ?? 0;
+  const activeDevices = devices.data ? sendableDevices(devices.data.devices).length : 0;
 
   /** "Set an ID" from the collisions: show that person alone and open their ID. */
   const setIdFor = (p: DevicePersonRef) => {

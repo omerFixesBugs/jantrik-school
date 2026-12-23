@@ -3,6 +3,11 @@ import { ATTENDANCE_STATUSES, DEVICE_SUBMISSION_ID, MAX_PERIOD } from './attenda
 import { ATTENTION_PERCENT_MAX, ATTENTION_PERCENT_MIN } from './attention.js';
 import { isoDateSchema } from './dates-schema.js';
 import { toAsciiDigits } from './digits.js';
+import {
+  KIOSK_CARD_FORMATS,
+  KIOSK_REPEAT_MINUTES_MAX,
+  KIOSK_REPEAT_MINUTES_MIN,
+} from './person-cards.js';
 import { timeOfDaySchema } from './setup.js';
 import { validateSmsTemplate } from './sms.js';
 
@@ -106,6 +111,16 @@ export const attendanceSettingsSchema = z
       ATTENTION_PERCENT_MIN,
       ATTENTION_PERCENT_MAX,
     ).optional(),
+    /**
+     * The card kiosk (phase 2 item 9, P2-9.3, P2-9.7, P2-9.8). Optional so a client built before
+     * them still saves; left out = unchanged.
+     */
+    kioskRepeatMinutes: settingNumber(
+      KIOSK_REPEAT_MINUTES_MIN,
+      KIOSK_REPEAT_MINUTES_MAX,
+    ).optional(),
+    kioskOutFrom: timeOfDaySchema.optional(),
+    kioskCardFormat: z.enum(KIOSK_CARD_FORMATS).optional(),
   })
   .refine((s) => s.staffOfficeEnd > s.staffOfficeStart, {
     message: 'End must be after start',

@@ -3,7 +3,7 @@
     "title": "People and device IDs",
     "subtitle": "Everyone has a number on the devices. Set who has which ID here; a new ID is sent to every active device by itself.",
     "back": "Back to devices",
-    "noDevices": "No active device yet; IDs can be sent once a device is added.",
+    "noDevices": "No active ADMS device yet; IDs can be sent once one is added. A card kiosk needs no sending.",
     "unknownHint": "Punches arrived with ID <v>{id}</v>, but nobody has that ID. Type <v>{id}</v> in the right person’s row and save.",
     "listTitle": "People and their device IDs",
     "kindLabel": "Whom to show",
@@ -68,7 +68,7 @@
     },
     "send": {
       "button": "Send to devices",
-      "noDevices": "No active device yet",
+      "noDevices": "No active ADMS device yet",
       "nobody": "Nobody to send; give people IDs first.",
       "done": "Sending {queued} names to {devices} devices. Each picks them up next time it calls.",
       "doneSkipped": "Sending {queued} names to {devices} devices; {skipped} were already waiting."

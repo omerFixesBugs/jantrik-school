@@ -170,6 +170,12 @@ export type ImportMapping = Partial<Record<ImportField, number | null>>;
 
 const clean = (v: string | undefined) => (v ?? '').replace(/\s+/g, ' ').trim();
 
+/**
+ * A student code as typed in a CSV (device IDs, cards): trimmed, upper case, ASCII digits. Here,
+ * free of zod, so the browser's cards screens can use it too.
+ */
+export const importStudentCode = (code: string): string => toAsciiDigits(code).trim().toUpperCase();
+
 /** A phone as typed in Excel: 01…, +8801…, Bangla digits, or 1711… (Excel dropped the 0). */
 export function parseImportPhone(v: string): string | null {
   const s = toAsciiDigits(clean(v)).replace(/[\s-]/g, '');

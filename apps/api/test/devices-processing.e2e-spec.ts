@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { getQueueToken } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
-import { withTenant } from '@jantrik/db';
+import { withContext, withTenant } from '@jantrik/db';
 import {
   addDays,
   dateFromDb,
@@ -9,6 +9,7 @@ import {
   entrySmsText,
   exitSmsText,
   isoWeekday,
+  type AttendanceSheet,
 } from '@jantrik/shared';
 import type { Job, Queue } from 'bullmq';
 import { AbsentSmsService } from '../src/attendance/absent-sms.service.js';
@@ -24,12 +25,20 @@ import {
   EXPIRE_PUNCHES_JOB,
   PROCESS_PUNCHES_JOB,
   processPunchesJobId,
+  processPunchesJobOptions,
 } from '../src/devices/devices.constants.js';
 import { DevicesProcessor } from '../src/devices/devices.processor.js';
 import { PunchProcessingService } from '../src/devices/punch-processing.service.js';
 import { TenantJobRunner } from '../src/tenancy/tenant-job-runner.service.js';
 import { FakeClock } from './support/clock.js';
-import { createHarness, createStudent, createTenant, type Harness } from './support/harness.js';
+import {
+  bearer,
+  createHarness,
+  createStudent,
+  createTenant,
+  http,
+  type Harness,
+} from './support/harness.js';
 import { createIngestHarness, type IngestHarness } from './support/ingest.js';
 import { dhaka, punchFixtures } from './support/punches.js';
 
@@ -232,6 +241,80 @@ describe('punch processing', () => {
       expect(await f.smsLogs(s.tenantId)).toHaveLength(2);
       await new Promise((r) => setTimeout(r, 300));
       expect(h.sms.sentTo(s.a[0]!.phone)).toHaveLength(1);
+    });
+
+    it('a card kiosk’s tap (kiosk_store_punches, phase 2 item 9a) is processed as a live punch: the arrival and the entry SMS', async () => {
+      const s = await f.institute({ entrySmsEnabled: true });
+      await f.map(s.tenantId, [{ deviceUserId: '101', studentId: s.a[0]!.id }]);
+      const operator = await f.staff(s.tenantId, ['STAFF']);
+      const kiosk = await f.inTenant(s.tenantId, (tx) =>
+        tx.attendanceDevice.create({
+          data: { tenantId: s.tenantId, kind: 'KIOSK', name: 'Office kiosk', direction: 'IN' },
+          select: { id: true },
+        }),
+      );
+      // As the kiosk's API will store a tap (9b-2): in the operator's signed context, at the
+      // API's clock, a few seconds after the card was read.
+      clock.set(at('07:50:03'));
+      const taps = [{ u: '101', t: `${DAY} 07:50:00`, d: 'IN' }];
+      const stored = await withContext(
+        h.prisma,
+        { tenantId: s.tenantId, userId: operator },
+        (tx) =>
+          tx.$queryRaw<{ stored: boolean; flags: string[] }[]>`
+            SELECT stored, flags FROM kiosk_store_punches(${kiosk.id}::uuid,
+              ${clock.now()}::timestamptz, ${JSON.stringify(taps)}::jsonb)`,
+      );
+      expect(stored).toEqual([{ stored: true, flags: [] }]);
+      // ... and queue the same job the receiver queues after an upload.
+      await ingest.queue.add(
+        PROCESS_PUNCHES_JOB,
+        { tenantId: s.tenantId },
+        processPunchesJobOptions(s.tenantId),
+      );
+      await f.settled(s.tenantId);
+
+      const [punch] = await f.inTenant(s.tenantId, (tx) =>
+        tx.devicePunch.findMany({
+          select: {
+            deviceId: true,
+            direction: true,
+            verifyType: true,
+            importId: true,
+            outcome: true,
+          },
+        }),
+      );
+      expect(punch).toEqual({
+        deviceId: kiosk.id,
+        direction: 'IN',
+        verifyType: 4,
+        importId: null,
+        outcome: 'APPLIED',
+      });
+      // The arrival, as the take screen shows a device's.
+      const sheet = (
+        await http(h)
+          .get('/attendance/sessions')
+          .query({ sectionId: s.sectionA, date: DAY })
+          .set(bearer(s.teacher))
+          .expect(200)
+      ).body as AttendanceSheet;
+      expect(sheet.students[0]).toMatchObject({
+        id: s.a[0]!.id,
+        arrival: { at: at('07:50:00').toISOString(), status: 'PRESENT' },
+      });
+      // The entry SMS, as for a receiver's punch, sent by the fake provider.
+      const logs = await f.smsLogs(s.tenantId);
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toMatchObject({
+        purpose: 'ATTENDANCE_ENTRY',
+        phone: s.a[0]!.phone,
+        body: entrySmsText({ student: 'ছাত্র 1', at: at('07:50:00'), institute: INSTITUTE }),
+        dedupeKey: `entry:${s.a[0]!.id}:${DAY}`,
+      });
+      await waitForSms(s.tenantId, 'SENT', 1);
+      expect(h.sms.sentTo(s.a[0]!.phone)).toEqual([logs[0]!.body]);
     });
 
     it('exit: the first OUT after the IN, once; an OUT before any IN sends nothing', async () => {

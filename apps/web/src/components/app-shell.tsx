@@ -401,8 +401,19 @@ function readCollapsed(): boolean {
   }
 }
 
-/** The institute app's frame. Applies the signed-in person's density (lib/density.tsx). */
-export function AppShell({ context, children }: { context: MeContext; children: ReactNode }) {
+/**
+ * The institute app's frame. Applies the signed-in person's density (lib/density.tsx). `bare`
+ * (the card kiosk): the person's look without the sidebar, top bar or palette.
+ */
+export function AppShell({
+  context,
+  bare = false,
+  children,
+}: {
+  context: MeContext;
+  bare?: boolean;
+  children: ReactNode;
+}) {
   const { session } = useAuth();
   return (
     <DensityProvider
@@ -411,7 +422,7 @@ export function AppShell({ context, children }: { context: MeContext; children: 
       role={primaryRole(context.roles)}
     >
       <ThemeProvider key={session?.user.id ?? 'none'} appearance={context.appearance}>
-        <Shell context={context}>{children}</Shell>
+        {bare ? children : <Shell context={context}>{children}</Shell>}
       </ThemeProvider>
     </DensityProvider>
   );

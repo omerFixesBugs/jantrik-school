@@ -21,7 +21,7 @@ const EXAM_AREAS = [
 ] as const;
 
 /** Attendance devices likewise: messages/devices/<area>.<locale>.json, merged into `devices`. */
-const DEVICE_AREAS = ['devices', 'people', 'import'] as const;
+const DEVICE_AREAS = ['devices', 'people', 'import', 'cards', 'kiosk'] as const;
 
 /** Staff attendance likewise: messages/staff-attendance/<area>.<locale>.json, into `staffAttendance`. */
 const STAFF_ATTENDANCE_AREAS = ['common', 'day', 'month'] as const;
@@ -92,6 +92,8 @@ const DIARY_AREAS = ['diary'] as const;
 /** The library (phase 2 item 4) likewise: messages/library/<area>.<locale>.json, into `library`. */
 const LIBRARY_AREAS = ['library'] as const;
 
+/** Transport (phase 2 item 5) likewise: messages/transport/<area>.<locale>.json, into `transport`. */
+const TRANSPORT_AREAS = ['transport'] as const;
 /** The asset register (phase 2 item 6) likewise: messages/assets/<area>.<locale>.json, into `assets`. */
 const ASSETS_AREAS = ['assets'] as const;
 
@@ -200,6 +202,11 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
       async (area) => (await import(`../../messages/library/${area}.${locale}.json`)).default,
     ),
   );
+  const transport = await Promise.all(
+    TRANSPORT_AREAS.map(
+      async (area) => (await import(`../../messages/transport/${area}.${locale}.json`)).default,
+    ),
+  );
   const assets = await Promise.all(
     ASSETS_AREAS.map(
       async (area) => (await import(`../../messages/assets/${area}.${locale}.json`)).default,
@@ -231,6 +238,7 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
     staffLeave: Object.assign({}, ...staffLeave),
     diary: Object.assign({}, ...diary),
     library: Object.assign({}, ...library),
+    transport: Object.assign({}, ...transport),
     assets: Object.assign({}, ...assets),
     recycleBin: Object.assign({}, ...recycleBin),
   };

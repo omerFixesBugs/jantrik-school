@@ -1,8 +1,19 @@
+import type { Prisma } from '@jantrik/db';
 import type { JobsOptions } from 'bullmq';
 import type { Redis } from 'ioredis';
 
 /** The queue the device receiver (src/ingest) feeds and the API's devices worker reads. */
 export const DEVICES_QUEUE = 'devices';
+
+/**
+ * The devices that call the receiver (ADMS terminals): the only ones that get commands, sync
+ * states, addresses, clock samples and the OFFLINE alert. A file-import terminal and a card kiosk
+ * have no serial number; the kind tells them apart (`deviceConnection`).
+ */
+export const ADMS_DEVICES = {
+  kind: 'TERMINAL',
+  serialNo: { not: null },
+} as const satisfies Prisma.AttendanceDeviceWhereInput;
 
 /** Processes an institute's new punches. */
 export const PROCESS_PUNCHES_JOB = 'process-punches';

@@ -37,6 +37,7 @@ import {
   type HolderRow,
 } from './device-people-roster.js';
 import { activeDeviceIds } from './device-users.js';
+import { ADMS_DEVICES } from './devices.constants.js';
 
 /**
  * People ↔ device IDs (OWNER/ADMIN): the list, setting one ID, collisions, default IDs, people no
@@ -265,7 +266,49 @@ export class DevicePeopleService {
         }),
       queued: 0,
     };
-    if (input.dryRun || assigned.length === 0) return result;
+    if (!input.dryRun) result.queued = await this.giveDefaults(assigned);
+    return result;
+  }
+
+  /**
+   * For cards (phase 2 item 9b-1, P2-9.2): each person's device ID now, and for those without one
+   * the default ID "assign default IDs" would give them now (absent when it is not free, or they
+   * have none: a student not active this year, a code without digits). Writes nothing; the caller
+   * holds the lock when it goes on to give them (`giveDefaults`).
+   */
+  async idsFor(keys: string[]): Promise<{
+    current: Map<string, string>;
+    defaults: Map<string, string>;
+  }> {
+    const columns = keys.map(personColumns);
+    const studentIds = columns.flatMap((c) => ('studentId' in c ? [c.studentId] : []));
+    const staffUserIds = columns.flatMap((c) => ('staffUserId' in c ? [c.staffUserId] : []));
+    const rows = await this.db.tx.devicePerson.findMany({
+      where: { OR: [{ studentId: { in: studentIds } }, { staffUserId: { in: staffUserIds } }] },
+      select: HOLDER_SELECT,
+    });
+    const current = new Map(rows.map((r) => [holderKey(r), r.deviceUserId]));
+    const missing = keys.filter((k) => !current.has(k));
+    if (missing.length === 0) return { current, defaults: new Map() };
+    const r = await this.roster.load();
+    return {
+      current,
+      defaults: new Map(
+        missing.flatMap((k) => {
+          const id = r.suggested.get(k);
+          return id === undefined ? [] : [[k, id] as const];
+        }),
+      ),
+    };
+  }
+
+  /**
+   * Give people their default IDs (from `idsFor` or the roster, under the lock): written, audited
+   * as one batch like the "assign default IDs" button, and sent to the active devices. Returns the
+   * USER_UPSERT commands queued.
+   */
+  async giveDefaults(assigned: { key: string; deviceUserId: string }[]): Promise<number> {
+    if (assigned.length === 0) return 0;
     await this.roster.insert(assigned);
     await this.audit.record({
       entity: DEVICE_PEOPLE_BATCH,
@@ -276,8 +319,7 @@ export class DevicePeopleService {
         changes: assigned.map((a) => ({ ...personColumns(a.key), from: null, to: a.deviceUserId })),
       },
     });
-    result.queued = await this.roster.queueUpserts(assigned.map((a) => a.deviceUserId));
-    return result;
+    return this.roster.queueUpserts(assigned.map((a) => a.deviceUserId));
   }
 
   /**
@@ -397,9 +439,9 @@ export class DevicePeopleService {
   /** Each ID's state across the active devices (IDs never sent anywhere are absent: NONE). */
   private async syncStates(): Promise<Map<string, DeviceSyncState>> {
     const tx = this.db.tx;
-    // File-import devices (no serial number) get no commands, so they never confirm anyone.
+    // File-import terminals and card kiosks get no commands, so they never confirm anyone.
     const devices = await tx.attendanceDevice.count({
-      where: { isActive: true, serialNo: { not: null } },
+      where: { isActive: true, ...ADMS_DEVICES },
     });
     if (devices === 0) return new Map();
     const rows = await tx.$queryRaw<
@@ -414,7 +456,8 @@ export class DevicePeopleService {
                bool_or(c.status IN ('PENDING', 'SENT')) AS pending
         FROM device_commands c
         JOIN attendance_devices d ON d.tenant_id = c.tenant_id AND d.id = c.device_id
-        WHERE d.is_active AND d.serial_no IS NOT NULL AND c.kind = 'USER_UPSERT'
+        WHERE d.is_active AND d.kind = 'TERMINAL' AND d.serial_no IS NOT NULL
+          AND c.kind = 'USER_UPSERT'
         GROUP BY c.device_id, c.device_user_id
       ) l
       GROUP BY l.device_user_id`;
@@ -438,7 +481,7 @@ export class DevicePeopleService {
   }
 
   /** 404 unless the student is this institute's and not deleted. */
-  private async studentKey(studentId: string): Promise<string> {
+  async studentKey(studentId: string): Promise<string> {
     const student = await this.db.tx.student.findFirst({
       where: { id: studentId, deletedAt: null },
       select: { id: true },
@@ -448,7 +491,7 @@ export class DevicePeopleService {
   }
 
   /** 422 NOT_STAFF unless the user has an active staff role and a staff profile here. */
-  private async staffKey(userId: string): Promise<string> {
+  async staffKey(userId: string): Promise<string> {
     const profile = await this.db.tx.staffProfile.findFirst({
       where: { userId },
       select: { userId: true },
