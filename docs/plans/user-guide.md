@@ -95,6 +95,12 @@ A script, `scripts/check-help.mjs`, run in CI with the other checks:
 - English: the sheet shows the Bangla page with a note until the English page exists (UG-2).
 - **Tests:** a unit test of the converter; one Playwright check that "?" on `/attendance/today`
   opens its page at 390 px.
+- **Owner's decision (23 Dec 2026):** the "?" button shows on each screen that has a page and
+  opens its Bangla page from `docs/help/bn`. Until the page is marked verified, the sheet shows a
+  visible label "খসড়া — এখনও যাচাই করা হয়নি" ("Draft — not yet checked"). A page is marked
+  verified by an optional front-matter field, `verified: YYYY-MM-DD`: the day a person walked the
+  page through in the running app (bn, 390 px, the demo school). No field means draft. The footer
+  above waits until the assistant exists.
 
 ## As the AI assistant's knowledge
 
