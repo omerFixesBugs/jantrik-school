@@ -1166,7 +1166,11 @@ on the devices page has **Tablet logins** (OWNER and ADMIN).
   since the code was made** (its `updated_at`: switched off and on again, or renamed, refuses the
   code even if Redis lost the switch-off's cleanup) and with room for another login. Otherwise 403
   `KIOSK_PAIR_REFUSED` (the code is spent: make a new one). Audited as `kiosk_credential` CREATE
-  by the code's maker, with the tablet's address.
+  by the code's maker, with the tablet's address. Making the code is audited too
+  (`kiosk_pairing`: who, which kiosk, until when; never the code). A tablet paired again sends
+  its old cookie: that login is given up at once (revoked by itself, shown as "revoked
+  automatically", audited `PAIRED_AGAIN`). If Redis fails after the login is made, the tablet
+  still gets its cookie (the dialog may then not show the code as used).
 - **The tablet's login** is a random 256-bit token in the cookie `jantrik_kiosk` (HttpOnly,
   Secure, SameSite=Strict, host-only, `Path=/api/kiosk`, 400 days, set again by every config and
   heartbeat), `<institute id>.<token>`; only the token's SHA-256 is stored. It reaches only the
@@ -1182,11 +1186,14 @@ on the devices page has **Tablet logins** (OWNER and ADMIN).
   ("tablet paused after many unknown cards") for 24 hours, while the login is active: kept in
   Redis (the refused request rolls back), no queue, no SMS.
 - **Revoking**: on the dialog, at once (the database refuses the login from its next request, and
-  a Redis list refuses it before any database work), audited. **Switching the kiosk off revokes
+  a Redis list refuses it before any database work), audited. It waits for a batch of taps in
+  flight on the kiosk (the kiosk's row lock), so none is stored after it. **Switching the kiosk off revokes
   all its logins** and ends its pending code; switched on again, they stay revoked (pair again).
   A revoked tablet's page stops: "pair this tablet again". Taps still waiting on it are **not
   sent**, not even after it is paired again (its queue is the old login's): a revoked tablet may
-  be a stolen one. `last_used_at` and `last_ip` are written at most every 5 minutes.
+  be a stolen one. `last_used_at` and `last_ip` are written at most every 5 minutes. A tablet's
+  requests are signed in the database as that kiosk login, never as a job of ours, so no check
+  that trusts our jobs trusts a tablet ([database.md](database.md) → The request context).
 - **The pages**: `/kiosk/pair` and `/kiosk` ([`kiosk-pair-screen.tsx`](../apps/web/src/components/kiosk/kiosk-pair-screen.tsx),
   [`kiosk-login-screen.tsx`](../apps/web/src/components/kiosk/kiosk-login-screen.tsx)): no app
   shell, no account, no user menu; `/kiosk` is the 9b-2 screen (Start, the panel, the last taps,

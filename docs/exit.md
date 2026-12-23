@@ -572,6 +572,12 @@ owner's rule: **nothing is removed before its period ends.**
   never its text) as not yet listed (HW-32).
   The device log import (12 Dec 2026) added `device_log_import` (a stored log file: who, which
   device, the counts) as not yet listed (DI-8); its table `device_log_imports` is institute data.
+  Phase 2 item 9c added `kiosk_credential` (a tablet paired as a kiosk login, or a login revoked)
+  and `kiosk_pairing` (a pairing code made: who, which kiosk, never the code) as not yet listed.
+  **Two addresses are personal data:** a login's CREATE entry holds `pairedFrom`, the IP the
+  tablet paired from, kept with the audit log (7 years until listed, 2 years once listed); and
+  `kiosk_credentials.last_ip`, the tablet's last address, is institute data and **exported** (only
+  `token_hash` is not), deleted with the institute.
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during

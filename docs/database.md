@@ -182,10 +182,33 @@ for that very transaction**. Before P1-J8 it was two plain settings, `app.tenant
 injection could become any person (write their password hash, insert a session for them) or
 enter any institute. Those two settings mean nothing now.
 
-- **The value:** `v1:<tenant uuid or empty>:<user uuid or empty>:<backend pid>:<transaction start in
-µs>:<HMAC-SHA256, hex>`, set with `set_config('app.context', $1, true)` by `withContext` only
-  (next to last section). The pid and the start bind it to one transaction: a copied value is
-  refused anywhere else.
+- **The value:** `v2:<kind>:<tenant uuid or empty>:<user uuid or empty>:<kiosk login uuid or
+empty>:<backend pid>:<transaction start in µs>:<HMAC-SHA256, hex>`, set with
+  `set_config('app.context', $1, true)` by `withContext` only (next to last section). The pid and
+  the start bind it to one transaction: a copied value is refused anywhere else.
+- **The kind** (phase 2 item 9c, review of #185) says who the transaction is for, and names
+  exactly its fields: `person` (a person, maybe an institute), `job` (an institute and no one:
+  our own work) or `kiosk` (an institute and a kiosk login, no person: a paired tablet,
+  [auth.md](auth.md) → Kiosk logins). `withContext` derives it (`contextKind`: a
+  `kioskCredentialId` makes a kiosk context, which may name no person) and refuses a mixed one
+  (TypeError). Before, a kiosk login's request was signed as the institute alone, as our jobs are,
+  so every check that lets "no person" through as our own job let an internet-facing request
+  through too. Those checks now ask for the job kind (below).
+- **The accessors**, all called wrapped `(SELECT …)` (`schema-safety.test.ts`):
+  `app_current_tenant_id()`, `app_current_user_id()`, `app_current_is_job()` (true for a job's
+  context only, false for none) and `app_current_kiosk_credential_id()` (a kiosk context's login,
+  NULL for any other).
+- **"No person" passes as a job only.** The checks that skip a context without a person as our
+  own job ask `app_current_is_job()`; a kiosk login's context (or none) fails closed with the
+  check's own message: `app_student_import_creator`, `app_sms_broadcast_scheduler`,
+  `app_sms_broadcast_target_scheduler`, `app_payment_signal_review_decider`,
+  `payment_intents_resolution_guard`, `payroll_own_pay_check` (every payroll guard calls it),
+  `payroll_runs_guard`, `payroll_settings_guard` (migration `20261223120000_kiosk_context_kind`).
+  Checked and unchanged, as they already refuse it: `payroll_advances_guard` (an opening balance
+  needs a person), `import_store_punches`, `retention_institutes`, `institute_exports_guard` (a
+  download names its person, `institute_exports_downloads`). **A new check that lets our own
+  jobs through without a person tests `(SELECT app_current_is_job())`, never only
+  `app_current_user_id() IS NULL`.** Tests: next to each table, `kiosk-context.test.ts`.
 - **The key** (`app_context_key`, one row) is made by its migration from `pg_strong_random`; every
   database has its own, and the migration file holds no secret. Only the owner and `jantrik_auth`
   may read the table. `auth_context_key()` returns it to **`jantrik_login_app` only** (the
@@ -202,7 +225,8 @@ enter any institute. Those two settings mean nothing now.
   is the only reader of `app.context`. Unset or empty → no context. Otherwise the MAC must match
   (checked first, over the raw text, compared through sha256), and the pid and transaction start
   must be this transaction's; anything else raises **42501 "invalid request context"**, one message
-  for every reason. `app_current_tenant_id()` / `app_current_user_id()` return its two fields.
+  for every reason, as for a kind that does not name exactly its fields, or a `v1` value. The
+  accessors return its fields.
   About 40 µs a check, once per statement and function call site.
 - **What an injection can do now:** only what its own signed-in person could already do through
   RLS, in its own institute. Inside one's own institute RLS does not separate roles (P1-J10 in
@@ -344,8 +368,8 @@ references such as `sections.shift_id`. A row can only point at rows of its own 
   `import_store_punches` (device log import) takes a device id, but only inside the signed
   context: it finds the device by that id within `app_current_tenant_id()` (the uuid-argument
   exception list names it). So do the card kiosk's `kiosk_store_punches` and `kiosk_seen`
-  (phase 2 item 9a; `KIOSK_UUID_ARGS`; since 9c they also take a kiosk login's id, checked
-  within that institute). `test/schema-safety.test.ts` fails on any other definer function that takes a tenant/uuid
+  (phase 2 item 9a; `KIOSK_UUID_ARGS`; a kiosk login's id comes from the signed context, 9c).
+  `test/schema-safety.test.ts` fails on any other definer function that takes a tenant/uuid
   argument or isn't scoped by context.
 - **Every definer function** pins exactly `search_path = pg_catalog, public, pg_temp`, and PUBLIC
   may not run it (`schema-safety.test.ts` checks every one).
@@ -754,8 +778,8 @@ composite keys, every foreign key `ON UPDATE RESTRICT`), migration `202610290000
   - **`kiosk_credentials`**: a tablet's login of a kiosk (`(tenant_id, device_id)` →
     `attendance_devices`): `token_hash` (the SHA-256 of its token, `^[0-9a-f]{64}$`, unique), a
     `name` (one plain line of 1 to 60, no control or direction marks), `created_by_id`,
-    `last_used_at`, `last_ip` (inet), and `revoked_at` with `revoked_by_id` (both or neither,
-    `kiosk_credentials_revoked`). Forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE
+    `last_used_at`, `last_ip` (inet), and `revoked_at` with `revoked_by_id` (a revoker only with a
+    revocation, `kiosk_credentials_revoked`; a revocation may name no one). Forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE
 (tenant_id, id)`, every key `ON DELETE RESTRICT ON UPDATE RESTRICT`. Grants: `jantrik_app`
     `SELECT, INSERT` and `UPDATE (last_used_at, last_ip, revoked_at, revoked_by_id,
 updated_at)` only, **no DELETE** (a revoked login keeps its row); `jantrik_ingest` (the kiosk
@@ -763,20 +787,26 @@ updated_at)` only, **no DELETE** (a revoked login keeps its row); `jantrik_inges
     `token_hash` (the login is found through RLS in the institute the cookie names, so no new
     definer function reads a hash before any context exists): a hash of 256 random bits opens
     nothing. Exit: `WORKING` with `token_hash` left out (`src/exit/tables.ts`); audit entity
-    `kiosk_credential`, NOT_YET_LISTED in the retention list.
-  - **`kiosk_store_punches` and `kiosk_seen` take the login**: a last argument `p_credential_id
-uuid DEFAULT NULL` (the old overloads dropped, as `jantrik_ingest`, so their grants go with
-    them; EXECUTE for `jantrik_app` only, pinned, as before). A person's request (the institute
-    and the person signed) passes no login, as in 9b-2; a kiosk login's request (the institute
-    signed, no person) passes its login, which must be an active one (not revoked) of that kiosk
-    in the context's institute, read under the kiosk's lock (which switching the kiosk off, and so
-    revoking its logins, waits for): otherwise 42501 `KIOSK_LOGIN_REFUSED`. Neither a person nor
-    a login (a job's context), or both: 42501 `KIOSK_NO_CONTEXT`. The rest of 9a's bodies is
-    unchanged. A login is a parameter, not part of the signed context: inside its institute any
-    request could already run them as its person, so naming one gives nothing more; it lets the
-    database refuse a revoked login.
+    `kiosk_credential` and `kiosk_pairing` (a code made: who, which kiosk; never the code),
+    NOT_YET_LISTED in the retention list.
+  - **`kiosk_credentials_guard`** (review of #185, in the style of P1-J8k): a login is paired
+    (INSERT) only in a person's context, by an active OWNER or ADMIN of the institute who is its
+    `created_by_id`, active and unused (`KIOSK_LOGIN_MAKER`, `KIOSK_LOGIN_FRESH`); revoked once,
+    never back nor changed (`KIOSK_LOGIN_STAYS_REVOKED`), by the signed person naming themself, a
+    job naming no one, or the login itself naming no one (`KIOSK_LOGIN_REVOKER`); a use
+    (`last_used_at`, `last_ip`) recorded by the login itself or a job (`KIOSK_LOGIN_USE`). So an
+    injection anywhere in the institute plants no login and brings none back.
+  - **`kiosk_store_punches` and `kiosk_seen` read the login from the context**
+    (`app_current_kiosk_credential_id()`), never an argument: 9a's arguments, 9c's draft
+    overloads with `p_credential_id` dropped (as `jantrik_ingest`; EXECUTE for `jantrik_app`
+    only, pinned). A person's request: as in 9b-2. A kiosk login's request: its login must be an
+    active one (not revoked) of that kiosk in the context's institute, read under the kiosk's lock
+    (which switching the kiosk off and revoking a login take too): otherwise 42501
+    `KIOSK_LOGIN_REFUSED`. A job's context, or none: 42501 `KIOSK_NO_CONTEXT`. The rest of 9a's
+    bodies is unchanged.
 - Tests: `packages/db/test/devices-rls.test.ts`, `ingest-functions.test.ts`,
-  `device-log-import.test.ts`, `kiosk-punches.test.ts`, `kiosk-credentials-rls.test.ts`; the
+  `device-log-import.test.ts`, `kiosk-punches.test.ts`, `kiosk-credentials-rls.test.ts`,
+  `kiosk-context.test.ts`; the
   table list and the ingest checks in `schema-safety.test.ts`.
 
 ### Staff attendance (step 11)

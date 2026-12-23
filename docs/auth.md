@@ -603,7 +603,11 @@ login) has a credential of its own, the only one in the API that is not a person
   heartbeat). Only the token's SHA-256 is stored. Made with a one-use pairing code (60 bits, 10
   minutes, kept in Redis as HMAC-SHA256(`OTP_PEPPER`, …), as the admission form's codes; no new
   `.env` line), signed as the OWNER or ADMIN who made the code, who is checked again when it is
-  used.
+  used (and the database's `kiosk_credentials_guard` lets nobody else pair one). Making a code is
+  audited (`kiosk_pairing`: who, which kiosk, until when; never the code). Pairing again with an
+  old cookie gives that login up, as itself (audited `PAIRED_AGAIN`). A Redis error after the
+  login is made (the devices screen's "used" note) is logged and the tablet still gets its
+  cookie: the code is spent by then.
 - **Only `/kiosk/*`** (`KioskLoginController`): `@Public()` (no JWT, so a person's token is never
   read there) with its own guard, `KioskAuthGuard`: `X-Jantrik-Client: kiosk` (403
   `KIOSK_CLIENT_REQUIRED`), no `Authorization` header (401), the address's limit (300 a minute,
@@ -612,24 +616,32 @@ login) has a credential of its own, the only one in the API that is not a person
   of `/auth` (below, "Requests from other sites"); with SameSite=Strict and the client header,
   that is its CSRF defence. The cookie's path keeps it away from every other route, and a
   person's routes would not read it anyway.
-- **A request context with the institute and no person**: `KioskTransaction`
-  ([`kiosk-transaction.service.ts`](../apps/api/src/tenancy/kiosk-transaction.service.ts)) opens
-  one RLS transaction signed with the cookie's institute only (`withContext({ tenantId })`; the
-  signed context's format and `app_verified_context()` do not change), finds the login by its
-  token's hash through RLS (so only in the institute the cookie names): not revoked, of an active
-  KIOSK device, the institute open (ACTIVE or TRIAL) with ATTENDANCE on; otherwise 401 (the page
-  asks to pair again) or 403. The request then runs with the login as the request context's
+- **A request context of its own kind, the institute and the login and no person**:
+  `KioskTransaction`
+  ([`kiosk-transaction.service.ts`](../apps/api/src/tenancy/kiosk-transaction.service.ts)) finds
+  the login by its token's hash through RLS, so only in the institute the cookie names (one fixed
+  statement in that institute's job context), then runs the request in one RLS transaction
+  signed as that kiosk login (`withContext({ tenantId, kioskCredentialId })`, kind `kiosk`:
+  [database.md](database.md) → The request context). The database tells it from our own jobs, so
+  no check that lets a job through without a person lets it through (review of #185). In it the
+  login is read again: not revoked, of an active KIOSK device, the institute open (ACTIVE or
+  TRIAL) with ATTENDANCE on; otherwise 401 (the page asks to pair again) or 403. The request then
+  runs with the login as the request context's
   **kiosk principal** (`RequestContext.kiosk`; `requirePrincipal()` still throws, so no person's
-  service can run by mistake), and the database checks the login again in `kiosk_store_punches`
-  and `kiosk_seen`. `last_used_at` and `last_ip` are written at most every 5 minutes.
+  service can run by mistake), and `kiosk_store_punches` and `kiosk_seen` read the login from the
+  signed context and check it again. `last_used_at` and `last_ip` are written at most every 5
+  minutes, by the login itself.
 - **Revoking** is immediate: the row's `revoked_at` (the database refuses the login from the next
   request on) and, after the commit, the token's hash on the deny-list for 24 hours (refused
-  before any database work). Switching the kiosk off revokes all its logins.
+  before any database work). Revoking takes the kiosk's row lock, as a batch of taps does, so no
+  batch is stored after the revoke commits. Switching the kiosk off revokes all its logins.
+  A revoked login is never active again (`kiosk_credentials_guard`).
 - **Pairing** (`POST /kiosk/pair`, no session; `KioskPairController`): the same client header,
   Fetch Metadata and JSON-only; wrong codes throttled per address (an IPv4 address or an IPv6
   /64, /56 and /48), never per code or institute, so nobody can lock a real pairing out.
 - Tests: `kiosk-login.e2e-spec.ts` (the cookie, the guard, the routes, revocation, the limits,
-  and `/kiosk` under Fetch Metadata and JSON-only).
+  and `/kiosk` under Fetch Metadata and JSON-only); in `@jantrik/db`, `kiosk-context.test.ts`
+  (the kind, the guard) and the checks next to their tables.
 
 ## Requests from other sites
 

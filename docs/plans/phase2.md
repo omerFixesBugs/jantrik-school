@@ -1622,13 +1622,20 @@ tap to assign, Playwright `kiosk.spec.ts` and the demo kiosk. 9c (Tier C) follow
 
 **Building 9c (22 Dec).** One Tier C draft (the owner merges it): a kiosk login without a person
 (P2-9.12), on top of 9b-2. **The Tier C areas it touches, and no others:** (1) the new table
-`kiosk_credentials` and its migration; (2) the two 9a functions, `kiosk_store_punches` and
-`kiosk_seen`, redefined in that migration; (3) a request context with the institute and no
-person, for a kiosk login's requests (the API's request context gains the login; the signed
-database context's format and `app_verified_context()` do not change); (4) the kiosk guard and
-its routes under `/kiosk`, with `/kiosk` joining the Fetch Metadata and JSON-only rules of `/auth`;
-(5) the cookie `jantrik_kiosk`. The pages, the devices screen's dialog, the alert, the tests and
-the docs ride with it.
+`kiosk_credentials` and its migrations, with its guard trigger `kiosk_credentials_guard`; (2) the
+two 9a functions, `kiosk_store_punches` and `kiosk_seen`, redefined; (3) a request context with
+the institute and no person, for a kiosk login's requests. After the security review of the draft
+(#185) that context is its own signed **kind**: the signed value becomes
+`v2:<kind>:<institute>:<person>:<kiosk login>:…` (person, job or kiosk; v1 refused),
+`app_verified_context()` returns the kind and the login, two accessors join
+(`app_current_kiosk_credential_id()`, `app_current_is_job()`), and the eight functions that let
+"no person" pass as a job now require the job kind, word for word otherwise:
+`app_student_import_creator`, `app_sms_broadcast_scheduler`, `app_sms_broadcast_target_scheduler`,
+`app_payment_signal_review_decider`, `payment_intents_resolution_guard`, `payroll_own_pay_check`,
+`payroll_runs_guard` and `payroll_settings_guard`; (4) the kiosk guard and its routes under
+`/kiosk`, with `/kiosk` joining the Fetch Metadata and JSON-only rules of `/auth`; (5) the cookie
+`jantrik_kiosk`. The pages, the devices screen's dialog, the alert, the tests and the docs ride
+with it.
 
 - **P2-9.18 Building 9c (details P2-9.12 leaves open).** Default:
   - **The cookie names the institute:** `jantrik_kiosk=<institute id>.<token>` (32 random bytes,
@@ -1636,11 +1643,18 @@ the docs ride with it.
     context, so no new definer function reads a token before any context exists (each is a hole
     in RLS, database.md). The institute's id is no secret (every access token carries it).
     `jantrik_app` may therefore read `token_hash`, a hash of 256 random bits that opens nothing.
-  - **The database's own check:** a login's request runs in a signed context with the institute
-    and no person. `kiosk_store_punches` and `kiosk_seen` gain `p_credential_id` (default NULL;
-    the old overloads dropped). With a person, as 9b-2, and no credential; without one, the
-    credential must be an active one of that kiosk in the context's institute, else 42501
+  - **The database's own check:** a login's request runs in a signed context of the kiosk kind
+    (the institute and the login, no person). `kiosk_store_punches` and `kiosk_seen` keep 9a's
+    arguments and take the login from that context (the first draft's `p_credential_id` and the
+    old overloads dropped): with a person, as 9b-2; in a kiosk context, the login must be an
+    active one of that kiosk in the context's institute; else (a job's context included) 42501
     `KIOSK_NO_CONTEXT`. `jantrik_ingest` (their owner) may read four columns of the new table.
+    The guard first finds the login by its token in a job context (one fixed query), then runs the
+    request in the login's own context, which reads the row again by id and token.
+  - **The table's guard trigger:** a login is made only in a person's context, by an active OWNER
+    or ADMIN, naming them as its maker, unused and unrevoked; once revoked it stays revoked;
+    `revoked_by_id` is the signed person, or none in a job's context or the login's own (a tablet
+    paired again); `last_used_at` and `last_ip` are written only by the login itself or a job.
   - **Pairing:** `POST /attendance/devices/:id/kiosk-pairing` (OWNER/ADMIN, a name for the tablet)
     answers a code, its expiry and the pairing's id; a new code replaces the kiosk's last one.
     **The code is 12 characters of Crockford base32** (about 60 bits; upper case, no I, L, O or
@@ -1649,9 +1663,13 @@ the docs ride with it.
     need either a cap on wrong codes for everyone, which locks every institute out, or ending
     codes after wrong tries, which anyone can aim at one institute; 60 bits need neither. Redis
     keeps only HMAC-SHA256(OTP_PEPPER, `kiosk-pair:<code>`), as the admission form keeps its codes
-    (no new `.env` line), for 10 minutes. `POST /kiosk/pair {code}` takes it once; the login is
+    (no new `.env` line), for 10 minutes. Making a code is audited (`kiosk_pairing`: who, which
+    kiosk, never the code). `POST /kiosk/pair {code}` takes it once; the login is
     made in the institute's context signed as the admin who made the code, checking again their
-    role, the institute, the module and the kiosk; audited (`kiosk_credential`). The devices
+    role, the institute, the module and the kiosk; audited (`kiosk_credential`). A tablet paired
+    again with an older login's cookie gives that login up (revoked, by no one). Once the login is
+    committed, a Redis error marking the code used is logged, not fatal: the tablet still gets its
+    cookie (the code cannot be used twice: it was taken at the start). The devices
     screen asks `GET …/kiosk-pairing/:pairingId` (kept a day) whether the code is pending, used
     (when, and by which login), expired unused, or ended (a newer code, the kiosk switched off, or
     refused when used).
@@ -1674,7 +1692,8 @@ the docs ride with it.
     `KIOSK_SLOW_DOWN`), and the devices screen and the dashboard show a `KIOSK_LOCKED` alert for
     24 hours (kept in Redis: the refused request's transaction rolls back; no queue, no SMS).
   - **Revoking:** on the devices screen, or every login of a kiosk when it is switched off
-    (switched on again, they stay revoked: pair again); audited. The database refuses a revoked
+    (switched on again, they stay revoked: pair again); audited. Revoking one login takes the
+    kiosk's row lock first, as switching it off and pairing do. The database refuses a revoked
     login from the next request on; a Redis deny-list refuses it before any database work.
   - **`last_used_at` and `last_ip`:** written at most once every 5 minutes per login.
   - **The cookie** lives 400 days (browsers' limit) and is set again by every config and
@@ -1701,6 +1720,20 @@ the docs ride with it.
   built (typed in three groups of four, or the link or QR fills it in). The other way: 8 digits
   with the tablet naming its institute and a per-institute cap, accepting that targeted lockout.
 - 9c: a login never expires while it is used. Default: as built (revoke it on the devices screen).
+- 9c (security review of #185): archiving an institute switches its kiosks off but does not
+  revoke their logins (`institute-exit.service.ts`, the archive step that switches devices off).
+  The logins stop working at once (the guard needs an active kiosk in an ACTIVE or TRIAL
+  institute), but they stay active in the table, so a kiosk switched on again later would take
+  them back, unlike a kiosk switched off by hand. Default: as built (exit code is the owner's).
+  The one-line fix: in that step, also
+  `UPDATE kiosk_credentials SET revoked_at = now() WHERE revoked_at IS NULL` for the institute
+  (the guard lets a job revoke naming no one).
+- 9c: the cookie has no MAC of its own. Default: as built (the token is 256 random bits, only its
+  SHA-256 is kept, and the routes allow 300 requests a minute per address before the lookup). The
+  other way: a MAC over the cookie under a new key, which needs a new `.env` line.
+- 9c: the signed context's format changes (v2), and the database refuses the older one, so the
+  API and the migration must be deployed together. Default: as built (one deploy, as every
+  migration with its API).
 - 9c: the tablet's routes count an IPv6 address by its /64 only (300 requests a minute, before
   the database); the /56 and /48 limits are the pairing's. Default: as built (a valid-looking
   cookie is needed, and a wrong one costs one indexed lookup). The other way: /56 and /48 limits
