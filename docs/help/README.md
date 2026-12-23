@@ -7,12 +7,17 @@ the owner's decisions, is [docs/plans/user-guide.md](../plans/user-guide.md).
 **Status (17 Dec 2026):** the first 17 pages and the glossary were written from the code and the
 app's Bangla text, and a script checked every quoted name, route and link against current main.
 Unlike the plan's rule, they have not yet been walked through in the running app (bn, 390 px,
-the demo school); do that before the help button shows them.
+the demo school). The help button (23 Dec 2026) shows them with the draft label until each is
+walked through and marked `verified`.
 
 ## Rules (short)
 
 - **Files:** `bn/<page>.md` (English later in `en/`), plus `bn/glossary.md`.
-- **Front matter:** `title`, `routes` (the screens the page covers; quote a route with brackets, `'/students/[id]'`), `roles`, `module`, `updated`.
+- **Front matter:** `title`, `routes` (the screens the page covers; quote a route with brackets, `'/students/[id]'`), `roles`, `module`, `updated`, and `verified` once checked (below).
+- **`verified: YYYY-MM-DD`** (optional): the day a person walked the page through in the running
+  app (bn, 390 px, the demo school) and found every step true. Without it the page is a draft, and
+  the app shows "খসড়া — এখনও যাচাই করা হয়নি" above it. When a screen's steps change, the PR that
+  updates the page removes the field until the page is walked through again.
 - **Five parts, in this order** (leave out a part with nothing to say): `## এই পাতায় কী করা যায়`,
   `## কারা দেখতে পান`, `## ধাপে ধাপে` (at most three tasks, at most seven steps each),
   `## সমস্যা হলে`, `## আরও দেখুন`.
@@ -28,6 +33,35 @@ the demo school); do that before the help button shows them.
 - **Examples use the demo school** (শাপলা উচ্চ বিদ্যালয়) and its made-up names.
 - **When a screen changes,** the PR that changes its steps updates its page and the `updated`
   date.
+
+## In the app (the "?" button)
+
+- **Where:** a "?" in the top bar, right after the screen's title, on every screen whose route is
+  in a page's `routes` (accessible name "সাহায্য" / "Help"). It opens the page in a sheet: full
+  height and width on a phone, a 512 px panel on a desk, with a close button and Escape.
+- **Build step:** `apps/web/scripts/build-help.mjs` runs before `next dev` and `next build`
+  (`predev`, `prebuild`; by hand: `pnpm --filter @jantrik/web help:build`). It writes each page as
+  `apps/web/public/help/bn/<page>.json` and a route index, `index.json` (route pattern → page);
+  both are git-ignored. A page it cannot read (no front matter or title, a bad date, a route on
+  two pages) stops the build. In `pnpm dev`, run it again (or restart) after editing a page.
+- **What it understands:** `##` and `###` headings, paragraphs, numbered and bulleted lists,
+  `**bold**`, a link to another help page (`[শব্দের মানে](glossary.md)`, opened in the sheet with
+  "আগের পাতা" to go back) and a link to a screen (`[হাজিরা](/attendance)`, which goes there and
+  closes the sheet). Everything else is shown as plain text: HTML (never run), tables, quotes,
+  code, `#` or `####` headings, nested lists (flattened), and any other link (a website,
+  `javascript:`). The unit test over these pages (`apps/web/scripts/help-markdown.test.mjs`) fails
+  on any of them, so a page with one fails CI.
+- **Drawn safely:** the sheet builds React elements from the JSON tree; no page text is ever
+  inserted as HTML (`react/no-danger` is an error in the help code).
+- **Cost:** the route index (under 1 KB, about 0.3 KB compressed) is fetched once per visit; the
+  sheet's code and a page's JSON (5 to 13 KB, a few KB compressed) load only when "?" is pressed
+  (the code also when a pointer or focus reaches it).
+- **English:** the sheet shows the Bangla page with a note that the English page is not written
+  yet (UG-2).
+- **Not yet:** the footer "এই পাতা কাজে লাগেনি?" waits for the AI assistant. The production image
+  does not carry the pages yet: its build leaves `docs/` out of the Docker context and its web
+  stage does not copy `apps/web/public` (both Tier C files); until they change, the index there is
+  empty and no screen shows the "?".
 
 ## Pages
 
