@@ -64,7 +64,15 @@ const COLLAPSED_KEY = 'jantrik.sidebar.collapsed';
  * as a pointer or focus reaches the button; until then the same button stands in for it.
  */
 const userMenuPart = onDemand(() => import('@/components/user-menu').then((m) => m.UserMenu));
-type UserMenuPart = NonNullable<typeof userMenuPart.value>;
+
+/** The menu once its code is here, and what the stand-in hands over to its button. */
+interface LoadedMenu {
+  Menu: NonNullable<typeof userMenuPart.value>;
+  /** The stand-in had the focus. */
+  focus: boolean;
+  /** A tap on the stand-in still waits for its answer. */
+  open: boolean;
+}
 
 /** "শিক্ষাবর্ষ ২০২৬" / "Session 2026" — year names are dates, so Bangla digits in Bangla. */
 function useYearText(context: MeContext): string | null {
@@ -295,15 +303,15 @@ function UserMenu({
   const locale = useLocale() as Locale;
   const { session } = useAuth();
   const name = displayUserName(session?.user, locale);
-  // The menu, and what the stand-in hands over to its button: the focus, and a tap still to answer.
-  const [loaded, setLoaded] = useState<{ Menu: UserMenuPart; focus: boolean; open: boolean } | null>(
-    () => (userMenuPart.value ? { Menu: userMenuPart.value, focus: false, open: false } : null),
+  const [loaded, setLoaded] = useState<LoadedMenu | null>(() =>
+    userMenuPart.value ? { Menu: userMenuPart.value, focus: false, open: false } : null,
   );
   const tapped = useRef(false);
   // A press on the stand-in is under way: the menu takes over only after it (and its click).
   const pressed = useRef(false);
+  const settling = useRef<number | undefined>(undefined);
   const takeOver = useCallback(
-    (Menu: UserMenuPart) => {
+    (Menu: LoadedMenu['Menu']) => {
       if (pressed.current) return;
       const focus = document.activeElement !== null && document.activeElement === trigger.current;
       const open = tapped.current;
@@ -335,20 +343,24 @@ function UserMenu({
         onFocus: load,
         onPointerDown: () => {
           pressed.current = true;
+          window.clearTimeout(settling.current);
           const ended = new AbortController();
           const end = () => {
             ended.abort();
-            pressed.current = false;
-            // After this press's click, if there is one: that tap then opens the menu.
-            setTimeout(() => {
+            // A tap's click (on a touch screen its own event, after pointerup) ends the press
+            // and opens the menu; a press that was no tap (dragged off, a scroll) ends here.
+            settling.current = window.setTimeout(() => {
+              pressed.current = false;
               if (userMenuPart.value) takeOver(userMenuPart.value);
-            });
+            }, 500);
           };
           window.addEventListener('pointerup', end, { capture: true, signal: ended.signal });
           window.addEventListener('pointercancel', end, { capture: true, signal: ended.signal });
           load();
         },
         onClick: () => {
+          window.clearTimeout(settling.current);
+          pressed.current = false;
           tapped.current = true;
           load();
         },

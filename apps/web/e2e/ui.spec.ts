@@ -37,45 +37,68 @@ test('language toggle switches to English and is remembered for the user', async
   await expect(page.getByRole('link', { name: 'শিক্ষার্থী তালিকা' })).toBeVisible();
 });
 
-test('the user menu loads after the first screen: a tap before it arrives opens it', async ({
+test('the user menu loads after the first screen: a tap before or as it arrives opens it', async ({
   page,
 }) => {
   // The menu's code is the chunk with its items (app-shell.tsx → UserMenu, lib/on-demand.ts):
   // first it cannot load, then it is held back until the test lets it through.
-  let menuChunk: 'fail' | 'hold' | 'pass' = 'fail';
+  let menuChunk: 'fail' | Promise<void> = 'fail';
+  let menuUrl = '';
   let release = () => {};
-  const released = new Promise<void>((resolve) => (release = resolve));
+  const holdMenuChunk = () => {
+    menuChunk = new Promise<void>((resolve) => (release = resolve));
+  };
   await page.route(/\/_next\/static\/chunks\/.*\.js/, async (route) => {
     const response = await route.fetch();
     const body = await response.text();
     if (!body.includes('menu-password')) return route.fulfill({ response, body });
+    menuUrl = route.request().url();
     if (menuChunk === 'fail') return route.abort('internetdisconnected');
-    if (menuChunk === 'hold') await released;
+    await menuChunk;
     return route.fulfill({ response, body });
   });
   await passwordLogin(page, DEMO.shaplaOwner);
   await expect(page).toHaveURL(/\/dashboard$/);
   const button = page.getByTestId('user-menu');
+  const logout = page.getByTestId('logout');
 
   // No code: the tap says so, and nothing opens.
   await button.click();
   await expect(page.getByText('মেনুটি আনা গেল না।')).toBeVisible();
-  await expect(page.getByTestId('logout')).toHaveCount(0);
+  await expect(logout).toHaveCount(0);
 
   // The next tap tries again; the menu opens once its code is here, with the focus in it.
-  menuChunk = 'hold';
+  holdMenuChunk();
   await button.click();
   await page.waitForTimeout(300);
-  await expect(page.getByTestId('logout')).toHaveCount(0);
+  await expect(logout).toHaveCount(0);
   release();
-  await expect(page.getByTestId('logout')).toBeVisible();
+  await expect(logout).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => document.activeElement?.closest('[role="menu"]') !== null))
     .toBe(true);
   await page.keyboard.press('Escape');
-  await expect(page.getByTestId('logout')).toBeHidden();
+  await expect(logout).toBeHidden();
   await expect(button).toBeFocused();
   await expect(button).toHaveAttribute('aria-expanded', 'false');
+
+  // The code arrives while the button is pressed: the press still ends in an open menu.
+  holdMenuChunk();
+  menuUrl = '';
+  await page.reload();
+  await expect(button).toHaveAttribute('aria-haspopup', 'menu');
+  await expect.poll(() => menuUrl).not.toBe(''); // the idle load asked for it
+  await button.hover();
+  await page.mouse.down();
+  release();
+  await expect
+    .poll(() => page.evaluate((url) => performance.getEntriesByName(url).length, menuUrl))
+    .toBe(1);
+  await page.waitForTimeout(200);
+  await page.mouse.up();
+  await expect(logout).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(logout).toBeHidden();
 });
 
 test.describe('on a phone', () => {
