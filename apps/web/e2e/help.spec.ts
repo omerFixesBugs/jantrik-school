@@ -7,7 +7,8 @@ import { findLayoutProblems, findSmallTargets } from './layout-check';
  * /attendance/today opens that screen's Bangla page in a sheet that fills the screen, with the
  * draft label (no page has been checked in the app yet). A link to another help page opens it in
  * the sheet and "Back" returns; Escape and the close button shut it. A screen without a page has
- * no "?", nor a fixed screen beside an [id] one. Under 390 px the user menu opens it. The route
+ * no "?", nor a fixed screen beside an [id] one. Back with the sheet open closes it, and it never
+ * opens by itself on a later screen. Under 390 px the user menu opens it. The route
  * index is the institute app's alone (not the login page's), and without the pages (its 404) the
  * screen just has no "?" and goes quiet as any other. One sign-in.
  */
@@ -79,6 +80,34 @@ test('the "?" opens the screen\'s help page at 390 px', async ({ page }) => {
   await expect(page.getByTestId('import-page')).toBeVisible();
   await page.waitForLoadState('networkidle');
   await expect(page.getByTestId('help-button')).toHaveCount(0);
+
+  // The sheet belongs to the screen it was opened on. The phone's Back while it is open (a
+  // client-side navigation) closes it, and it never opens by itself on a later screen.
+  await page.goto('/attendance/settings'); // no page; this load starts the history
+  await expect(page.getByTestId('settings-teachers')).toBeVisible();
+  const viaDrawer = async (name: string) => {
+    await page.getByRole('button', { name: 'মেনু খুলুন' }).tap();
+    await page.getByRole('dialog').getByRole('link', { name, exact: true }).tap();
+  };
+  await viaDrawer('হাজিরা');
+  await expect(page).toHaveURL(/\/attendance$/);
+  await help.tap();
+  await expect(page.getByRole('dialog', { name: 'হাজিরা নেওয়া' })).toBeVisible();
+  await page.goBack(); // a screen without a page
+  await expect(page).toHaveURL(/\/attendance\/settings$/);
+  await expect(sheet).toBeHidden();
+  await page.goForward(); // back on a screen with a page: the sheet stays shut
+  await expect(page).toHaveURL(/\/attendance$/);
+  await expect(help).toBeVisible();
+  await expect(sheet).toBeHidden();
+  await viaDrawer('ড্যাশবোর্ড');
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await help.tap();
+  await expect(page.getByRole('dialog', { name: 'ড্যাশবোর্ড' })).toBeVisible();
+  await page.goBack(); // from one screen with a page to another: not left open over it
+  await expect(page).toHaveURL(/\/attendance$/);
+  await expect(help).toBeVisible();
+  await expect(sheet).toBeHidden();
 
   // Under 390 px the title keeps the bar: "?" moves into the user menu, which opens the sheet,
   // and focus goes back to the menu's button when it closes.
