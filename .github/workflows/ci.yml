@@ -55,7 +55,8 @@ env:
 # the apps itself; building twice is cheaper than passing artifacts between jobs).
 jobs:
   # Whether the heavy jobs (Playwright, backup and restore) are needed: not for a PR that changes
-  # only Markdown under docs/ (docs, plans, reports). main is always tested in full.
+  # only Markdown under docs/ (docs, plans, reports), except the help pages under docs/help, which
+  # the web build turns into the in-app help. main is always tested in full.
   changes:
     name: What changed
     runs-on: ubuntu-24.04
@@ -77,7 +78,10 @@ jobs:
           if [ "$EVENT" = "pull_request" ]; then
             files=$(git diff --name-only "$BASE...$HEAD")
             echo "$files"
-            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^docs/.+\.md$'; then
+            # The help pages under docs/help are built into the app (apps/web/scripts/build-help.mjs):
+            # a change to one is not docs only.
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^docs/.+\.md$' \
+              && ! printf '%s\n' "$files" | grep -qE '^docs/help/'; then
               heavy=false
             fi
           fi
@@ -260,6 +264,7 @@ jobs:
         run: |
           pnpm --filter @jantrik/web run build
           cp -r apps/web/.next/static apps/web/.next/standalone/apps/web/.next/static
+          cp -r apps/web/public apps/web/.next/standalone/apps/web/public
         env:
           NEXT_OUTPUT: standalone
 

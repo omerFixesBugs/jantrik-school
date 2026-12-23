@@ -9,8 +9,9 @@
  * Before `next build` (prebuild) a page that cannot be read (no front matter or title, a bad date,
  * a route on two pages or on no screen) stops the build. Before `next dev` (predev, `--dev`) it
  * is reported and left out, and the other pages are written. A warning (a link shown as text)
- * never stops it; the unit test over the real pages fails on one. Without docs/help/bn (the
- * production image's build leaves docs/ out) the index is empty and no screen shows the button.
+ * never stops it; the unit test over the real pages fails on one. Without docs/help/bn the index
+ * is empty and no screen shows the button. The production image's build has it: .dockerignore
+ * lets docs/help in.
  *
  * The new output is written beside the old one and then put in its place.
  *
@@ -42,7 +43,16 @@ function publish(files) {
   mkdirSync(NEXT, { recursive: true });
   for (const [name, body] of files) writeFileSync(path.join(NEXT, name), JSON.stringify(body));
   const had = existsSync(OUT);
-  if (had) renameSync(OUT, OLD);
+  if (had) {
+    try {
+      renameSync(OUT, OLD);
+    } catch (error) {
+      // EXDEV: an overlay file system (a Docker build step) cannot rename a folder an earlier
+      // layer made. Remove it instead; only a running dev server could see the gap.
+      if (error.code !== 'EXDEV') throw error;
+      rmSync(OUT, { recursive: true, force: true });
+    }
+  }
   renameSync(NEXT, OUT);
   if (had) rmSync(OLD, { recursive: true, force: true });
 }
