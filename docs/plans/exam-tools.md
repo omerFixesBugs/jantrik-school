@@ -2,7 +2,7 @@
 
 **Status:** decided by the owner on 17 Dec 2026: every default approved (ET-1 to ET-8 and the
 build order, part 4 first). Built: part 4 (the routine generator, docs/exams.md → "The routine
-generator"); part 1's question bank (phase 2 item 2a, docs/exams.md → "The question bank") and
+generator", and ET-6's start from the last exam's date sheet); part 1's question bank (phase 2 item 2a, docs/exams.md → "The question bank") and
 papers (2b, docs/exams.md → "Question papers"); parts 2, 3 and 5 not yet. Builds on the exams module (docs/exams.md): exams,
 exam subjects with their parts (CQ, MCQ, practical), marks sheets, the routine columns on exam
 subjects (`exam_date`, `start_time`, used by admit cards), rooms, seat plans and invigilation.
@@ -150,9 +150,43 @@ admit cards). The generator drafts them:
   Windows over 120 days are refused (422 `WINDOW_TOO_LONG`); the exam's own dates are not capped
   when they are set. Apply checks archived first, then the window, the version, completeness and
   marks. Preview is allowed on an archived exam (read only; the card is hidden there). The confirm
-  before replacing dated papers is inline in the sheet, not a separate dialog. Not built: ET-6's
-  "the next exam starts from the last exam's date sheet pattern"; each exam starts from the
-  default rules.
+  before replacing dated papers is inline in the sheet, not a separate dialog. ET-6's "the next
+  exam starts from the last exam's date sheet pattern": below.
+- **ET-6 as built (queue of 20 Dec 2026, Tier B, size S, no table, no migration):** the routine
+  sheet starts from the last exam's date sheet; the rules form stays one tap away.
+  - **Source:** by default the institute's most recent other exam (archived ones count, any year)
+    whose last dated paper is before this exam's first day; "most recent" is the latest last dated
+    paper. The picker lists up to 20 exams with dated papers, newest first, the default first.
+    Only exams that date at least one of this exam's papers are listed (a class 10 test exam is no
+    pattern for classes 6 to 9). An exam whose dated papers span more than 120 days (a mistyped
+    year) is not listed and is refused (422 `PATTERN_TOO_LONG`). None: the sheet is today's form.
+  - **Matching and placing:** a paper matches the source's dated paper of the same class level,
+    subject and group; the rest are `NOT_IN_PATTERN`. Each source day holding a matched paper gets
+    an offset: its index among the source's counted days from the first such day (review of #181:
+    not from the source's first paper day, so another class's earlier papers leave no empty days),
+    where a counted day is an exam day by today's calendar (off days and holidays skipped) or a day
+    a source paper sat on (a holiday added since never merges two days). A matched paper goes to
+    the new window's exam day of that offset at the source paper's time (a source paper with no
+    time takes the source's most used time, 10:00 when none); past the last exam day it is
+    `WINDOW_FULL`, and a window with no exam day is `NO_EXAM_DAYS`, as the generator says. Pure:
+    `examRoutineFromPattern` in shared.
+  - **Preview and conflicts:** `examRoutineConflicts` runs on the draft plus the saved date of each
+    `NOT_IN_PATTERN` paper (what apply leaves), so "no date yet" counts what stays undated.
+  - **API** (OWNER/ADMIN, EXAMS): `GET /exams/:id/routine/pattern-sources` (`defaultId`, the list:
+    name, year, first and last dated day, dated papers, this exam's papers it dates, its start
+    times), `POST …/routine/pattern/preview` and `…/pattern/apply` (`{ sourceExamId[, version] }`).
+    A missing, malformed or other institute's source: 404 `SOURCE_NOT_FOUND`; this exam: 422
+    `SAME_EXAM`; a source with no dated papers: 422 `NO_PATTERN`. Apply reuses the generator's
+    lock, version and write: archived 409, window 422, version 409 `PREVIEW_CHANGED` (the version
+    also covers the source's dates and calendar), `WINDOW_FULL`/`NO_EXAM_DAYS` 422
+    `ROUTINE_INCOMPLETE`, marks 409 `MARKS_EXIST`. `NOT_IN_PATTERN` papers keep their date and
+    time. Audit rows say `source: 'routine-pattern'` and the `sourceExamId`.
+  - **Web:** "শুরু করুন" (start from): the last exam's date sheet (named, "বদলান" opens the
+    picker) or rules; the last exam is chosen when there is a default. The rules form starts from
+    the chosen source's start times (the three most used, earliest first). The list loads when the
+    sheet opens; a failed load offers a retry and the rules still work. Preview, conflicts, the
+    inline confirm and apply are the generator's.
+  - **Tests:** shared unit, API e2e (`exam-routine-pattern.e2e-spec.ts`), one Playwright step.
 
 ## 5. Class timetable generator (optional)
 

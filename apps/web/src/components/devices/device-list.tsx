@@ -1,17 +1,24 @@
 'use client';
 
 import { useMutation } from '@tanstack/react-query';
-import { formatCount, type DeviceSyncResult, type DeviceView } from '@jantrik/shared';
+import {
+  deviceConnection,
+  formatCount,
+  type DeviceSyncResult,
+  type DeviceView,
+} from '@jantrik/shared';
 import {
   BookOpenIcon,
   ClockAlertIcon,
   EllipsisVerticalIcon,
   FileUpIcon,
   GlobeLockIcon,
+  IdCardIcon,
   NetworkIcon,
   PencilIcon,
   PowerIcon,
   PowerOffIcon,
+  ScanLineIcon,
   SendIcon,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -72,7 +79,8 @@ export function useSyncDevice() {
  * The institute's devices: a table at a desk, cards on a phone. Each row has its state, when it
  * was last heard from, the people on it, its waiting and failed commands and a clock warning, and
  * a menu: setup guide, send people, addresses, import a log file, edit, switch off or on. A device
- * without ADMS (no serial number) has only the file import: no guide, sync or addresses.
+ * without ADMS (no serial number) has only the file import: no guide, sync or addresses. A card
+ * kiosk has none of them: only its state (from the kiosk page's heartbeat), edit and on or off.
  */
 export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] } & DeviceActions) {
   const t = useTranslations('devices.devices.list');
@@ -119,7 +127,7 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
         }
       />
       <DropdownMenuContent align="end" className="w-64">
-        {d.serialNo !== null && (
+        {deviceConnection(d) === 'ADMS' && (
           <>
             <DropdownMenuItem onClick={() => actions.onGuide(d)}>
               <BookOpenIcon aria-hidden />
@@ -142,14 +150,36 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
             </DropdownMenuItem>
           </>
         )}
-        <DropdownMenuItem
-          onClick={() => router.push(importHref(d))}
-          disabled={!d.isActive}
-          data-testid="device-import-log"
-        >
-          <FileUpIcon aria-hidden />
-          {t('importLog')}
-        </DropdownMenuItem>
+        {d.kind === 'TERMINAL' && (
+          <DropdownMenuItem
+            onClick={() => router.push(importHref(d))}
+            disabled={!d.isActive}
+            data-testid="device-import-log"
+          >
+            <FileUpIcon aria-hidden />
+            {t('importLog')}
+          </DropdownMenuItem>
+        )}
+        {d.kind === 'KIOSK' && (
+          <>
+            <DropdownMenuItem
+              onClick={() => router.push(`/attendance/kiosk/${d.id}`)}
+              disabled={!d.isActive}
+              data-testid="device-open-kiosk"
+            >
+              <ScanLineIcon aria-hidden />
+              {t('openKiosk')}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => router.push(`/attendance/kiosk/${d.id}/assign`)}
+              disabled={!d.isActive}
+              data-testid="device-assign-cards"
+            >
+              <IdCardIcon aria-hidden />
+              {t('assignCards')}
+            </DropdownMenuItem>
+          </>
+        )}
         <DropdownMenuItem onClick={() => actions.onEdit(d)} data-testid="device-edit">
           <PencilIcon aria-hidden />
           {t('edit')}
@@ -173,7 +203,7 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
   /** The state, and below it what else is off: the clock, addresses nobody trusted. */
   const state = (d: DeviceView) => (
     <div className="flex flex-col items-start gap-1">
-      {d.serialNo === null && d.isActive ? (
+      {deviceConnection(d) === 'FILE' && d.isActive ? (
         <>
           <Pill tone="neutral">
             <FileUpIcon aria-hidden className="size-3.5" />
@@ -184,7 +214,15 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
           </ButtonLink>
         </>
       ) : (
-        <DeviceStatePill device={d} />
+        <>
+          {d.kind === 'KIOSK' && (
+            <Pill tone="neutral">
+              <IdCardIcon aria-hidden className="size-3.5" />
+              {t('kiosk')}
+            </Pill>
+          )}
+          <DeviceStatePill device={d} />
+        </>
       )}
       {d.clockWarning && d.clockOffsetSec !== null && (
         <Pill tone="warning">
@@ -207,7 +245,7 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
           </Pill>
         </button>
       )}
-      {d.state === 'NEVER_CONNECTED' && d.serialNo !== null && (
+      {d.state === 'NEVER_CONNECTED' && deviceConnection(d) === 'ADMS' && (
         <Button variant="link" size="sm" className="px-0" onClick={() => actions.onGuide(d)}>
           {t('openGuide')}
         </Button>

@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma, type AttendanceDevice, type DeviceSourceIp } from '@jantrik/db';
 import {
   DEVICE_CLOCK_WARNING_SEC,
+  deviceConnection,
   deviceState,
   type DeviceAddress,
   type DeviceChanges,
@@ -98,7 +99,11 @@ export class DevicesService {
     };
   }
 
-  /** A serial number active anywhere is refused with SERIAL_TAKEN, never saying where. */
+  /**
+   * A serial number active anywhere is refused with SERIAL_TAKEN, never saying where. A card kiosk
+   * (kind KIOSK) has none (the schema refuses one; a CHECK too): its taps come through the kiosk
+   * API, never the receiver or a log file.
+   */
   async create(input: NewDevice): Promise<DeviceView> {
     const me = this.context.requirePrincipal();
     const tenantId = me.tenantId!;
@@ -108,8 +113,9 @@ export class DevicesService {
       row = await this.db.tx.attendanceDevice.create({
         data: {
           tenantId,
+          kind: input.kind,
           brand: input.brand,
-          serialNo: input.serialNo,
+          serialNo: input.kind === 'KIOSK' ? null : input.serialNo,
           name: input.name,
           gate: input.gate,
           direction: input.direction,
@@ -128,6 +134,7 @@ export class DevicesService {
       entityId: row.id,
       action: 'CREATE',
       newValues: {
+        kind: row.kind,
         brand: row.brand,
         serialNo: row.serialNo,
         name: row.name,
@@ -142,10 +149,14 @@ export class DevicesService {
 
   /**
    * Name, gate, direction, on/off and the serial number. The serial number of a device that has
-   * ever connected is locked (its punches and addresses belong to that hardware).
+   * ever connected is locked (its punches and addresses belong to that hardware). A card kiosk
+   * never has one (422 KIOSK_NO_SERIAL); its kind never changes.
    */
   async update(id: string, patch: DeviceChanges): Promise<DeviceView> {
     const before = await this.lockDevice(id);
+    if (before.kind === 'KIOSK' && patch.serialNo != null) {
+      throw apiError(422, 'KIOSK_NO_SERIAL', 'A card kiosk has no serial number');
+    }
     await this.listInstitute();
     const next = {
       name: patch.name ?? before.name,
@@ -205,8 +216,14 @@ export class DevicesService {
     const tx = this.db.tx;
     const device = await this.lockDevice(id);
     if (!device.isActive) throw apiError(409, 'DEVICE_INACTIVE', 'This device is switched off');
-    if (device.serialNo === null) {
-      throw apiError(409, 'NO_ADMS', 'A file-import device gets no commands');
+    if (deviceConnection(device) !== 'ADMS') {
+      throw apiError(
+        409,
+        'NO_ADMS',
+        device.kind === 'KIOSK'
+          ? 'A card kiosk gets no commands'
+          : 'A file-import device gets no commands',
+      );
     }
     await this.listInstitute();
     const { queued, skipped } = await queueUpserts(tx, {
@@ -409,6 +426,7 @@ export class DevicesService {
   private toView(d: AttendanceDevice, counts: DeviceCounts, now: Date): DeviceView {
     return {
       id: d.id,
+      kind: d.kind,
       brand: d.brand,
       serialNo: d.serialNo,
       name: d.name,

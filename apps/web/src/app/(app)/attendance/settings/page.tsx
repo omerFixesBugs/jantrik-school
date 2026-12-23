@@ -10,6 +10,7 @@ import {
   dateToDb,
   formatCount,
   formatDate,
+  KIOSK_CARD_FORMATS,
   renderSmsTemplate,
   smsLength,
   SMS_TEMPLATE_VARIABLES,
@@ -29,7 +30,11 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AttendanceTabs, isAdminRole } from '@/components/attendance/attendance-tabs';
-import { DeviceSettingsCards, SettingsCard as Card } from '@/components/attendance/device-settings';
+import {
+  DeviceSettingsCards,
+  KioskSettingsFields,
+  SettingsCard as Card,
+} from '@/components/attendance/device-settings';
 import { ChoiceChip, Field } from '@/components/form-kit';
 import { PageGate } from '@/components/page-gate';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -390,6 +395,34 @@ function SettingsForm({
         onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
         errors={deviceErrors}
       />
+
+      {/* RFID card readers (phase 2 item 9b-1): the number format; the card kiosk's two (9b-2). */}
+      <Card id="settings-cards" title={t('cardsTitle')} hint={t('cardsHint')}>
+        <fieldset className="flex flex-col gap-2" aria-describedby="card-format-hint">
+          <legend className="mb-2 text-sm font-medium">{t('cardFormat')}</legend>
+          <div className="flex flex-wrap gap-2">
+            {KIOSK_CARD_FORMATS.map((f) => (
+              <ChoiceChip
+                key={f}
+                type="radio"
+                name="kioskCardFormat"
+                checked={(form.kioskCardFormat ?? 'DECIMAL') === f}
+                onChange={() => set('kioskCardFormat', f)}
+              >
+                {t(`cardFormat${f}`)}
+              </ChoiceChip>
+            ))}
+          </div>
+          <p id="card-format-hint" className="text-muted-foreground max-w-prose text-sm">
+            {t('cardFormatHint')}
+          </p>
+        </fieldset>
+        <KioskSettingsFields
+          values={form}
+          onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+          errors={deviceErrors}
+        />
+      </Card>
 
       <div className="bg-background/95 sticky bottom-0 z-10 -mx-1 flex justify-end border-t px-1 py-3 backdrop-blur">
         <Button

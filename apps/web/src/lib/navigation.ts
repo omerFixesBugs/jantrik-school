@@ -5,6 +5,7 @@ import {
   BlocksIcon,
   BookMarkedIcon,
   BookOpenCheckIcon,
+  BusIcon,
   CalculatorIcon,
   CalendarClockIcon,
   ClipboardCheckIcon,
@@ -20,6 +21,7 @@ import {
   NotebookPenIcon,
   PackageIcon,
   PhoneForwardedIcon,
+  ScanLineIcon,
   Settings2Icon,
   TreePalmIcon,
   UserCogIcon,
@@ -37,6 +39,7 @@ export type NavKey =
   | 'admission'
   | 'admissionFollowUps'
   | 'attendance'
+  | 'kiosk'
   | 'fees'
   | 'donations'
   | 'accounts'
@@ -49,6 +52,7 @@ export type NavKey =
   | 'routine'
   | 'diary'
   | 'library'
+  | 'transport'
   | 'assets'
   | 'documents'
   | 'setup'
@@ -157,6 +161,16 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'academic',
     module: 'ATTENDANCE',
     roles: STAFF,
+  },
+  {
+    // The card kiosk (phase 2 item 9b-2, P2-9.17): its picker; the kiosk itself has no shell. The
+    // kiosk API's roles, so a dedicated STAFF account can open one (STAFF has no attendance pages).
+    key: 'kiosk',
+    href: '/attendance/kiosk',
+    icon: ScanLineIcon,
+    group: 'academic',
+    module: 'ATTENDANCE',
+    roles: ['OWNER', 'ADMIN', 'STAFF'],
   },
   {
     // The class routine (build program item 9): CORE; OWNER/ADMIN edit, teachers read their own
@@ -270,6 +284,16 @@ export const NAV_ITEMS: NavItem[] = [
     key: 'library',
     href: '/library',
     icon: LibraryBigIcon,
+    group: 'academic',
+    module: 'CORE',
+    roles: STAFF_ROLES,
+  },
+  {
+    // Transport (phase 2 item 5, docs/transport.md): CORE; every staff role reads the routes and
+    // their students, OWNER/ADMIN change them (the API narrows).
+    key: 'transport',
+    href: '/transport',
+    icon: BusIcon,
     group: 'academic',
     module: 'CORE',
     roles: STAFF_ROLES,

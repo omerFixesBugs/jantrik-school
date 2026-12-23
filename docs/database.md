@@ -343,7 +343,8 @@ references such as `sections.shift_id`. A row can only point at rows of its own 
   number, never a tenant or device id, and scope every query by the device it names.
   `import_store_punches` (device log import) takes a device id, but only inside the signed
   context: it finds the device by that id within `app_current_tenant_id()` (the uuid-argument
-  exception list names it). `test/schema-safety.test.ts` fails on any other definer function that takes a tenant/uuid
+  exception list names it). So do the card kiosk's `kiosk_store_punches` and `kiosk_seen`
+  (phase 2 item 9a; `KIOSK_UUID_ARGS`). `test/schema-safety.test.ts` fails on any other definer function that takes a tenant/uuid
   argument or isn't scoped by context.
 - **Every definer function** pins exactly `search_path = pg_catalog, public, pg_temp`, and PUBLIC
   may not run it (`schema-safety.test.ts` checks every one).
@@ -353,9 +354,10 @@ references such as `sections.shift_id`. A row can only point at rows of its own 
 - **Ingest functions** (owned by `jantrik_ingest`): EXECUTE for `jantrik_ingest_app` only, the
   same way. Their helpers (`ingest_uuid7`, `ingest_find_device`, `ingest_find_device_at`) are owned
   by `jantrik_ingest` too, pinned, and nobody else may run them. `schema-safety.test.ts` checks by
-  name and by owner. The one exception is `import_store_punches` (owned by `jantrik_ingest`,
-  EXECUTE for `jantrik_app` only, not `jantrik_ingest_app`): the device log import's write path,
-  scoped by the signed context (`APP_INGEST_ENTRY_POINTS` in the test).
+  name and by owner. The exceptions are `import_store_punches` (the device log import's write
+  path) and `kiosk_store_punches` and `kiosk_seen` (the card kiosk's, phase 2 item 9a): owned by
+  `jantrik_ingest`, EXECUTE for `jantrik_app` only, not `jantrik_ingest_app`, scoped by the
+  signed context (`APP_INGEST_ENTRY_POINTS` in the test).
 - **No login role may CREATE in `public`** (`schema-safety.test.ts`). The definer bodies use
   unqualified `pg_catalog` operators (enum `=`, `text[] || text`, …), and a more specific operator
   created in `public` would win over them.
@@ -602,7 +604,10 @@ composite keys, every foreign key `ON UPDATE RESTRICT`), migration `202610290000
   institutes (inactive copies are allowed), and a plain index on `serial_no` for the receiver's
   refusals of unknown and inactive serials (migration `20261113000000_devices_hardening`).
   `jantrik_app` may add devices and UPDATE only name, gate, direction, `is_active` and
-  `serial_no`; no DELETE (a device is deactivated, its punches stay).
+  `serial_no`; no DELETE (a device is deactivated, its punches stay). `kind` (enum `device_kind`:
+  `TERMINAL`, the default, or `KIOSK`, the card kiosk; migration
+  `20261221073803_kiosk_punch_store`) is set at INSERT only (not in that UPDATE grant), and a
+  kiosk has no serial number (CHECK `attendance_devices_kiosk_no_serial`).
 - **`device_people`:** a person's device ID (`^[1-9][0-9]{2,8}$`), for a student
   (composite → students) or a staff member (composite → `staff_profiles (tenant_id, user_id)`, so
   only this institute's staff), exactly one of the two. **One unique index on
@@ -716,9 +721,36 @@ composite keys, every foreign key `ON UPDATE RESTRICT`), migration `202610290000
     `ON CONFLICT DO NOTHING` on the dedupe key, counting under the device's lock (which the
     receiver takes too); `IMPORT_CHANGED` (40001, undoing all) is only a defensive guard for a
     count that does not add up.
-    So `jantrik_app` still has no INSERT on `device_punches`.
+    So `jantrik_app` still has no INSERT on `device_punches`. Since 9a (below) it refuses a
+    KIOSK device as not found; redefined as its owner (`SET ROLE jantrik_ingest`, then
+    `CREATE OR REPLACE`), so its signature, owner, grants and `search_path` are unchanged.
+- **Card-punch kiosk, 9a** (phase 2 item 9, Tier C, [devices.md](devices.md) → Kiosk punches;
+  migration `20261221073803_kiosk_punch_store`). Both functions `SECURITY DEFINER`, owned by
+  `jantrik_ingest`, pinned, EXECUTE for `jantrik_app` only; the institute and the person only
+  from the signed context (42501 `KIOSK_NO_CONTEXT` without both); the device an active `KIOSK`
+  device of that institute (P0002 `KIOSK_DEVICE_NOT_FOUND` for anything else, another
+  institute's included); "now" (the API's clock) given, finite and not more than a minute ahead
+  of `now()` (22023 `KIOSK_BAD_NOW`). The institute's status and its ATTENDANCE module are the
+  request's checks, as for the import. No new grant or policy: they use the receiver's.
+  - **`kiosk_store_punches(device_id, now, rows)`** → per row, in order, `u, t, stored, flags`.
+    Locks the kiosk (`FOR NO KEY UPDATE`, as the receiver and the import lock a device). At most
+    50 rows (22023 `KIOSK_TOO_MANY_ROWS`; not an array: 22023 `KIOSK_BAD_ROWS`), each an object
+    `{u, t, d}` of three strings, checked before any cast; any row that is not, or without a
+    device ID in the `device_people` format, a time written exactly `YYYY-MM-DD hh:mm:ss` (no
+    zone, no fraction) that is a real date within now − 12 hours to now + 1 minute (in the
+    institute's zone), or a direction of IN or OUT, refuses the call and writes nothing (22023
+    `KIOSK_BAD_ROW`). That the ID is held in `device_people` will be the API's check (9b-2):
+    `jantrik_ingest` has no grant on that table (`devices-rls.test.ts`). Stores verify type 4,
+    state 0 or 1, `received_at` = now, `import_id` NULL (live), `OUTSIDE_HOURS` from the device
+    hours (05:00–20:00 without a settings row) and the per-minute cap (`BURST`, dropped from 5 ×
+    the cap) decided in one statement as `ingest_store_punches` does, `ON CONFLICT DO NOTHING` on
+    the dedupe key; then the kiosk's `last_seen_at`, `last_punch_at` and, after a drop,
+    `last_flood_at`/`last_flood_dropped`. `stored` is true for the rows this call stored;
+    `flags` is the stored punch's (this call's or an earlier one's), NULL for a dropped row.
+  - **`kiosk_seen(device_id, now)`**: the kiosk page's heartbeat; sets `last_seen_at` only.
 - Tests: `packages/db/test/devices-rls.test.ts`, `ingest-functions.test.ts`,
-  `device-log-import.test.ts`; the table list and the ingest checks in `schema-safety.test.ts`.
+  `device-log-import.test.ts`, `kiosk-punches.test.ts`; the table list and the ingest checks in
+  `schema-safety.test.ts`.
 
 ### Staff attendance (step 11)
 
@@ -2454,6 +2486,43 @@ closed_at IS NULL` (the overdue list). Grants `SELECT, INSERT` and UPDATE of `du
   `library-rls.test.ts` (isolation, composite keys, grants, the open-loan index, every CHECK);
   `schema-safety.test.ts` lists the six tables.
 
+### Transport (phase 2 item 5, docs/transport.md)
+
+One migration, `20261219022946_transport`: the enums `transport_vehicle_kind` (BUS, MINIBUS,
+MICROBUS, VAN, CNG, OTHER) and `transport_assignment_end` (MOVED, REMOVED) and four tenant tables.
+No policy, grant, column or function of an existing table changes. Forced RLS with the wrapped
+`tenant_isolation` policy and `UNIQUE (tenant_id, id)` on all four; every key `ON DELETE RESTRICT
+ON UPDATE RESTRICT`; no DELETE grant anywhere (nothing in transport is deleted).
+
+- **`transport_vehicles`**: `registration_no` (1–40, plain) and `registration_key` (its match
+  key: no lower case, spaces, dots, hyphens or Bangla digits, CHECK; `UNIQUE (tenant_id,
+registration_key)`), `kind`, `seats` (1–100), `driver_name` (1–100), `driver_phone` (E.164
+  `^\+8801[3-9][0-9]{8}$`), `helper_name`, `helper_phone` (optional, the same CHECKs), `note`
+  (≤ 500, line breaks allowed), `is_active`, `created_by_id`. Grants `SELECT, INSERT` and UPDATE
+  of the details, `is_active` and `updated_at` (never the creator).
+- **`transport_routes`**: `name` (1–100; partial unique index `transport_routes_active_name
+(tenant_id, name) WHERE is_active`), `code` (1–20), `(tenant_id, vehicle_id)` →
+  `transport_vehicles` (optional), `note`, `is_active`, `created_by_id`. Grants `SELECT, INSERT`
+  and UPDATE of `name`, `code`, `vehicle_id`, `note`, `is_active`, `updated_at`.
+- **`transport_stops`**: `(tenant_id, route_id)` → `transport_routes`, `name` (1–100),
+  `landmark` (≤ 200), `pickup_time`, `drop_time` (`HH:MM`, CHECK), `sort_order` (≥ 0),
+  `is_active`; `UNIQUE (tenant_id, id, route_id)` for the assignments' key. Grants `SELECT,
+INSERT` and UPDATE of all but the route.
+- **`transport_assignments`**: `(tenant_id, student_id)` → `students`, `(tenant_id, route_id)` →
+  `transport_routes` and `(tenant_id, stop_id, route_id)` → `transport_stops (tenant_id, id,
+route_id)` (the route is the stop's), `from_date`, `started_by_id`, `started_at`, and the closing
+  columns `to_date` (≥ `from_date` − 1), `ended_at`, `ended_by_id`, `end_reason` (all or none,
+  `transport_assignments_closed`). Partial unique index `transport_assignments_open_student
+(tenant_id, student_id) WHERE ended_at IS NULL` (one open assignment per student) and
+  `transport_assignments_open_route_idx (tenant_id, route_id) WHERE ended_at IS NULL` (rosters and
+  capacity). Grants `SELECT, INSERT` and UPDATE of the closing columns and `updated_at` only: who,
+  which stop and from when are history.
+- Exit: INSTITUTE (`src/exit/tables.ts`; `transport_vehicles.registration_key` reviewed: the
+  number written plainly, not a key). Audit entities `transport_vehicle`, `transport_route`,
+  `transport_stop`, `transport_assignment`, NOT_YET_LISTED in the retention list. Tests:
+  `transport-rls.test.ts` (isolation, composite keys, grants, the open-assignment index, active
+  route names, vehicle numbers, every CHECK); `schema-safety.test.ts` lists the four tables.
+
 ### The asset register (phase 2 item 6, docs/assets.md)
 
 One migration, `20261219063617_assets`: the enums `asset_condition` (GOOD, FAIR, POOR, BROKEN),
@@ -2516,6 +2585,33 @@ checks only the start date). Exit: unchanged (`accounts_settings` is INSTITUTE).
 `accounts-rls.test.ts` (July by default; 1 and 12 set by the app; 0, 13 and NULL refused, the
 owner role too; another institute's row untouched; the exact UPDATE columns of
 `accounts_settings`).
+
+### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
+
+One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and
+`card_end_reason` (LOST, REPLACED, RETURNED, MISTAKE, OTHER), one tenant table and three plain
+columns on `attendance_settings`. No policy, grant or function of an existing table changes.
+
+- **`person_cards`**: a card a student (`(tenant_id, student_id)` → `students`) or a staff member
+  (`(tenant_id, staff_user_id)` → `staff_profiles (tenant_id, user_id)`, so only this
+  institute's staff) holds, exactly one of the two (`person_cards_one_holder`); `card_no`, the
+  number as `normalizeCardNo` leaves it (`^[1-9][0-9]{2,19}$`); `note` (one plain line, ≤ 200);
+  `created_by_id`; and the ending columns `ended_at`, `ended_by_id`, `end_reason` (all or none,
+  `person_cards_ended`). Forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE
+(tenant_id, id)`, every key `ON DELETE RESTRICT ON UPDATE RESTRICT`. The partial unique index
+  `person_cards_active_no (tenant_id, card_no) WHERE ended_at IS NULL` keeps one active holder
+  per number per institute (another institute may use the same number); indexes on the tenant
+  with the student, the staff member and `created_at`. Grants `SELECT, INSERT` and `UPDATE
+(ended_at, ended_by_id, end_reason, updated_at)` only; **no DELETE**: an ended card keeps its
+  row, so who held a number on a day stays answerable.
+- **`attendance_settings`** gained `kiosk_repeat_minutes` (SMALLINT, default 5, CHECK 1–60),
+  `kiosk_out_from` (TIME, default 12:00) and `kiosk_card_format` (default DECIMAL): plain
+  columns under the table's existing grants (the app's is on the whole table; the receiver's
+  column SELECT does not name them).
+- Exit: INSTITUTE (`src/exit/tables.ts`). Audit entities `person_card` and `person_cards_batch`,
+  NOT_YET_LISTED in the retention list. Tests: `person-cards-rls.test.ts` (isolation, composite
+  keys, grants, the active-number index, every CHECK, the settings' defaults and range);
+  `schema-safety.test.ts` lists the table.
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 

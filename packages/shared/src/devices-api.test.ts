@@ -21,6 +21,7 @@ describe('createDeviceSchema', () => {
 
   it('trims and upper-cases the serial number; brand ZKTeco; an empty gate is none', () => {
     expect(createDeviceSchema.parse({ ...base, serialNo: '  cqz7b1234567 ', gate: ' ' })).toEqual({
+      kind: 'TERMINAL',
       brand: 'ZKTECO',
       serialNo: 'CQZ7B1234567',
       name: 'Main gate',

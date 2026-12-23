@@ -34,6 +34,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { deviceKeys } from '@/lib/devices/keys';
 import {
   draftFromMapping,
+  importDevices,
   initialImportDevice,
   logImportQuery,
   mappingFromDraft,
@@ -116,7 +117,7 @@ export function LogImportScreen() {
     queryKey: deviceKeys.imports(tenantId),
     queryFn: () => client.api<DeviceLogImportView[]>('/attendance/device-imports'),
   });
-  const active = devices.data?.devices.filter((d) => d.isActive) ?? [];
+  const active = devices.data ? importDevices(devices.data.devices) : [];
 
   // The device starts as the linked one (or the only one) once the list is in.
   const [chosen, setChosen] = useState<string | null>(null);

@@ -27,7 +27,7 @@ import {
   studentRef,
 } from './device-people-roster.js';
 
-const ROLE_LABELS: Record<'bn' | 'en', Record<StaffRole, string>> = {
+export const ROLE_LABELS: Record<'bn' | 'en', Record<StaffRole, string>> = {
   bn: {
     OWNER: 'প্রতিষ্ঠান প্রধান',
     ADMIN: 'প্রশাসক',
@@ -45,7 +45,7 @@ const ROLE_LABELS: Record<'bn' | 'en', Record<StaffRole, string>> = {
 };
 
 /** "+8801711000001" → "01711000001" (what people type; the import reads it back). */
-const localPhone = (e164: string) => e164.replace(/^\+88/, '');
+export const localPhone = (e164: string) => e164.replace(/^\+88/, '');
 
 /**
  * The people ↔ device IDs CSV: everyone with their ID (or the default they would get), and the

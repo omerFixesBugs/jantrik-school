@@ -7,6 +7,7 @@ import {
   type AttendanceSettings,
   type ExamDetail,
   type ExamListItem,
+  type ExamRoutinePatternSources,
   type ExamRoutinePreview,
   type IsoDate,
   type SetupAcademicYear,
@@ -18,10 +19,12 @@ import { findLayoutProblems, findSmallTargets } from './layout-check';
 
 // Exam tools part 4 (docs/exams.md → Routine generator): Shapla's owner makes the date sheet of a
 // test exam in setup (Classes 6 and 9, made here through the API and deleted afterwards, so the
-// specs after this one see the demo's exams only). On a 390 px phone they add a 2 pm sitting and
-// two papers a day, preview the draft and apply it. The draft is read through the API first with
-// the same rules (the same exam and rules always give the same draft), so nothing here depends on
-// the demo's class sizes. The owner signs in once.
+// specs after this one see the demo's exams only). On a 390 px phone the sheet starts from the
+// last exam's date sheet (ET-6): they preview it and apply it. Then they switch to rules (which
+// start from that exam's times, 10 am and 2 pm), choose two papers a day, preview the draft and
+// apply it over the first. Each draft is read through the API first (the same exam and source or
+// rules always give the same draft), so nothing here depends on the demo's class sizes. The owner
+// signs in once.
 
 // December of the suite's year (the demo's holidays include Victory Day, 16 December).
 const YEAR = E2E_TODAY.slice(0, 4);
@@ -30,6 +33,22 @@ const START = `${YEAR}-12-01` as IsoDate;
 const END = `${YEAR}-12-24` as IsoDate;
 const VICTORY_DAY = `${YEAR}-12-16` as IsoDate;
 const RULES = { startTimes: ['10:00', '14:00'], papersPerDay: 2 };
+
+/** Every class's first row of the preview: its date, time and subject, as the draft has them. */
+async function expectFirstRows(page: Page, exam: ExamDetail, preview: ExamRoutinePreview) {
+  const blocks = page.getByTestId('routine-sheet').getByTestId('routine-class');
+  const shown = exam.classes.filter((c) =>
+    preview.slots.some((s) => c.subjects.some((x) => x.id === s.paperId)),
+  );
+  await expect(blocks).toHaveCount(shown.length);
+  for (const [i, c] of shown.entries()) {
+    const first = preview.slots.find((s) => c.subjects.some((x) => x.id === s.paperId))!;
+    const row = blocks.nth(i).getByTestId('routine-row').first();
+    await expect(row).toContainText(formatDate(first.date, 'bn', 'full'));
+    await expect(row).toContainText(formatWallClock(first.startTime, 'bn'));
+    await expect(row).toContainText(c.subjects.find((x) => x.id === first.paperId)!.subject.nameBn);
+  }
+}
 
 /** Nothing clipped or overlapping; every control at least 44 px. */
 async function expectClean(page: Page, where: string) {
@@ -67,8 +86,10 @@ test.afterAll(async () => {
   if (examId) await remove(token, `/exams/${examId}`);
 });
 
-test('the owner drafts the date sheet from rules, previews it and applies it', async ({ page }) => {
-  test.setTimeout(120_000);
+test('the owner starts from the last exam’s date sheet, then drafts from rules', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
   const year = (await api<SetupAcademicYear[]>(token, '/setup/academic-years')).find(
     (y) => y.startDate <= START && y.endDate >= END,
   )!;
@@ -111,16 +132,77 @@ test('the owner drafts the date sheet from rules, previews it and applies it', a
   );
   await expectClean(page, 'the setup tab at 390 px');
 
-  // ── The rules: a second sitting at 2 pm, two papers a day ──
+  // ── ET-6: the sheet starts from the last exam's date sheet (the API's default) ──
+  const sources = await api<ExamRoutinePatternSources>(
+    token,
+    `/exams/${examId}/routine/pattern-sources`,
+  );
+  const last = sources.sources[0]!;
+  expect(last.id).toBe(sources.defaultId);
+  expect(last.lastDay < START).toBe(true);
+  const fromLast = await api<ExamRoutinePreview>(
+    token,
+    `/exams/${examId}/routine/pattern/preview`,
+    { method: 'POST', json: { sourceExamId: last.id } },
+  );
+  expect(fromLast.unplaced.filter((u) => u.reason !== 'NOT_IN_PATTERN')).toEqual([]);
+  expect(fromLast.slots.length).toBeGreaterThan(0);
   await card.getByTestId('routine-generate').click();
   const sheet = page.getByTestId('routine-sheet');
   await expect(sheet).toBeVisible();
-  await sheet.getByTestId('routine-add-time').click();
-  await sheet.locator('#routine-time-1').fill('14:00');
+  await expect(sheet.getByRole('radio', { name: 'গত পরীক্ষার রুটিন' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  await expect(sheet.getByTestId('routine-source-name')).toHaveText(last.nameBn);
+  // "বদলান" opens the picker of the other exams; shut, it points at nothing (review of #181).
+  expect(sources.sources.length).toBeGreaterThan(1);
+  const change = sheet.getByTestId('routine-source-change');
+  await expect(change).toHaveAttribute('aria-expanded', 'false');
+  await expect(change).not.toHaveAttribute('aria-controls');
+  await change.click();
+  await expect(change).toHaveAttribute('aria-controls', 'routine-source-pick');
+  await expect(sheet.locator('#routine-source-pick')).toBeVisible();
+  await change.click();
+  await expect(sheet.locator('#routine-source-pick')).toHaveCount(0);
+  await sheet.getByTestId('routine-preview').click();
+  await expect(sheet.getByTestId('routine-row')).toHaveCount(fromLast.slots.length);
+  await expect(sheet.getByTestId('routine-unplaced')).toHaveCount(0);
+  await expectFirstRows(page, exam, fromLast);
+  await expectClean(page, 'the last exam’s date sheet at 390 px');
+  // No paper had a date, so it applies without asking.
+  await sheet.getByTestId('routine-apply').click();
+  await expect(sheet).toHaveCount(0);
+  await expect(card.getByTestId('routine-unscheduled')).toHaveCount(
+    fromLast.unscheduled > 0 ? 1 : 0,
+  );
+  const fromPattern = await api<ExamDetail>(token, `/exams/${examId}`);
+  for (const slot of fromLast.slots) {
+    const p = fromPattern.classes.flatMap((c) => c.subjects).find((x) => x.id === slot.paperId)!;
+    expect({ date: p.examDate, time: p.startTime }).toEqual({
+      date: slot.date,
+      time: slot.startTime,
+    });
+  }
+
+  // ── The rules: they start from the last exam's times; two papers a day ──
+  await card.getByTestId('routine-generate').click();
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole('radio', { name: 'নিয়ম' }).click();
+  await expect(sheet.getByTestId('routine-pattern')).toHaveCount(0);
+  await expect(sheet.locator('#routine-time-0')).toHaveValue(last.startTimes[0]!);
+  expect(last.startTimes).toEqual(RULES.startTimes);
+  await expect(sheet.locator('#routine-time-1')).toHaveValue('14:00');
   await sheet.locator('#routine-per-day').selectOption('2');
   await expectClean(page, 'the rules at 390 px');
 
   // ── The preview: every paper placed, each class's date sheet in order ──
+  const replaces = (
+    await api<ExamRoutinePreview>(token, `/exams/${examId}/routine/preview`, {
+      method: 'POST',
+      json: RULES,
+    })
+  ).replaces;
   await sheet.getByTestId('routine-preview').click();
   await expect(sheet.getByTestId('routine-summary')).toHaveText(
     `${formatCount(expected.examDays.length, 'bn')}টি পরীক্ষার দিনে ` +
@@ -129,18 +211,15 @@ test('the owner drafts the date sheet from rules, previews it and applies it', a
   );
   await expect(sheet.getByTestId('routine-unplaced')).toHaveCount(0);
   await expect(sheet.getByTestId('routine-row')).toHaveCount(expected.slots.length);
-  const blocks = sheet.getByTestId('routine-class');
-  await expect(blocks).toHaveCount(exam.classes.length);
-  for (const [i, c] of exam.classes.entries()) {
-    const first = expected.slots.find((s) => c.subjects.some((x) => x.id === s.paperId))!;
-    const row = blocks.nth(i).getByTestId('routine-row').first();
-    await expect(row).toContainText(formatDate(first.date, 'bn', 'full'));
-    await expect(row).toContainText(formatWallClock(first.startTime, 'bn'));
-    await expect(row).toContainText(c.subjects.find((x) => x.id === first.paperId)!.subject.nameBn);
-  }
+  await expect(sheet.getByTestId('routine-class')).toHaveCount(exam.classes.length);
+  await expectFirstRows(page, exam, expected);
   await expectClean(page, 'the preview at 390 px');
 
-  // ── Apply: the sheet closes, and the routine has nothing to flag ──
+  // ── Apply: over the last exam's dates it asks first; the routine has nothing to flag ──
+  if (replaces > 0) {
+    await sheet.getByTestId('routine-apply').click();
+    await expect(sheet.getByTestId('routine-confirm')).toBeVisible();
+  }
   await sheet.getByTestId('routine-apply').click();
   await expect(sheet).toHaveCount(0);
   await expect(card.getByTestId('routine-clear')).toBeVisible();

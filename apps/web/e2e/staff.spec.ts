@@ -18,10 +18,22 @@ test('invite a teacher by phone; they accept after logging in; sections; deactiv
   await page.goto('/staff');
   const list = page.getByTestId('staff-list');
   await expect(list).toContainText('আব্দুল করিম');
-  // Yourself: no actions menu.
+  // Yourself: no actions menu (no role change, no deactivation). The one button is your RFID
+  // cards: an owner is staff and may hold one.
   const me = page.getByTestId('staff-card').filter({ hasText: '(আপনি)' });
-  await expect(me.getByRole('button')).toHaveCount(0);
+  await expect(me.getByTestId('staff-actions')).toHaveCount(0);
+  await expect(me.getByRole('button', { name: /: আরও কাজ$/ })).toHaveCount(0);
+  await expect(me.getByRole('button')).toHaveCount(1);
+  const myCards = me.getByTestId('staff-cards-open');
+  await expect(myCards).toHaveAccessibleName(/-এর কার্ড$/);
   await expectClean(page, 'staff list');
+  await myCards.tap();
+  const cardsDialog = page.getByTestId('staff-cards');
+  await expect(cardsDialog.getByRole('heading', { name: /^কার্ড: / })).toBeVisible();
+  await expect(cardsDialog.getByTestId('cards-panel')).toBeVisible();
+  await expectClean(page, 'own cards dialog');
+  await page.keyboard.press('Escape');
+  await expect(cardsDialog).toBeHidden();
 
   await page.getByTestId('add-staff').tap();
   const dialog = page.getByTestId('add-staff-dialog');
