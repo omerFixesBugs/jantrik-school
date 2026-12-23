@@ -314,6 +314,14 @@ Desktop (≥ 1024 px)                                Phone (< 1024 px)
   from 768 px), the light/dark toggle (from 640 px), the language toggle and the user menu.
 - **Phone header:** the menu button, the title with the academic year under it (one line,
   truncated), then search, language and the user menu; light/dark moves into the user menu.
+- **Help ("?"):** right after the title, only on a screen with a help page
+  (`src/components/help/help-button.tsx`, docs/help/README.md → In the app). A ghost icon button
+  that opens the page in the kit's sheet (full screen on a phone, 512 px on a desk); a draft page
+  carries a `warning` badge under the title. It sits there so that its late arrival (the route
+  index loads after the shell) moves nothing else in the bar. Under 390 px (360 px Androids
+  included, where it left the title two letters) it leaves the bar and the user menu's "সাহায্য"
+  opens the sheet, so the title keeps its room; the phone's year line has no icon, so the year's
+  number fits at 390 px.
 - **Skip link:** the first stop on every page jumps to `#main`.
 - **Loading:** `ShellSkeleton` draws the same frame (sidebar card, top bar, card skeletons).
 

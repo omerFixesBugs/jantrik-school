@@ -5,8 +5,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
   test: {
-    // perf/: the size budget script (check-budget.mjs) is plain Node.
-    include: ['src/**/*.test.ts', 'perf/**/*.test.mjs'],
+    // perf/ and scripts/: the size budget and the help pages' converter are plain Node.
+    include: ['src/**/*.test.ts', 'perf/**/*.test.mjs', 'scripts/**/*.test.mjs'],
     maxWorkers: process.env['CI'] ? undefined : 2,
   },
 });
