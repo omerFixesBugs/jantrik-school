@@ -22,6 +22,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
 import { AppCommands, PaletteButton } from '@/components/app-commands';
 import { Logo } from '@/components/brand';
+import { HelpButton } from '@/components/help/help-button';
 import { LanguageToggle } from '@/components/language-toggle';
 import { PersonAvatar } from '@/components/person-avatar';
 import { Button } from '@/components/ui/button';
@@ -570,6 +571,9 @@ function Shell({ context, children }: { context: MeContext; children: ReactNode 
             )}
           </div>
 
+          {/* This screen's help page, where it has one. Right after the title, so its arrival
+              (the route index loads after the shell) moves nothing else in the bar. */}
+          <HelpButton />
           <PaletteButton onClick={() => setPaletteOpen(true)} />
           {yearText && (
             // A fact, not a control: plain text, so it never looks clickable.
