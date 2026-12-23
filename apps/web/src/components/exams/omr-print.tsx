@@ -52,7 +52,9 @@ export function OmrPrintScreen() {
     blank >= 0 &&
     blank <= OMR_LIMITS.blankSheets;
   const print = useExamQuery<OmrPrintView>(
-    valid ? `/exams/${examId}/subjects/${subject}/omr/print?sectionId=${section}` : null,
+    valid
+      ? `/exams/${examId}/subjects/${encodeURIComponent(subject)}/omr/print?sectionId=${encodeURIComponent(section)}`
+      : null,
   );
   const data = print.data;
   const locale = useLocale() as Locale;
@@ -61,7 +63,7 @@ export function OmrPrintScreen() {
       <div className="flex flex-col gap-(--section-gap)">
         <div className="flex flex-wrap items-center gap-3 print:hidden">
           <Link
-            href={`/exams/${examId}/omr?subject=${subject}&tab=print&section=${section}`}
+            href={`/exams/${examId}/omr?${new URLSearchParams({ subject, tab: 'print', section })}`}
             className="text-muted-foreground hover:text-foreground inline-flex min-h-(--control-h) items-center gap-1 text-sm"
           >
             <ChevronLeftIcon aria-hidden className="size-4 rtl:rotate-180" />

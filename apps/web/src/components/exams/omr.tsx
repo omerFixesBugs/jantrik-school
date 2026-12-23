@@ -10,6 +10,7 @@ import {
   formatMarks,
   formatOmrLine,
   omrAnswerLabel,
+  omrOverwrite,
   omrSetLabel,
   omrStamps,
   parseOmrLine,
@@ -19,9 +20,13 @@ import {
   type OmrConfirmInput,
   type OmrConfirmResult,
   type OmrCsvPreview,
+  type OmrKeyInUse,
+  type OmrKeyUse,
   type OmrKeyView,
   type OmrPartView,
   type OmrPreviewRow,
+  type OmrRescoreInput,
+  type OmrRescoreResult,
   type OmrResultsView,
   type OmrSetCode,
   type OmrSubjectView,
@@ -69,6 +74,13 @@ function useOmrErrors() {
     NO_MCQ_PART: t('noMcq'),
     OMR_KEY_NOT_YOURS: t('keys.noAccess'),
     ARCHIVED: t('keys.archived'),
+    MARKS_CHANGED: t('results.marksChanged'),
+    KEY_IN_USE: (e: ApiError) =>
+      t('keys.inUse', {
+        sections: ((e.body as { sections?: OmrKeyInUse[] })?.sections ?? [])
+          .map((x) => x.name)
+          .join(', '),
+      }),
     NO_KEY_FOR_SET: (e: ApiError) =>
       t('results.noKeyForSet', {
         set: omrSetLabel(((e.body as { setCode?: OmrSetCode })?.setCode ?? 'A') as OmrSetCode),
@@ -457,6 +469,7 @@ function KeysPanel({
       <ul className="flex flex-col divide-y">
         {OMR_SET_CODES.map((code) => {
           const key = part.keys.find((k) => k.setCode === code) ?? null;
+          const use = part.used.find((u) => u.setCode === code) ?? null;
           return (
             <li key={code} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -477,6 +490,11 @@ function KeysPanel({
                       })}
                     </p>
                   )}
+                  {use && (
+                    <p className="text-muted-foreground text-xs">
+                      {t('confirmed', { count: formatCount(use.confirmed, locale) })}
+                    </p>
+                  )}
                 </div>
                 {data.can.editKeys && editing !== code && (
                   <Button
@@ -495,12 +513,16 @@ function KeysPanel({
                   {formatOmrLine(key.answers)}
                 </p>
               )}
+              {use && (
+                <RescoreBanner base={base} part={part} use={use} canRescore={data.can.results} />
+              )}
               {editing === code && (
                 <KeyEditor
                   base={base}
                   part={part}
                   setCode={code}
                   current={key}
+                  use={use}
                   startCount={key?.questionCount ?? defaultCount(data, part)}
                   onDone={() => setEditing(null)}
                 />
@@ -530,6 +552,7 @@ function KeyEditor({
   part,
   setCode,
   current,
+  use,
   startCount,
   onDone,
 }: {
@@ -537,6 +560,8 @@ function KeyEditor({
   part: OmrPartView;
   setCode: OmrSetCode;
   current: OmrKeyView | null;
+  /** The set's confirmed answers: a change leaves their marks to re-score. */
+  use: OmrKeyUse | null;
   startCount: number;
   onDone: () => void;
 }) {
@@ -614,6 +639,11 @@ function KeyEditor({
           {t('missing', { n: formatCount(missing + 1, locale) })}
         </p>
       )}
+      {use && (
+        <p className="text-muted-foreground text-sm">
+          {t('changeNote', { count: formatCount(use.confirmed, locale) })}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={save.isPending} data-testid="omr-key-save">
           {t('save')}
@@ -623,6 +653,89 @@ function KeyEditor({
         </Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * A set whose confirmed marks an earlier key worked out (ET-3a.11): said, with the re-score that
+ * writes today's key's marks (a submitted or locked sheet, or a mark changed on the sheet since,
+ * is said in the answer).
+ */
+function RescoreBanner({
+  base,
+  part,
+  use,
+  canRescore,
+}: {
+  base: string;
+  part: OmrPartView;
+  use: OmrKeyUse;
+  canRescore: boolean;
+}) {
+  const t = useTranslations('exams.omr.rescore');
+  const tSheet = useTranslations('exams.common.sheetStatus');
+  const locale = useLocale() as Locale;
+  const { client } = useAuth();
+  const errors = useOmrErrors();
+  const key = part.keys.find((k) => k.setCode === use.setCode) ?? null;
+  // One submission per re-score: a retry after a lost answer writes nothing again.
+  const [submissionId, setSubmissionId] = useState(() => randomId());
+  const run = useExamMutation(
+    (input: OmrRescoreInput) =>
+      client.api<OmrRescoreResult>(`${base}/keys/rescore`, { method: 'POST', json: input }),
+    {
+      success: (out) =>
+        [
+          t('done', { count: formatCount(out.marksChanged, locale) }),
+          ...(out.kept > 0 ? [t('kept', { count: formatCount(out.kept, locale) })] : []),
+          ...out.refused.map((r) =>
+            t('refused', {
+              section: r.name,
+              status: tSheet(r.status),
+              count: formatCount(r.count, locale),
+            }),
+          ),
+          ...(out.notYours > 0
+            ? [t('notYours', { count: formatCount(out.notYours, locale) })]
+            : []),
+        ].join(' '),
+      onSuccess: () => setSubmissionId(randomId()),
+      errors,
+      refreshOnError: true,
+    },
+  );
+  if (!key || use.rescore === 0) return null;
+  return (
+    <Alert data-testid={`omr-rescore-${use.setCode}`}>
+      <AlertDescription className="flex flex-col gap-2">
+        <span>
+          {t('text', {
+            count: formatCount(use.rescore, locale),
+            set: omrSetLabel(use.setCode),
+          })}
+        </span>
+        {canRescore ? (
+          <Button
+            variant="outline"
+            className="self-start"
+            disabled={run.isPending}
+            onClick={() =>
+              run.mutate({
+                partKey: part.key,
+                setCode: use.setCode,
+                submissionId,
+                updatedAt: key.updatedAt,
+              })
+            }
+            data-testid="omr-rescore"
+          >
+            {t('button')}
+          </Button>
+        ) : (
+          <span>{t('notOpen')}</span>
+        )}
+      </AlertDescription>
+    </Alert>
   );
 }
 
@@ -669,6 +782,10 @@ function ResultsPanel({
           testId="omr-results-mode"
         />
       </div>
+      {data.can.results &&
+        part.used.map((use) => (
+          <RescoreBanner key={use.setCode} base={base} part={part} use={use} canRescore />
+        ))}
       {!data.can.results ? (
         <Alert>
           <AlertDescription>{t('notOpen')}</AlertDescription>
@@ -757,6 +874,15 @@ function TypedResults({
                       right: formatCount(s.scan.score.right, locale),
                     })}`}
                 </p>
+                {s.scan && s.scan.state !== 'CURRENT' && (
+                  <p className="text-warning text-sm" data-testid="omr-student-state">
+                    {s.scan.state === 'RESCORE'
+                      ? t('stateRescore', {
+                          marks: formatMarks(s.scan.score?.scoreH ?? 0, locale),
+                        })
+                      : t('stateChanged', { marks: formatMarks(s.scan.writtenH, locale) })}
+                  </p>
+                )}
               </div>
               {editable && open !== s.studentId && (
                 <Button
@@ -820,7 +946,11 @@ function StudentAnswers({
   const [submissionId, setSubmissionId] = useState(() => randomId());
   const [next, setNext] = useState(false);
   const [lineBad, setLineBad] = useState(false);
+  const [overAbsent, setOverAbsent] = useState(false);
   const score = scoreOmr(answers, key.answers, part.fullMarks);
+  // What the save writes over (ET-3a.10): an absent only when ticked; a typed mark, said.
+  const over = omrOverwrite(student.mark, student.scan?.writtenH ?? null, score.scoreH);
+  const blocked = lineBad || (over === 'ABSENT' && !overAbsent);
   const pickSet = (code: OmrSetCode) => {
     const k = part.keys.find((x) => x.setCode === code)!;
     setSetCode(code);
@@ -832,9 +962,11 @@ function StudentAnswers({
       client.api<OmrConfirmResult>(`${base}/results/confirm`, { method: 'POST', json: input }),
     {
       success: (out) =>
-        out.marksChanged === 0 && !out.replayed
-          ? t('unchanged')
-          : t('saved', { marks: formatMarks(out.results[0]!.scoreH, locale) }),
+        out.keptAbsent > 0
+          ? t('keptAbsent')
+          : out.marksChanged === 0 && !out.replayed
+            ? t('unchanged')
+            : t('saved', { marks: formatMarks(out.results[0]!.scoreH, locale) }),
       onSuccess: () => {
         setSubmissionId(randomId());
         if (next && onNext) onNext();
@@ -851,8 +983,18 @@ function StudentAnswers({
       partKey: part.key,
       submissionId,
       source: 'TYPED',
-      entries: [{ studentId: student.studentId, setCode, answers }],
-      keys: omrStamps(view.keys),
+      entries: [
+        {
+          studentId: student.studentId,
+          setCode,
+          answers,
+          // The mark this screen shows: the save is refused if the sheet's moved on meanwhile.
+          mark: student.mark,
+          ...(over === 'ABSENT' && overAbsent ? { overwriteAbsent: true } : {}),
+        },
+      ],
+      // The keys this screen scored with.
+      keys: omrStamps(part.keys),
     });
   };
   return (
@@ -892,10 +1034,27 @@ function StudentAnswers({
           )
         </span>
       </p>
+      {over === 'TYPED' && student.mark?.scoreH != null && (
+        <p className="text-warning text-sm" data-testid="omr-answers-over">
+          {t('overTyped', { marks: formatMarks(student.mark.scoreH, locale) })}
+        </p>
+      )}
+      {over === 'ABSENT' && (
+        <label className="flex min-h-(--control-h) items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="accent-primary size-4 shrink-0"
+            checked={overAbsent}
+            onChange={(e) => setOverAbsent(e.target.checked)}
+            data-testid="omr-answers-over-absent"
+          />
+          {t('overAbsent')}
+        </label>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button
           onClick={() => submit(false)}
-          disabled={save.isPending || lineBad}
+          disabled={save.isPending || blocked}
           data-testid="omr-answers-save"
         >
           {t('save')}
@@ -904,7 +1063,7 @@ function StudentAnswers({
           <Button
             variant="outline"
             onClick={() => submit(true)}
-            disabled={save.isPending || lineBad}
+            disabled={save.isPending || blocked}
           >
             {t('saveNext')}
           </Button>
@@ -936,13 +1095,18 @@ function CsvResults({
   const message = useExamError();
   const [local, setLocal] = useState<string | null>(null);
   const [submissionId, setSubmissionId] = useState(() => randomId());
+  /** The absent students whose rows are to be written over them (ticked per row, ET-3a.10). */
+  const [overAbsent, setOverAbsent] = useState<ReadonlySet<string>>(new Set());
   const read = useMutation({
     mutationFn: (csv: string) =>
       client.api<OmrCsvPreview>(`${base}/results/preview`, {
         method: 'POST',
         json: { sectionId: view.section.id, partKey: part.key, csv },
       }),
-    onSuccess: () => setSubmissionId(randomId()),
+    onSuccess: () => {
+      setSubmissionId(randomId());
+      setOverAbsent(new Set());
+    },
     onError: (e) => {
       const own = e instanceof ApiError && e.code ? errors[e.code as keyof typeof errors] : null;
       toast.error(typeof own === 'string' ? own : message(e));
@@ -956,9 +1120,21 @@ function CsvResults({
     (input: OmrConfirmInput) =>
       client.api<OmrConfirmResult>(`${base}/results/confirm`, { method: 'POST', json: input }),
     {
-      success: (out) => t('saved', { count: formatCount(out.marksChanged, locale) }),
+      success: (out) =>
+        [
+          t('saved', { count: formatCount(out.marksChanged, locale) }),
+          ...(out.keptAbsent > 0
+            ? [t('keptAbsent', { count: formatCount(out.keptAbsent, locale) })]
+            : []),
+        ].join(' '),
       onSuccess: () => read.reset(),
-      errors,
+      // A mark changed on the sheet since the file was read: it is read again, rows and all.
+      onError: (e) => {
+        if (e instanceof ApiError && e.code === 'MARKS_CHANGED' && read.variables) {
+          read.mutate(read.variables);
+        }
+      },
+      errors: { ...errors, MARKS_CHANGED: t('marksChanged') },
       refreshOnError: true,
     },
   );
@@ -1089,15 +1265,43 @@ function CsvResults({
                   {r.score && (
                     <span>
                       · {omrSetLabel(r.setCode!)} · {formatMarks(r.score.scoreH, locale)}
-                      {r.replaces && r.mark?.scoreH != null && (
-                        <span className="text-muted-foreground">
+                      {r.overwrites === 'TYPED' && r.mark?.scoreH != null ? (
+                        <span className="text-warning" data-testid="omr-csv-over-typed">
                           {' '}
-                          ({t('replaces', { marks: formatMarks(r.mark.scoreH, locale) })})
+                          ({t('overTyped', { marks: formatMarks(r.mark.scoreH, locale) })})
                         </span>
+                      ) : (
+                        r.replaces &&
+                        r.mark?.scoreH != null && (
+                          <span className="text-muted-foreground">
+                            {' '}
+                            ({t('replaces', { marks: formatMarks(r.mark.scoreH, locale) })})
+                          </span>
+                        )
                       )}
                     </span>
                   )}
                 </p>
+                {r.score && r.student && r.overwrites === 'ABSENT' && (
+                  <label className="flex min-h-(--control-h) items-center gap-2">
+                    <input
+                      type="checkbox"
+                      className="accent-primary size-4 shrink-0"
+                      checked={overAbsent.has(r.student.studentId)}
+                      onChange={(e) => {
+                        const id = r.student!.studentId;
+                        setOverAbsent((was) => {
+                          const next = new Set(was);
+                          if (e.target.checked) next.add(id);
+                          else next.delete(id);
+                          return next;
+                        });
+                      }}
+                      data-testid="omr-csv-over-absent"
+                    />
+                    {t('overAbsent')}
+                  </label>
+                )}
                 {r.problems.map((p, i) => (
                   <p key={i} className="text-destructive">
                     {problemText(p)}
@@ -1120,6 +1324,9 @@ function CsvResults({
                     studentId: r.student!.studentId,
                     setCode: r.setCode!,
                     answers: r.answers,
+                    // The mark the preview showed: refused if the sheet's moved on meanwhile.
+                    mark: r.mark,
+                    ...(overAbsent.has(r.student!.studentId) ? { overwriteAbsent: true } : {}),
                   })),
                   keys: omrStamps(preview.keys),
                 })

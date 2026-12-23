@@ -51,7 +51,19 @@
       "fromPaperConfirm": "Fill the keys",
       "filled": "The keys are filled from the question paper.",
       "noAccess": "Only the office and the subject's teachers of an active section see the keys and enter OMR results. You can print the sheets; type the marks on the marks sheet.",
-      "archived": "The exam is archived: its keys no longer change."
+      "archived": "The exam is archived: its keys no longer change.",
+      "confirmed": "Answers confirmed with this key: {count}",
+      "changeNote": "{count} students’ answers were marked with this key. After a change, re-score their marks (it is offered under the key).",
+      "inUse": "A submitted or locked marks sheet has marks of this key (section {sections}). The office returns the sheet first; then change the key and re-score."
+    },
+    "rescore": {
+      "text": "{count} marks of set {set} were worked out with an earlier key.",
+      "button": "Re-score with this key",
+      "notOpen": "Marks are re-scored while the exam is open.",
+      "done": "Re-scored: {count} marks changed.",
+      "kept": "{count} marks changed on the marks sheet since are left as they are.",
+      "refused": "Section {section}: the sheet is {status}, so its {count} marks are not re-scored; the office returns it first.",
+      "notYours": "{count} marks are in other teachers’ sections."
     },
     "results": {
       "hint": "Type each student's answers from the sheet, or import a CSV. Only the MCQ part of the marks sheet changes.",
@@ -86,7 +98,13 @@
       "noKeyForSet": "Set {set} has no key yet.",
       "wrongCount": "The answers do not match the key's questions. Reload and try again.",
       "unknownStudent": "A student does not sit this subject in this section any more. Reload and try again.",
-      "readOnly": "The marks sheet is {status}: answers are shown, not changed."
+      "readOnly": "The marks sheet is {status}: answers are shown, not changed.",
+      "marksChanged": "A mark changed on the marks sheet meanwhile. The marks now are shown: check them and save again.",
+      "stateRescore": "Worked out with an earlier key: this key gives {marks}. Re-score above.",
+      "stateChanged": "The mark on the sheet is not the OMR’s ({marks}): it was changed there.",
+      "overTyped": "This writes over the mark typed on the marks sheet ({marks}).",
+      "overAbsent": "The student is marked absent. Write the OMR marks over it",
+      "keptAbsent": "The student is marked absent: nothing was saved."
     },
     "csv": {
       "file": "CSV file",
@@ -120,7 +138,11 @@
       "row_NO_KEY_FOR_SET": "This set has no key yet.",
       "row_BAD_ANSWER": "Question {question}: “{text}” is not an answer.",
       "row_MISSING_ANSWERS": "{count} answers, but the key has {needed} questions.",
-      "row_TOO_MANY_ANSWERS": "{count} answers past the key's {needed} questions."
+      "row_TOO_MANY_ANSWERS": "{count} answers past the key's {needed} questions.",
+      "overTyped": "writes over {marks} typed on the marks sheet",
+      "overAbsent": "Marked absent: write these marks over it",
+      "keptAbsent": "{count} absent students were kept absent.",
+      "marksChanged": "A mark changed on the marks sheet meanwhile, so the file is read again. Check the rows and save again."
     },
     "print": {
       "hint": "A4, one sheet per student with the name, roll and code filled in, and blank sheets for the rest.",
