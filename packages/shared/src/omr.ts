@@ -152,6 +152,46 @@ export function scoreOmr(
   return { right, wrong, blank, multi, scoreH };
 }
 
+/**
+ * What a confirm writes over (ET-3a.10), said on the row before it is confirmed. `ABSENT`: the
+ * student is marked absent; the confirm keeps it unless the row says to write over it. `TYPED`: a
+ * mark these answers did not write (typed on the marks sheet, or changed there after a confirm).
+ * Null: no mark, the mark the student's confirmed answers wrote (`written`), or the same mark as
+ * the new score (`next`).
+ */
+export type OmrOverwrite = 'ABSENT' | 'TYPED';
+
+export function omrOverwrite(
+  mark: MarkCell | null,
+  written: number | null,
+  next?: number | null,
+): OmrOverwrite | null {
+  if (!mark) return null;
+  if (mark.absent) return 'ABSENT';
+  if (mark.scoreH === null || mark.scoreH === written || mark.scoreH === next) return null;
+  return 'TYPED';
+}
+
+/**
+ * A student's confirmed answers against the marks sheet today (ET-3a.11). `CURRENT`: the mark is
+ * the answers' score against today's key. `RESCORE`: the key changed since the confirm and the
+ * mark is still what the confirm wrote (`writtenH`): a re-score writes today's (`todayH`).
+ * `MARK_CHANGED`: neither (changed on the marks sheet, cleared, or absent): left to the teacher.
+ * No key today (`todayH` null): current while the mark is what was written.
+ */
+export type OmrScanState = 'CURRENT' | 'RESCORE' | 'MARK_CHANGED';
+
+export function omrScanState(
+  mark: MarkCell | null,
+  writtenH: number,
+  todayH: number | null,
+): OmrScanState {
+  const h = mark && !mark.absent ? mark.scoreH : null;
+  if (h === null) return 'MARK_CHANGED';
+  if (h === (todayH ?? writtenH)) return 'CURRENT';
+  return h === writtenH ? 'RESCORE' : 'MARK_CHANGED';
+}
+
 // ─────────────────────────── The results CSV ───────────────────────────
 
 /**
@@ -416,6 +456,8 @@ export interface OmrPreviewRow {
   mark: MarkCell | null;
   /** The student already has confirmed answers that this replaces. */
   replaces: boolean;
+  /** What the confirm writes over, said on the row (ET-3a.10; `omrOverwrite`). */
+  overwrites: OmrOverwrite | null;
   problems: OmrRowProblem[];
 }
 
@@ -430,7 +472,8 @@ export function checkOmrRows(
     keys: ReadonlyMap<OmrSetCode, readonly number[]>;
     fullMarks: number;
     marks?: ReadonlyMap<string, MarkCell>;
-    confirmed?: ReadonlySet<string>;
+    /** The students' confirmed answers: the MCQ mark each confirm wrote (hundredths). */
+    scans?: ReadonlyMap<string, number>;
   },
 ): OmrPreviewRow[] {
   const byRoll = new Map<number, OmrStudentRef>();
@@ -468,15 +511,19 @@ export function checkOmrRows(
       if (extra > 0) problems.push({ code: 'TOO_MANY_ANSWERS', count: extra, needed: key.length });
       answers = row.answers.slice(0, key.length);
     }
+    const score = problems.length === 0 && key ? scoreOmr(answers, key, ctx.fullMarks) : null;
+    const mark = student ? (ctx.marks?.get(student.studentId) ?? null) : null;
+    const written = student ? (ctx.scans?.get(student.studentId) ?? null) : null;
     return {
       line: row.line,
       given: { roll: row.roll, code: row.code, set: row.set },
       student,
       setCode: row.setCode,
       answers,
-      score: problems.length === 0 && key ? scoreOmr(answers, key, ctx.fullMarks) : null,
-      mark: student ? (ctx.marks?.get(student.studentId) ?? null) : null,
-      replaces: student ? (ctx.confirmed?.has(student.studentId) ?? false) : false,
+      score,
+      mark,
+      replaces: written !== null,
+      overwrites: omrOverwrite(mark, written, score?.scoreH ?? null),
       problems,
     };
   });
@@ -502,6 +549,17 @@ export interface OmrPartView {
   nameEn: string;
   fullMarks: number;
   keys: OmrKeyView[];
+  /** The sets with confirmed answers, and how many marks a key change left to re-score. */
+  used: OmrKeyUse[];
+}
+
+/** A set's key in use (ET-3a.11). */
+export interface OmrKeyUse {
+  setCode: OmrSetCode;
+  /** Students of every section with confirmed answers of this set. */
+  confirmed: number;
+  /** Of them, marks the confirm wrote that today's key scores otherwise: a re-score rewrites them. */
+  rescore: number;
 }
 
 /** A locked question paper of the exam subject whose sets can fill a part's keys (ET-3a.9). */
@@ -571,6 +629,10 @@ export interface OmrScanView {
   enteredBy: PersonRef | null;
   /** Scored against the set's key today (null: the set has no key now). */
   score: OmrScore | null;
+  /** The MCQ mark the confirm wrote (hundredths). */
+  writtenH: number;
+  /** The mark on the sheet against the answers and today's key (`omrScanState`). */
+  state: OmrScanState;
 }
 
 /** A key as a preview or a confirm used it: a confirm refuses a key changed since (409 KEY_CHANGED). */
@@ -611,10 +673,40 @@ export interface OmrCsvPreview {
 export interface OmrConfirmResult {
   /** A retry of the last confirm: answered from what it saved, nothing written again. */
   replayed: boolean;
-  results: { studentId: string; scoreH: number; changed: boolean }[];
+  /** `keptAbsent`: the student is absent and the entry did not say to write over it (ET-3a.10). */
+  results: { studentId: string; scoreH: number; changed: boolean; keptAbsent: boolean }[];
   /** Students whose MCQ mark changed. */
   marksChanged: number;
+  /** Students kept absent: nothing written for them, their answers not kept. */
+  keptAbsent: number;
   sheet: { id: string; status: MarkSheetStatus; version: number };
+}
+
+/** A student's MCQ mark as it is now: the 409 MARKS_CHANGED body's `marks` (ET-3a.10). */
+export interface OmrMarkNow {
+  studentId: string;
+  mark: MarkCell | null;
+}
+
+/** POST …/omr/keys/rescore (ET-3a.11): a set's confirmed answers scored again with today's key. */
+export interface OmrRescoreResult {
+  /** A retry of the same re-score: nothing written again. */
+  replayed: boolean;
+  /** Marks rewritten with today's key. */
+  marksChanged: number;
+  /** Sheets submitted or locked: nothing written there (the office returns them first). */
+  refused: { sectionId: string; name: string; status: MarkSheetStatus; count: number }[];
+  /** Marks changed on the marks sheet since the confirm (or absent): left as they are. */
+  kept: number;
+  /** Marks in sections that are not the caller's (a teacher re-scores their own). */
+  notYours: number;
+}
+
+/** A section whose sheet holds marks of a key: the 409 KEY_IN_USE body's `sections`. */
+export interface OmrKeyInUse {
+  id: string;
+  name: string;
+  status: MarkSheetStatus;
 }
 
 /** GET …/omr/print?sectionId=: what the sheets print besides the part and its questions. */

@@ -58,10 +58,18 @@ export const omrPreviewSchema = z.strictObject({
 });
 export type OmrPreviewInput = z.input<typeof omrPreviewSchema>;
 
+/** A mark as the screens show it: hundredths, or absent. */
+const markCell = z.strictObject({
+  scoreH: z.number().int().min(0).max(1_000_000).nullable(),
+  absent: z.boolean(),
+});
+
 /**
  * POST …/omr/results/confirm: students' answers, typed or from a previewed CSV, scored against the
  * keys sent (as the screen showed them; 409 KEY_CHANGED otherwise) and written into the MCQ part
  * through the marks sheet's save, with its `submissionId` (a retry is answered from what it saved).
+ * Each entry says the MCQ mark the screen showed (`mark`, null: none; 409 MARKS_CHANGED when it
+ * moved on) and whether to write over an absent (`overwriteAbsent`; else it is kept, ET-3a.10).
  */
 export const omrConfirmSchema = z.strictObject({
   sectionId: id,
@@ -69,7 +77,15 @@ export const omrConfirmSchema = z.strictObject({
   submissionId: id,
   source: z.enum(['TYPED', 'CSV']),
   entries: z
-    .array(z.strictObject({ studentId: id, setCode, answers }))
+    .array(
+      z.strictObject({
+        studentId: id,
+        setCode,
+        answers,
+        mark: markCell.nullable(),
+        overwriteAbsent: z.boolean().optional(),
+      }),
+    )
     .min(1)
     .max(L.entries)
     .refine(
@@ -80,3 +96,16 @@ export const omrConfirmSchema = z.strictObject({
 });
 export type OmrConfirmInput = z.input<typeof omrConfirmSchema>;
 export type OmrConfirm = z.output<typeof omrConfirmSchema>;
+
+/**
+ * POST …/omr/keys/rescore (ET-3a.11): a set's confirmed answers scored again with its key as the
+ * screen showed it (409 KEY_CHANGED otherwise), through the marks sheet's save of each section.
+ */
+export const omrRescoreSchema = z.strictObject({
+  partKey,
+  setCode,
+  submissionId: id,
+  updatedAt: stamp,
+});
+export type OmrRescoreInput = z.input<typeof omrRescoreSchema>;
+export type OmrRescore = z.output<typeof omrRescoreSchema>;
