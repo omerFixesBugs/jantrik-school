@@ -209,6 +209,14 @@ empty>:<backend pid>:<transaction start in µs>:<HMAC-SHA256, hex>`, set with
   download names its person, `institute_exports_downloads`). **A new check that lets our own
   jobs through without a person tests `(SELECT app_current_is_job())`, never only
   `app_current_user_id() IS NULL`.** Tests: next to each table, `kiosk-context.test.ts`.
+- **What a check costs** (review round 2 of #185, `20261223210000_kiosk_context_reads`): each
+  accessor call checks the signature again, about 55 µs, so a check that runs for every row asks
+  as few questions as it can. Those above read the person first, as before 9c, and ask
+  `app_current_is_job()` only when there is no person (a person's context is never a job's).
+  Measured on the scratch database (medians of 7): 5,000 broadcast targets inserted by a person
+  take 995 ms, as before 9c (1026 ms; 1266 ms in round 1); by a job 957 ms (680 ms before 9c; no
+  job writes targets today). An accessor returning the whole context in one call was slower (a
+  SQL function returning a record is not inlined, 1443 ms) and was dropped.
 - **The key** (`app_context_key`, one row) is made by its migration from `pg_strong_random`; every
   database has its own, and the migration file holds no secret. Only the owner and `jantrik_auth`
   may read the table. `auth_context_key()` returns it to **`jantrik_login_app` only** (the
@@ -792,8 +800,9 @@ updated_at)` only, **no DELETE** (a revoked login keeps its row); `jantrik_inges
   - **`kiosk_credentials_guard`** (review of #185, in the style of P1-J8k): a login is paired
     (INSERT) only in a person's context, by an active OWNER or ADMIN of the institute who is its
     `created_by_id`, active and unused (`KIOSK_LOGIN_MAKER`, `KIOSK_LOGIN_FRESH`); revoked once,
-    never back nor changed (`KIOSK_LOGIN_STAYS_REVOKED`), by the signed person naming themself, a
-    job naming no one, or the login itself naming no one (`KIOSK_LOGIN_REVOKER`); a use
+    never back nor changed (`KIOSK_LOGIN_STAYS_REVOKED`), by the signed person naming themself
+    as an active OWNER or ADMIN (review round 2), a job naming no one, or the login itself naming
+    no one (`KIOSK_LOGIN_REVOKER`); a use
     (`last_used_at`, `last_ip`) recorded by the login itself or a job (`KIOSK_LOGIN_USE`). So an
     injection anywhere in the institute plants no login and brings none back.
   - **`kiosk_store_punches` and `kiosk_seen` read the login from the context**

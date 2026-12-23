@@ -539,6 +539,16 @@ deploy/compose.sh up -d
 With both stopped, requests fail only while they are down (the web app retries). The restore
 check (`deploy/backup/restore-check.sh`) signs the new kind too.
 
+- **No way back without the backup:** once `migrate` has run, the previous release cannot run
+  against the database (it refuses that release's `v1:…` contexts), so going back means
+  restoring the backup taken first ([12. Backups](#12-backups)), not checking out the old tag.
+- **The new API does not refuse to start before `migrate`:** it has no start-up check for this.
+  Started first, it fails every institute transaction ("invalid request context") until the
+  migration has run, so keep the order above.
+- Every statement of its two migrations can run again: after a failure half-way,
+  `prisma migrate resolve --rolled-back 20261223120000_kiosk_context_kind` (or
+  `20261223210000_kiosk_context_reads`, whichever stopped), then `migrate` again.
+
 ## 12. Backups
 
 `deploy/compose.sh run --rm backup` runs [`deploy/backup/backup.sh`](../deploy/backup/backup.sh):

@@ -1649,12 +1649,16 @@ with it.
     old overloads dropped): with a person, as 9b-2; in a kiosk context, the login must be an
     active one of that kiosk in the context's institute; else (a job's context included) 42501
     `KIOSK_NO_CONTEXT`. `jantrik_ingest` (their owner) may read four columns of the new table.
-    The guard first finds the login by its token in a job context (one fixed query), then runs the
-    request in the login's own context, which reads the row again by id and token.
+    The guard first finds the login by its token in a job context (one fixed query, read-only),
+    then runs the request in the login's own context, which reads the row again by id and token,
+    and writes the login's use last (review round 2: the kiosk's row is always locked before the
+    login's, so a revoke racing a tablet's request cannot deadlock; a login revoked meanwhile
+    fails the request, 401, and nothing of it is kept).
   - **The table's guard trigger:** a login is made only in a person's context, by an active OWNER
     or ADMIN, naming them as its maker, unused and unrevoked; once revoked it stays revoked;
-    `revoked_by_id` is the signed person, or none in a job's context or the login's own (a tablet
-    paired again); `last_used_at` and `last_ip` are written only by the login itself or a job.
+    `revoked_by_id` is the signed person (an active OWNER or ADMIN, review round 2), or none in a
+    job's context or the login's own (a tablet paired again); `last_used_at` and `last_ip` are
+    written only by the login itself or a job.
   - **Pairing:** `POST /attendance/devices/:id/kiosk-pairing` (OWNER/ADMIN, a name for the tablet)
     answers a code, its expiry and the pairing's id; a new code replaces the kiosk's last one.
     **The code is 12 characters of Crockford base32** (about 60 bits; upper case, no I, L, O or

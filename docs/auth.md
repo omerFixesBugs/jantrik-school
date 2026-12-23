@@ -620,7 +620,8 @@ login) has a credential of its own, the only one in the API that is not a person
   `KioskTransaction`
   ([`kiosk-transaction.service.ts`](../apps/api/src/tenancy/kiosk-transaction.service.ts)) finds
   the login by its token's hash through RLS, so only in the institute the cookie names (one fixed
-  statement in that institute's job context), then runs the request in one RLS transaction
+  statement in that institute's job context, in a read-only transaction), then runs the request
+  in one RLS transaction
   signed as that kiosk login (`withContext({ tenantId, kioskCredentialId })`, kind `kiosk`:
   [database.md](database.md) → The request context). The database tells it from our own jobs, so
   no check that lets a job through without a person lets it through (review of #185). In it the
@@ -630,18 +631,23 @@ login) has a credential of its own, the only one in the API that is not a person
   **kiosk principal** (`RequestContext.kiosk`; `requirePrincipal()` still throws, so no person's
   service can run by mistake), and `kiosk_store_punches` and `kiosk_seen` read the login from the
   signed context and check it again. `last_used_at` and `last_ip` are written at most every 5
-  minutes, by the login itself.
+  minutes, by the login itself, **after the handler** (review round 2 of #185): every path locks
+  the kiosk's row before the login's (taps, the heartbeat, revoking, switching the kiosk off), so
+  none deadlocks with another. Only an unrevoked login's use is written: a login revoked while its
+  request ran makes the request fail (401) and roll back, so none of its taps is stored.
 - **Revoking** is immediate: the row's `revoked_at` (the database refuses the login from the next
   request on) and, after the commit, the token's hash on the deny-list for 24 hours (refused
   before any database work). Revoking takes the kiosk's row lock, as a batch of taps does, so no
   batch is stored after the revoke commits. Switching the kiosk off revokes all its logins.
-  A revoked login is never active again (`kiosk_credentials_guard`).
+  A revoked login is never active again, and a person revokes one only as an active OWNER or
+  ADMIN (`kiosk_credentials_guard`).
 - **Pairing** (`POST /kiosk/pair`, no session; `KioskPairController`): the same client header,
   Fetch Metadata and JSON-only; wrong codes throttled per address (an IPv4 address or an IPv6
   /64, /56 and /48), never per code or institute, so nobody can lock a real pairing out.
 - Tests: `kiosk-login.e2e-spec.ts` (the cookie, the guard, the routes, revocation, the limits,
-  and `/kiosk` under Fetch Metadata and JSON-only); in `@jantrik/db`, `kiosk-context.test.ts`
-  (the kind, the guard) and the checks next to their tables.
+  and `/kiosk` under Fetch Metadata and JSON-only; a revoke or a switch-off racing a tablet's
+  request: no deadlock, no tap stored); in `@jantrik/db`, `kiosk-context.test.ts` (the kind, the
+  guard) and the checks next to their tables.
 
 ## Requests from other sites
 
