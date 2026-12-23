@@ -263,6 +263,111 @@ export class MarkSheetService {
     return { ...(await this.view(ctx, caller)), replayed: false };
   }
 
+  /**
+   * One part's marks for some students of a sheet (exam tools part 3a: the MCQ part scored from
+   * OMR answers), written through the save's own steps: the same access check, locks, roster,
+   * `submissionId` replay and audit row (with `source`). Unlike a teacher's save it never changes
+   * the sheet's state: a submitted sheet is refused like a locked one (ET-3a.6), and the other
+   * students and parts are left as they are. Call it inside the request's transaction.
+   */
+  async savePart(input: {
+    examSubjectId: string;
+    sectionId: string;
+    submissionId: string;
+    key: string;
+    cells: { studentId: string; scoreH: number }[];
+    source: 'OMR';
+  }): Promise<{
+    replayed: boolean;
+    changed: Set<string>;
+    sheet: { id: string; status: MarkSheetView['sheet']['status']; version: number };
+  }> {
+    const caller = await this.access.caller();
+    const loaded = await this.load(input.examSubjectId, input.sectionId, caller);
+    const tx = this.db.tx;
+    await this.lockForMarks(loaded);
+    const ctx = await this.withRoster(loaded);
+    await tx.examMarkSheet.createMany({
+      data: [
+        {
+          tenantId: this.tenantId,
+          examId: ctx.exam.id,
+          examSubjectId: ctx.examSubject.id,
+          classLevelId: ctx.examSubject.classLevelId,
+          sectionId: ctx.section.id,
+        },
+      ],
+      skipDuplicates: true,
+    });
+    const sheet = await this.lockSheet(ctx.examSubject.id, ctx.section.id);
+    const meta = (s: { id: string; status: typeof sheet.status; version: number }) => ({
+      id: s.id,
+      status: s.status,
+      version: s.version,
+    });
+    if (sheet.lastSubmissionId === input.submissionId) {
+      return { replayed: true, changed: new Set(), sheet: meta(sheet) };
+    }
+    if (sheet.status === 'LOCKED') {
+      throw apiError(
+        409,
+        'SHEET_LOCKED',
+        'The sheet is locked: the office corrects marks with a reason',
+      );
+    }
+    if (sheet.status === 'SUBMITTED') {
+      throw apiError(409, 'SHEET_SUBMITTED', 'The sheet is submitted: the office returns it first');
+    }
+    const component = ctx.components.find((c) => c.key === input.key);
+    if (!component) {
+      throw apiError(422, 'UNKNOWN_PART', 'Not a part of this subject', { key: input.key });
+    }
+    const rosterIds = new Set(ctx.students.map((s) => s.studentId));
+    const updates = new Map<string, MarkCell>();
+    for (const c of input.cells) {
+      if (!rosterIds.has(c.studentId)) {
+        throw apiError(422, 'UNKNOWN_STUDENT', 'The student does not sit this subject here', {
+          studentId: c.studentId,
+        });
+      }
+      if (!Number.isInteger(c.scoreH) || c.scoreH < 0 || c.scoreH > component.fullMarks * 100) {
+        throw apiError(422, 'INVALID_MARKS', 'Marks must be a number up to the full marks', {
+          studentId: c.studentId,
+          key: input.key,
+        });
+      }
+      updates.set(`${c.studentId}:${input.key}`, { scoreH: c.scoreH, absent: false });
+    }
+    const { changes } = await this.diff(ctx, updates);
+    await this.writeMarks(ctx, changes, caller.userId);
+    const saved = await tx.examMarkSheet.update({
+      where: { id: sheet.id },
+      data: {
+        lastSubmissionId: input.submissionId,
+        ...(changes.length > 0 ? { version: { increment: 1 }, updatedById: caller.userId } : {}),
+      },
+    });
+    if (changes.length > 0) {
+      await this.audit.record({
+        entity: 'exam_mark_sheet',
+        entityId: sheet.id,
+        action: sheet.version === 0 ? 'CREATE' : 'UPDATE',
+        oldValues: { status: sheet.status, version: sheet.version },
+        newValues: {
+          action: 'SAVE',
+          status: sheet.status,
+          source: input.source,
+          changes: auditChanges(changes),
+        },
+      });
+    }
+    return {
+      replayed: false,
+      changed: new Set(changes.map((c) => c.studentId)),
+      sheet: meta(saved),
+    };
+  }
+
   // ─────────────────────────── Admin: return, lock, unlock, correct ───────────────────────────
 
   async returnSheet(id: string, note: string): Promise<MarkSheetView> {
