@@ -175,7 +175,9 @@ export class OmrService {
     if (current && sameAnswers(current.answers, input.answers)) {
       return this.view(loaded);
     }
-    await this.keyFree(loaded.es, part.key, [input.setCode]);
+    if (current) {
+      await this.keyFree(loaded.es, part.key, [{ before: current, count: input.answers.length }]);
+    }
     const data = {
       questionCount: input.answers.length,
       answers: input.answers,
@@ -276,12 +278,13 @@ export class OmrService {
     await this.keyFree(
       loaded.es,
       part.key,
-      wanted
-        .filter((s) => {
-          const before = bySet.get(s.setCode);
-          return before && !sameAnswers(before.answers, s.answers as number[]);
-        })
-        .map((s) => s.setCode),
+      wanted.flatMap((s) => {
+        const before = bySet.get(s.setCode);
+        const answers = s.answers as number[];
+        return before && !sameAnswers(before.answers, answers)
+          ? [{ before, count: answers.length }]
+          : [];
+      }),
     );
     for (const s of wanted) {
       const answers = s.answers as number[];
@@ -933,15 +936,22 @@ export class OmrService {
   }
 
   /**
-   * A key change of these sets (their answers change) is refused while a sheet holding marks they
-   * scored is submitted or locked (409 KEY_IN_USE, the sections said; ET-3a.11): the office
-   * returns the sheet first, then a re-score follows the change. The keys' rows FOR UPDATE first,
-   * then the sheets FOR SHARE: a confirm (keys FOR SHARE, then its sheet FOR UPDATE) waits at the
-   * keys, and a submit waits for the change or is seen.
+   * A change of these sets' keys (their answers change). A set with confirmed answers keeps its
+   * question count (409 KEY_COUNT_IN_USE): the answers were entered for it, and a re-score cannot
+   * add or drop questions. A change is refused while a sheet holding marks of the set is submitted
+   * or locked (409 KEY_IN_USE, the sections said; ET-3a.11): the office returns the sheet first,
+   * then a re-score follows the change. The keys' rows FOR UPDATE first, then the sheets FOR
+   * SHARE: a confirm (keys FOR SHARE, then its sheet FOR UPDATE) waits at the keys, and a submit
+   * waits for the change or is seen.
    */
-  private async keyFree(es: ExamSubjectRow, partKey: string, setCodes: string[]): Promise<void> {
-    if (setCodes.length === 0) return;
+  private async keyFree(
+    es: ExamSubjectRow,
+    partKey: string,
+    changes: { before: KeyRow; count: number }[],
+  ): Promise<void> {
+    if (changes.length === 0) return;
     const tx = this.db.tx;
+    const setCodes = changes.map((c) => c.before.setCode);
     await tx.$queryRaw`SELECT id FROM omr_keys WHERE exam_subject_id = ${es.id}::uuid
       AND part_key = ${partKey} AND set_code = ANY(${setCodes}::text[]) FOR UPDATE`;
     const scans = await tx.omrScan.findMany({
@@ -951,9 +961,20 @@ export class OmrService {
         setCode: { in: setCodes },
         confirmedAt: { not: null },
       },
-      select: { studentId: true },
+      select: { studentId: true, setCode: true },
     });
     if (scans.length === 0) return;
+    for (const c of changes) {
+      const confirmed = scans.filter((x) => x.setCode === c.before.setCode).length;
+      if (confirmed > 0 && c.count !== c.before.questionCount) {
+        throw apiError(
+          409,
+          'KEY_COUNT_IN_USE',
+          "Answers were confirmed for this key's questions: its number of questions stays",
+          { setCode: c.before.setCode, questionCount: c.before.questionCount, confirmed },
+        );
+      }
+    }
     const candidates = await tx.examCandidate.findMany({
       where: { examId: es.examId, studentId: { in: [...new Set(scans.map((x) => x.studentId))] } },
       select: { sectionId: true },
