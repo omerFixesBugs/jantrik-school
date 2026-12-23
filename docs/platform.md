@@ -208,16 +208,20 @@ API returns nothing about an institute's students, guardians or attendance beyon
   signed out; no SMS or jobs; devices unlinked; online payments off ([exit.md](exit.md) →
   Read-only). Suspend and reactivate do not apply to an `ARCHIVED` institute. Nothing is deleted:
   the purge is X2b's separate command.
-- **Modules:** ATTENDANCE, FEES, EXAMS, HIFZ, DONATIONS, BOARDING, LESSON_EVAL, ACCOUNTS, PAYROLL
-  and DIARY on or off (CORE always on). HIFZ (the Hifz tracker, madrasa pack 1b,
-  [hifz.md](hifz.md)), DONATIONS (lillah,
+- **Modules:** ATTENDANCE, FEES, EXAMS, HIFZ, DONATIONS, BOARDING, LESSON_EVAL, ACCOUNTS, PAYROLL,
+  DIARY, ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS on or off (CORE always on). HIFZ (the Hifz
+  tracker, madrasa pack 1b, [hifz.md](hifz.md)), DONATIONS (lillah,
   zakat and donation funds, 2a, [donations.md](donations.md)), BOARDING (boarding and food, 2b,
   [boarding.md](boarding.md)), LESSON_EVAL (daily lesson evaluation, build program item 2,
   [lesson-evaluation.md](lesson-evaluation.md)), ACCOUNTS (the books, item 3,
-  [accounts.md](accounts.md)), PAYROLL (salaries, item 4, [payroll.md](payroll.md)) and DIARY
-  (the class diary, item 10b, [diary.md](diary.md)) have no price yet: they are never on an
+  [accounts.md](accounts.md)), PAYROLL (salaries, item 4, [payroll.md](payroll.md)), DIARY
+  (the class diary, item 10b, [diary.md](diary.md)), and the four keys of the owner's decision of
+  20 Dec 2026 ([plans/phase2.md](plans/phase2.md) → Module keys): ADMISSION_CRM (the admission
+  CRM's leads, phase 2 item 3, [admission.md](admission.md) → Leads), LIBRARY (item 4,
+  [library.md](library.md)), TRANSPORT (item 5, [transport.md](transport.md)) and ASSETS (the
+  asset register, item 6, [assets.md](assets.md)) have no price yet: they are never on an
   invoice and the institute's module list says "free for now" (`UNPRICED_MODULES`, decisions
-  MP-14, MD-2, MB-2, DL-1, AC-2, PB-1, HW-1) until the S3
+  MP-14, MD-2, MB-2, DL-1, AC-2, PB-1, HW-1, P2-MK.2) until the S3
   billing change in [backlog.md](backlog.md). An institute made before them has no row for them;
   switching one on creates it (`platform_set_module` upserts). The modules cache is
   versioned like the roles cache and bumped after commit, so a request that raced the change
@@ -225,11 +229,16 @@ API returns nothing about an institute's students, guardians or attendance beyon
   item 2 (`20261206210200_platform_module_lesson_eval`, DL-1); ACCOUNTS with item 3
   (`20261206220200_platform_module_accounts`, stacked on it, AC-2); PAYROLL with item 4
   (`20261207100200_platform_module_payroll`, stacked on 3b); DIARY with item 10b
-  (`20261207900200_platform_module_diary`, stacked last on the chain). An institute cannot change
-  its own status or modules,
-  even through a bug: `jantrik_app` has no UPDATE or DELETE on `tenants` and `tenant_modules`,
-  provisioning writes a row for every module (off unless chosen), and a restrictive policy lets
-  `jantrik_app` insert module rows only while its institute has none (the provisioning insert).
+  (`20261207900200_platform_module_diary`, stacked last on the chain); ADMISSION_CRM, LIBRARY,
+  TRANSPORT and ASSETS together (`20261220124930_platform_module_keys_phase2`, the latest
+  definition, Tier C). Every institute that exists when they arrive, a DELETED one excepted, gets
+  the four on (the owner's answer of 22 Dec 2026: `20261222064700_module_keys_on_for_existing`,
+  audited as a CLI action, "via migration", in both logs; a row already there is kept); a new one
+  has them off unless ticked when it is created; the demo institutes have them on. An
+  institute cannot change its own status or modules, even through a bug: `jantrik_app` has no
+  UPDATE or DELETE on `tenants` and `tenant_modules`, provisioning writes a row for every module
+  (off unless chosen), and a restrictive policy lets `jantrik_app` insert module rows only while
+  its institute has none (the provisioning insert).
 - **Limits** (`tenant_subscriptions`; the institute reads its own row):
   - **Student limit:** admissions and import rows are refused with 422 `STUDENT_LIMIT` once
     active students reach it, under a per-institute advisory lock.
@@ -357,20 +366,26 @@ platform code, no money, no SMS. Tables: [database.md](database.md) → Self-ser
 - **Requesting a trial of a module** (`GET /plan/module-requests`, OWNER and ADMIN;
   `POST /plan/module-requests {module}`, OWNER): one OPEN row per module and off-period in
   `module_trial_requests`. 409 `MODULE_ALREADY_ON`; 409 `TRIAL_ALREADY_REQUESTED` (with
-  `requestedAt`, except when two requests race: the one that loses gets none); 400 for CORE or an unknown key. Audited (`module_trial_request`, CREATE). It only
-  records the request: the institute's modules do not change, and the institute cannot edit or
-  withdraw it. A request counts only while its module is off and has not been switched since it
-  was made (`module_off_since` equals the module row's `updated_at`; P2-1.7). After a trial on and
-  off the owner may ask again, and a race between two requests also answers
-  `TRIAL_ALREADY_REQUESTED`. The platform's inbox is not built (Tier C, queue item 7b). Until then
-  Jantrik reads the table, and nothing sets a request CLOSED.
+  `requestedAt`, except when two requests race: the one that loses gets none); 400 for CORE or
+  an unknown key. Audited (`module_trial_request`,
+  CREATE). It only records the request: the institute's modules do not change, and the
+  institute cannot edit or withdraw it. A request counts only while its module is off and has not
+  been switched since it was made (`module_off_since` equals the module row's `updated_at`;
+  P2-1.7). After a trial on and off the owner may ask again, and a race between two requests also
+  answers `TRIAL_ALREADY_REQUESTED`. The platform's inbox is not built (Tier C, queue item 7b).
+  Until then Jantrik reads the table, and nothing sets a request CLOSED.
 - **The locked-module page** (`components/plan/locked-module.tsx`): `PageGate`
   (`components/page-gate.tsx`) shows it in place of "Not available" when the page's module is off
   but the role could open the page (`lockedModule` in `lib/navigation.ts`): the module's name and
   what it does, "Not in your plan", the owner's request button (others: "ask the owner") and a
   link to `/plan`. A `ContextGate` shows it only when given `locked`; the sub-pages that use their
-  own `ContextGate` still say "Not available". The sidebar lists no locked module; one "Plan and
-  modules" entry does.
+  own `ContextGate` still say "Not available". `ManagerPageGate` (`managerGate` in
+  `lib/navigation.ts`) gates an OWNER/ADMIN page under an item more roles open (the admission
+  CRM's new, report and sources pages, and `?lead=` on the walk-in form): the item's module and a
+  manager; a manager without the module gets the locked-module page. The sidebar lists no locked
+  module; one "Plan and modules" entry does. This page and `/plan` name a module as its sidebar
+  item does, except the CRM: its item is the follow-ups, so they use the platform's name for the
+  module, "Admission enquiries (CRM)" (`OWN_NAME` and `modules.name.*` in `lib/plan.ts`).
 - **`/plan`** ("Plan and modules", OWNER and ADMIN, CORE): the trial, every module (on, or not in
   the plan with the request button), and the owner's "Show on the dashboard" switch for the
   checklist.

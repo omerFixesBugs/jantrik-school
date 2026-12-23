@@ -46,6 +46,12 @@ import { seedPastAttendance } from './past-attendance.js';
 // exactly like a real signup. Idempotent: an existing tenant (same slug) is skipped.
 
 const ALL_MODULES: ModuleKey[] = ['ATTENDANCE', 'FEES', 'EXAMS'];
+/**
+ * The admission CRM, the library, transport and the asset register had no key of their own until
+ * the owner's decision of 20 Dec 2026 (docs/plans/phase2.md → Module keys): every demo institute
+ * has them on, so the demo and the Playwright specs see what they saw under CORE.
+ */
+const PHASE2_MODULES: ModuleKey[] = ['ADMISSION_CRM', 'LIBRARY', 'TRANSPORT', 'ASSETS'];
 
 /** Password for the demo staff accounts (one source, in @jantrik/shared's demo.ts). */
 export { DEMO_STAFF_PASSWORD };
@@ -941,7 +947,7 @@ export async function seedDemo(app: PrismaClient, owner: PrismaClient): Promise<
         name: def.name,
         instituteTypeKey: def.instituteTypeKey,
         status: 'ACTIVE',
-        modules: def.modules ?? ALL_MODULES,
+        modules: [...(def.modules ?? ALL_MODULES), ...PHASE2_MODULES],
         academicYear: {
           name: '2026',
           startDate: new Date('2026-01-01'),

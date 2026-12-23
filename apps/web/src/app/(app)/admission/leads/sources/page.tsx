@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { useLeadErrorToast, useLeadSources } from '@/components/admission/lead-kit';
 import { InactiveBadge, TextField, ToggleField } from '@/components/form-kit';
-import { PageGate } from '@/components/page-gate';
+import { ManagerPageGate } from '@/components/page-gate';
 import { FormDialog } from '@/components/setup/setup-kit';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -20,9 +20,9 @@ import { displayName } from '@/lib/names';
 /** Where enquiries come from (OWNER/ADMIN, P2-3.2): add, rename, reorder, turn off; never deleted. */
 export default function LeadSourcesPage() {
   return (
-    <PageGate page="admission">
+    <ManagerPageGate page="admissionFollowUps">
       <Sources />
-    </PageGate>
+    </ManagerPageGate>
   );
 }
 

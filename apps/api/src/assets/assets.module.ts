@@ -60,13 +60,14 @@ class OrderDto extends zodDto(orderAssetListSchema) {}
 const Id = (name = 'id') => Param(name, ParseUUIDPipe);
 
 /**
- * The asset register (phase 2 item 6, docs/assets.md). Module CORE; every staff role reaches the
- * routes, and the services narrow them (P2-6.2): every staff member finds and views assets and adds
- * a note or a problem; OWNER/ADMIN add and edit assets, write the other log entries, close
- * problems, print labels, take the CSV and keep the prefix, categories and locations.
+ * The asset register (phase 2 item 6, docs/assets.md). Module ASSETS (its own key since the
+ * owner's decision of 20 Dec 2026); every staff role reaches the routes, and the services narrow
+ * them (P2-6.2): every staff member finds and views assets and adds a note or a problem;
+ * OWNER/ADMIN add and edit assets, write the other log entries, close problems, print labels, take
+ * the CSV and keep the prefix, categories and locations.
  */
 @Controller('assets')
-@RequireModule('CORE')
+@RequireModule('ASSETS')
 @Roles('OWNER', 'ADMIN', 'TEACHER', 'ACCOUNTANT', 'STAFF')
 export class AssetsController {
   constructor(

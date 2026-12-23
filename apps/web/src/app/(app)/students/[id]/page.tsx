@@ -473,9 +473,11 @@ function Profile() {
         </SectionCard>
       )}
 
-      {context && isStaff(context.roles) && !p.deletedAt && (
-        <StudentTransportCard studentId={p.id} />
-      )}
+      {/* Transport's card: module TRANSPORT (P2-MK.5), staff only. */}
+      {context &&
+        isStaff(context.roles) &&
+        context.modules.includes('TRANSPORT') &&
+        !p.deletedAt && <StudentTransportCard studentId={p.id} />}
 
       {isAdmin && context?.modules.includes('ATTENDANCE') && <CardsPart studentId={p.id} />}
 
