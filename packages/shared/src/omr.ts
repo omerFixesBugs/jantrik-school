@@ -671,7 +671,11 @@ export interface OmrCsvPreview {
 
 /** POST …/omr/results/confirm. */
 export interface OmrConfirmResult {
-  /** A retry of the last confirm: answered from what it saved, nothing written again. */
+  /**
+   * A retry of the last confirm (its answer was lost): saved before, nothing written again. Its
+   * counts are not known again, so `results` is empty and the counts are 0: the screen says
+   * "already saved".
+   */
   replayed: boolean;
   /** `keptAbsent`: the student is absent and the entry did not say to write over it (ET-3a.10). */
   results: { studentId: string; scoreH: number; changed: boolean; keptAbsent: boolean }[];

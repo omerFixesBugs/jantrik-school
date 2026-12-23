@@ -64,6 +64,7 @@ type Tab = 'keys' | 'results' | 'print';
 /** The OMR API's refusals that its screens word themselves (before the exam-wide words). */
 function useOmrErrors() {
   const t = useTranslations('exams.omr');
+  const locale = useLocale() as Locale;
   return {
     STALE: t('keys.stale'),
     KEY_CHANGED: t('results.keyChanged'),
@@ -75,6 +76,18 @@ function useOmrErrors() {
     OMR_KEY_NOT_YOURS: t('keys.noAccess'),
     ARCHIVED: t('keys.archived'),
     MARKS_CHANGED: t('results.marksChanged'),
+    KEY_COUNT_IN_USE: (e: ApiError) => {
+      const body = (e.body ?? {}) as {
+        setCode?: OmrSetCode;
+        questionCount?: number;
+        confirmed?: number;
+      };
+      return t('keys.countInUse', {
+        set: omrSetLabel(body.setCode ?? 'A'),
+        count: formatCount(body.questionCount ?? 0, locale),
+        confirmed: formatCount(body.confirmed ?? 0, locale),
+      });
+    },
     KEY_IN_USE: (e: ApiError) =>
       t('keys.inUse', {
         sections: ((e.body as { sections?: OmrKeyInUse[] })?.sections ?? [])
@@ -685,20 +698,22 @@ function RescoreBanner({
       client.api<OmrRescoreResult>(`${base}/keys/rescore`, { method: 'POST', json: input }),
     {
       success: (out) =>
-        [
-          t('done', { count: formatCount(out.marksChanged, locale) }),
-          ...(out.kept > 0 ? [t('kept', { count: formatCount(out.kept, locale) })] : []),
-          ...out.refused.map((r) =>
-            t('refused', {
-              section: r.name,
-              status: tSheet(r.status),
-              count: formatCount(r.count, locale),
-            }),
-          ),
-          ...(out.notYours > 0
-            ? [t('notYours', { count: formatCount(out.notYours, locale) })]
-            : []),
-        ].join(' '),
+        out.replayed
+          ? t('already')
+          : [
+              t('done', { count: formatCount(out.marksChanged, locale) }),
+              ...(out.kept > 0 ? [t('kept', { count: formatCount(out.kept, locale) })] : []),
+              ...out.refused.map((r) =>
+                t('refused', {
+                  section: r.name,
+                  status: tSheet(r.status),
+                  count: formatCount(r.count, locale),
+                }),
+              ),
+              ...(out.notYours > 0
+                ? [t('notYours', { count: formatCount(out.notYours, locale) })]
+                : []),
+            ].join(' '),
       onSuccess: () => setSubmissionId(randomId()),
       errors,
       refreshOnError: true,
@@ -961,12 +976,15 @@ function StudentAnswers({
     (input: OmrConfirmInput) =>
       client.api<OmrConfirmResult>(`${base}/results/confirm`, { method: 'POST', json: input }),
     {
+      // A replay (the first answer lost) knows no counts: it says the save was done before.
       success: (out) =>
-        out.keptAbsent > 0
-          ? t('keptAbsent')
-          : out.marksChanged === 0 && !out.replayed
-            ? t('unchanged')
-            : t('saved', { marks: formatMarks(out.results[0]!.scoreH, locale) }),
+        out.replayed
+          ? t('alreadySaved')
+          : out.keptAbsent > 0
+            ? t('keptAbsent')
+            : out.marksChanged === 0
+              ? t('unchanged')
+              : t('saved', { marks: formatMarks(out.results[0]!.scoreH, locale) }),
       onSuccess: () => {
         setSubmissionId(randomId());
         if (next && onNext) onNext();
@@ -1121,12 +1139,14 @@ function CsvResults({
       client.api<OmrConfirmResult>(`${base}/results/confirm`, { method: 'POST', json: input }),
     {
       success: (out) =>
-        [
-          t('saved', { count: formatCount(out.marksChanged, locale) }),
-          ...(out.keptAbsent > 0
-            ? [t('keptAbsent', { count: formatCount(out.keptAbsent, locale) })]
-            : []),
-        ].join(' '),
+        out.replayed
+          ? t('alreadySaved')
+          : [
+              t('saved', { count: formatCount(out.marksChanged, locale) }),
+              ...(out.keptAbsent > 0
+                ? [t('keptAbsent', { count: formatCount(out.keptAbsent, locale) })]
+                : []),
+            ].join(' '),
       onSuccess: () => read.reset(),
       // A mark changed on the sheet since the file was read: it is read again, rows and all.
       onError: (e) => {

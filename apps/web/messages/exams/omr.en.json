@@ -54,7 +54,8 @@
       "archived": "The exam is archived: its keys no longer change.",
       "confirmed": "Answers confirmed with this key: {count}",
       "changeNote": "{count} students’ answers were marked with this key. After a change, re-score their marks (it is offered under the key).",
-      "inUse": "A submitted or locked marks sheet has marks of this key (section {sections}). The office returns the sheet first; then change the key and re-score."
+      "inUse": "A submitted or locked marks sheet has marks of this key (section {sections}). The office returns the sheet first; then change the key and re-score.",
+      "countInUse": "Answers of {confirmed} students were confirmed for set {set}’s {count} questions, so its key keeps {count} questions. Correct its answers; if the paper really had a different number of questions, type those marks on the marks sheet."
     },
     "rescore": {
       "text": "{count} marks of set {set} were worked out with an earlier key.",
@@ -63,7 +64,8 @@
       "done": "Re-scored: {count} marks changed.",
       "kept": "{count} marks changed on the marks sheet since are left as they are.",
       "refused": "Section {section}: the sheet is {status}, so its {count} marks are not re-scored; the office returns it first.",
-      "notYours": "{count} marks are in other teachers’ sections."
+      "notYours": "{count} marks are in other teachers’ sections.",
+      "already": "Already re-scored: this re-score went through before."
     },
     "results": {
       "hint": "Type each student's answers from the sheet, or import a CSV. Only the MCQ part of the marks sheet changes.",
@@ -104,7 +106,8 @@
       "stateChanged": "The mark on the sheet is not the OMR’s ({marks}): it was changed there.",
       "overTyped": "This writes over the mark typed on the marks sheet ({marks}).",
       "overAbsent": "The student is marked absent. Write the OMR marks over it",
-      "keptAbsent": "The student is marked absent: nothing was saved."
+      "keptAbsent": "The student is marked absent: nothing was saved.",
+      "alreadySaved": "Already saved: this save went through before."
     },
     "csv": {
       "file": "CSV file",
@@ -142,7 +145,8 @@
       "overTyped": "writes over {marks} typed on the marks sheet",
       "overAbsent": "Marked absent: write these marks over it",
       "keptAbsent": "{count} absent students were kept absent.",
-      "marksChanged": "A mark changed on the marks sheet meanwhile, so the file is read again. Check the rows and save again."
+      "marksChanged": "A mark changed on the marks sheet meanwhile, so the file is read again. Check the rows and save again.",
+      "alreadySaved": "Already saved: this save went through before."
     },
     "print": {
       "hint": "A4, one sheet per student with the name, roll and code filled in, and blank sheets for the rest.",
