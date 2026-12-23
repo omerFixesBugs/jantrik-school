@@ -971,7 +971,9 @@ Decisions ET-3a.1 to ET-3a.11 are in the plan.
   on; 422 `NO_KEY_FOR_SET`, 422 `WRONG_ANSWER_COUNT`) and a `submissionId`. Each entry sends the
   MCQ mark the screen showed (`mark`) and, to write over an absent, `overwriteAbsent` (ET-3a.10).
   A retry of the same `submissionId` (its answer lost) is `replayed` with no results and zero
-  counts, which it no longer knows; the screens say "already saved". Scoring
+  counts, which it no longer knows; the screens say "already saved". The screens make a new
+  `submissionId` whenever the entry changes (answers, set, an absent tick), so an edited retry
+  after a lost answer is written, never taken for the first. Scoring
   (`scoreOmr`): a right answer earns the part's full marks shared by the key's questions, a wrong,
   blank or doubly marked one 0 (no negative marking), the total rounded half up to hundredths.
 - **Only the MCQ part, through the marks sheet (ET-3a.6):** the confirm writes the scores with
@@ -1070,8 +1072,9 @@ exams-omr.e2e-spec.ts` (who, a teacher of inactive sections only: no key and no 
   fill from the paper, typed and CSV results writing only the MCQ part, replay, `KEY_CHANGED`,
   `MARKS_CHANGED` and absents kept or written over when told, a key change counted, flagged,
   re-scored and refused while in use (`KEY_IN_USE`) or when it changes the question count
-  (`KEY_COUNT_IN_USE`), counts and re-score leaving out a withdrawn student, submitted and locked
-  sheets, an upper-case path id, the print only while open), `apps/web/e2e/exam-omr.spec.ts` (a
-  teacher types a key and one student's answers at 390 px, a save whose answer is lost says
-  "already saved" when sent again, the mark is on the marks sheet, the print is one A4 page per
-  sheet at 100 questions, a key change is said and re-scored).
+  (`KEY_COUNT_IN_USE`, typed and from a paper), counts and re-score leaving out a withdrawn
+  student, submitted and locked sheets, an upper-case path id, the print only while open, a key
+  deleted with its subject, class or exam audited), `apps/web/e2e/exam-omr.spec.ts` (a teacher
+  types a key and one student's answers at 390 px, saves whose answers are lost: an edited one is
+  written, the same one sent again says "already saved", the mark is on the marks sheet, the print
+  is one A4 page per sheet at 100 questions, a key change is said and re-scored).
