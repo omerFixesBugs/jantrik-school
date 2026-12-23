@@ -208,6 +208,11 @@ export const AUDIT_ENTITIES = {
   // deleted) and each opening of a set's print (who printed which set, when; P2-2.20).
   question_paper: 'NOT_YET_LISTED',
   question_paper_print: 'NOT_YET_LISTED',
+  // Exam tools part 3a: an OMR key typed, changed or copied from a locked paper (the copy audited
+  // like a print, ET-3a.9), and the answers confirmed into the MCQ marks (the marks' own rows are
+  // exam_mark_sheet's).
+  omr_key: 'NOT_YET_LISTED',
+  omr_scan: 'NOT_YET_LISTED',
   // Phase 2 item 3: the admission CRM's leads (made, edited, assigned, a contact, a stage or
   // follow-up change, converted) and their sources (the timeline itself is the lead's table; 2 years
   // once listed, like the applications' edits).
