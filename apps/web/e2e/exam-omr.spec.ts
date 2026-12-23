@@ -4,8 +4,9 @@ import { findLayoutProblems, findSmallTargets } from './layout-check';
 
 // Exam tools part 3a: OMR sheets (docs/exams.md → OMR sheets). Nasrin (Shapla) on a 390 px phone
 // opens the annual exam's class 6 Bangla from the papers tab, types set ক's key (30 questions),
-// types the second student's answers (2 wrong of 30: marks 28), confirms, and finds 28 in the MCQ
-// part of her marks sheet. The print at 100 questions is one A4 page per sheet. Then she changes
+// types the second student's answers (2 wrong of 30: marks 28), confirms (the first answer is lost
+// on the way back: saving again says it was saved before), and finds 28 in the MCQ part of her
+// marks sheet. The print at 100 questions is one A4 page per sheet. Then she changes
 // the key's first answer: the keys tab says one mark was worked out with the earlier key, the
 // results row says so too, and the re-score makes it 29. She signs in once.
 // The seed leaves 6 ক Bangla empty for exams.spec, which fills only the cells still empty and
@@ -80,7 +81,28 @@ test('a teacher types a key and one student’s answers; the mark reaches the ma
   await expect(answers.getByTestId('omr-answers-score')).toContainText('নম্বর ২৮');
   await expect(answers.getByTestId('omr-answers-score')).toContainText('২৮টি সঠিক, ২টি ভুল');
   await expectClean(page, 'a student’s answers, 390');
+  // The save is written, but its answer is lost on the way back (a 500). Saving again (the same
+  // submission) says it was saved before, and writes nothing again.
+  const confirm = /\/omr\/results\/confirm$/;
+  let lost = false;
+  await page.route(confirm, async (route) => {
+    if (route.request().method() !== 'POST' || lost) return route.fallback();
+    lost = true;
+    const saved = await route.fetch();
+    expect(saved.ok()).toBe(true);
+    await route.fulfill({
+      response: saved,
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ statusCode: 500, message: 'Internal server error' }),
+    });
+  });
   await answers.getByTestId('omr-answers-save').click();
+  await expect.poll(() => lost).toBe(true);
+  await expect(answers.getByTestId('omr-answers-save')).toBeEnabled();
+  await answers.getByTestId('omr-answers-save').click();
+  await expect(page.getByText('আগেই সংরক্ষিত').first()).toBeVisible();
+  await page.unroute(confirm);
   await expect(student.getByTestId('omr-answers')).toHaveCount(0);
   await expect(student.getByTestId('omr-student-mark')).toContainText('বহুনির্বাচনি নম্বর ২৮');
 
