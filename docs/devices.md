@@ -1151,7 +1151,8 @@ on the devices page has **Tablet logins** (OWNER and ADMIN).
   logs, and the page takes it out of the address bar at once. The dialog then says when the code
   was used and by which tablet, or that it expired unused, or that it ended (a newer code, the
   kiosk switched off, or refused when used). At most **5 active logins** a kiosk (409
-  `KIOSK_LOGIN_LIMIT`: revoke one first).
+  `KIOSK_LOGIN_LIMIT`: revoke one first); an expired login (below) takes no room. **Any change to
+  the kiosk** (switched off, renamed) voids its open codes (the owner's answer of 23 Dec).
 - **Why 12 characters, not 8 digits** (review of 9c, round 3; a deviation from P2-9.12): a code
   typed on a tablet names no institute, so 8 digits would need either a cap on wrong codes for
   everyone (one stranger locks every institute out) or ending a code after wrong tries (anyone can
@@ -1181,6 +1182,16 @@ on the devices page has **Tablet logins** (OWNER and ADMIN).
   a minute per address (an IPv6 one by its /64) before any lookup; the kiosk's 120 requests a
   minute; the login's 60 taps a minute and 600 an hour (each tap counts; 429
   `KIOSK_TOO_MANY_TAPS`).
+- **Unused for 30 days, a login stops working** (the owner's answer of 23 Dec 2026): its last use
+  is `last_used_at`, or when it was paired if it was never used. To the tablet it looks exactly
+  like a revoked one (401: "pair this tablet again"). A tablet in use never expires: its use is
+  written at most every 5 minutes, and each write moves the 30 days on. The database enforces it
+  on its own: `kiosk_credential_active(revoked_at, last_used_at, created_at)` is the one rule, in
+  `kiosk_store_punches`, `kiosk_seen` and the API's every read of the login, and an expired login
+  records no use, so nothing brings it back ([database.md](database.md) → kiosk_credentials).
+  `KIOSK_LOGIN_IDLE_DAYS` (shared) says the same number. The state is computed: no job marks
+  anything. The dialog shows such a login as **"Expired (not used for 30 days)"**, never active;
+  revoking it still works and is audited.
 - **The lock**: 30 unknown cards from one login in 10 minutes pause that login for 10 minutes
   (429 `KIOSK_SLOW_DOWN`), and the devices page and the dashboard show a `KIOSK_LOCKED` alert
   ("tablet paused after many unknown cards") for 24 hours, while the login is active: kept in
@@ -1191,7 +1202,9 @@ on the devices page has **Tablet logins** (OWNER and ADMIN).
   all its logins** and ends its pending code; switched on again, they stay revoked (pair again).
   A revoked tablet's page stops: "pair this tablet again". Taps still waiting on it are **not
   sent**, not even after it is paired again (its queue is the old login's): a revoked tablet may
-  be a stolen one. `last_used_at` and `last_ip` are written at most every 5 minutes. A tablet's
+  be a stolen one (the owner's answer of 23 Dec). So the confirm, for revoking a tablet and for
+  switching its kiosk off, says that taps still waiting on it will not be sent, may be lost, and
+  need entering by hand. `last_used_at` and `last_ip` are written at most every 5 minutes. A tablet's
   requests are signed in the database as that kiosk login, never as a job of ours, so no check
   that trusts our jobs trusts a tablet ([database.md](database.md) → The request context).
 - **The pages**: `/kiosk/pair` and `/kiosk` ([`kiosk-pair-screen.tsx`](../apps/web/src/components/kiosk/kiosk-pair-screen.tsx),
@@ -1205,9 +1218,10 @@ on the devices page has **Tablet logins** (OWNER and ADMIN).
 - **What a stolen tablet can do** until revoked: post taps for the cards its holder has and see
   those people's panels (the name, class and photo the kiosk shows), nothing more.
 - Tests: `apps/api/test/kiosk-login.e2e-spec.ts`, `packages/db/test/kiosk-credentials-rls.test.ts`,
-  `kiosk-punches.test.ts` ("a kiosk login (9c)"), `packages/shared/src/kiosk-login.test.ts`,
-  `apps/web/src/components/kiosk/kiosk-pair-screen.test.ts`, `lib/kiosk/controller.test.ts` and
-  Playwright `kiosk-login.spec.ts`.
+  `kiosk-punches.test.ts` ("a kiosk login (9c)"), `kiosk-login-idle.test.ts` (30 days unused),
+  `packages/shared/src/kiosk-login.test.ts`,
+  `apps/web/src/components/kiosk/kiosk-pair-screen.test.ts`, `lib/kiosk/controller.test.ts`,
+  `lib/devices/kiosk-login-state.test.ts` and Playwright `kiosk-login.spec.ts`.
 
 ### Kiosk punches
 

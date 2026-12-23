@@ -791,7 +791,8 @@ composite keys, every foreign key `ON UPDATE RESTRICT`), migration `202610290000
 (tenant_id, id)`, every key `ON DELETE RESTRICT ON UPDATE RESTRICT`. Grants: `jantrik_app`
     `SELECT, INSERT` and `UPDATE (last_used_at, last_ip, revoked_at, revoked_by_id,
 updated_at)` only, **no DELETE** (a revoked login keeps its row); `jantrik_ingest` (the kiosk
-    functions' owner) `SELECT (id, tenant_id, device_id, revoked_at)` only. `jantrik_app` reads
+    functions' owner) `SELECT (id, tenant_id, device_id, revoked_at, last_used_at, created_at)`
+    only, never the hash. `jantrik_app` reads
     `token_hash` (the login is found through RLS in the institute the cookie names, so no new
     definer function reads a hash before any context exists): a hash of 256 random bits opens
     nothing. Exit: `WORKING` with `token_hash` left out (`src/exit/tables.ts`); audit entity
@@ -803,19 +804,28 @@ updated_at)` only, **no DELETE** (a revoked login keeps its row); `jantrik_inges
     never back nor changed (`KIOSK_LOGIN_STAYS_REVOKED`), by the signed person naming themself
     as an active OWNER or ADMIN (review round 2), a job naming no one, or the login itself naming
     no one (`KIOSK_LOGIN_REVOKER`); a use
-    (`last_used_at`, `last_ip`) recorded by the login itself or a job (`KIOSK_LOGIN_USE`). So an
-    injection anywhere in the institute plants no login and brings none back.
+    (`last_used_at`, `last_ip`) recorded by the login itself or a job (`KIOSK_LOGIN_USE`), and
+    never on an ended login, revoked or expired (`KIOSK_LOGIN_ENDED`). So an injection anywhere
+    in the institute plants no login and brings none back.
+  - **`kiosk_credential_active(revoked_at, last_used_at, created_at)`** (the owner's answer of
+    23 Dec 2026, migration `20261224090000_kiosk_login_idle`): the one rule for an active login,
+    not revoked and last used (or, never used, paired) within 30 days of `now()`, to the instant.
+    `KIOSK_LOGIN_IDLE_DAYS` in `@jantrik/shared` is the same number (`kiosk-login-idle.test.ts`
+    ties them). Plain SQL, `STABLE`, inlined where it is called; EXECUTE for `jantrik_app` and
+    `jantrik_ingest` only. Used by the two kiosk functions, the guard and the API. The state is
+    computed, never written: no job marks a login expired.
   - **`kiosk_store_punches` and `kiosk_seen` read the login from the context**
     (`app_current_kiosk_credential_id()`), never an argument: 9a's arguments, 9c's draft
     overloads with `p_credential_id` dropped (as `jantrik_ingest`; EXECUTE for `jantrik_app`
     only, pinned). A person's request: as in 9b-2. A kiosk login's request: its login must be an
-    active one (not revoked) of that kiosk in the context's institute, read under the kiosk's lock
+    active one (`kiosk_credential_active`: not revoked, used within 30 days) of that kiosk in the
+    context's institute, read under the kiosk's lock
     (which switching the kiosk off and revoking a login take too): otherwise 42501
     `KIOSK_LOGIN_REFUSED`. A job's context, or none: 42501 `KIOSK_NO_CONTEXT`. The rest of 9a's
     bodies is unchanged.
 - Tests: `packages/db/test/devices-rls.test.ts`, `ingest-functions.test.ts`,
   `device-log-import.test.ts`, `kiosk-punches.test.ts`, `kiosk-credentials-rls.test.ts`,
-  `kiosk-context.test.ts`; the
+  `kiosk-context.test.ts`, `kiosk-login-idle.test.ts`; the
   table list and the ingest checks in `schema-safety.test.ts`.
 
 ### Staff attendance (step 11)

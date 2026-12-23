@@ -625,8 +625,9 @@ login) has a credential of its own, the only one in the API that is not a person
   signed as that kiosk login (`withContext({ tenantId, kioskCredentialId })`, kind `kiosk`:
   [database.md](database.md) → The request context). The database tells it from our own jobs, so
   no check that lets a job through without a person lets it through (review of #185). In it the
-  login is read again: not revoked, of an active KIOSK device, the institute open (ACTIVE or
-  TRIAL) with ATTENDANCE on; otherwise 401 (the page asks to pair again) or 403. The request then
+  login is read again: active (not revoked, nor unused for 30 days), of an active KIOSK device,
+  the institute open (ACTIVE or TRIAL) with ATTENDANCE on; otherwise 401 (the page asks to pair
+  again) or 403. The request then
   runs with the login as the request context's
   **kiosk principal** (`RequestContext.kiosk`; `requirePrincipal()` still throws, so no person's
   service can run by mistake), and `kiosk_store_punches` and `kiosk_seen` read the login from the
@@ -641,7 +642,16 @@ login) has a credential of its own, the only one in the API that is not a person
   before any database work). Revoking takes the kiosk's row lock, as a batch of taps does, so no
   batch is stored after the revoke commits. Switching the kiosk off revokes all its logins.
   A revoked login is never active again, and a person revokes one only as an active OWNER or
-  ADMIN (`kiosk_credentials_guard`).
+  ADMIN (`kiosk_credentials_guard`). The admin's confirm says that taps still waiting on the
+  tablet will not be sent and may need entering by hand.
+- **Unused for 30 days, a login ends** (the owner's answer of 23 Dec 2026): when its last use
+  (`last_used_at`, or `created_at` if never used) is more than `KIOSK_LOGIN_IDLE_DAYS` ago, it is
+  refused exactly as a revoked one (401). One database rule decides it everywhere:
+  `kiosk_credential_active(revoked_at, last_used_at, created_at)`, in the find, the request's
+  read, the read and the use write after the handler, the kiosk's active-login count,
+  `kiosk_store_punches` and `kiosk_seen`. `kiosk_credentials_guard` lets no one record a use of an
+  ended login, so it cannot be brought back. A tablet in use writes its use every 5 minutes and
+  never expires. No job writes the state; an expired login can still be revoked.
 - **Pairing** (`POST /kiosk/pair`, no session; `KioskPairController`): the same client header,
   Fetch Metadata and JSON-only; wrong codes throttled per address (an IPv4 address or an IPv6
   /64, /56 and /48), never per code or institute, so nobody can lock a real pairing out.

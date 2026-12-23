@@ -1524,7 +1524,9 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
   in 10 minutes lock it for 10 minutes and tell OWNER/ADMIN. Revoked at once from the device page
   (a Redis list, as sessions are); deactivating the kiosk device revokes its credentials. A stolen
   tablet can post taps for the cards its holder has and see those people's panels, nothing more,
-  until revoked.
+  until revoked. (The owner's answers of 23 Dec, P2-9.18: the code is 12 characters, not 8
+  digits; a login unused for 30 days stops working, enforced in the database too; revoking warns
+  that the tablet's waiting taps may be lost and need entering by hand.)
 - **P2-9.13 Limits and audit.** Default: `POST …/taps` 120 requests a minute per kiosk; 30 unknown
   cards in 10 minutes pause the kiosk for 2 minutes (429 `KIOSK_SLOW_DOWN`), so names cannot be
   fished out by guessing numbers; the per-user limit stays. Audited: cards (`person_card`,
@@ -1648,7 +1650,8 @@ with it.
     arguments and take the login from that context (the first draft's `p_credential_id` and the
     old overloads dropped): with a person, as 9b-2; in a kiosk context, the login must be an
     active one of that kiosk in the context's institute; else (a job's context included) 42501
-    `KIOSK_NO_CONTEXT`. `jantrik_ingest` (their owner) may read four columns of the new table.
+    `KIOSK_NO_CONTEXT`. `jantrik_ingest` (their owner) may read six columns of the new table
+    (never the hash).
     The guard first finds the login by its token in a job context (one fixed query, read-only),
     then runs the request in the login's own context, which reads the row again by id and token,
     and, after the handler, reads the login again on every request and writes its use when due
@@ -1687,7 +1690,8 @@ with it.
   - **A switched-off kiosk's code ends:** switching a kiosk off drops its pending code after the
     commit, and a code names the kiosk's `updated_at` when made: a kiosk changed since (switched off
     and on again, or renamed) refuses it (403 `KIOSK_PAIR_REFUSED`), even if Redis lost the drop.
-  - **At most five active logins per kiosk** (409 `KIOSK_LOGIN_LIMIT`: revoke one first).
+  - **At most five active logins per kiosk** (409 `KIOSK_LOGIN_LIMIT`: revoke one first); an
+    expired login takes no room.
   - **Routes:** `GET /kiosk/config`, `POST /kiosk/taps`, `POST /kiosk/seen` and
     `GET /kiosk/photo/:ticket`, 9b-2's service with the kiosk taken from the login, each request
     with `X-Jantrik-Client: kiosk`. Limits: 300 requests a minute per address before the lookup
@@ -1699,10 +1703,22 @@ with it.
   - **Revoking:** on the devices screen, or every login of a kiosk when it is switched off
     (switched on again, they stay revoked: pair again); audited. Revoking one login takes the
     kiosk's row lock first, as switching it off and pairing do. The database refuses a revoked
-    login from the next request on; a Redis deny-list refuses it before any database work.
+    login from the next request on; a Redis deny-list refuses it before any database work. The
+    confirm, for revoking a tablet and for switching its kiosk off, says that taps still waiting
+    on the tablet will not be sent, may be lost, and need entering by hand (the owner's answer of
+    23 Dec).
   - **`last_used_at` and `last_ip`:** written at most once every 5 minutes per login.
   - **The cookie** lives 400 days (browsers' limit) and is set again by every config and
     heartbeat, so a kiosk in use stays paired; a login does not expire while it is used.
+  - **Unused for 30 days, a login stops working** (the owner's answer of 23 Dec 2026): its last
+    use is `last_used_at`, or `created_at` if never used; it is refused as a revoked one (401, the
+    page asks to pair again). One database rule decides it, `kiosk_credential_active()` of the
+    three dates (migration `20261224090000_kiosk_login_idle`), in `kiosk_store_punches`,
+    `kiosk_seen` and every read of the API; `kiosk_credentials_guard` refuses a use recorded on an
+    ended login (`KIOSK_LOGIN_ENDED`), so nothing brings it back. `KIOSK_LOGIN_IDLE_DAYS = 30` in
+    shared, tied to the SQL by a test. The heartbeat's use (every 5 minutes at most) moves the 30
+    days on, so a tablet in use never expires. No job marks it: the state is computed. The devices
+    screen shows "Expired (not used for 30 days)"; revoking it still works and is audited.
   - **Web:** `/kiosk/pair` (the 12 characters; the link `/kiosk/pair#<code>`, also as a QR for a
     tablet with a camera, fills them in: a fragment never reaches a server or its logs) and
     `/kiosk`, the 9b-2 screen with its API switched to `/api/kiosk/*`: no shell, no user menu, its
@@ -1715,37 +1731,23 @@ with it.
 
 **Open questions for the owner:**
 
-- 9c: the cookie carries the institute's id, so the token is found through RLS and `jantrik_app`
-  can read the hashes. Default: as built. The other way: an opaque token and a definer function
-  `kiosk_credential_find(hash)` (as `auth_find_refresh_token`), so no login reads a hash.
-- 9c: the pairing code is 12 characters of Crockford base32 (about 60 bits), not P2-9.12's 8
-  digits (review of 9c, round 3). 8 digits need either a cap on wrong codes for everyone (one
-  stranger locks every institute out) or ending a code after wrong tries (anyone can aim that at
-  one institute); 60 bits need neither, so wrong codes are only throttled per address. Default: as
-  built (typed in three groups of four, or the link or QR fills it in). The other way: 8 digits
-  with the tablet naming its institute and a per-institute cap, accepting that targeted lockout.
-- 9c: a login never expires while it is used. Default: as built (revoke it on the devices screen).
-- 9c (security review of #185): archiving an institute switches its kiosks off but does not
-  revoke their logins (`institute-exit.service.ts`, the archive step that switches devices off).
-  The logins stop working at once (the guard needs an active kiosk in an ACTIVE or TRIAL
-  institute), but they stay active in the table, so a kiosk switched on again later would take
-  them back, unlike a kiosk switched off by hand. Default: as built (exit code is the owner's).
-  The one-line fix: in that step, also
-  `UPDATE kiosk_credentials SET revoked_at = now() WHERE revoked_at IS NULL` for the institute
-  (the guard lets a job revoke naming no one).
-- 9c: the cookie has no MAC of its own. Default: as built (the token is 256 random bits, only its
-  SHA-256 is kept, and the routes allow 300 requests a minute per address before the lookup). The
-  other way: a MAC over the cookie under a new key, which needs a new `.env` line.
+- 9c (answered by the owner on 23 Dec 2026, as built unless said):
+  - **The cookie has no MAC of its own, and no new `.env` line**: as built (256 random bits, only
+    the SHA-256 kept).
+  - **The pairing code is 12 characters of Crockford base32**, not P2-9.12's 8 digits: as built.
+  - **`jantrik_app` may read the token hashes** (the token is found through RLS in the institute
+    the cookie names): as built, no definer lookup.
+  - **A 30-day idle expiry, enforced in the database too**: added (above, "Unused for 30 days").
+  - **The tablet's routes count an IPv6 address by its /64 only**: as built.
+  - **A revoked tablet's waiting taps are not sent**: as built, and the admin's confirm on revoking
+    (and on switching the kiosk off) now says those taps may be lost and need entering by hand.
+  - **Any change to the kiosk voids its open codes**: as built (the code names the kiosk's
+    `updated_at`).
+  - **Archiving an institute revokes its kiosk logins**: in its own Tier C PR in the exits code,
+    stacked on 9c (`draft/exit-kiosk-logins`, merged after 9c).
 - 9c: the signed context's format changes (v2), and the database refuses the older one, so the
   API and the migration must be deployed together. Default: as built (one deploy, as every
   migration with its API).
-- 9c: the tablet's routes count an IPv6 address by its /64 only (300 requests a minute, before
-  the database); the /56 and /48 limits are the pairing's. Default: as built (a valid-looking
-  cookie is needed, and a wrong one costs one indexed lookup). The other way: /56 and /48 limits
-  there too.
-- 9c: taps still waiting on a tablet whose login is revoked (or whose kiosk is switched off) are
-  never sent, not even after it is paired again (its queue is the old login's). Default: as built
-  (a revoked tablet may be a stolen one). The other way: send them under the new login.
 - The queue called the kiosk Tier B, but storing a punch needs a definer function (`jantrik_app`
   has no INSERT on `device_punches`), so 9a is Tier C. Default: the owner reviews and merges 9a
   (small) first, then 9b is Tier B. The only all-B way, a second set of attendance rules beside
