@@ -6,6 +6,7 @@ import {
   PAPER_SET_CODES,
   checkOmrRows,
   dateFromDb,
+  omrScanState,
   omrSetOfPaper,
   readOmrCsv,
   scoreOmr,
@@ -339,6 +340,7 @@ export class OmrService {
           source: true,
           confirmedAt: true,
           enteredById: true,
+          scoreH: true,
         },
       }),
       tx.omrKey.findMany({ where: { examSubjectId, partKey: part.key }, select: KEY }),
@@ -349,6 +351,8 @@ export class OmrService {
     const scanOf = new Map(
       scans.map((s): [string, OmrScanView] => {
         const key = keyOf.get(s.setCode);
+        const score = key ? scoreOmr(s.answers, key, part.fullMarks) : null;
+        const writtenH = s.scoreH ?? 0;
         return [
           s.studentId,
           {
@@ -357,7 +361,9 @@ export class OmrService {
             source: s.source as OmrSource,
             confirmedAt: s.confirmedAt?.toISOString() ?? null,
             enteredBy: staffRef(names, s.enteredById),
-            score: key ? scoreOmr(s.answers, key, part.fullMarks) : null,
+            score,
+            writtenH,
+            state: omrScanState(marks.get(s.studentId) ?? null, writtenH, score?.scoreH ?? null),
           },
         ];
       }),
@@ -403,7 +409,7 @@ export class OmrService {
           studentId: { in: ids },
           confirmedAt: { not: null },
         },
-        select: { studentId: true },
+        select: { studentId: true, scoreH: true },
       }),
     ]);
     const read = readOmrCsv(input.csv);
@@ -415,7 +421,7 @@ export class OmrService {
             keys: new Map(keys.map((k) => [k.setCode as OmrSetCode, k.answers])),
             fullMarks: part.fullMarks,
             marks,
-            confirmed: new Set(confirmed.map((c) => c.studentId)),
+            scans: new Map(confirmed.map((c) => [c.studentId, c.scoreH ?? 0])),
           });
     return {
       questionCount: read.questionCount,
@@ -429,9 +435,11 @@ export class OmrService {
   /**
    * POST …/omr/results/confirm: the answers (typed, or the previewed CSV's) scored against the
    * keys the screen showed (409 KEY_CHANGED when one moved on) and written into the MCQ part
-   * through the marks sheet's save; the answers are kept, confirmed (ET-3a.4), each change
-   * audited. A retry of the same `submissionId` writes nothing again; answers the student already
-   * has confirmed change nothing either.
+   * through the marks sheet's save; the answers are kept, confirmed (ET-3a.4), with the mark they
+   * wrote, each change audited. Under the sheet's lock each entry's `mark` must still be the MCQ
+   * mark (409 MARKS_CHANGED, nothing written); a student absent there is kept absent, with no
+   * answers kept, unless the entry says `overwriteAbsent` (ET-3a.10). A retry of the same
+   * `submissionId` writes nothing again; answers the student already has confirmed change nothing.
    */
   async confirm(
     examId: string,
@@ -480,32 +488,55 @@ export class OmrService {
       sectionId: input.sectionId,
       submissionId: input.submissionId,
       key: part.key,
-      cells: scored.map((e) => ({ studentId: e.studentId, scoreH: e.score.scoreH })),
+      cells: scored.map((e) => ({
+        studentId: e.studentId,
+        scoreH: e.score.scoreH,
+        was: e.mark,
+        overwriteAbsent: e.overwriteAbsent === true,
+      })),
       source: 'OMR',
     });
     const results = scored.map((e) => ({
       studentId: e.studentId,
       scoreH: e.score.scoreH,
       changed: written.changed.has(e.studentId),
+      keptAbsent: written.kept.has(e.studentId),
     }));
+    const keptAbsent = written.kept.size;
     if (written.replayed) {
-      return { replayed: true, results, marksChanged: 0, sheet: written.sheet };
+      return { replayed: true, results, marksChanged: 0, keptAbsent, sheet: written.sheet };
     }
+    // A student kept absent has nothing written: no mark, no answers kept.
+    const kept = scored.filter((e) => !written.kept.has(e.studentId));
     const existing = await tx.omrScan.findMany({
       where: {
         examSubjectId,
         partKey: part.key,
-        studentId: { in: scored.map((e) => e.studentId) },
+        studentId: { in: kept.map((e) => e.studentId) },
         confirmedAt: { not: null },
       },
-      select: { id: true, studentId: true, setCode: true, answers: true, source: true },
+      select: {
+        id: true,
+        studentId: true,
+        setCode: true,
+        answers: true,
+        source: true,
+        scoreH: true,
+      },
     });
     const before = new Map(existing.map((s) => [s.studentId, s]));
     const now = new Date();
     const audits: AuditEntry[] = [];
-    for (const e of scored) {
+    for (const e of kept) {
       const was = before.get(e.studentId);
-      if (was && was.setCode === e.setCode && sameAnswers(was.answers, e.answers)) continue;
+      if (
+        was &&
+        was.setCode === e.setCode &&
+        sameAnswers(was.answers, e.answers) &&
+        was.scoreH === e.score.scoreH
+      ) {
+        continue;
+      }
       const data = {
         setCode: e.setCode,
         answers: e.answers,
@@ -513,6 +544,7 @@ export class OmrService {
         enteredById: caller.userId,
         confirmedAt: now,
         confirmedById: caller.userId,
+        scoreH: e.score.scoreH,
       };
       const row = was
         ? await tx.omrScan.update({ where: { id: was.id }, data, select: { id: true } })
@@ -532,7 +564,14 @@ export class OmrService {
         entityId: row.id,
         action: was ? 'UPDATE' : 'CREATE',
         ...(was
-          ? { oldValues: { setCode: was.setCode, answers: was.answers, source: was.source } }
+          ? {
+              oldValues: {
+                setCode: was.setCode,
+                answers: was.answers,
+                source: was.source,
+                scoreH: was.scoreH,
+              },
+            }
           : {}),
         newValues: {
           examSubjectId,
@@ -552,6 +591,7 @@ export class OmrService {
       replayed: false,
       results,
       marksChanged: written.changed.size,
+      keptAbsent,
       sheet: written.sheet,
     };
   }
@@ -851,6 +891,7 @@ export class OmrService {
         nameEn: p.nameEn,
         fullMarks: p.fullMarks,
         keys: keyViews.filter((_, i) => keys[i]!.partKey === p.key),
+        used: [],
       })),
       papers: papers.flatMap((p): OmrPaperRef[] => {
         const mcqParts = p.coveredParts.filter((k) => mcqKeys.has(k));

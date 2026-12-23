@@ -712,7 +712,7 @@ describe('OMR sheets (exam tools 3a)', () => {
     expect((await sheet()).students[0]!.marks['MCQ']).toEqual({ scoreH: 2500, absent: false });
     expect(await scans()).toEqual(scansBefore);
     expect(await audits('omr_scan')).toHaveLength(scanAudits);
-    expect(await audits('exam_mark_sheet')).toHaveLength(sheetAudits + 1);
+    expect(await audits('exam_mark_sheet')).toHaveLength(sheetAudits);
     // Read again, the row says it writes over a typed mark; confirmed so, the OMR's mark is back.
     const again = (await preview(csv).expect(200)).body as OmrCsvPreview;
     expect(again.rows[0]).toMatchObject({ mark: { scoreH: 2500 }, overwrites: 'TYPED' });
