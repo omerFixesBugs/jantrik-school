@@ -539,12 +539,21 @@ export interface OmrSubjectView {
     classLevel: { id: string; nameBn: string; nameEn: string };
     subject: { id: string; code: string; nameBn: string; nameEn: string };
   };
-  /** Its parts of kind MCQ; none: its marks have no MCQ part and nothing is written. */
+  /**
+   * Its parts of kind MCQ; none: its marks have no MCQ part and nothing is written. Without
+   * `can.seeKeys` each part's `keys` is empty (the results screen has the sets from the results).
+   */
   parts: OmrPartView[];
+  /** The locked papers that can fill a key; empty without `can.seeKeys`. */
   papers: OmrPaperRef[];
   sections: OmrSectionRef[];
   can: {
-    /** The exam is not archived. */
+    /**
+     * The keys and the papers (ET-3a.5): OWNER/ADMIN, or a teacher of the subject in an active
+     * section of the exam's class and year (the question papers' rule).
+     */
+    seeKeys: boolean;
+    /** `seeKeys`, and the exam is not archived. */
     editKeys: boolean;
     /** The exam is open (its roster is taken): results and print. */
     results: boolean;
@@ -568,13 +577,22 @@ export interface OmrKeyStamp {
   updatedAt: string;
 }
 
+/** A set's key without its answers: what the results screens need (send the stamp back). */
+export interface OmrKeyInfo extends OmrKeyStamp {
+  questionCount: number;
+}
+
+/** The keys' stamps as a confirm sends them. */
+export const omrStamps = (keys: readonly OmrKeyStamp[]): OmrKeyStamp[] =>
+  keys.map(({ setCode, updatedAt }) => ({ setCode, updatedAt }));
+
 /** GET /exams/:id/subjects/:examSubjectId/omr/results?sectionId=&part=. */
 export interface OmrResultsView {
   section: { id: string; name: string };
   part: { key: string; nameBn: string; nameEn: string; fullMarks: number };
   sheet: { id: string | null; status: MarkSheetStatus; version: number };
   students: (OmrStudentRef & { mark: MarkCell | null; scan: OmrScanView | null })[];
-  keys: OmrKeyStamp[];
+  keys: OmrKeyInfo[];
 }
 
 /** POST …/omr/results/preview: the file read and matched; nothing is saved. */
@@ -582,8 +600,8 @@ export interface OmrCsvPreview {
   questionCount: number;
   problems: OmrFileProblem[];
   rows: OmrPreviewRow[];
-  /** The keys the scores used; the confirm sends them back. */
-  keys: OmrKeyStamp[];
+  /** The keys the scores used; the confirm sends their stamps back (`omrStamps`). */
+  keys: OmrKeyInfo[];
   limits: { rows: number; characters: number };
 }
 

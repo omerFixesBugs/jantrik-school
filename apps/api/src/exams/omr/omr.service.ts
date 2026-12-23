@@ -16,7 +16,7 @@ import {
   type OmrConfirmResult,
   type OmrCsvPreview,
   type OmrKeySource,
-  type OmrKeyStamp,
+  type OmrKeyInfo,
   type OmrKeyView,
   type OmrKeysFromPaper,
   type OmrPaperRef,
@@ -95,6 +95,11 @@ interface Loaded {
   es: ExamSubjectRow;
   /** Null: every section of the class (OWNER/ADMIN); else the teacher's own (ET-3a.5). */
   sectionIds: Set<string> | null;
+  /**
+   * The keys and the papers' answers (ET-3a.5): OWNER/ADMIN, or a teacher of the subject in an
+   * ACTIVE section of the exam's class and year, as the question papers require.
+   */
+  seesKeys: boolean;
 }
 
 const sameAnswers = (a: readonly number[], b: readonly number[]) =>
@@ -141,7 +146,7 @@ export class OmrService {
 
   /** PUT …/omr/keys: one set's key of an MCQ part, from the `updatedAt` it was read with. */
   async saveKey(examId: string, examSubjectId: string, input: SaveOmrKey): Promise<OmrSubjectView> {
-    const loaded = await this.load(examId, examSubjectId);
+    const loaded = this.keysAllowed(await this.load(examId, examSubjectId));
     const tx = this.db.tx;
     await this.lockExam(examId, 'keys');
     const part = this.mcqPart(loaded.es, input.partKey);
@@ -212,7 +217,7 @@ export class OmrService {
     examSubjectId: string,
     input: OmrKeysFromPaper,
   ): Promise<OmrSubjectView> {
-    const loaded = await this.load(examId, examSubjectId);
+    const loaded = this.keysAllowed(await this.load(examId, examSubjectId));
     const tx = this.db.tx;
     await this.lockExam(examId, 'keys');
     const part = this.mcqPart(loaded.es, input.partKey);
@@ -598,7 +603,7 @@ export class OmrService {
       select: EXAM_SUBJECT,
     });
     if (!es) throw apiError(404, 'NOT_FOUND', 'Exam subject not found');
-    if (caller.isAdmin) return { caller, es, sectionIds: null };
+    if (caller.isAdmin) return { caller, es, sectionIds: null, seesKeys: true };
     const own = await this.db.tx.sectionSubjectTeacher.findMany({
       where: {
         userId: caller.userId,
@@ -608,12 +613,33 @@ export class OmrService {
           classLevelId: es.classLevelId,
         },
       },
-      select: { sectionId: true },
+      select: { sectionId: true, section: { select: { isActive: true } } },
     });
     if (own.length === 0) {
       throw apiError(403, 'NOT_ASSIGNED', 'This subject is not yours to mark');
     }
-    return { caller, es, sectionIds: new Set(own.map((o) => o.sectionId)) };
+    return {
+      caller,
+      es,
+      sectionIds: new Set(own.map((o) => o.sectionId)),
+      seesKeys: own.some((o) => o.section.isActive),
+    };
+  }
+
+  /**
+   * The keys' routes (ET-3a.5): a teacher whose only sections of the subject are inactive enters
+   * those sections' results (the marks sheet's rule) but neither sees nor changes a key, as the
+   * question papers refuse them the paper.
+   */
+  private keysAllowed(loaded: Loaded): Loaded {
+    if (!loaded.seesKeys) {
+      throw apiError(
+        403,
+        'NOT_ASSIGNED',
+        'The keys are for the subject’s teachers of an active section',
+      );
+    }
+    return loaded;
   }
 
   /**
@@ -757,28 +783,33 @@ export class OmrService {
   }
 
   private async view(loaded: Loaded): Promise<OmrSubjectView> {
-    const { es, sectionIds } = loaded;
+    const { es, sectionIds, seesKeys } = loaded;
     const tx = this.db.tx;
     const exam = es.examClass.exam;
     const parts = this.mcqParts(es);
     const [keys, papers, sections, sheets] = await Promise.all([
-      tx.omrKey.findMany({
-        where: { examSubjectId: es.id },
-        orderBy: [{ partKey: 'asc' }, { setCode: 'asc' }],
-        select: KEY,
-      }),
-      tx.questionPaper.findMany({
-        where: { examSubjectId: es.id, status: 'LOCKED' },
-        orderBy: { lockedAt: 'asc' },
-        // The sets' MCQ order only (its length): the keys are read through the audited copy.
-        select: {
-          id: true,
-          title: true,
-          coveredParts: true,
-          version: true,
-          sets: { select: { setCode: true, itemOrder: true } },
-        },
-      }),
+      seesKeys
+        ? tx.omrKey.findMany({
+            where: { examSubjectId: es.id },
+            orderBy: [{ partKey: 'asc' }, { setCode: 'asc' }],
+            select: KEY,
+          })
+        : [],
+      // Without the keys, no paper either: filling a key from one is a key route.
+      seesKeys
+        ? tx.questionPaper.findMany({
+            where: { examSubjectId: es.id, status: 'LOCKED' },
+            orderBy: { lockedAt: 'asc' },
+            // The sets' MCQ order only (its length): the keys are read through the audited copy.
+            select: {
+              id: true,
+              title: true,
+              coveredParts: true,
+              version: true,
+              sets: { select: { setCode: true, itemOrder: true } },
+            },
+          })
+        : [],
       tx.section.findMany({
         where: {
           academicYearId: exam.academicYearId,
@@ -845,17 +876,22 @@ export class OmrService {
         }))
         .filter((s, i) => sections[i]!.isActive || s.students > 0),
       can: {
-        editKeys: exam.status !== 'ARCHIVED',
+        seeKeys: seesKeys,
+        editKeys: seesKeys && exam.status !== 'ARCHIVED',
         results: exam.status === 'OPEN',
       },
     };
   }
 }
 
-/** The sets' keys as stamps (what a confirm sends back). */
-function stamps(keys: KeyRow[]): OmrKeyStamp[] {
+/** The sets' keys without their answers: the set, its questions and its stamp. */
+function stamps(keys: KeyRow[]): OmrKeyInfo[] {
   return keys
-    .map((k) => ({ setCode: k.setCode as OmrSetCode, updatedAt: k.updatedAt.toISOString() }))
+    .map((k) => ({
+      setCode: k.setCode as OmrSetCode,
+      questionCount: k.questionCount,
+      updatedAt: k.updatedAt.toISOString(),
+    }))
     .sort((a, b) => OMR_SET_CODES.indexOf(a.setCode) - OMR_SET_CODES.indexOf(b.setCode));
 }
 
