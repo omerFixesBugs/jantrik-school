@@ -217,9 +217,12 @@ it FOR UPDATE), then the `exam_classes` row FOR SHARE (publish and unpublish tak
 then the sheet FOR UPDATE. Remarks take the exam (and require it OPEN) and the exam class FOR
 SHARE. OMR confirms and re-scores take the exam FOR SHARE, then all the part's key rows in set
 order (a confirm FOR SHARE, a re-score FOR UPDATE), then this order; an OMR key change takes the
-exam, a per-part advisory lock, all the part's key rows FOR UPDATE in set order, then the sheets
-with that key's marks FOR SHARE (docs below → OMR sheets). See `lockForMarks` in
-[mark-sheet.service.ts](../apps/api/src/exams/marks/mark-sheet.service.ts).
+exam, then (a fill from the paper) the paper's row FOR SHARE, a per-part advisory lock, all the
+part's key rows FOR UPDATE in set order, then the sheets with that key's marks FOR SHARE (docs
+below → OMR sheets). Several sheets are always taken in their ids' order: the office's lock of a
+class's sheets (FOR UPDATE), an OMR key change (FOR SHARE) and a re-score (one section's save
+after another, FOR UPDATE; a section whose sheet the save makes comes last). See `lockForMarks`
+in [mark-sheet.service.ts](../apps/api/src/exams/marks/mark-sheet.service.ts).
 
 ### Published results for documents (sprint 1 P9b)
 
@@ -946,8 +949,8 @@ Decisions ET-3a.1 to ET-3a.11 are in the plan.
   (typed or from the paper) is refused (409 `KEY_IN_USE`, the sections and their states) while a
   sheet holding marks of that set is submitted or locked: the office returns it first. Locks: a key
   change takes all the part's key rows FOR UPDATE in set order (a fill from the paper changes every
-  set), then those sheets FOR SHARE whatever their state, so a submit in progress is waited for
-  and seen; a confirm takes the same rows FOR SHARE in the same order before its sheet, and a
+  set), then those sheets FOR SHARE in their ids' order whatever their state, so a submit in
+  progress is waited for and seen; a confirm takes the same rows FOR SHARE in the same order before its sheet, and a
   re-score FOR UPDATE (a confirm cannot change answers between the re-score's read and its write;
   two re-scores queue). A submit after the key change can still close a sheet with the earlier
   key's marks: the re-score then says that sheet as refused.

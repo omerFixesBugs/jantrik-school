@@ -416,18 +416,29 @@ export class OmrService {
       }),
       tx.examMarkSheet.findMany({
         where: { examSubjectId: es.id, sectionId: { in: [...touched] } },
-        select: { sectionId: true, lastSubmissionId: true },
+        select: { id: true, sectionId: true, lastSubmissionId: true },
       }),
     ]);
     // A section this re-score already wrote (a retry): nothing again.
     const done = new Set(
       sheets.filter((x) => x.lastSubmissionId === input.submissionId).map((x) => x.sectionId),
     );
+    // Several sheets are locked in their ids' order (docs/exams.md → Lock order), as a key
+    // change and the office's lock of all sheets take them; a section whose sheet the save makes
+    // comes last.
+    const sheetOf = new Map(sheets.map((x) => [x.sectionId, x.id]));
+    const order = [...sections].sort((a, b) => {
+      const x = sheetOf.get(a.id);
+      const y = sheetOf.get(b.id);
+      if (x !== undefined && y !== undefined) return x < y ? -1 : x > y ? 1 : 0;
+      if (x !== undefined || y !== undefined) return x !== undefined ? -1 : 1;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
     const refused: OmrRescoreResult['refused'] = [];
     const audits: AuditEntry[] = [];
     let replayed = done.size > 0;
     let marksChanged = 0;
-    for (const section of sections) {
+    for (const section of order) {
       if (done.has(section.id)) continue;
       const rows = bySection.get(section.id)!;
       const written = await this.marks.savePart({
@@ -478,6 +489,9 @@ export class OmrService {
       }
     }
     if (audits.length > 0) await this.audit.recordMany(audits);
+    // Said in the sections' own order.
+    const shown = new Map(sections.map((x, i) => [x.id, i]));
+    refused.sort((a, b) => shown.get(a.sectionId)! - shown.get(b.sectionId)!);
     return { replayed: replayed && marksChanged === 0, marksChanged, refused, kept, notYours };
   }
 
@@ -964,9 +978,10 @@ export class OmrService {
    * answers were entered for it, and a re-score cannot add or drop questions. A change is refused
    * while a sheet holding marks of the set is submitted or locked (409 KEY_IN_USE, the sections
    * said; ET-3a.11): the office returns the sheet first, then a re-score follows the change. The
-   * sheets are read FOR SHARE whatever their state, so a submit in progress is waited for and
-   * seen; a submit after the change can still close a sheet with the old key's marks, and the
-   * re-score then says that sheet is refused.
+   * sheets are read FOR SHARE in their ids' order (as every lock of several sheets takes them),
+   * whatever their state, so a submit in progress is waited for and seen; a submit after the
+   * change can still close a sheet with the old key's marks, and the re-score then says that
+   * sheet is refused.
    */
   private async keyFree(
     es: ExamSubjectRow,
@@ -1005,7 +1020,7 @@ export class OmrService {
     const sheets = await tx.$queryRaw<{ section_id: string; status: MarkSheetStatus }[]>`
       SELECT section_id, status::text AS status FROM exam_mark_sheets
       WHERE exam_subject_id = ${es.id}::uuid AND section_id = ANY(${sectionIds}::uuid[])
-      ORDER BY section_id FOR SHARE`;
+      ORDER BY id FOR SHARE`;
     const closed = sheets.filter((x) => x.status !== 'DRAFT');
     if (closed.length === 0) return;
     const names = await tx.section.findMany({
