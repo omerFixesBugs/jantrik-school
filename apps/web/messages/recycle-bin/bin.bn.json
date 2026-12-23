@@ -114,6 +114,12 @@
     "previewOf": "{kind} · {what}",
     "sentences": "{before} {after}"
   },
+  "sectionFull": {
+    "title": "{section} {sectionName} পূর্ণ",
+    "body": "{section} {sectionName} পূর্ণ: {capacity} জনের মধ্যে {enrolled} জন আছে। {name}-কে ফিরিয়ে আনলে ধারণক্ষমতার চেয়ে বেশি হবে।",
+    "confirm": "তবুও ফিরিয়ে আনুন",
+    "cancel": "বাতিল"
+  },
   "tooLate": "এর শেষ দিন পেরিয়ে গেছে: এটি আর ফেরানো যাবে না।",
   "notEnrolledIn": "চলতি {academicYear} {year}-এ কোনো {classLevel} নেই: একটিতে যোগ না করা পর্যন্ত এর হাজিরা ও পাওনার তালিকার বাইরে থাকবে।"
 }

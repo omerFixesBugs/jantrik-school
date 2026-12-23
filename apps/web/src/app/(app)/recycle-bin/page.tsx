@@ -15,6 +15,7 @@ import {
   type RecycleBinPreview,
   type RecycleBinPreviewBody,
   type RecycleBinRestored,
+  type RecycleBinSectionFull,
   type Role,
 } from '@jantrik/shared';
 import { ArrowRightIcon, RotateCcwIcon } from 'lucide-react';
@@ -48,6 +49,7 @@ import {
   RECYCLE_BIN_KEY,
   RESTORED_QUERY_ROOTS,
   restoredHref,
+  sectionFullOf,
 } from '@/lib/recycle-bin';
 
 type Filter = 'ALL' | RecycleBinKind;
@@ -59,6 +61,9 @@ type Filter = 'ALL' | RecycleBinKind;
 type Outcome =
   | { id: string; ok: true; text: string; notes: string[]; href: string }
   | { id: string; ok: false; message: string };
+
+/** A restore and whether it overrides a full section (OWNER/ADMIN, after "Restore anyway"). */
+type RestoreRequest = { item: RecycleBinItemView; overrideCapacity?: boolean };
 
 /**
  * The recycle bin (phase 2 item 7a, docs/recycle-bin.md): deleted questions, draft papers,
@@ -94,6 +99,11 @@ function RecycleBin() {
   const [filter, setFilter] = useState<Filter>('ALL');
   const [viewing, setViewing] = useState<RecycleBinItemView | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  // A student's restore refused for a full section: asked "Restore anyway" (the owner, 22 Dec 2026).
+  const [full, setFull] = useState<{
+    item: RecycleBinItemView;
+    full: RecycleBinSectionFull;
+  } | null>(null);
   const student = label('student', 'Student');
   const kindsText = (k: RecycleBinKind) => t(`kinds.${k}`, { student });
   const itemTitle = (item: RecycleBinItemView) => {
@@ -121,11 +131,13 @@ function RecycleBin() {
     getNextPageParam: (last) => last.next,
   });
   const restore = useMutation({
-    mutationFn: (item: RecycleBinItemView) =>
+    mutationFn: ({ item, overrideCapacity }: RestoreRequest) =>
       client.api<RecycleBinRestored>(`/recycle-bin/${idPart(item.id)}/restore`, {
         method: 'POST',
+        ...(overrideCapacity ? { json: { overrideCapacity: true } } : {}),
       }),
     onSuccess: (done) => {
+      setFull(null);
       for (const root of RESTORED_QUERY_ROOTS[done.kind]) {
         void queryClient.invalidateQueries({ queryKey: [root] });
       }
@@ -142,9 +154,16 @@ function RecycleBin() {
       });
       setViewing(null);
     },
-    onError: (e, item) => {
-      setOutcome({ id: item.id, ok: false, message: describe(e) });
+    onError: (e, { item }) => {
       setViewing(null);
+      const seats = sectionFullOf(e);
+      if (seats) {
+        setOutcome(null);
+        setFull({ item, full: seats });
+        return;
+      }
+      setFull(null);
+      setOutcome({ id: item.id, ok: false, message: describe(e) });
     },
     onSettled: () => void queryClient.invalidateQueries({ queryKey: [RECYCLE_BIN_KEY] }),
   });
@@ -192,9 +211,9 @@ function RecycleBin() {
               title={itemTitle(item)}
               state={stateOf(item)}
               outcome={outcome?.id === item.id ? outcome : null}
-              restoring={restore.isPending && restore.variables?.id === item.id}
+              restoring={restore.isPending && restore.variables?.item.id === item.id}
               onView={() => setViewing(item)}
-              onRestore={() => restore.mutate(item)}
+              onRestore={() => restore.mutate({ item })}
             />
           ))}
         </ul>
@@ -216,11 +235,69 @@ function RecycleBin() {
           title={itemTitle(viewing)}
           state={stateOf(viewing)}
           restoring={restore.isPending}
-          onRestore={() => restore.mutate(viewing)}
+          onRestore={() => restore.mutate({ item: viewing })}
           onClose={() => setViewing(null)}
         />
       )}
+      {full && (
+        <SectionFullDialog
+          name={itemTitle(full.item)}
+          full={full.full}
+          restoring={restore.isPending}
+          onRestore={() => restore.mutate({ item: full.item, overrideCapacity: true })}
+          onClose={() => setFull(null)}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * A student's restore into a full section (409 SECTION_FULL, the owner's decision of 22 Dec 2026):
+ * "<section> is full: <enrolled> of <capacity>", then "Restore anyway" (sends `overrideCapacity`)
+ * or Cancel. Only an owner or admin gets here: a teacher never restores a student.
+ */
+function SectionFullDialog({
+  name,
+  full,
+  restoring,
+  onRestore,
+  onClose,
+}: {
+  name: string;
+  full: RecycleBinSectionFull;
+  restoring: boolean;
+  onRestore: () => void;
+  onClose: () => void;
+}) {
+  const t = useTranslations('recycleBin.sectionFull');
+  const locale = useLocale() as Locale;
+  const label = useLabel();
+  const words = {
+    section: label('section', 'Section'),
+    sectionName: full.sectionName,
+    name,
+    enrolled: formatCount(full.enrolled, locale),
+    capacity: formatCount(full.capacity, locale),
+  };
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent data-testid="bin-section-full">
+        <DialogHeader>
+          <DialogTitle className="break-words">{t('title', words)}</DialogTitle>
+          <DialogDescription>{t('body', words)}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {t('cancel')}
+          </Button>
+          <Button onClick={onRestore} disabled={restoring} data-testid="bin-restore-anyway">
+            <RotateCcwIcon aria-hidden />
+            {t('confirm')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

@@ -114,6 +114,12 @@
     "previewOf": "{kind} · {what}",
     "sentences": "{before} {after}"
   },
+  "sectionFull": {
+    "title": "{section} {sectionName} is full",
+    "body": "{section} {sectionName} is full: {enrolled} of {capacity}. Restoring {name} puts it over its capacity.",
+    "confirm": "Restore anyway",
+    "cancel": "Cancel"
+  },
   "tooLate": "Its last day has passed: it can no longer be restored.",
   "notEnrolledIn": "Not in any {classLevel} of {year}, the current {academicYear}: they stay out of its registers and dues until they are added to one."
 }

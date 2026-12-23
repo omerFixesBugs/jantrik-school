@@ -5,9 +5,11 @@ import {
   type BinName,
   type RecycleBinItemView,
   type RecycleBinKind,
+  type RecycleBinSectionFull,
   type Role,
 } from '@jantrik/shared';
 import type { Locale } from '@/i18n/config';
+import { ApiError } from '@/lib/api/errors';
 import { idPart } from '@/lib/documents/ids';
 
 /** The recycle bin's queries (phase 2 item 7a), keyed by the institute after this. */
@@ -70,6 +72,29 @@ export function binRestoreState(
   if (item.restoredAt !== null) return 'restored';
   if (!binCanRestore(item.kind, roles)) return 'adminOnly';
   return today > item.lastDay ? 'tooLate' : 'restore';
+}
+
+/**
+ * A student's restore refused because their section is full (409 SECTION_FULL, the owner's
+ * decision of 22 Dec 2026): its name and numbers, for "Restore anyway"; null for anything else.
+ */
+export function sectionFullOf(e: unknown): RecycleBinSectionFull | null {
+  if (!(e instanceof ApiError) || e.status !== 409 || e.code !== 'SECTION_FULL') return null;
+  const b = (e.body ?? {}) as Partial<Record<keyof RecycleBinSectionFull, unknown>>;
+  if (
+    typeof b.sectionId !== 'string' ||
+    typeof b.sectionName !== 'string' ||
+    typeof b.capacity !== 'number' ||
+    typeof b.enrolled !== 'number'
+  ) {
+    return null;
+  }
+  return {
+    sectionId: b.sectionId,
+    sectionName: b.sectionName,
+    capacity: b.capacity,
+    enrolled: b.enrolled,
+  };
 }
 
 /** A name kept at the delete, in the reader's language (the other one when that is empty). */
