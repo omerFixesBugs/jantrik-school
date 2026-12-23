@@ -5,6 +5,8 @@ import {
   checkOmrRows,
   formatOmrLine,
   omrAnswerLabel,
+  omrOverwrite,
+  omrScanState,
   omrSetLabel,
   omrSetOfPaper,
   parseCsvRows,
@@ -16,7 +18,7 @@ import {
   type OmrSetCode,
   type OmrStudentRef,
 } from './omr.js';
-import { omrConfirmSchema, saveOmrKeySchema } from './omr-schema.js';
+import { omrConfirmSchema, omrRescoreSchema, saveOmrKeySchema } from './omr-schema.js';
 
 const B = OMR_BLANK;
 const M = OMR_MULTI;
@@ -259,8 +261,11 @@ describe('checkOmrRows', () => {
       students,
       keys,
       fullMarks: 30,
-      marks: new Map([['s1', { scoreH: 1500, absent: false }]]),
-      confirmed: new Set(['s1']),
+      marks: new Map([
+        ['s1', { scoreH: 1500, absent: false }],
+        ['s2', { scoreH: null, absent: true }],
+      ]),
+      scans: new Map([['s1', 1500]]),
     });
     expect(rows[0]).toMatchObject({
       student: { studentId: 's1' },
@@ -269,13 +274,16 @@ describe('checkOmrRows', () => {
       score: { right: 2, wrong: 1, scoreH: 2000 },
       mark: { scoreH: 1500 },
       replaces: true,
+      overwrites: null,
       problems: [],
     });
     expect(rows[1]).toMatchObject({
       student: { studentId: 's2' },
       answers: [3, 2, M],
       score: { right: 2, multi: 1, scoreH: 2000 },
+      mark: { absent: true },
       replaces: false,
+      overwrites: 'ABSENT',
     });
     expect(rows.slice(2).map((r) => r.problems.map((p) => p.code))).toEqual([
       ['ROLL_CODE_MISMATCH'],
@@ -299,6 +307,36 @@ describe('checkOmrRows', () => {
   });
 });
 
+describe('what a confirm writes over, and confirmed answers against the sheet (ET-3a.10, 3a.11)', () => {
+  const mark = (scoreH: number | null, absent = false) => ({ scoreH, absent });
+  it('says when a confirm would write over an absent or a mark the OMR did not write', () => {
+    expect(omrOverwrite(null, null)).toBeNull();
+    expect(omrOverwrite(mark(null), null)).toBeNull();
+    expect(omrOverwrite(mark(null, true), null)).toBe('ABSENT');
+    // An absent is said even when answers were confirmed before (the sheet was changed since).
+    expect(omrOverwrite(mark(null, true), 2000, 2000)).toBe('ABSENT');
+    // Typed on the marks sheet: no confirmed answers, or not the mark they wrote.
+    expect(omrOverwrite(mark(1800), null)).toBe('TYPED');
+    expect(omrOverwrite(mark(1800), 2000)).toBe('TYPED');
+    // The mark the confirm wrote, or the same mark again: nothing to say.
+    expect(omrOverwrite(mark(2000), 2000, 2500)).toBeNull();
+    expect(omrOverwrite(mark(1800), null, 1800)).toBeNull();
+  });
+
+  it('a confirmed mark is current, to re-score after a key change, or changed on the sheet', () => {
+    expect(omrScanState(mark(2000), 2000, 2000)).toBe('CURRENT');
+    // The key changed since: the mark is still what the confirm wrote.
+    expect(omrScanState(mark(2000), 2000, 2500)).toBe('RESCORE');
+    // Changed on the marks sheet since, absent, or cleared: the teacher decides.
+    expect(omrScanState(mark(1900), 2000, 2500)).toBe('MARK_CHANGED');
+    expect(omrScanState(mark(null, true), 2000, 2000)).toBe('MARK_CHANGED');
+    expect(omrScanState(null, 2000, 2000)).toBe('MARK_CHANGED');
+    // A mark typed to today's score is current; no key now: compared with what was written.
+    expect(omrScanState(mark(2500), 2000, 2500)).toBe('CURRENT');
+    expect(omrScanState(mark(2000), 2000, null)).toBe('CURRENT');
+  });
+});
+
 describe('OMR schemas', () => {
   const id = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
   it('a key: options 0–3, 1–100 of them, a set A–D', () => {
@@ -317,7 +355,7 @@ describe('OMR schemas', () => {
   });
 
   it('a confirm: answers −2 to 3, each student once', () => {
-    const entry = { studentId: id, setCode: 'B', answers: [0, B, M, 3] };
+    const entry = { studentId: id, setCode: 'B', answers: [0, B, M, 3], mark: null };
     const ok = {
       sectionId: id,
       partKey: 'MCQ',
@@ -332,5 +370,37 @@ describe('OMR schemas', () => {
       omrConfirmSchema.safeParse({ ...ok, entries: [{ ...entry, answers: [-3] }] }).success,
     ).toBe(false);
     expect(omrConfirmSchema.safeParse({ ...ok, source: 'CAMERA' }).success).toBe(false);
+    // Each entry says the mark the screen showed (ET-3a.10); writing over an absent is said too.
+    const { mark: _shown, ...noMark } = entry;
+    expect(omrConfirmSchema.safeParse({ ...ok, entries: [noMark] }).success).toBe(false);
+    for (const mark of [
+      { scoreH: 2400, absent: false },
+      { scoreH: null, absent: true },
+    ]) {
+      const parsed = omrConfirmSchema.safeParse({
+        ...ok,
+        entries: [{ ...entry, mark, overwriteAbsent: true }],
+      });
+      expect(parsed.success).toBe(true);
+    }
+    expect(
+      omrConfirmSchema.safeParse({
+        ...ok,
+        entries: [{ ...entry, mark: { scoreH: -1, absent: false } }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('a re-score: the part, the set, the key as shown and a submission', () => {
+    const ok = {
+      partKey: 'MCQ',
+      setCode: 'A',
+      submissionId: id,
+      updatedAt: '2026-12-23T04:00:00.000Z',
+    };
+    expect(omrRescoreSchema.safeParse(ok).success).toBe(true);
+    expect(omrRescoreSchema.safeParse({ ...ok, updatedAt: null }).success).toBe(false);
+    expect(omrRescoreSchema.safeParse({ ...ok, setCode: 'E' }).success).toBe(false);
+    expect(omrRescoreSchema.safeParse({ ...ok, extra: 1 }).success).toBe(false);
   });
 });
