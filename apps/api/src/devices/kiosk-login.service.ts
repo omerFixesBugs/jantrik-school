@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import type { KioskCredential } from '@jantrik/db';
 import {
   KIOSK_LOGIN_COOKIE,
+  KIOSK_LOGIN_IDLE_DAYS,
   KIOSK_LOGIN_LIST_MAX,
   KIOSK_LOGIN_MAX,
   KIOSK_PAIR_ADDRESS_TRIES,
@@ -293,16 +294,36 @@ export class KioskLoginService {
     return { ...view, state: expired ? 'EXPIRED' : 'ENDED' };
   }
 
-  /** A kiosk's logins, newest first (at most KIOSK_LOGIN_LIST_MAX). Any kiosk of this institute. */
+  /**
+   * A kiosk's logins, newest first (at most KIOSK_LOGIN_LIST_MAX). Any kiosk of this institute.
+   * An expired, unrevoked login is left out once the kiosk has a login paired after it expired
+   * (its last use, or its pairing, plus KIOSK_LOGIN_IDLE_DAYS): the tablet was paired again (the
+   * owner's answer of 24 Dec 2026). Expired with no such login, it stays: it says to pair again.
+   * Only the list: nothing is revoked, and the limit and the database's rules are unchanged.
+   */
   async list(deviceId: string): Promise<KioskLoginList> {
     await this.findKioskAnyState(deviceId);
-    const rows = await this.db.tx.kioskCredential.findMany({
-      where: { deviceId },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: KIOSK_LOGIN_LIST_MAX + 1,
-    });
-    const shown = rows.slice(0, KIOSK_LOGIN_LIST_MAX);
-    return { logins: await this.views(shown), truncated: rows.length > KIOSK_LOGIN_LIST_MAX };
+    const listed = await this.db.tx.$queryRaw<{ id: string }[]>`
+      SELECT c.id::text FROM kiosk_credentials c
+      WHERE c.device_id = ${deviceId}::uuid
+        AND NOT (c.revoked_at IS NULL
+                 AND NOT public.kiosk_credential_active(c.revoked_at, c.last_used_at, c.created_at)
+                 AND EXISTS (
+                   SELECT 1 FROM kiosk_credentials n
+                   WHERE n.device_id = c.device_id AND n.id <> c.id
+                     AND n.created_at > coalesce(c.last_used_at, c.created_at)
+                                        + make_interval(days => ${KIOSK_LOGIN_IDLE_DAYS}::int)))
+      ORDER BY c.created_at DESC, c.id DESC
+      LIMIT ${KIOSK_LOGIN_LIST_MAX + 1}::int`;
+    const ids = listed.slice(0, KIOSK_LOGIN_LIST_MAX).map((r) => r.id);
+    const rows =
+      ids.length === 0
+        ? []
+        : await this.db.tx.kioskCredential.findMany({
+            where: { id: { in: ids } },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          });
+    return { logins: await this.views(rows), truncated: listed.length > KIOSK_LOGIN_LIST_MAX };
   }
 
   /**
