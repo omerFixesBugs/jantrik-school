@@ -18,6 +18,7 @@ import { SubjectChoicesCopier } from '../exams/setup/subject-choices-copier.js';
 import { FeeUsage } from '../fees/fee-usage.js';
 import { Db } from '../tenancy/db.service.js';
 import { GuardianLinker } from './guardian-linker.service.js';
+import { seatsTaken } from './section-seats.js';
 import { StudentAccess } from './student-access.service.js';
 import { StudentBinAdapter } from './student-bin.adapter.js';
 import { StudentCodesService } from './student-codes.service.js';
@@ -249,14 +250,8 @@ export class StudentAdminService {
       if (section.capacity !== null) {
         // Lock the section so two admissions cannot both take the last seat.
         await tx.$queryRaw`SELECT id FROM sections WHERE id = ${e.sectionId}::uuid FOR UPDATE`;
-        const enrolled = await tx.enrolment.count({
-          where: {
-            sectionId: e.sectionId,
-            // Only students still here take a seat: a leaver frees theirs (review round 2).
-            student: { deletedAt: null, status: 'ACTIVE' },
-            ...(exceptEnrolmentId ? { id: { not: exceptEnrolmentId } } : {}),
-          },
-        });
+        // Only students still here take a seat: a leaver frees theirs (review round 2).
+        const enrolled = await seatsTaken(tx, e.sectionId, exceptEnrolmentId);
         if (enrolled >= section.capacity) {
           throw apiError(422, 'SECTION_FULL', 'The section is full', {
             field: 'sectionId',

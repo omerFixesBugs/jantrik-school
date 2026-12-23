@@ -39,6 +39,14 @@ export interface BinCaller {
 }
 
 /**
+ * What the restore's request asks besides the item: `overrideCapacity`, a student restored into a
+ * full section anyway (the owner's decision of 22 Dec 2026, 7a; OWNER/ADMIN only).
+ */
+export interface BinRestoreOptions {
+  overrideCapacity: boolean;
+}
+
+/**
  * What a restore could not bring back, said in its answer: a student's rolls taken since, and the
  * current year they have no class in.
  */
@@ -60,7 +68,11 @@ export interface RecycleBinAdapter {
    * that work today (403 with its code, e.g. NOT_ASSIGNED). A kind that keeps no rows (a
    * deactivated student) undoes what its delete changed instead, and may say what it left out.
    */
-  restore(item: LoadedBinItem, caller: BinCaller): Promise<BinRestoreNote | void>;
+  restore(
+    item: LoadedBinItem,
+    caller: BinCaller,
+    options: BinRestoreOptions,
+  ): Promise<BinRestoreNote | void>;
   /**
    * Counts and first lines from the snapshot (never raw rows). A teacher reads it only under the
    * same rule as the restore's (review round 3 of #168: 403 NOT_ASSIGNED for a subject they no

@@ -14,3 +14,13 @@ export const recycleBinListQuerySchema = z.object({
     .optional(),
 });
 export type RecycleBinListQuery = z.output<typeof recycleBinListQuerySchema>;
+
+/**
+ * POST /recycle-bin/:id/restore's body, optional: `overrideCapacity` restores a student into a full
+ * section anyway (OWNER/ADMIN, the owner's decision of 22 Dec 2026, 7a); without it such a restore
+ * is 409 SECTION_FULL. Other kinds ignore it.
+ */
+export const recycleBinRestoreSchema = z.object({
+  overrideCapacity: z.boolean().default(false),
+});
+export type RecycleBinRestoreInput = z.output<typeof recycleBinRestoreSchema>;

@@ -256,3 +256,15 @@ export interface RecycleBinRestored extends RecycleBinItemView {
   /** A student back ACTIVE with no class in the current year: that year's name; else null. */
   notEnrolledIn: string | null;
 }
+
+/**
+ * 409 `SECTION_FULL` of a student's restore (the owner's decision of 22 Dec 2026, 7a): the section
+ * of their current year's class already holds `enrolled` (ACTIVE students) of its `capacity`.
+ * OWNER/ADMIN may restore anyway with `overrideCapacity: true`.
+ */
+export interface RecycleBinSectionFull {
+  sectionId: string;
+  sectionName: string;
+  capacity: number;
+  enrolled: number;
+}

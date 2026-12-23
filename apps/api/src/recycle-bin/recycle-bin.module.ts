@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   HttpCode,
@@ -10,6 +11,7 @@ import {
 } from '@nestjs/common';
 import {
   recycleBinListQuerySchema,
+  recycleBinRestoreSchema,
   type RecycleBinList,
   type RecycleBinPreview,
   type RecycleBinRestored,
@@ -20,6 +22,7 @@ import { RecycleBinRegistry } from './recycle-bin.registry.js';
 import { RecycleBinService } from './recycle-bin.service.js';
 
 class RecycleBinListQueryDto extends zodDto(recycleBinListQuerySchema) {}
+class RecycleBinRestoreDto extends zodDto(recycleBinRestoreSchema) {}
 
 const Id = () => Param('id', ParseUUIDPipe);
 
@@ -50,11 +53,13 @@ export class RecycleBinController {
    * 409 ALREADY_RESTORED, RESTORE_TAKEN, RESTORE_PARENT_GONE (with `parent`), RESTORE_TOO_LATE,
    * RESTORE_SCHEMA_CHANGED; 403 MODULE_OFF; 403 INSTITUTE_READ_ONLY like every write; a teacher's:
    * 403 RESTORE_ADMIN_ONLY (a kind teachers never restore) or the module's own (NOT_ASSIGNED).
+   * A student into a full section: 409 SECTION_FULL unless `overrideCapacity` (the body is
+   * optional).
    */
   @Post(':id/restore')
   @HttpCode(200)
-  restore(@Id() id: string): Promise<RecycleBinRestored> {
-    return this.bin.restore(id);
+  restore(@Id() id: string, @Body() body: RecycleBinRestoreDto): Promise<RecycleBinRestored> {
+    return this.bin.restore(id, body);
   }
 }
 

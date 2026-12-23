@@ -13,12 +13,15 @@ import { RequestContext } from '../common/request-context.js';
 import { parentGone, pgCode } from '../recycle-bin/bin-rows.js';
 import {
   RecycleBinRegistry,
+  type BinCaller,
   type BinRestoreNote,
+  type BinRestoreOptions,
   type LoadedBinItem,
   type RecycleBinAdapter,
 } from '../recycle-bin/recycle-bin.registry.js';
 import { RecycleBinService } from '../recycle-bin/recycle-bin.service.js';
 import { Db } from '../tenancy/db.service.js';
+import { seatsTaken } from './section-seats.js';
 import { assertStudentLimit } from './student-limit.js';
 
 /** A roll "Deactivate" released (set to NULL): its enrolment, its section and the number. */
@@ -34,6 +37,13 @@ interface StudentUndo {
   /** The `deleted_at` it set: a restore finds the student still so (and INACTIVE), or refuses. */
   deletedAt: string;
   rolls: ReleasedRoll[];
+}
+
+/** A full section the restore went into anyway (`overrideCapacity`): what the audit records. */
+interface SeatOverride {
+  sectionId: string;
+  capacity: number;
+  enrolled: number;
 }
 
 /** The student is as the deactivation left them: INACTIVE, with its `deleted_at`. */
@@ -103,8 +113,11 @@ export class StudentBinAdapter implements RecycleBinAdapter, OnModuleInit {
   /**
    * Under the student's row lock (a deactivation or an edit waits): still as the deactivation
    * left them, else 409 STUDENT_CHANGED ("edit them directly"); back to ACTIVE counts against the
-   * plan's student limit, as a return does (422 STUDENT_LIMIT). The status before comes back and
-   * `deleted_at` is cleared; each released roll comes back where its enrolment is still in that
+   * plan's student limit, as a return does (422 STUDENT_LIMIT), and takes a seat of the section of
+   * their current year's class: one already full is 409 SECTION_FULL unless OWNER/ADMIN override
+   * it (`overrideCapacity`, audited; the owner's decision of 22 Dec 2026, 7a). The status before
+   * comes back and `deleted_at` is cleared; each released roll comes back where its enrolment is
+   * still in that
    * section without a roll and no other student holds the number, else it is left out and the
    * answer says so (`rollsLeftOut`): the deactivation said the roll could be given to someone
    * else, and the student is not kept out for it. A roll taken by a write committing at the same
@@ -114,7 +127,11 @@ export class StudentBinAdapter implements RecycleBinAdapter, OnModuleInit {
    * round 3 of #168; "Add to <year>" is its own later PR). Audited as the student's UPDATE with
    * `restoredFrom`.
    */
-  async restore(item: LoadedBinItem): Promise<BinRestoreNote> {
+  async restore(
+    item: LoadedBinItem,
+    caller: BinCaller,
+    options: BinRestoreOptions,
+  ): Promise<BinRestoreNote> {
     const tx = this.db.tx;
     const undo = this.undo(item);
     const [row] = await tx.$queryRaw<{ status: string; deleted_at: Date | null }[]>`
@@ -124,8 +141,11 @@ export class StudentBinAdapter implements RecycleBinAdapter, OnModuleInit {
     if (!asLeft({ status: row.status, deletedAt: row.deleted_at }, undo)) {
       throw apiError(409, 'STUDENT_CHANGED', 'The student was changed since; edit them directly');
     }
+    let overridden: SeatOverride | null = null;
     if (undo.statusBefore === 'ACTIVE') {
       await assertStudentLimit(tx, this.context.requireTenantId());
+      // Only an owner or admin reaches a student's restore; the override is theirs alone.
+      overridden = await this.takeSeat(item.entityId, caller.isAdmin && options.overrideCapacity);
     }
     await tx.student.update({
       where: { id: item.entityId },
@@ -162,6 +182,7 @@ export class StudentBinAdapter implements RecycleBinAdapter, OnModuleInit {
           roll,
         })),
         notEnrolledIn,
+        ...(overridden ? { capacityOverridden: true, ...overridden } : {}),
         restoredFrom: item.id,
       },
     });
@@ -202,6 +223,40 @@ export class StudentBinAdapter implements RecycleBinAdapter, OnModuleInit {
   }
 
   // ─────────────────────────── Helpers ───────────────────────────
+
+  /**
+   * The owner's decision of 22 Dec 2026 (7a): the student comes back into the section of their
+   * current year's class (the restore changes no enrolment), so its capacity is checked as an
+   * admission checks it (`seatsTaken`: ACTIVE students not deactivated; this one is not counted
+   * yet). The section's row is locked first, as an admission locks it, so two restores (or a
+   * restore and an admission) into one free seat take it one at a time. Already at or over its
+   * capacity: 409 SECTION_FULL with the numbers and nothing changed, unless `override`; then what
+   * was overridden, for the audit. No section, or no capacity set: never full (null).
+   */
+  private async takeSeat(studentId: string, override: boolean): Promise<SeatOverride | null> {
+    const tx = this.db.tx;
+    const [placed] = await tx.$queryRaw<{ section_id: string }[]>`
+      SELECT e.section_id::text AS section_id
+      FROM enrolments e JOIN academic_years y ON y.id = e.academic_year_id
+      WHERE e.student_id = ${studentId}::uuid AND y.is_current AND e.section_id IS NOT NULL
+      ORDER BY e.id
+      LIMIT 1`;
+    if (!placed) return null;
+    const [section] = await tx.$queryRaw<{ name: string; capacity: number | null }[]>`
+      SELECT name, capacity FROM sections WHERE id = ${placed.section_id}::uuid FOR UPDATE`;
+    if (!section || section.capacity === null) return null;
+    const enrolled = await seatsTaken(tx, placed.section_id);
+    if (enrolled < section.capacity) return null;
+    if (!override) {
+      throw apiError(409, 'SECTION_FULL', 'The section is full', {
+        sectionId: placed.section_id,
+        sectionName: section.name,
+        capacity: section.capacity,
+        enrolled,
+      });
+    }
+    return { sectionId: placed.section_id, capacity: section.capacity, enrolled };
+  }
 
   /**
    * The current academic year's name when the student comes back ACTIVE with no enrolment in it;

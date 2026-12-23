@@ -653,7 +653,10 @@ describe('the recycle bin: teachers restore what they deleted (the owner, 20 Dec
       });
       return { id: sec.id, name: sec.name };
     });
-  /** `n` ACTIVE students enrolled in the section (straight in: no capacity check), their ids. */
+  /**
+   * `n` ACTIVE students enrolled in the section without a roll (straight in: no capacity check),
+   * their ids.
+   */
   const pupilsIn = (sectionId: string, n: number) =>
     withTenant(h.prisma, s.tenantId, async (tx) => {
       const ids: string[] = [];
@@ -672,7 +675,6 @@ describe('the recycle bin: teachers restore what they deleted (the owner, 20 Dec
             academicYearId: s.yearId,
             classLevelId: s.class6,
             sectionId,
-            roll: i,
           },
         });
         ids.push(st.id);

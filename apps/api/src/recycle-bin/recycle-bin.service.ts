@@ -14,6 +14,7 @@ import {
   type RecycleBinListQuery,
   type RecycleBinPreview,
   type RecycleBinRestored,
+  type RecycleBinRestoreInput,
   type RecycleBinSummary,
 } from '@jantrik/shared';
 import { AuditService, type AuditEntry } from '../audit/audit.module.js';
@@ -150,9 +151,10 @@ export class RecycleBinService {
    * nothing changed. A teacher (the owner, 20 Dec 2026): only an item they deleted (else 404),
    * of a kind teachers restore (else 403 RESTORE_ADMIN_ONLY), under the module's own rule for
    * them (the adapter). Audited: the item's UPDATE here, the entity's CREATE with `restoredFrom`
-   * by the adapter.
+   * by the adapter. `overrideCapacity` (the owner, 22 Dec 2026): a student into a full section
+   * anyway, which only an owner or admin reaches (a teacher never restores a student).
    */
-  async restore(id: string): Promise<RecycleBinRestored> {
+  async restore(id: string, input: RecycleBinRestoreInput): Promise<RecycleBinRestored> {
     const tx = this.db.tx;
     const caller = await this.caller();
     // Another person's item is never locked for a teacher: it is not there for them.
@@ -181,7 +183,9 @@ export class RecycleBinService {
       throw apiError(403, 'MODULE_OFF', 'Its module is off for this institute', { module });
     }
     await this.assertKept(item);
-    const note = await this.registry.get(item.kind).restore(item, caller);
+    const note = await this.registry.get(item.kind).restore(item, caller, {
+      overrideCapacity: caller.isAdmin && input.overrideCapacity,
+    });
     // The database's time: never before the delete's (CHECK recycle_bin_items_restored). The
     // trigger recycle_bin_items_update_guard refuses any later change of a restored item; the
     // ALREADY_RESTORED check above, under the row lock, answers first, so it is never reached.
