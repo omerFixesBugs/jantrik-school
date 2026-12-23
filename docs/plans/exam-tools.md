@@ -182,7 +182,11 @@ or imported (this build), and **3b**, reading sheets with a camera or a scanner 
   `submissionId` and audit with source OMR): a submitted or locked sheet is said and skipped, a
   mark changed on the sheet since (or absent) is left, a teacher covers their own sections. A key
   change is refused (409 `KEY_IN_USE`, the sections said) while a sheet holding marks of that set
-  is submitted or locked: the office returns it first, so a re-score can follow.
+  is submitted or locked: the office returns it first, so a re-score can follow. A set with
+  confirmed answers keeps its question count (409 `KEY_COUNT_IN_USE`; round 2 of the review): a
+  re-score cannot add or drop questions, so such marks are typed on the marks sheet. The counts
+  and the re-score cover the students who sit the subject now; a replayed confirm says "already
+  saved" without counts.
 
 ### 3b. Reading with a camera or a scanner (plan only, not built)
 

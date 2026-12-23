@@ -215,9 +215,10 @@ load the same way, only for OWNER/ADMIN, together with the sheet view they read.
 Every marks write takes, in this order: the `exams` row FOR SHARE (setup changes and archive take
 it FOR UPDATE), then the `exam_classes` row FOR SHARE (publish and unpublish take it FOR UPDATE),
 then the sheet FOR UPDATE. Remarks take the exam (and require it OPEN) and the exam class FOR
-SHARE. OMR confirms and re-scores take the exam FOR SHARE, then the part's keys FOR SHARE, then
-this order; an OMR key change takes the keys' rows FOR UPDATE, then the sheets with that key's
-marks FOR SHARE (docs below → OMR sheets). See `lockForMarks` in
+SHARE. OMR confirms and re-scores take the exam FOR SHARE, then all the part's key rows in set
+order (a confirm FOR SHARE, a re-score FOR UPDATE), then this order; an OMR key change takes the
+exam, a per-part advisory lock, all the part's key rows FOR UPDATE in set order, then the sheets
+with that key's marks FOR SHARE (docs below → OMR sheets). See `lockForMarks` in
 [mark-sheet.service.ts](../apps/api/src/exams/marks/mark-sheet.service.ts).
 
 ### Published results for documents (sprint 1 P9b)
@@ -929,16 +930,25 @@ Decisions ET-3a.1 to ET-3a.11 are in the plan.
 - **A key changed after a confirm (ET-3a.11):** a confirmed row keeps the mark it wrote
   (`score_h`). The overview's parts say per set `used`: the confirmed answers and how many marks an
   earlier key worked out (`rescore`), so a key save's answer says it and the keys tab shows a
-  banner. `POST …/omr/keys/rescore` (the part, the set, the key's `updatedAt` as shown, else 409
+  banner; both count only students who sit the subject now (the re-score's roster), so a withdrawn
+  student's answers never hold the banner. `POST …/omr/keys/rescore` (the part, the set, the key's `updatedAt` as shown, else 409
   `KEY_CHANGED`, and a `submissionId`) writes today's key's marks through each section's marks
   sheet save (`savePart`): only marks that are still what the confirm wrote; a mark changed on the
   sheet since, or absent, is left (`kept`); a submitted or locked sheet is said and skipped
   (`refused`); a teacher re-scores their own sections (`notYours`: the rest); a retry writes
   nothing again; each row is audited (`omr_scan`, `rescore: true`; the sheet's `exam_mark_sheet`
-  with source OMR). A key change of a set (typed or from the paper) is refused (409 `KEY_IN_USE`,
-  the sections and their states) while a sheet holding marks of that set is submitted or locked:
-  the office returns it first. It locks the keys' rows FOR UPDATE, then those sheets FOR SHARE (a
-  confirm takes the keys FOR SHARE before its sheet, so the two wait in one order).
+  with source OMR). A set with confirmed answers keeps its number of questions: a key change that
+  adds or drops questions is 409 `KEY_COUNT_IN_USE` (the set, its count, the confirmed answers),
+  since the answers were entered for that count and a re-score cannot add or drop questions (marks
+  for a paper that really had another count are typed on the marks sheet). A key change of a set
+  (typed or from the paper) is refused (409 `KEY_IN_USE`, the sections and their states) while a
+  sheet holding marks of that set is submitted or locked: the office returns it first. Locks: a key
+  change takes all the part's key rows FOR UPDATE in set order (a fill from the paper changes every
+  set), then those sheets FOR SHARE whatever their state, so a submit in progress is waited for
+  and seen; a confirm takes the same rows FOR SHARE in the same order before its sheet, and a
+  re-score FOR UPDATE (a confirm cannot change answers between the re-score's read and its write;
+  two re-scores queue). A submit after the key change can still close a sheet with the earlier
+  key's marks: the re-score then says that sheet as refused.
 - **Results (`omr_scans`, ET-3a.3, ET-3a.4, ET-3a.7):** `GET …/omr/results?sectionId=&part=` lists
   the section's students who sit the subject (the marks sheet's roster) with their MCQ mark, their
   confirmed answers and score, the sheet's state and the keys' stamps (no answers).
@@ -954,7 +964,8 @@ Decisions ET-3a.1 to ET-3a.11 are in the plan.
   when every row is ready) with the keys' stamps the screen showed (409 `KEY_CHANGED` when one moved
   on; 422 `NO_KEY_FOR_SET`, 422 `WRONG_ANSWER_COUNT`) and a `submissionId`. Each entry sends the
   MCQ mark the screen showed (`mark`) and, to write over an absent, `overwriteAbsent` (ET-3a.10).
-  Scoring
+  A retry of the same `submissionId` (its answer lost) is `replayed` with no results and zero
+  counts, which it no longer knows; the screens say "already saved". Scoring
   (`scoreOmr`): a right answer earns the part's full marks shared by the key's questions, a wrong,
   blank or doubly marked one 0 (no negative marking), the total rounded half up to hundredths.
 - **Only the MCQ part, through the marks sheet (ET-3a.6):** the confirm writes the scores with
@@ -1052,7 +1063,9 @@ question-papers-rls.test.ts` (isolation, composite keys, RESTRICT and CASCADE, g
 exams-omr.e2e-spec.ts` (who, a teacher of inactive sections only: no key and no score, `STALE`,
   fill from the paper, typed and CSV results writing only the MCQ part, replay, `KEY_CHANGED`,
   `MARKS_CHANGED` and absents kept or written over when told, a key change counted, flagged,
-  re-scored and refused while in use (`KEY_IN_USE`), submitted and locked sheets, an upper-case
-  path id, the print only while open), `apps/web/e2e/exam-omr.spec.ts` (a teacher types a key and
-  one student's answers at 390 px, the mark is on the marks sheet, the print is one A4 page per
+  re-scored and refused while in use (`KEY_IN_USE`) or when it changes the question count
+  (`KEY_COUNT_IN_USE`), counts and re-score leaving out a withdrawn student, submitted and locked
+  sheets, an upper-case path id, the print only while open), `apps/web/e2e/exam-omr.spec.ts` (a
+  teacher types a key and one student's answers at 390 px, a save whose answer is lost says
+  "already saved" when sent again, the mark is on the marks sheet, the print is one A4 page per
   sheet at 100 questions, a key change is said and re-scored).
