@@ -9,7 +9,7 @@ import { appClient, createTenant, randomPhone } from './helpers.js';
 // a candidate of the exam subject's own exam); CASCADE (a key goes with its exam subject) and
 // RESTRICT (answers keep their exam subject and candidate); one confirmed and one pending row per
 // candidate and part; the grants (no DELETE; the subject, the student and the part never change);
-// the CHECKs. Runs as jantrik_app.
+// the CHECKs (a confirmed row keeps the mark it wrote). Runs as jantrik_app.
 
 const DENIED = /permission denied/i;
 const FK = /Foreign key constraint/i;
@@ -148,6 +148,7 @@ describe('OMR keys and answers RLS', () => {
     enteredById: s.userId,
     confirmedAt: new Date(),
     confirmedById: s.userId,
+    scoreH: 2000,
     ...over,
   });
   const scan = (s: School, over: Partial<Prisma.OmrScanUncheckedCreateInput> = {}) =>
@@ -221,9 +222,21 @@ describe('OMR keys and answers RLS', () => {
     await key(a, { partKey: p, setCode: 'B' });
     await scan(a, { partKey: p });
     await expect(scan(a, { partKey: p, setCode: 'B' })).rejects.toThrow(UNIQUE);
-    await scan(a, { partKey: p, confirmedAt: null, confirmedById: null, source: 'CAMERA' });
+    await scan(a, {
+      partKey: p,
+      confirmedAt: null,
+      confirmedById: null,
+      scoreH: null,
+      source: 'CAMERA',
+    });
     await expect(
-      scan(a, { partKey: p, confirmedAt: null, confirmedById: null, source: 'CAMERA' }),
+      scan(a, {
+        partKey: p,
+        confirmedAt: null,
+        confirmedById: null,
+        scoreH: null,
+        source: 'CAMERA',
+      }),
     ).rejects.toThrow(UNIQUE);
   });
 
@@ -265,7 +278,12 @@ describe('OMR keys and answers RLS', () => {
   it('grants: the key and the answers change; their subject, student and part never; no DELETE', async () => {
     const p = part();
     const keyId = await key(a, { partKey: p });
-    const scanId = await scan(a, { partKey: p, confirmedAt: null, confirmedById: null });
+    const scanId = await scan(a, {
+      partKey: p,
+      confirmedAt: null,
+      confirmedById: null,
+      scoreH: null,
+    });
     await inTenant(a, async (tx) => {
       await tx.omrKey.update({
         where: { id: keyId },
@@ -280,6 +298,7 @@ describe('OMR keys and answers RLS', () => {
           enteredById: a.userId,
           confirmedAt: new Date(),
           confirmedById: a.userId,
+          scoreH: 1500,
         },
       });
     });
@@ -350,7 +369,11 @@ describe('OMR keys and answers RLS', () => {
       ['omr_scans_answers', { answers: [0, -3] }],
       ['omr_scans_answers', { answers: Array.from({ length: 101 }, () => 0) }],
       ['omr_scans_confirmed_by', { confirmedById: null }],
-      ['omr_scans_confirmed_by', { confirmedAt: null }],
+      ['omr_scans_confirmed_by', { confirmedAt: null, scoreH: null }],
+      // A confirmed row keeps the MCQ mark it wrote (ET-3a.11); a pending one has none yet.
+      ['omr_scans_score', { scoreH: null }],
+      ['omr_scans_score', { scoreH: -1 }],
+      ['omr_scans_score', { confirmedAt: null, confirmedById: null }],
     ] as const) {
       await expect(
         scan(a, { partKey: part(), ...(over as Partial<Prisma.OmrScanUncheckedCreateInput>) }),
