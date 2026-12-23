@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { withTenant, type TenantTx } from '@jantrik/db';
+import { withContext, withTenant, type TenantTx } from '@jantrik/db';
 import {
   formatKioskPairCode,
   KIOSK_LOGIN_LOCK_SEC,
@@ -513,7 +513,8 @@ describe('kiosk login API (9c)', () => {
       const tablets: Tablet[] = [];
       for (let i = 0; i < KIOSK_LOGIN_MAX - 1; i++) tablets.push(await pair(s, `Tablet ${i}`));
       const spare = await makeCode(s, 'Spare');
-      await inTenant(s.tenantId, (tx) =>
+      // Paired meanwhile by the ADMIN, in their own context (kiosk_credentials_guard).
+      await withContext(h.prisma, { tenantId: s.tenantId, userId: s.office.userId }, (tx) =>
         tx.kioskCredential.create({
           data: {
             tenantId: s.tenantId,

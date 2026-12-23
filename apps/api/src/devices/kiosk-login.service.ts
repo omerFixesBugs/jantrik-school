@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { HttpException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { KioskCredential } from '@jantrik/db';
 import {
@@ -20,10 +20,11 @@ import {
 } from '@jantrik/shared';
 import type { CookieOptions, Request, Response } from 'express';
 import type { Redis } from 'ioredis';
+import { ClsService } from 'nestjs-cls';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
-import { RequestContext } from '../common/request-context.js';
+import { RequestContext, type JantrikClsStore } from '../common/request-context.js';
 import { REVOKED_KIOSK_TTL_SEC, revokedKioskKey } from '../common/revocation.js';
 import { refreshCookieSecure } from '../config/dev-lan.js';
 import type { Env } from '../config/env.js';
@@ -31,6 +32,7 @@ import { addressBucket, clientAddress } from '../ingest/ingest.service.js';
 import { REDIS } from '../redis/redis.constants.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
+import { KioskTransaction, type KioskLoginClaim } from '../tenancy/kiosk-transaction.service.js';
 import { TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
 import { hashKioskToken } from './kiosk-login.guard.js';
 
@@ -178,6 +180,7 @@ const iso = (d: Date | null) => (d ? d.toISOString() : null);
  */
 @Injectable()
 export class KioskLoginService {
+  private readonly logger = new Logger(KioskLoginService.name);
   private readonly pepper: string;
   private readonly secure: boolean;
 
@@ -187,6 +190,8 @@ export class KioskLoginService {
     private readonly audit: AuditService,
     private readonly clock: Clock,
     private readonly jobs: TenantJobRunner,
+    private readonly kioskTx: KioskTransaction,
+    private readonly cls: ClsService<JantrikClsStore>,
     @Inject(REDIS) private readonly redis: Redis,
     config: ConfigService<Env, true>,
   ) {
@@ -205,7 +210,8 @@ export class KioskLoginService {
    * HMAC is kept, with the kiosk, the institute, the maker and the tablet's name. A new code
    * replaces the kiosk's last. An active kiosk of this institute only (404); at most
    * KIOSK_LOGIN_MAX active logins (409 KIOSK_LOGIN_LIMIT: revoke one first). Answers the pairing's
-   * id too, to ask about its state.
+   * id too, to ask about its state. Audited (entity kiosk_pairing: who, which kiosk, until when,
+   * never the code; review of #185, nit 7), in the request's transaction before the code exists.
    */
   async makePairing(deviceId: string, name: string): Promise<KioskPairingView> {
     const me = this.context.requirePrincipal();
@@ -225,6 +231,12 @@ export class KioskLoginService {
       deviceVersion: kiosk.updatedAt.toISOString(),
     };
     const expiresAt = new Date(this.clock.now().getTime() + KIOSK_PAIR_CODE_SEC * 1000);
+    await this.audit.record({
+      entity: 'kiosk_pairing',
+      entityId: pairing.id,
+      action: 'CREATE',
+      newValues: { deviceId: kiosk.id, name, expiresAt: expiresAt.toISOString() },
+    });
     for (let i = 0; i < 5; i++) {
       const code = newCode();
       const codeKey = this.codeKey(code);
@@ -293,9 +305,14 @@ export class KioskLoginService {
     return { logins: await this.views(shown), truncated: rows.length > KIOSK_LOGIN_LIST_MAX };
   }
 
-  /** Revokes one login at once (409 KIOSK_LOGIN_REVOKED when it already is). */
+  /**
+   * Revokes one login at once (409 KIOSK_LOGIN_REVOKED when it already is). The kiosk's row is
+   * locked first, as a batch of taps locks it (kiosk_store_punches): a batch in flight is stored
+   * before the revoke commits, and none after it (review of #185, nit 5).
+   */
   async revoke(deviceId: string, loginId: string): Promise<KioskLoginView> {
-    await this.findKioskAnyState(deviceId);
+    await this.lockKiosk(deviceId);
+    const me = this.context.requirePrincipal();
     const [locked] = await this.db.tx.$queryRaw<{ id: string }[]>`
       SELECT id FROM kiosk_credentials
       WHERE id = ${loginId}::uuid AND device_id = ${deviceId}::uuid
@@ -305,7 +322,7 @@ export class KioskLoginService {
     if (before.revokedAt !== null) {
       throw apiError(409, 'KIOSK_LOGIN_REVOKED', 'This login is revoked already');
     }
-    const [row] = await this.revokeRows([before], 'REVOKED');
+    const [row] = await this.revokeRows([before], 'REVOKED', me.userId);
     const [view] = await this.views([row!]);
     return view!;
   }
@@ -326,7 +343,7 @@ export class KioskLoginService {
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     if (rows.length === 0) return 0;
-    await this.revokeRows(rows, 'KIOSK_SWITCHED_OFF');
+    await this.revokeRows(rows, 'KIOSK_SWITCHED_OFF', this.context.requirePrincipal().userId);
     return rows.length;
   }
 
@@ -341,12 +358,15 @@ export class KioskLoginService {
    * made in the code's institute, signed as the person who made the code, who must still be an
    * active OWNER or ADMIN there, the institute open with ATTENDANCE on, the kiosk active,
    * unchanged since the code was made and with room for another login (403 KIOSK_PAIR_REFUSED
-   * otherwise: make a new code). Answers the cookie's value too.
+   * otherwise: make a new code). Answers the cookie's value too. Once paired, the login of the
+   * tablet's old cookie (`old`) is given up (review of #185, nit 6), and the devices screen's note
+   * that the code was used is written; neither can fail the pairing (finding 4).
    */
   async pair(
     code: string,
     ip: string | undefined,
     res: Response,
+    old: Omit<KioskLoginClaim, 'ip'> | null = null,
   ): Promise<{ result: KioskPairResult; cookie: string }> {
     const limits = pairAddressLimits(ip);
     const [outcome, value] = (await this.redis.eval(
@@ -369,6 +389,7 @@ export class KioskLoginService {
       // institute is refused there (403), not as a job.
       { actorUserId: pairing.userId, allowClosed: true },
     );
+    if (old) await this.giveUp({ ...old, ip: clientAddress(ip) });
     await this.markUsed(pairing, result.login);
     return { result, cookie: `${pairing.tenantId}.${token}` };
   }
@@ -400,15 +421,48 @@ export class KioskLoginService {
 
   /**
    * The pairing's state says when its code was used and the login it made (after the login's
-   * commit). Only for the devices screen: losing it (Redis) loses nothing else.
+   * commit). Only for the devices screen: losing it (Redis) loses nothing else, so an error is
+   * logged and the tablet still gets its cookie (review of #185, finding 4: the code is spent and
+   * the login made by now).
    */
   private async markUsed(pairing: Pairing, login: { id: string; name: string }): Promise<void> {
-    const key = stateKey(pairing.tenantId, pairing.id);
-    const raw = await this.redis.get(key);
-    if (!raw) return;
-    const state = JSON.parse(raw) as PairingState;
-    const used: PairingState = { ...state, usedAt: this.clock.now().toISOString(), login };
-    await this.redis.set(key, JSON.stringify(used), 'KEEPTTL');
+    try {
+      const key = stateKey(pairing.tenantId, pairing.id);
+      const raw = await this.redis.get(key);
+      if (!raw) return;
+      const state = JSON.parse(raw) as PairingState;
+      const used: PairingState = { ...state, usedAt: this.clock.now().toISOString(), login };
+      await this.redis.set(key, JSON.stringify(used), 'KEEPTTL');
+    } catch (error) {
+      this.logger.warn(`A pairing's state was not updated: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * The login a tablet's old cookie names gives itself up, as that login (its own kiosk context:
+   * kiosk_credentials_guard lets a login revoke itself, naming no one), audited as PAIRED_AGAIN.
+   * Nothing when it is not an active login of an open institute; an error is logged, never
+   * thrown: the tablet is paired already.
+   */
+  private async giveUp(claim: KioskLoginClaim): Promise<void> {
+    try {
+      await this.cls.run(() =>
+        this.kioskTx.around(claim, () => this.revokeOwn(), { touch: false }),
+      );
+    } catch (error) {
+      if (error instanceof HttpException) return;
+      this.logger.warn(`An old kiosk login was not given up: ${(error as Error).message}`);
+    }
+  }
+
+  /** In the login's own transaction (KioskTransaction): it revokes itself. */
+  private async revokeOwn(): Promise<void> {
+    const login = this.context.requireKiosk();
+    await this.lockKiosk(login.deviceId);
+    const before = await this.db.tx.kioskCredential.findUniqueOrThrow({
+      where: { id: login.credentialId },
+    });
+    if (before.revokedAt === null) await this.revokeRows([before], 'PAIRED_AGAIN', null);
   }
 
   /** In the code's institute, as its maker (TenantJobRunner): the checks, the login, its audit. */
@@ -476,6 +530,18 @@ export class KioskLoginService {
     }
   }
 
+  /**
+   * A kiosk of this institute, on or off, its row locked as a batch of taps locks it (404
+   * otherwise, another institute's included).
+   */
+  private async lockKiosk(id: string): Promise<void> {
+    const [kiosk] = await this.db.tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM attendance_devices
+      WHERE id = ${id}::uuid AND kind = 'KIOSK'
+      FOR NO KEY UPDATE`;
+    if (!kiosk) throw kioskNotFound();
+  }
+
   /** A kiosk of this institute, on or off (404 otherwise, another institute's included). */
   private async findKioskAnyState(id: string): Promise<void> {
     const kiosk = await this.db.tx.attendanceDevice.findFirst({
@@ -485,19 +551,22 @@ export class KioskLoginService {
     if (!kiosk) throw kioskNotFound();
   }
 
-  /** Revokes the rows (active ones, locked or of a kiosk being switched off), audited. */
+  /**
+   * Revokes the rows (active ones, locked or of a kiosk being switched off), audited. `by`: the
+   * signed person who revokes, or null for a login giving itself up (kiosk_credentials_guard).
+   */
   private async revokeRows(
     rows: KioskCredential[],
-    reason: 'REVOKED' | 'KIOSK_SWITCHED_OFF',
+    reason: 'REVOKED' | 'KIOSK_SWITCHED_OFF' | 'PAIRED_AGAIN',
+    by: string | null,
   ): Promise<KioskCredential[]> {
-    const me = this.context.requirePrincipal();
     const now = this.clock.now();
     const out: KioskCredential[] = [];
     for (const before of rows) {
       out.push(
         await this.db.tx.kioskCredential.update({
           where: { id: before.id },
-          data: { revokedAt: now, revokedById: me.userId },
+          data: { revokedAt: now, revokedById: by },
         }),
       );
     }

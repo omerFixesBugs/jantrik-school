@@ -170,7 +170,7 @@ interface Stored {
  * tap's number is normalised with the institute's format, its active card gives the holder and
  * their device ID, the repeat and direction rules decide, and `kiosk_store_punches` (owned by
  * jantrik_ingest; the institute and the person, or the institute and the login, come from the
- * signed context and the login's id) stores the punches as the kiosk's; the existing
+ * signed context only) stores the punches as the kiosk's; the existing
  * process-punches job then treats them as received punches. Nothing here can insert a punch for
  * an ID the API did not resolve from a card.
  */
@@ -217,10 +217,9 @@ export class KioskService {
    */
   async seen(deviceId: string): Promise<KioskSeenResult> {
     const now = this.clock.now();
-    const login = this.loginId();
     try {
       await this.db.tx.$executeRaw`
-        SELECT public.kiosk_seen(${deviceId}::uuid, ${now}::timestamptz, ${login}::uuid)`;
+        SELECT public.kiosk_seen(${deviceId}::uuid, ${now}::timestamptz)`;
     } catch (error) {
       throw kioskRefusal(error);
     }
@@ -325,7 +324,7 @@ export class KioskService {
       prior.set(id, punches);
     }
 
-    const stored = await this.store(kiosk.id, now, rows, this.loginId());
+    const stored = await this.store(kiosk.id, now, rows);
     for (const w of pending) {
       if (w.answer) continue;
       const result = stored[w.row!]!;
@@ -393,11 +392,6 @@ export class KioskService {
     }
     const me = this.context.requirePrincipal();
     return { kind: 'USER', tenantId: me.tenantId!, userId: me.userId };
-  }
-
-  /** The kiosk login's id for the database functions, null for a person (9c). */
-  private loginId(): string | null {
-    return this.context.kiosk?.credentialId ?? null;
   }
 
   // ─────────────────────────── Limits ───────────────────────────
@@ -645,25 +639,25 @@ export class KioskService {
 
   /**
    * The rows through kiosk_store_punches (one per row, in order); with none, the kiosk's
-   * heartbeat instead, so a request of repeats and unknown cards still shows it open.
+   * heartbeat instead, so a request of repeats and unknown cards still shows it open. A kiosk
+   * login's request is signed as one (9c): the functions read the login from the context.
    */
   private async store(
     deviceId: string,
     now: Date,
     rows: { u: string; t: string; d: PunchDirection }[],
-    login: string | null,
   ): Promise<Stored[]> {
     const tx = this.db.tx;
     try {
       if (rows.length === 0) {
         await tx.$executeRaw`
-          SELECT public.kiosk_seen(${deviceId}::uuid, ${now}::timestamptz, ${login}::uuid)`;
+          SELECT public.kiosk_seen(${deviceId}::uuid, ${now}::timestamptz)`;
         return [];
       }
       return await tx.$queryRaw<Stored[]>`
         SELECT stored, flags
         FROM public.kiosk_store_punches(${deviceId}::uuid, ${now}::timestamptz,
-          ${JSON.stringify(rows)}::jsonb, ${login}::uuid)`;
+          ${JSON.stringify(rows)}::jsonb)`;
     } catch (error) {
       throw kioskRefusal(error);
     }

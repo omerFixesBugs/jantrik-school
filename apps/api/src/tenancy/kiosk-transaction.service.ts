@@ -35,14 +35,25 @@ export type KioskClaimRequest = Request & { kioskClaim?: KioskLoginClaim };
 export const KIOSK_LOGIN_TOUCH_SEC = 300;
 const touchKey = (credentialId: string) => `kiosk-login-used:${credentialId}`;
 
+/** Options of KioskTransaction.around. */
+export interface KioskRunOptions {
+  /** Record the login's use (last_used_at, last_ip; default true). */
+  touch?: boolean;
+}
+
 /**
- * A kiosk login's request (phase 2 item 9c, Tier C; docs/auth.md → Kiosk logins): one RLS
- * transaction signed with the cookie's institute and no person, `withContext({ tenantId })`. In
- * it, first, the login is found by its token's hash through RLS (so only in the institute the
- * cookie names): not revoked, of an active KIOSK device; the institute open (ACTIVE or TRIAL) and
- * its ATTENDANCE module on. Otherwise 401 (no such login: the page asks to pair again) or 403.
- * Then the request runs with the login as the request context's kiosk principal (never a
- * person's), `Db.tx` and `afterCommit` as usual; the kiosk functions check the login again.
+ * A kiosk login's request (phase 2 item 9c, Tier C; docs/auth.md → Kiosk logins).
+ *
+ * 1. The login is found by its token's hash through RLS, so only in the institute the cookie
+ *    names: one fixed statement in that institute's job context (find), before anything else.
+ * 2. The request runs in one RLS transaction signed as that kiosk login, its institute and its
+ *    login and no person, `withContext({ tenantId, kioskCredentialId })` (review of #185): the
+ *    database tells it from our own jobs, so no check that lets a job through lets it through,
+ *    and the kiosk functions read the login from the context. In it the login is read again (the
+ *    token's hash too): not revoked, of an active KIOSK device; the institute open (ACTIVE or
+ *    TRIAL) and its ATTENDANCE module on. Otherwise 401 (no such login: the page asks to pair
+ *    again) or 403. Then the request runs with the login as the request context's kiosk
+ *    principal (never a person's), `Db.tx` and `afterCommit` as usual.
  */
 @Injectable()
 export class KioskTransaction {
@@ -52,11 +63,17 @@ export class KioskTransaction {
     @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
-  async around<T>(claim: KioskLoginClaim, fn: () => Promise<T>): Promise<T> {
+  async around<T>(
+    claim: KioskLoginClaim,
+    fn: () => Promise<T>,
+    options: KioskRunOptions = {},
+  ): Promise<T> {
+    const loginId = await this.find(claim);
+    if (!loginId) throw new UnauthorizedException();
     let committed: (() => unknown)[] = [];
     const result = await withContext(
       this.prisma.client,
-      { tenantId: claim.tenantId },
+      { tenantId: claim.tenantId, kioskCredentialId: loginId },
       async (tx) => {
         // Schema-qualified, like the person's request check (P1-J8 review).
         const [row] = await tx.$queryRaw<
@@ -68,7 +85,8 @@ export class KioskTransaction {
           FROM public.kiosk_credentials c
           JOIN public.attendance_devices d ON d.tenant_id = c.tenant_id AND d.id = c.device_id
           CROSS JOIN public.tenants t
-          WHERE c.token_hash = ${claim.tokenHash} AND c.revoked_at IS NULL
+          WHERE c.id = (SELECT public.app_current_kiosk_credential_id())
+            AND c.token_hash = ${claim.tokenHash} AND c.revoked_at IS NULL
             AND d.is_active AND d.kind = 'KIOSK'`;
         if (!row) throw new UnauthorizedException();
         if (!['ACTIVE', 'TRIAL'].includes(row.status) || !row.module) {
@@ -80,7 +98,7 @@ export class KioskTransaction {
           deviceId: row.device_id,
           name: row.name,
         });
-        await this.touch(tx, row.id, claim.ip);
+        if (options.touch !== false) await this.touch(tx, row.id, claim.ip);
         this.context.beginTransaction(tx);
         try {
           const value = await fn();
@@ -97,6 +115,23 @@ export class KioskTransaction {
     return result;
   }
 
+  /**
+   * The active login the cookie's token names, in the institute the cookie names (RLS), or null:
+   * one fixed statement in a transaction of its own, signed as that institute's job (the login's
+   * own context needs its id first). Nothing else runs in it.
+   */
+  private async find(claim: KioskLoginClaim): Promise<string | null> {
+    const [row] = await withContext(
+      this.prisma.client,
+      { tenantId: claim.tenantId },
+      (tx) => tx.$queryRaw<{ id: string }[]>`
+        SELECT c.id FROM public.kiosk_credentials c
+        WHERE c.token_hash = ${claim.tokenHash} AND c.revoked_at IS NULL`,
+      { timeout: REQUEST_TX_TIMEOUT_MS, maxWait: 5_000 },
+    );
+    return row?.id ?? null;
+  }
+
   /** last_used_at and last_ip, at most every KIOSK_LOGIN_TOUCH_SEC (a heartbeat comes a minute). */
   private async touch(tx: TenantTx, credentialId: string, ip: string | null): Promise<void> {
     const due = await withRedisDeadline(
@@ -105,6 +140,7 @@ export class KioskTransaction {
       'SERVICE_UNAVAILABLE',
     );
     if (due !== 'OK') return;
+    // As the login itself: kiosk_credentials_guard lets only it (or a job) record a use.
     await tx.$executeRaw`
       UPDATE public.kiosk_credentials
       SET last_used_at = now(), last_ip = ${ip}::inet, updated_at = now()

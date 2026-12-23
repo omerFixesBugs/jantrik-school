@@ -38,7 +38,7 @@ import { zodDto } from '../common/zod.js';
 import { FILE_STORE, type FileStore } from '../files/file-store.js';
 import { sendStoredImage } from '../files/files.module.js';
 import { KioskContextInterceptor } from '../tenancy/kiosk-transaction.service.js';
-import { KioskAuthGuard } from './kiosk-login.guard.js';
+import { KioskAuthGuard, readKioskCookie } from './kiosk-login.guard.js';
 import { KioskLoginService } from './kiosk-login.service.js';
 import { KioskService } from './kiosk.service.js';
 
@@ -142,7 +142,9 @@ export class KioskPairController {
     if (req.get(WEB_CLIENT_HEADER) !== KIOSK_LOGIN_CLIENT) {
       throw apiError(403, 'KIOSK_CLIENT_REQUIRED', 'Kiosk requests come from the kiosk page');
     }
-    const { result, cookie } = await this.logins.pair(dto.code, req.ip, res);
+    // A tablet paired again sends its old cookie (Path=/api/kiosk): that login is given up.
+    const old = readKioskCookie(req.cookies?.[KIOSK_LOGIN_COOKIE]);
+    const { result, cookie } = await this.logins.pair(dto.code, req.ip, res, old);
     res.cookie(KIOSK_LOGIN_COOKIE, cookie, this.logins.cookieOptions());
     res.setHeader('Cache-Control', 'no-store');
     return result;
