@@ -156,6 +156,7 @@ export class OmrService {
     await this.lockExam(examId, 'keys');
     const part = this.mcqPart(loaded.es, input.partKey);
     await this.lockKeys(loaded.es.id, part.key);
+    await this.lockKeyRows(loaded.es.id, part.key, 'UPDATE');
     const current = await tx.omrKey.findUnique({
       where: {
         tenantId_examSubjectId_partKey_setCode: {
@@ -261,6 +262,7 @@ export class OmrService {
       });
     }
     await this.lockKeys(loaded.es.id, part.key);
+    await this.lockKeyRows(loaded.es.id, part.key, 'UPDATE');
     const current = await tx.omrKey.findMany({
       where: { examSubjectId, partKey: part.key },
       select: KEY,
@@ -348,8 +350,9 @@ export class OmrService {
     const tx = this.db.tx;
     this.mcqPart(es, input.partKey);
     await this.lockExam(es.examId, 'marks');
-    await tx.$queryRaw`SELECT id FROM omr_keys
-      WHERE exam_subject_id = ${es.id}::uuid AND part_key = ${input.partKey} FOR SHARE`;
+    // The part's keys FOR UPDATE (exam → keys → sheets): a confirm waits for the re-score, and
+    // the answers and marks read below are not changed by one meanwhile; two re-scores queue.
+    await this.lockKeyRows(es.id, input.partKey, 'UPDATE');
     const part = await this.freshPart(es.id, input.partKey);
     const keys = await tx.omrKey.findMany({
       where: { examSubjectId: es.id, partKey: part.key },
@@ -624,8 +627,7 @@ export class OmrService {
     // part (its full marks) read again under the exam's lock.
     await this.lockExam(es.examId, 'marks');
     const part = await this.freshPart(es.id, input.partKey);
-    await tx.$queryRaw`SELECT id FROM omr_keys
-      WHERE exam_subject_id = ${es.id}::uuid AND part_key = ${part.key} FOR SHARE`;
+    await this.lockKeyRows(es.id, part.key, 'SHARE');
     const keys = await tx.omrKey.findMany({
       where: { examSubjectId, partKey: part.key },
       select: KEY,
@@ -936,13 +938,34 @@ export class OmrService {
   }
 
   /**
-   * A change of these sets' keys (their answers change). A set with confirmed answers keeps its
-   * question count (409 KEY_COUNT_IN_USE): the answers were entered for it, and a re-score cannot
-   * add or drop questions. A change is refused while a sheet holding marks of the set is submitted
-   * or locked (409 KEY_IN_USE, the sections said; ET-3a.11): the office returns the sheet first,
-   * then a re-score follows the change. The keys' rows FOR UPDATE first, then the sheets FOR
-   * SHARE: a confirm (keys FOR SHARE, then its sheet FOR UPDATE) waits at the keys, and a submit
-   * waits for the change or is seen.
+   * The part's key rows, in set order (every key write, confirm and re-score takes them so, after
+   * the exam's row and before any sheet): FOR UPDATE to change keys or re-score, FOR SHARE to
+   * confirm. One order, so a fill from the paper (every set) and a confirm never deadlock.
+   */
+  private async lockKeyRows(
+    examSubjectId: string,
+    partKey: string,
+    mode: 'SHARE' | 'UPDATE',
+  ): Promise<void> {
+    const tx = this.db.tx;
+    if (mode === 'UPDATE') {
+      await tx.$queryRaw`SELECT id FROM omr_keys WHERE exam_subject_id = ${examSubjectId}::uuid
+        AND part_key = ${partKey} ORDER BY set_code FOR UPDATE`;
+    } else {
+      await tx.$queryRaw`SELECT id FROM omr_keys WHERE exam_subject_id = ${examSubjectId}::uuid
+        AND part_key = ${partKey} ORDER BY set_code FOR SHARE`;
+    }
+  }
+
+  /**
+   * A change of these sets' keys (their answers change; the caller holds the part's key rows FOR
+   * UPDATE). A set with confirmed answers keeps its question count (409 KEY_COUNT_IN_USE): the
+   * answers were entered for it, and a re-score cannot add or drop questions. A change is refused
+   * while a sheet holding marks of the set is submitted or locked (409 KEY_IN_USE, the sections
+   * said; ET-3a.11): the office returns the sheet first, then a re-score follows the change. The
+   * sheets are read FOR SHARE whatever their state, so a submit in progress is waited for and
+   * seen; a submit after the change can still close a sheet with the old key's marks, and the
+   * re-score then says that sheet is refused.
    */
   private async keyFree(
     es: ExamSubjectRow,
@@ -952,8 +975,6 @@ export class OmrService {
     if (changes.length === 0) return;
     const tx = this.db.tx;
     const setCodes = changes.map((c) => c.before.setCode);
-    await tx.$queryRaw`SELECT id FROM omr_keys WHERE exam_subject_id = ${es.id}::uuid
-      AND part_key = ${partKey} AND set_code = ANY(${setCodes}::text[]) FOR UPDATE`;
     const scans = await tx.omrScan.findMany({
       where: {
         examSubjectId: es.id,
@@ -980,11 +1001,11 @@ export class OmrService {
       select: { sectionId: true },
     });
     const sectionIds = [...new Set(candidates.map((c) => c.sectionId))];
-    const closed = await tx.$queryRaw<{ section_id: string; status: MarkSheetStatus }[]>`
+    const sheets = await tx.$queryRaw<{ section_id: string; status: MarkSheetStatus }[]>`
       SELECT section_id, status::text AS status FROM exam_mark_sheets
       WHERE exam_subject_id = ${es.id}::uuid AND section_id = ANY(${sectionIds}::uuid[])
-        AND status <> 'DRAFT'
-      FOR SHARE`;
+      ORDER BY section_id FOR SHARE`;
+    const closed = sheets.filter((x) => x.status !== 'DRAFT');
     if (closed.length === 0) return;
     const names = await tx.section.findMany({
       where: { id: { in: closed.map((c) => c.section_id) } },
