@@ -52,6 +52,8 @@ export * from './question-bank.js';
 export * from './question-bank-schema.js';
 export * from './question-papers.js';
 export * from './question-papers-schema.js';
+export * from './omr.js';
+export * from './omr-schema.js';
 export * from './assessment.js';
 export * from './assessment-api.js';
 export * from './assessment-schema.js';
