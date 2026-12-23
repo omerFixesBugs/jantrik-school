@@ -245,10 +245,13 @@ export function KioskLoginsDialog({
                         </span>
                         {l.revokedAt !== null && (
                           <span className="text-muted-foreground text-sm">
-                            {t('revokedBy', {
-                              name: l.revokedBy ? displayUserName(l.revokedBy, locale) : '—',
-                              when: formatSeen(l.revokedAt, locale),
-                            })}
+                            {l.revokedBy
+                              ? t('revokedBy', {
+                                  name: displayUserName(l.revokedBy, locale),
+                                  when: formatSeen(l.revokedAt, locale),
+                                })
+                              : // Revoked naming no one: the tablet paired again gave it up.
+                                t('revokedAuto', { when: formatSeen(l.revokedAt, locale) })}
                           </span>
                         )}
                       </div>

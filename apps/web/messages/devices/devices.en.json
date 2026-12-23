@@ -272,6 +272,7 @@
       "lastUsed": "Last used {when}",
       "neverUsed": "Not used yet",
       "revokedBy": "Revoked by {name}, {when}",
+      "revokedAuto": "Revoked automatically (the tablet was paired again), {when}",
       "revoke": "Revoke",
       "revokeTitle": "Revoke {name}?",
       "revokeBody": "The tablet stops at once and cannot send taps; taps still waiting on it are not sent. To use it again, pair it with a new code.",
