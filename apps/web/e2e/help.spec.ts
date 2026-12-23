@@ -7,12 +7,27 @@ import { findLayoutProblems, findSmallTargets } from './layout-check';
  * /attendance/today opens that screen's Bangla page in a sheet that fills the screen, with the
  * draft label (no page has been checked in the app yet). A link to another help page opens it in
  * the sheet and "Back" returns; Escape and the close button shut it. A screen without a page has
- * no "?", nor a fixed screen beside an [id] one. Under 390 px the user menu opens it. One sign-in.
+ * no "?", nor a fixed screen beside an [id] one. Under 390 px the user menu opens it. The route
+ * index is the institute app's alone (not the login page's), and without the pages (its 404) the
+ * screen just has no "?" and goes quiet as any other. One sign-in.
  */
+
+const INDEX = '/help/bn/index.json';
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
 test('the "?" opens the screen\'s help page at 390 px', async ({ page }) => {
+  test.setTimeout(60_000); // a long walk, with one sign-in
+  // Where each request for the route index came from.
+  const index: string[] = [];
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname === INDEX) index.push(new URL(page.url()).pathname);
+  });
+  await page.goto('/login');
+  await expect(page.getByRole('tab', { name: 'পাসওয়ার্ড' })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(index).toEqual([]);
+
   await passwordLogin(page, DEMO.shaplaOwner);
   await expect(page).toHaveURL(/\/dashboard$/);
 
@@ -80,4 +95,24 @@ test('the "?" opens the screen\'s help page at 390 px', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(sheet).toBeHidden();
   await expect(page.getByTestId('user-menu')).toBeFocused();
+
+  // Without the pages (a server with no public/help, as the production image is today): the
+  // index is a 404, asked for once and not again; no "?", no menu item, and the page goes
+  // quiet like any other (an unread 404 body would keep its request open, networkidle never).
+  await page.route(`**${INDEX}`, (route) =>
+    route.continue({ url: new URL('/help/bn/no-such-file.json', route.request().url()).href }),
+  );
+  index.length = 0;
+  const missing = page.waitForResponse((r) =>
+    ['/help/bn/no-such-file.json', INDEX].includes(new URL(r.url()).pathname),
+  );
+  await page.reload();
+  expect((await missing).status()).toBe(404);
+  await expect(page.getByTestId('today-section').first()).toBeVisible();
+  await page.waitForLoadState('networkidle', { timeout: 10_000 });
+  expect(index).toEqual(['/attendance/today']);
+  await expect(page.getByTestId('help-button')).toHaveCount(0);
+  await page.getByTestId('user-menu').tap();
+  await expect(page.getByRole('menu')).toBeVisible();
+  await expect(page.getByTestId('menu-help')).toHaveCount(0);
 });

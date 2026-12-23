@@ -20,8 +20,8 @@ function answer(status: number, text: string) {
       cancel() {
         state.cancelled = true;
       },
-      // Nothing is pulled until someone reads.
     },
+    // Nothing is pulled until someone reads.
     { highWaterMark: 0 },
   );
   return { response: new Response(body, { status }), state };

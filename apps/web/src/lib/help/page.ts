@@ -30,7 +30,11 @@ const day = (v: unknown) => (typeof v === 'string' && DAY.test(v) ? v : null);
 /** The page, or a rejection the sheet shows in words (never a broken screen). */
 export async function fetchHelpPage(slug: string): Promise<HelpPage> {
   const res = await fetch(`/help/bn/${encodeURIComponent(slug)}.json`);
-  if (!res.ok) throw new Error(`help page ${slug}: ${res.status}`);
+  if (!res.ok) {
+    // Never left unread (see fetchHelpRoutes).
+    await res.body?.cancel().catch(() => undefined);
+    throw new Error(`help page ${slug}: ${res.status}`);
+  }
   const page = (await res.json()) as Partial<HelpPage> | null;
   if (typeof page?.title !== 'string' || !Array.isArray(page.blocks)) {
     throw new Error(`help page ${slug}: not a page`);

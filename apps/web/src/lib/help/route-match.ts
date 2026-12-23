@@ -38,17 +38,24 @@ export function helpPageFor(pathname: string, routes: HelpRoutes): string | null
 }
 
 /**
- * The route index, or a rejection (the button then stays hidden). None at all (404: a build
- * without the pages) is an empty index, not an error.
+ * The route index. Any failure (404 in a build without the pages, as the production image is
+ * today; another status; no connection; not JSON) is final and quiet: an empty index, so the "?"
+ * stays hidden, nothing is retried and no error reaches React Query or a boundary.
  */
 export async function fetchHelpRoutes(): Promise<HelpRoutes> {
-  const res = await fetch('/help/bn/index.json');
-  if (res.status === 404) return {};
-  if (!res.ok) throw new Error(`help index: ${res.status}`);
-  const body = (await res.json()) as { routes?: unknown };
-  const routes = body?.routes;
-  if (!routes || typeof routes !== 'object' || Array.isArray(routes)) {
-    throw new Error('help index: no routes');
+  try {
+    const res = await fetch('/help/bn/index.json');
+    if (!res.ok) {
+      // Cancelled, not left unread: an unread body keeps the request open (in Chromium, and so
+      // Playwright's networkidle never comes: the not-found page of a build without the pages).
+      await res.body?.cancel();
+      return {};
+    }
+    const routes = ((await res.json()) as { routes?: unknown } | null)?.routes;
+    return routes && typeof routes === 'object' && !Array.isArray(routes)
+      ? (routes as HelpRoutes)
+      : {};
+  } catch {
+    return {};
   }
-  return routes as HelpRoutes;
 }

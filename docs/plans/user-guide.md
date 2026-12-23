@@ -101,8 +101,8 @@ A script, `scripts/check-help.mjs`, run in CI with the other checks:
   verified by an optional front-matter field, `verified: YYYY-MM-DD`: the day a person walked the
   page through in the running app (bn, 390 px, the demo school). No field means draft. The footer
   above waits until the assistant exists.
-- **As built (#187):** the shell grows by 1.0 KB gzip (the button and the route matcher); the
-  sheet's code and each page's content stay on demand.
+- **As built (#187):** the shell grows by 1.2 KB gzip (the button, the menu item and the route
+  matcher); the sheet's code and each page's content stay on demand.
 
 ## As the AI assistant's knowledge
 

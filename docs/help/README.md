@@ -60,8 +60,12 @@ walked through and marked `verified`.
   on any of them, so a page with one fails CI.
 - **Drawn safely:** the sheet builds React elements from the JSON tree; no page text is ever
   inserted as HTML (`react/no-danger` is an error in the help code).
-- **Cost:** the shell grows by about 1 KB compressed (the button and the matcher); the route index
-  (about 1 KB, 0.35 KB compressed) is fetched once per visit, never retried; the
+- **Cost:** the shell grows by about 1.2 KB compressed (the button, the menu item and the
+  matcher). The route index (about 1 KB, 0.35 KB compressed) is fetched once per page load, by the
+  institute app's frame only (never on the login, platform or institute picker pages), and never
+  retried: any failure is final and quiet, the screen just has no "?". A failed answer's body is
+  cancelled, not left unread (an unread body keeps its request open in Chromium, and the e2e
+  suite's `networkidle` with it: the not-found page of a server without the pages). The
   sheet's code and a page's JSON (5 to 13 KB, a few KB compressed) load only when "?" is pressed
   (the code also when a pointer or focus reaches it).
 - **English:** the sheet shows the Bangla page with a note that the English page is not written
@@ -69,7 +73,7 @@ walked through and marked `verified`.
 - **Not yet:** the footer "এই পাতা কাজে লাগেনি?" waits for the AI assistant. The production image
   does not carry the pages yet: its build leaves `docs/` out of the Docker context and its web
   stage does not copy `apps/web/public` (both Tier C files); until they change, the index there is
-  empty and no screen shows the "?".
+  a 404 and no screen shows the "?" (as in CI's proxy run; `e2e/help.spec.ts` covers that path).
 
 ## Pages
 
