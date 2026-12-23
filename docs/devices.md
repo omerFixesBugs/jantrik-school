@@ -1193,7 +1193,10 @@ on the devices page has **Tablet logins** (OWNER and ADMIN).
   records no use, so nothing brings it back ([database.md](database.md) → kiosk_credentials).
   `KIOSK_LOGIN_IDLE_DAYS` (shared) says the same number. The state is computed: no job marks
   anything. The dialog shows such a login as **"Expired (not used for 30 days)"**, never active;
-  revoking it still works and is audited.
+  revoking it still works and is audited. Once the kiosk has a login paired after it expired (the
+  tablet paired again), the list leaves the expired one out (the owner's answer of 24 Dec 2026):
+  only the list, in the API's `KioskLoginService.list`: nothing is revoked or audited, the limit
+  is unchanged, and a revoked login is always listed.
 - **The lock**: 30 unknown cards from one login in 10 minutes pause that login for 10 minutes
   (429 `KIOSK_SLOW_DOWN`), and the devices page and the dashboard show a `KIOSK_LOCKED` alert
   ("tablet paused after many unknown cards") for 24 hours, while the login is active: kept in
