@@ -138,9 +138,9 @@ while deactivated stay unmarked in the registers. **A student deactivated before
 back with no enrolment in the current year, which puts them in no register, device roster or due
 list of it (the dues need an enrolment), and their released roll goes back on the year it was
 taken from (now last year's). The preview and the answer name that year (`notEnrolledIn`, when they
-come back ACTIVE without a class in it), and the profile's "Add to <year>" (`POST
-/students/:id/enrolments`, OWNER/ADMIN, the admission's checks) puts them in a class, section and
-roll of it; from then on they are in the registers and dues again.
+come back ACTIVE without a class in it). Adding them to a class of it from the profile ("Add to
+<year>", over the existing `POST /students/:id/enrolments`) is left for its own later Tier B PR (the
+owner's decision of 22 Dec 2026); until it is added to one they stay out of its registers and dues.
 
 Refused with nothing changed (409, each with what the screen needs to say it):
 
@@ -212,7 +212,7 @@ deactivated, previewed and restored with the roll, one with no class in the curr
 (`notEnrolledIn`), a leaver back as a leaver, a roll given away left out, `STUDENT_CHANGED`, two
 deactivations at once, `STUDENT_LIMIT`, a teacher's 403/404, the purge leaving the student,
 read-only), `apps/web/src/lib/recycle-bin.test.ts` (the links, the role helpers, no Restore after
-the last day), `apps/web/src/lib/student-enrol.test.ts` (the profile's "Add to <year>"),
+the last day),
 `apps/web/e2e/recycle-bin.spec.ts` (a question deleted and restored on a phone by the owner and by
 a teacher in "Items you deleted"), `apps/web/e2e/students.spec.ts` (a student deactivated and
 restored with the roll).

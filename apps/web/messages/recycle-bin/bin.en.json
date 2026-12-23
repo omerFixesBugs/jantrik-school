@@ -69,7 +69,7 @@
     "changed": "Changed since the deactivation: open the profile and edit it there.",
     "notYoursLine": "A question deleted by someone else",
     "inBinNotYours": "Only an owner or admin can restore it",
-    "notEnrolledIn": "Not in any {classLevel} of {year}, the current {academicYear}: after restoring, add them to one from the profile (“Add to {year}”), or they stay out of the registers and dues."
+    "notEnrolledIn": "Not in any {classLevel} of {year}, the current {academicYear}: after restoring, they stay out of its registers and dues until they are added to one."
   },
   "errors": {
     "notFound": "It is no longer in the recycle bin.",
@@ -115,5 +115,5 @@
     "sentences": "{before} {after}"
   },
   "tooLate": "Its last day has passed: it can no longer be restored.",
-  "notEnrolledIn": "Not in any {classLevel} of {year}, the current {academicYear}: open the profile and add them to one (“Add to {year}”)."
+  "notEnrolledIn": "Not in any {classLevel} of {year}, the current {academicYear}: they stay out of its registers and dues until they are added to one."
 }
