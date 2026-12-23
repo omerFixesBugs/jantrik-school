@@ -1,47 +1,71 @@
 #!/usr/bin/env node
 /**
  * Writes the help pages for the app (docs/help/README.md → In the app): each `docs/help/bn/*.md`
- * as `public/help/bn/<page>.json`, and `public/help/bn/index.json` (route pattern → page), which
- * the top bar's "?" button reads to know whether a screen has a page. Runs before `next dev` and
- * `next build` (predev, prebuild); the output is git-ignored.
+ * as `public/help/bn/<page>.json`, and `public/help/bn/index.json`, the route index the top bar's
+ * "?" reads: each screen a page names → that page, and each other screen a page's route would
+ * also match → null. The screens are the `page.tsx` files under `src/app`. The output is
+ * git-ignored.
  *
- * A page that cannot be read (no front matter, no title, a bad date, a route claimed twice) stops
- * the build; a warning (a link that is shown as text) does not, but the unit test over the real
- * pages fails on it. Without docs/help/bn (the production image's build leaves docs/ out), the
- * index is empty and no screen shows the button.
+ * Before `next build` (prebuild) a page that cannot be read (no front matter or title, a bad date,
+ * a route on two pages or on no screen) stops the build. Before `next dev` (predev, `--dev`) it
+ * is reported and left out, and the other pages are written. A warning (a link shown as text)
+ * never stops it; the unit test over the real pages fails on one. Without docs/help/bn (the
+ * production image's build leaves docs/ out) the index is empty and no screen shows the button.
  *
- *   node scripts/build-help.mjs
+ * The new output is written beside the old one and then put in its place.
+ *
+ *   node scripts/build-help.mjs [--dev]
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
-import { buildHelp } from './help-markdown.mjs';
+import { appRoutesIn, buildHelp } from './help-markdown.mjs';
 
+const dev = process.argv.includes('--dev');
 const WEB = path.resolve(import.meta.dirname, '..');
 const SOURCE = path.resolve(WEB, '../../docs/help/bn');
+const SCREENS = path.join(WEB, 'src/app');
 const OUT = path.join(WEB, 'public/help/bn');
+const NEXT = `${OUT}.new-${process.pid}`;
+const OLD = `${OUT}.old-${process.pid}`;
 
-rmSync(OUT, { recursive: true, force: true });
-mkdirSync(OUT, { recursive: true });
+/** Writes the files into a new folder, then swaps it in for the old one. */
+function publish(files) {
+  rmSync(NEXT, { recursive: true, force: true });
+  mkdirSync(NEXT, { recursive: true });
+  for (const [name, body] of files) writeFileSync(path.join(NEXT, name), JSON.stringify(body));
+  const had = existsSync(OUT);
+  if (had) renameSync(OUT, OLD);
+  renameSync(NEXT, OUT);
+  if (had) rmSync(OLD, { recursive: true, force: true });
+}
 
 if (!existsSync(SOURCE)) {
   console.warn('help: docs/help/bn is not here: no help pages in this build.');
-  writeFileSync(path.join(OUT, 'index.json'), JSON.stringify({ routes: {} }));
+  publish([['index.json', { routes: {} }]]);
   process.exit(0);
 }
 
 const files = readdirSync(SOURCE)
   .filter((name) => name.endsWith('.md'))
   .map((name) => ({ name, text: readFileSync(path.join(SOURCE, name), 'utf8') }));
-const { pages, index, errors, warnings } = buildHelp(files);
+const { pages, index, errors, warnings } = buildHelp(files, appRoutesIn(SCREENS));
 for (const warning of warnings) console.warn(`help: ${warning}`);
 if (errors.length > 0) {
-  console.error(`help: these pages cannot be read:\n  ${errors.join('\n  ')}`);
-  process.exit(1);
+  const list = errors.join('\n  ');
+  if (!dev) {
+    console.error(`help: these pages cannot be read:\n  ${list}`);
+    process.exit(1);
+  }
+  console.error(`help: left out until fixed (next build stops on them):\n  ${list}`);
 }
-for (const page of pages) {
-  writeFileSync(path.join(OUT, `${page.slug}.json`), JSON.stringify(page));
-}
-writeFileSync(path.join(OUT, 'index.json'), JSON.stringify(index));
-console.log(
-  `help: ${pages.length} pages, ${Object.keys(index.routes).length} screens → public/help/bn`,
-);
+publish([...pages.map((page) => [`${page.slug}.json`, page]), ['index.json', index]]);
+const shown = Object.values(index.routes).filter((slug) => slug !== null).length;
+console.log(`help: ${pages.length} pages, ${shown} screens → public/help/bn`);

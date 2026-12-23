@@ -1,7 +1,10 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { isScreenHref } from '../src/lib/help/screen-link.mjs';
 import {
+  appRoutesIn,
   buildHelp,
   convertPage,
   isDay,
@@ -161,6 +164,46 @@ describe('the body', () => {
     expect(bad.warnings).toHaveLength(6);
   });
 
+  it('a screen link is a path of plain segments on this site, never a way to another host', () => {
+    for (const ok of [
+      '/',
+      '/attendance',
+      '/attendance/today',
+      '/fees?tab=dues',
+      '/a-b/c_d.e~f#top',
+    ]) {
+      expect(isScreenHref(ok), ok).toBe(true);
+    }
+    for (const bad of [
+      '//evil.com',
+      '/.//evil.com',
+      '/..//evil.com',
+      '/./x',
+      '/x/../y',
+      '/\t/evil.com',
+      '/\n/evil.com',
+      '/ /evil.com',
+      '/\\evil.com',
+      '/%2e%2e//evil.com',
+      '/x%2fy',
+      '/a//b',
+      '/a/',
+      '/students/[id]',
+      '/x?a=<b>',
+      'attendance',
+      'https://evil.com',
+      'javascript:alert(1)',
+      '',
+      undefined,
+    ]) {
+      expect(isScreenHref(bad), JSON.stringify(bad)).toBe(false);
+    }
+    // In a page: shown as text.
+    const c = ctx();
+    expect(parseInline('[ক](/.//evil.com) [খ](/..//evil.com) [গ](/x/./y)', c)).toEqual(['ক খ গ']);
+    expect(c.warnings).toHaveLength(3);
+  });
+
   it('HTML is text: a <script> comes out as its letters, with a warning', () => {
     const c = ctx();
     const blocks = parseBlocks('<script>alert("x")</script>\n\n<b onclick="x">বোতাম</b>\n', c);
@@ -239,6 +282,62 @@ describe('a folder of pages', () => {
     expect(index.routes['/other']).toBeUndefined();
   });
 
+  it("with the app's screens: a route that is no screen is an error, the name index is kept", () => {
+    const screens = ['/students', '/students/[id]', '/students/import', '/students/new', '/fees'];
+    const { pages, index, errors } = buildHelp(
+      [
+        ...files,
+        { name: 'index.md', text: page('title: সূচি') },
+        { name: 'ghost.md', text: page("title: নেই\nroutes: ['/ghost', /fees]") },
+        { name: 'renamed.md', text: page("title: অন্য নাম\nroutes: ['/students/[studentId]']") },
+      ],
+      screens,
+    );
+    expect(errors).toEqual([
+      'ghost.md: route /ghost is not a screen of the app',
+      'index.md: the name "index" is kept for the route index',
+      'renamed.md: route /students/[studentId] is not a screen of the app (the screen is /students/[id])',
+    ]);
+    expect(pages.map((p) => p.slug)).toEqual(['glossary', 'students', 'students-profile']);
+    // The fixed screens beside /students/[id] are "no page"; /fees overlaps nothing.
+    expect(index).toEqual({
+      routes: {
+        '/students': 'students',
+        '/students/[id]': 'students-profile',
+        '/students/import': null,
+        '/students/new': null,
+      },
+    });
+  });
+
+  it("the app's screens: each page.tsx as its route, route groups left out", () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'help-routes-'));
+    try {
+      for (const dir of [
+        '',
+        '(app)/students',
+        '(app)/students/[id]',
+        '(app)/students/(list)/import',
+        '(app)/_parts',
+        '(app)/@modal/x',
+        '(app)/(.)photo',
+        '(app)/docs/[...slug]',
+        '(app)/maybe/[[...slug]]',
+      ]) {
+        mkdirSync(path.join(root, dir), { recursive: true });
+        writeFileSync(path.join(root, dir, 'page.tsx'), '');
+      }
+      writeFileSync(path.join(root, '(app)/students/layout.tsx'), '');
+      expect(appRoutesIn(root)).toEqual(['/', '/students', '/students/[id]', '/students/import']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    const real = appRoutesIn(path.resolve(import.meta.dirname, '../src/app'));
+    expect(real).toContain('/attendance/today');
+    expect(real).toContain('/students/import');
+    expect(real.some((r) => r.includes('('))).toBe(false);
+  });
+
   it('a broken page is an error, the others still convert', () => {
     const { pages, errors } = buildHelp([
       ...files,
@@ -255,8 +354,9 @@ describe('docs/help/bn', () => {
     .filter((name) => name.endsWith('.md'))
     .map((name) => ({ name, text: readFileSync(path.join(dir, name), 'utf8') }));
 
-  it('every page converts, with no errors and no warnings', () => {
-    const { pages, index, errors, warnings } = buildHelp(real);
+  it('every page converts, with no errors and no warnings, and names only real screens', () => {
+    const screens = appRoutesIn(path.resolve(import.meta.dirname, '../src/app'));
+    const { pages, index, errors, warnings } = buildHelp(real, screens);
     expect(errors).toEqual([]);
     expect(warnings).toEqual([]);
     expect(pages).toHaveLength(real.length);

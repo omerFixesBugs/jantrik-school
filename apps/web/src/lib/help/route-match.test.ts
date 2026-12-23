@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 // The converter itself (plain Node, run before next build): the real pages' route index.
-import { buildHelp, splitFrontMatter } from '../../../scripts/help-markdown.mjs';
+import { appRoutesIn, buildHelp, splitFrontMatter } from '../../../scripts/help-markdown.mjs';
 import { helpPageFor, type HelpRoutes } from './route-match';
 
 const ROUTES: HelpRoutes = {
@@ -44,6 +44,23 @@ describe('helpPageFor', () => {
     expect(helpPageFor('/attendance', {})).toBeNull();
   });
 
+  it('a "no page" entry wins over a pattern like any fixed screen', () => {
+    const routes = {
+      ...ROUTES,
+      '/students/import': null,
+      '/exams/[id]': 'exams-exam',
+      '/exams/setup': null,
+    };
+    expect(helpPageFor('/students/import', routes)).toBeNull();
+    expect(helpPageFor('/students/s-1', routes)).toBe('students-profile');
+    expect(helpPageFor('/exams/setup', routes)).toBeNull();
+    expect(helpPageFor('/exams/e-1', routes)).toBe('exams-exam');
+    // A screen with an [id] of its own and no page, beside a fixed one that has a page.
+    const mixed = { '/fees/reports': 'fees-reports', '/fees/[x]': null };
+    expect(helpPageFor('/fees/reports', mixed)).toBe('fees-reports');
+    expect(helpPageFor('/fees/abc', mixed)).toBeNull();
+  });
+
   it('never returns a page name that is not one (the name goes into a URL)', () => {
     expect(helpPageFor('/a', { '/a': '../secret' })).toBeNull();
     expect(helpPageFor('/a', { '/a': 'x/y' })).toBeNull();
@@ -56,20 +73,8 @@ describe('the real pages (docs/help/bn) and the real screens (src/app)', () => {
     .filter((name) => name.endsWith('.md'))
     .map((name) => ({ name, text: readFileSync(path.join(dir, name), 'utf8') }));
 
-  /** Every page.tsx under src/app as its route (route groups left out). */
-  function appRoutes(root: string): string[] {
-    const out: string[] = [];
-    const walk = (abs: string, segs: string[]) => {
-      for (const e of readdirSync(abs, { withFileTypes: true })) {
-        if (e.isDirectory()) {
-          walk(path.join(abs, e.name), /^\(.*\)$/.test(e.name) ? segs : [...segs, e.name]);
-        } else if (/^page\.(tsx|ts|jsx|js)$/.test(e.name)) out.push(`/${segs.join('/')}`);
-      }
-    };
-    walk(root, []);
-    return out;
-  }
-  const screens = appRoutes(path.resolve(import.meta.dirname, '../../app'));
+  // The same scan the build makes (scripts/build-help.mjs).
+  const screens = appRoutesIn(path.resolve(import.meta.dirname, '../../app'));
   const { index } = buildHelp(files, screens);
 
   /** The page whose front matter names this screen, from the pages themselves. */

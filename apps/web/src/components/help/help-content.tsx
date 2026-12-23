@@ -11,10 +11,9 @@ import { Button } from '@/components/ui/button';
 import { SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import type { Locale } from '@/i18n/config';
 import { fetchHelpPage, type HelpBlock, type HelpInline } from '@/lib/help/page';
+import { isScreenHref } from '@/lib/help/screen-link.mjs';
 
 const PAGE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-// A screen of this app: a path, never another host (`//…`).
-const SCREEN = /^\/(?![/\\])/;
 const LINK =
   'text-link focus-visible:ring-ring rounded-sm underline underline-offset-4 outline-none focus-visible:ring-2';
 
@@ -200,7 +199,8 @@ function Inline({
           <span key={i}>{inner}</span>
         );
       case 'route':
-        return SCREEN.test(node.href) ? (
+        // The converter's own rule again: a screen of this app, never another host.
+        return isScreenHref(node.href) ? (
           <Link key={i} href={node.href} className={link} onClick={leave}>
             {inner}
           </Link>

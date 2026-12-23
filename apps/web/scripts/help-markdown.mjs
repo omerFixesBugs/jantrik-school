@@ -8,8 +8,16 @@
  * tables, quotes, code, other headings and any other link (a website, `javascript:`). Each such
  * thing is reported as a warning; the test over the real pages allows none.
  *
+ * Each page's `routes` must be screens of the app (a `page.tsx` under `src/app`). The route index
+ * maps them to the page, and maps every other screen that a page's pattern would also match
+ * (`/students/import` beside `/students/[id]`) to no page, so it never shows the wrong one.
+ *
  * Plain ESM with no dependency: build-help.mjs runs it before `next dev` and `next build`.
  */
+
+import { readdirSync } from 'node:fs';
+import path from 'node:path';
+import { isScreenHref } from '../src/lib/help/screen-link.mjs';
 
 /**
  * @typedef {string | { t: 'b', c: Inline[] } | { t: 'page', page: string, c: Inline[] }
@@ -18,7 +26,7 @@
  *   | { t: 'ol', start?: number, items: Inline[][] }} Block
  * @typedef {{ slug: string, title: string, updated: string | null, verified: string | null,
  *   blocks: Block[] }} HelpPage
- * @typedef {{ routes: Record<string, string> }} HelpIndex
+ * @typedef {{ routes: Record<string, string | null> }} HelpIndex
  */
 
 /** A page's file name without `.md`: lower-case words joined by hyphens. */
@@ -129,8 +137,6 @@ function linkAt(src, i) {
 }
 
 const HELP_LINK = /^([a-z0-9]+(?:-[a-z0-9]+)*)\.md(?:#[\w-]*)?$/;
-// A screen: a path on this site, no `//` (another host), no `[id]` (not a real address).
-const ROUTE_LINK = /^\/(?!\/)[A-Za-z0-9\-._~/?=&%#]*$/;
 
 /**
  * One line of text (or a paragraph joined into one) as inline nodes.
@@ -166,7 +172,7 @@ export function parseInline(src, ctx, inBold = false, inLink = false) {
         const c = parseInline(link.label, ctx, inBold, true);
         const help = HELP_LINK.exec(link.href);
         if (help && ctx.pages.has(help[1])) out.push({ t: 'page', page: help[1], c });
-        else if (!help && ROUTE_LINK.test(link.href)) out.push({ t: 'route', href: link.href, c });
+        else if (!help && isScreenHref(link.href)) out.push({ t: 'route', href: link.href, c });
         else {
           ctx.warn(
             help
@@ -307,16 +313,60 @@ const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 /** A route's shape: `/students/[id]` and `/students/[studentId]` are the same screen. */
 const shape = (route) => route.replace(/\[[^\]]*\]/g, '[]');
 
+const dynamic = (seg) => seg.startsWith('[') && seg.endsWith(']');
+
+/** Could one address be both? Same length, and each segment equal or a `[param]` on either side. */
+function overlap(a, b) {
+  const x = a.split('/');
+  const y = b.split('/');
+  return (
+    x.length === y.length && x.every((seg, i) => seg === y[i] || dynamic(seg) || dynamic(y[i]))
+  );
+}
+
 /**
- * Every page of a folder, and the route index (route pattern → page). Errors (a page without
- * front matter, a route claimed twice) leave the page out; warnings never do.
+ * Every screen of the app: each `page.*` under `root` (`apps/web/src/app`) as its route, route
+ * groups `(x)` left out of the path. Private (`_x`), parallel (`@x`) and intercepting (`(.)x`)
+ * folders are skipped, and so are catch-all routes (`[...x]`), which no help page can name.
+ *
+ * @param {string} root
+ * @returns {string[]}
+ */
+export function appRoutesIn(root) {
+  /** @type {string[]} */
+  const out = [];
+  const walk = (dir, segs) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const name = entry.name;
+      if (entry.isDirectory()) {
+        if (/^[_@]/.test(name) || /^\(\.+\)/.test(name)) continue;
+        walk(path.join(dir, name), /^\(.+\)$/.test(name) ? segs : [...segs, name]);
+      } else if (/^page\.(?:tsx|ts|jsx|js|mdx)$/.test(name)) {
+        if (!segs.some((s) => s.startsWith('[...') || s.startsWith('[['))) {
+          out.push(`/${segs.join('/')}`);
+        }
+      }
+    }
+  };
+  walk(root, []);
+  return [...new Set(out)].sort(order);
+}
+
+/**
+ * Every page of a folder, and the route index: each page's routes → the page, and each other
+ * screen a page's route would also match → null ("no page"; the app lets the fixed one win).
+ * Errors (no front matter, a route claimed twice, a route that is no screen, the name `index`)
+ * leave the page out; warnings never do. Without `screens` (small tests), routes are not checked
+ * and no "no page" entries are made.
  *
  * @param {{ name: string, text: string }[]} files
+ * @param {string[]} [screens] the app's routes (appRoutesIn)
  * @returns {{ pages: HelpPage[], index: HelpIndex, errors: string[], warnings: string[] }}
  */
-export function buildHelp(files) {
+export function buildHelp(files, screens) {
   const errors = [];
   const warnings = [];
+  const known = screens ? new Set(screens) : null;
   const md = files.filter((f) => f.name.endsWith('.md'));
   const pages = new Set(md.map((f) => f.name.slice(0, -3)));
   /** @type {HelpPage[]} */
@@ -328,12 +378,20 @@ export function buildHelp(files) {
     .sort((a, b) => order(a.slug, b.slug));
   for (const { name, text, slug } of bySlug) {
     try {
+      // index.json is the route index.
+      if (slug === 'index') throw new Error('the name "index" is kept for the route index');
       const { page, routes } = convertPage(slug, text, {
         pages,
         warn: (m) => warnings.push(`${name}: ${m}`),
       });
       const own = new Set();
       for (const route of routes) {
+        if (known && !known.has(route)) {
+          const like = screens.find((s) => shape(s) === shape(route));
+          throw new Error(
+            `route ${route} is not a screen of the app${like ? ` (the screen is ${like})` : ''}`,
+          );
+        }
         const seen = shapes.get(shape(route));
         if (seen || own.has(shape(route))) {
           throw new Error(`route ${route} is already on ${seen?.slug ?? slug}.md`);
@@ -346,10 +404,17 @@ export function buildHelp(files) {
       errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  /** @type {Record<string, string>} */
+  /** @type {Record<string, string | null>} */
   const routes = {};
-  for (const { route, slug } of [...shapes.values()].sort((a, b) => order(a.route, b.route))) {
-    routes[route] = slug;
+  const claimed = [...shapes.values()];
+  for (const { route, slug } of claimed) routes[route] = slug;
+  for (const screen of screens ?? []) {
+    if (!(screen in routes) && claimed.some(({ route }) => overlap(screen, route))) {
+      routes[screen] = null;
+    }
   }
-  return { pages: out, index: { routes }, errors, warnings };
+  /** @type {Record<string, string | null>} */
+  const sorted = {};
+  for (const key of Object.keys(routes).sort(order)) sorted[key] = routes[key];
+  return { pages: out, index: { routes: sorted }, errors, warnings };
 }

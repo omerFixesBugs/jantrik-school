@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "predev": "node scripts/build-help.mjs",
+    "predev": "node scripts/build-help.mjs --dev",
     "dev": "next dev -H 0.0.0.0 --port 3000",
     "prebuild": "node scripts/build-help.mjs",
     "build": "next build",
