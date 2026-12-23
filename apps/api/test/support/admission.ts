@@ -44,9 +44,15 @@ export const cycleWindow = (s: Pick<AdmissionSchool, 'year'>) => ({
   closesAt: `${s.year + 1}-01-31T23:59:00+06:00`,
 });
 
-/** An NCTB school with next year's year, two of its class-6 sections, and staff of every role. */
-export async function admissionSchool(h: Harness): Promise<AdmissionSchool> {
-  const tenant = await createTenant(h);
+/**
+ * An NCTB school with next year's year, two of its class-6 sections, and staff of every role;
+ * with `modules` on besides CORE (the admission CRM and the library have their own keys).
+ */
+export async function admissionSchool(
+  h: Harness,
+  opts: { modules?: NonNullable<Parameters<typeof createTenant>[1]>['modules'] } = {},
+): Promise<AdmissionSchool> {
+  const tenant = await createTenant(h, { modules: opts.modules });
   const tenantId = tenant.id;
   const ids = await withTenant(h.prisma, tenantId, async (tx) => {
     const year = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });

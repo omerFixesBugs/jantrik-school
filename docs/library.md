@@ -1,7 +1,8 @@
 # The library (phase 2 item 4)
 
-Module `CORE` (no new module key: that would be Tier C, P2-4.1). Plan and decisions P2-4.1 to
-P2-4.11: [plans/phase2.md](plans/phase2.md) → "Item 4. Library". API:
+Module `LIBRARY` (its own key since the owner's decision of 20 Dec 2026, which replaced P2-4.1's
+CORE: [plans/phase2.md](plans/phase2.md) → Module keys; switched on by the platform, free for now).
+Plan and decisions P2-4.1 to P2-4.11: [plans/phase2.md](plans/phase2.md) → "Item 4. Library". API:
 [`apps/api/src/library`](../apps/api/src/library). Web:
 [`apps/web/src/app/(app)/library`](<../apps/web/src/app/(app)/library>),
 [`apps/web/src/components/library`](../apps/web/src/components/library) and
@@ -98,7 +99,9 @@ The settings row is made on its first write; until then the defaults apply.
 
 ## Screens
 
-One sidebar item, **লাইব্রেরি / Library** (group academic, module CORE, every staff role).
+One sidebar item, **লাইব্রেরি / Library** (group academic, module LIBRARY, every staff role). While
+the module is off the sidebar has no item, and every library page (the desk's issue and return
+included) shows the locked-module page to a staff role (phase 2 item 1).
 
 - `/library`: for the desk, quick actions (issue, return, catalogue, members, overdue, labels,
   settings), counts (titles, copies, on the shelf, on loan, late, due today, damaged, lost), the
@@ -134,7 +137,8 @@ One sidebar item, **লাইব্রেরি / Library** (group academic, mod
 
 ## API
 
-All under `@RequireModule('CORE')` and every staff role; the services narrow (above).
+All under `@RequireModule('LIBRARY')` (403 "Module not enabled" while it is off) and every staff
+role; the services narrow (above).
 
 `GET /library/access`, `GET /library/summary`, `GET /library/most-borrowed?from&to`,
 `GET|POST /library/titles`, `GET|PATCH /library/titles/:id`, `POST /library/titles/:id/copies`,
@@ -183,7 +187,6 @@ issued 20 days before the seed day).
 ## Left for later
 
 - **Fines** (money): Tier C, the owner's.
-- **A LIBRARY module key** and the platform's switch: Tier C (P2-4.1).
 - **SMS reminders** to guardians of late books.
 - **Guardian and student screens** (a child's books out).
 - **CSV import** of a catalogue, and ISBN lookups.

@@ -85,13 +85,14 @@ class OrderCategoriesDto extends zodDto(orderLibraryCategoriesSchema) {}
 const Id = (name = 'id') => Param(name, ParseUUIDPipe);
 
 /**
- * The library (phase 2 item 4, docs/library.md). Module CORE; every staff role reaches the routes,
- * and the services narrow them (P2-4.2): the catalogue is every staff member's to read; lending,
- * members, the overdue list, labels and the home page are OWNER/ADMIN's and the keepers'; the
- * settings, keepers, categories and titles' details are OWNER/ADMIN's to change.
+ * The library (phase 2 item 4, docs/library.md). Module LIBRARY (its own key since the owner's
+ * decision of 20 Dec 2026); every staff role reaches the routes, and the services narrow them
+ * (P2-4.2): the catalogue is every staff member's to read; lending, members, the overdue list,
+ * labels and the home page are OWNER/ADMIN's and the keepers'; the settings, keepers, categories
+ * and titles' details are OWNER/ADMIN's to change.
  */
 @Controller('library')
-@RequireModule('CORE')
+@RequireModule('LIBRARY')
 @Roles('OWNER', 'ADMIN', 'TEACHER', 'ACCOUNTANT', 'STAFF')
 export class LibraryController {
   constructor(

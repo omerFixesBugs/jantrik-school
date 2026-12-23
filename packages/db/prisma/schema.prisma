@@ -68,6 +68,15 @@ enum ModuleKey {
   /// Homework and the class diary (build program item 10b, docs/diary.md): free until the S3
   /// billing change (HW-1).
   DIARY
+  /// The admission CRM: leads, sources, follow-ups (phase 2 item 3, docs/admission.md → Leads).
+  /// Its own key since the owner's decision of 20 Dec 2026; free until the S3 billing change.
+  ADMISSION_CRM
+  /// The library (phase 2 item 4, docs/library.md): free until the S3 billing change.
+  LIBRARY
+  /// Transport (phase 2 item 5, docs/transport.md): free until the S3 billing change.
+  TRANSPORT
+  /// The asset register (phase 2 item 6, docs/assets.md): free until the S3 billing change.
+  ASSETS
 
   @@map("module_key")
 }

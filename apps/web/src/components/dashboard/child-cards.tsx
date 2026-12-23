@@ -73,6 +73,7 @@ export function ChildCards({
           showHifz={modules.includes('HIFZ')}
           showLessonEval={modules.includes('LESSON_EVAL')}
           showDiary={modules.includes('DIARY')}
+          showTransport={modules.includes('TRANSPORT')}
         />
       ))}
     </ul>
@@ -87,6 +88,7 @@ function ChildCard({
   showHifz,
   showLessonEval,
   showDiary,
+  showTransport,
 }: {
   child: GuardianChild;
   showAttendance: boolean;
@@ -95,6 +97,7 @@ function ChildCard({
   showHifz: boolean;
   showLessonEval: boolean;
   showDiary: boolean;
+  showTransport: boolean;
 }) {
   const t = useTranslations('guardian');
   const tStudents = useTranslations('students');
@@ -147,7 +150,7 @@ function ChildCard({
       {showFees && <ChildFeesSummary childId={child.id} />}
       {showExams && <ChildResultsSummary childId={child.id} />}
       <ChildRoutineLine childId={child.id} />
-      <ChildTransportLine childId={child.id} />
+      {showTransport && <ChildTransportLine childId={child.id} />}
       {showHifz && <ChildHifzLine childId={child.id} />}
       {showLessonEval && <ChildLessonEvalLine childId={child.id} />}
       {showDiary && <ChildDiaryLine childId={child.id} />}

@@ -56,12 +56,13 @@ class RosterCsvQueryDto extends zodDto(transportRosterCsvQuerySchema) {}
 const Id = (name = 'id') => Param(name, ParseUUIDPipe);
 
 /**
- * Transport (phase 2 item 5, docs/transport.md). Module CORE (a TRANSPORT key is the owner's, Tier
- * C, P2-5.1). Every staff role reads the vehicles, routes, rosters and a student's stop; OWNER and
- * ADMIN write, and only they get the guardians' phones, the CSV and the picker (P2-5.2).
+ * Transport (phase 2 item 5, docs/transport.md). Module TRANSPORT (the owner's decision of 20 Dec
+ * 2026, docs/plans/phase2.md → Module keys, P2-MK.5). Every staff role reads the vehicles, routes,
+ * rosters and a student's stop; OWNER and ADMIN write, and only they get the guardians' phones,
+ * the CSV and the picker (P2-5.2).
  */
 @Controller('transport')
-@RequireModule('CORE')
+@RequireModule('TRANSPORT')
 @Roles('OWNER', 'ADMIN', 'TEACHER', 'ACCOUNTANT', 'STAFF')
 export class TransportController {
   constructor(
@@ -183,9 +184,12 @@ export class TransportController {
   }
 }
 
-/** A guardian's own child's route, stop and driver, read only (404 for anyone else's child). */
+/**
+ * A guardian's own child's route, stop and driver, read only (404 for anyone else's child). Module
+ * TRANSPORT too: without it the child card shows no transport line.
+ */
 @Controller('me/children')
-@RequireModule('CORE')
+@RequireModule('TRANSPORT')
 @Roles('GUARDIAN')
 export class ChildTransportController {
   constructor(private readonly riders: TransportRidersService) {}
