@@ -6,6 +6,7 @@ import {
   CalendarDaysIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CircleHelpIcon,
   HouseIcon,
   KeyRoundIcon,
   LockIcon,
@@ -22,7 +23,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
 import { AppCommands, PaletteButton } from '@/components/app-commands';
 import { Logo } from '@/components/brand';
-import { HelpButton } from '@/components/help/help-button';
+import { HelpButton, useHelpPage } from '@/components/help/help-button';
 import { LanguageToggle } from '@/components/language-toggle';
 import { PersonAvatar } from '@/components/person-avatar';
 import { Button } from '@/components/ui/button';
@@ -272,7 +273,7 @@ function SchemeToggle() {
   );
 }
 
-function UserMenu({ context }: { context: MeContext }) {
+function UserMenu({ context, onHelp }: { context: MeContext; onHelp?: () => void }) {
   const t = useTranslations('shell');
   const tRoles = useTranslations('roles');
   const locale = useLocale() as Locale;
@@ -343,6 +344,13 @@ function UserMenu({ context }: { context: MeContext }) {
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
+        {/* Under 360 px the bar has no room for "?": this screen's help page is here instead. */}
+        {onHelp && (
+          <DropdownMenuItem className="min-[360px]:hidden" onClick={onHelp} data-testid="menu-help">
+            <CircleHelpIcon aria-hidden />
+            {t('help.button')}
+          </DropdownMenuItem>
+        )}
         {/* Passwords are for staff (sprint 1 P1); guardians and students sign in with a code. */}
         {isStaff(context.roles) && (
           <DropdownMenuItem onClick={() => router.push(PASSWORD_PATH)} data-testid="menu-password">
@@ -438,6 +446,8 @@ function Shell({ context, children }: { context: MeContext; children: ReactNode 
   const yearText = useYearText(context);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const helpPage = useHelpPage();
+  const [helpOpen, setHelpOpen] = useState(false);
   // AppShell only renders in the browser (it needs the session), so reading storage here is safe.
   const [collapsed, setCollapsed] = useState(readCollapsed);
 
@@ -564,16 +574,16 @@ function Shell({ context, children }: { context: MeContext; children: ReactNode 
             {/* Phone: the year sits under the title (no room on the right). */}
             {yearText && (
               // One line: on a very narrow screen it ends in "…" instead of wrapping over the title.
-              <span className="text-muted-foreground mt-0.5 inline-flex w-fit max-w-full min-w-0 items-center gap-1 text-xs whitespace-nowrap md:hidden">
-                <CalendarDaysIcon aria-hidden className="size-3.5 shrink-0" />
-                <span className="min-w-0 truncate">{yearText}</span>
+              // No icon here: its room goes to the year's number.
+              <span className="text-muted-foreground mt-0.5 w-fit max-w-full min-w-0 truncate text-xs whitespace-nowrap md:hidden">
+                {yearText}
               </span>
             )}
           </div>
 
           {/* This screen's help page, where it has one. Right after the title, so its arrival
               (the route index loads after the shell) moves nothing else in the bar. */}
-          <HelpButton />
+          {helpPage && <HelpButton slug={helpPage} open={helpOpen} onOpenChange={setHelpOpen} />}
           <PaletteButton onClick={() => setPaletteOpen(true)} />
           {yearText && (
             // A fact, not a control: plain text, so it never looks clickable.
@@ -587,7 +597,7 @@ function Shell({ context, children }: { context: MeContext; children: ReactNode 
           )}
           <SchemeToggle />
           <LanguageToggle />
-          <UserMenu context={context} />
+          <UserMenu context={context} onHelp={helpPage ? () => setHelpOpen(true) : undefined} />
         </header>
         <main
           id="main"
