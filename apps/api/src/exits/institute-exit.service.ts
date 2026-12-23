@@ -40,8 +40,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  * The move of an institute to read-only (ARCHIVED) on its exit's access_ends_on (docs/exit.md →
  * Read-only; decisions X-B, X-N, X-O, X-P). In the institute's own signed context, one
  * transaction: auth_archive_due_exit (the status, what it was, everyone but the owners signed out
- * of it), its devices unlinked so punches stop, its payment gateway switched off, its SMS not yet
- * sent cancelled, each audited (no actor: the move is the exit's, recorded by the platform).
+ * of it), its devices unlinked so punches stop and its kiosk logins revoked, its payment gateway
+ * switched off, its SMS not yet sent cancelled, each audited (no actor: the move is the exit's,
+ * recorded by the platform).
  * After commit: the revoked sessions' access tokens stop at once and its queued jobs are dropped.
  * Nothing is deleted.
  *
@@ -175,6 +176,22 @@ export class InstituteExitService {
         newValues: { isActive: false, ...exitNote },
       });
     }
+    // X-O, the kiosks' tablets (phase 2 item 9c): every unrevoked kiosk login revoked, naming no
+    // one (a job may: kiosk_credentials_guard), so a kiosk switched on again later takes none
+    // back, as when a kiosk is switched off by hand. After the kiosks' rows, as every path locks.
+    const logins = await tx.$queryRaw<{ id: string; revoked_at: Date }[]>`
+      UPDATE public.kiosk_credentials SET revoked_at = now(), updated_at = now()
+      WHERE revoked_at IS NULL
+      RETURNING id::text, revoked_at`;
+    for (const l of logins) {
+      await this.audit.record({
+        entity: 'kiosk_credential',
+        entityId: l.id,
+        action: 'UPDATE',
+        oldValues: { revokedAt: null },
+        newValues: { revokedAt: l.revoked_at.toISOString(), ...exitNote },
+      });
+    }
     // X-P: the payment gateway switched off (its credentials stay until the purge).
     const accounts = await tx.paymentGatewayAccount.findMany({
       where: { enabled: true },
@@ -206,6 +223,7 @@ export class InstituteExitService {
         sessionsRevoked: row.revoked.length,
         sessionIds: row.revoked,
         devicesUnlinked: devices.length,
+        kioskLoginsRevoked: logins.length,
         gatewayAccountsOff: accounts.length,
         smsCancelled: sms.count,
       },
