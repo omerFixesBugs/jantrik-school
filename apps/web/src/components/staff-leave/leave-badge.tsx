@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { leaveBadgeCount, leaveKeys } from '@/lib/staff-leave';
+import { leaveBadgeCount, leaveKeys } from '@/lib/staff-leave-keys';
 import { cn } from '@/lib/utils';
 
 /** The leave summary (the menu's count and the dashboard card share it, one request). */

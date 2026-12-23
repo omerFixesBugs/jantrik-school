@@ -4,7 +4,6 @@ import {
   type StaffLeaveApplicationView,
   type StaffLeavePreview,
   type StaffLeaveStatus,
-  type StaffLeaveSummary,
   type StaffMonthPerson,
 } from '@jantrik/shared';
 import type { PillTone } from '@/components/kit/pill';
@@ -13,36 +12,8 @@ import { NetworkError } from './api/errors';
 // Staff leave's screen rules (build program item 10a, docs/staff-leave.md), apart from the
 // components so they are tested without a browser.
 
-/** Query keys: all under 'staff-leave', so one invalidation refreshes every leave screen. */
-export const leaveKeys = {
-  all: ['staff-leave'] as const,
-  summary: (tenant: string | undefined) => ['staff-leave', tenant, 'summary'] as const,
-  mine: (tenant: string | undefined, year: number | null) =>
-    ['staff-leave', tenant, 'me', year] as const,
-  types: (tenant: string | undefined) => ['staff-leave', tenant, 'types'] as const,
-  people: (tenant: string | undefined) => ['staff-leave', tenant, 'people'] as const,
-  list: (tenant: string | undefined, filter: string) =>
-    ['staff-leave', tenant, 'list', filter] as const,
-  preview: (tenant: string | undefined, query: string) =>
-    ['staff-leave', tenant, 'preview', query] as const,
-  register: (tenant: string | undefined, year: number | null) =>
-    ['staff-leave', tenant, 'register', year] as const,
-  person: (tenant: string | undefined, userId: string, year: number | null) =>
-    ['staff-leave', tenant, 'person', userId, year] as const,
-  overview: (tenant: string | undefined, month: string) =>
-    ['staff-leave', tenant, 'overview', month] as const,
-};
-
-/**
- * The menu's count (SL-13): for a decider what waits for them plus their own decisions not
- * opened yet; for anyone else the latter.
- */
-export function leaveBadgeCount(
-  s: Pick<StaffLeaveSummary, 'isDecider' | 'waiting' | 'unseen'> | undefined,
-): number {
-  if (!s) return 0;
-  return (s.isDecider ? s.waiting : 0) + s.unseen;
-}
+// The query keys and the sidebar's count live in their own small file (every page loads it).
+export { leaveBadgeCount, leaveKeys } from './staff-leave-keys';
 
 /** A status as a pill's tone (always shown with its word and icon, never colour alone). */
 export const LEAVE_STATUS_TONE: Record<StaffLeaveStatus, PillTone> = {
