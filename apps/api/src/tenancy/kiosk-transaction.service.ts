@@ -54,6 +54,11 @@ export interface KioskRunOptions {
  *    TRIAL) and its ATTENDANCE module on. Otherwise 401 (no such login: the page asks to pair
  *    again) or 403. Then the request runs with the login as the request context's kiosk
  *    principal (never a person's), `Db.tx` and `afterCommit` as usual.
+ * 3. Its use (last_used_at, last_ip) is written last, after the handler (review round 2 of
+ *    #185): every path takes the kiosk's row before the login's (a batch of taps, kiosk_seen,
+ *    revoking, switching the kiosk off), so none waits for another in the opposite order (a
+ *    deadlock). Only an unrevoked login's use is written: one revoked while the request ran
+ *    makes it fail (401) and roll back, so nothing it did is kept.
  */
 @Injectable()
 export class KioskTransaction {
@@ -98,10 +103,10 @@ export class KioskTransaction {
           deviceId: row.device_id,
           name: row.name,
         });
-        if (options.touch !== false) await this.touch(tx, row.id, claim.ip);
         this.context.beginTransaction(tx);
         try {
           const value = await fn();
+          if (options.touch !== false) await this.touch(tx, row.id, claim.ip);
           committed = this.context.endTransaction();
           return value;
         } catch (error) {
@@ -118,21 +123,28 @@ export class KioskTransaction {
   /**
    * The active login the cookie's token names, in the institute the cookie names (RLS), or null:
    * one fixed statement in a transaction of its own, signed as that institute's job (the login's
-   * own context needs its id first). Nothing else runs in it.
+   * own context needs its id first). Nothing else runs in it, and it is read-only (review round 2
+   * of #185, nit 3): signed as a job, it could otherwise write as one.
    */
   private async find(claim: KioskLoginClaim): Promise<string | null> {
     const [row] = await withContext(
       this.prisma.client,
       { tenantId: claim.tenantId },
-      (tx) => tx.$queryRaw<{ id: string }[]>`
-        SELECT c.id FROM public.kiosk_credentials c
-        WHERE c.token_hash = ${claim.tokenHash} AND c.revoked_at IS NULL`,
+      async (tx) => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        return tx.$queryRaw<{ id: string }[]>`
+          SELECT c.id FROM public.kiosk_credentials c
+          WHERE c.token_hash = ${claim.tokenHash} AND c.revoked_at IS NULL`;
+      },
       { timeout: REQUEST_TX_TIMEOUT_MS, maxWait: 5_000 },
     );
     return row?.id ?? null;
   }
 
-  /** last_used_at and last_ip, at most every KIOSK_LOGIN_TOUCH_SEC (a heartbeat comes a minute). */
+  /**
+   * last_used_at and last_ip, at most every KIOSK_LOGIN_TOUCH_SEC (a heartbeat comes a minute),
+   * after the handler. 401 when the login was revoked meanwhile: the whole request rolls back.
+   */
   private async touch(tx: TenantTx, credentialId: string, ip: string | null): Promise<void> {
     const due = await withRedisDeadline(
       () => this.redis.set(touchKey(credentialId), '1', 'EX', KIOSK_LOGIN_TOUCH_SEC, 'NX'),
@@ -141,10 +153,11 @@ export class KioskTransaction {
     );
     if (due !== 'OK') return;
     // As the login itself: kiosk_credentials_guard lets only it (or a job) record a use.
-    await tx.$executeRaw`
+    const updated = await tx.$executeRaw`
       UPDATE public.kiosk_credentials
       SET last_used_at = now(), last_ip = ${ip}::inet, updated_at = now()
-      WHERE id = ${credentialId}::uuid`;
+      WHERE id = ${credentialId}::uuid AND revoked_at IS NULL`;
+    if (updated === 0) throw new UnauthorizedException();
   }
 }
 
