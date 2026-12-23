@@ -121,6 +121,53 @@ describe('a kiosk login’s context (9c, review of #185)', () => {
     });
   });
 
+  it('app_current_context() reads the whole context in one check, as the accessors read it (review round 2 of #185, 5)', async () => {
+    const login = randomUUID();
+    const read = (tx: TenantTx) =>
+      tx.$queryRaw<
+        {
+          tenant: string | null;
+          person: string | null;
+          kind: string | null;
+          login: string | null;
+        }[]
+      >`
+        SELECT c.tenant_id::text AS tenant, c.user_id::text AS person, c.kind,
+               c.kiosk_credential_id::text AS login
+        FROM public.app_current_context() c`.then(([row]) => row);
+    expect(await asKiosk(app, s.tenantId, read, login)).toEqual({
+      tenant: s.tenantId,
+      person: null,
+      kind: 'kiosk',
+      login,
+    });
+    expect(await asJob(read)).toEqual({
+      tenant: s.tenantId,
+      person: null,
+      kind: 'job',
+      login: null,
+    });
+    expect(await asPerson(s.admin, read)).toEqual({
+      tenant: s.tenantId,
+      person: s.admin,
+      kind: 'person',
+      login: null,
+    });
+    expect(await withContext(app, {}, read)).toEqual({
+      tenant: null,
+      person: null,
+      kind: null,
+      login: null,
+    });
+    // A forged context is refused, as by every accessor.
+    await expect(
+      app.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.context', 'v2:job:x::::1:2:mac', true)`;
+        return read(tx as unknown as TenantTx);
+      }),
+    ).rejects.toThrow(/invalid request context/);
+  });
+
   it('cannot create an import in the owner’s name (P1-J8k): refused as a request is; a job still may', async () => {
     const insert = (tx: TenantTx) =>
       tx.$executeRaw`INSERT INTO student_imports (id, tenant_id, created_by_id, file_name, headers,
@@ -221,6 +268,28 @@ describe('a kiosk login’s context (9c, review of #185)', () => {
       expect(byId[two]).toMatchObject({ revokedById: null, revokedAt: expect.any(Date) });
       expect(byId[three]).toMatchObject({ revokedById: null, revokedAt: expect.any(Date) });
       expect(byId[four]).toMatchObject({ revokedById: null, revokedAt: null });
+    });
+
+    it('a person revokes only as an active OWNER or ADMIN, as making a login needs (review round 2 of #185, nit 2)', async () => {
+      const REVOKER = /KIOSK_LOGIN_REVOKER/;
+      const revoke = (id: string, by: string) => (tx: TenantTx) =>
+        tx.kioskCredential.update({
+          where: { id },
+          data: { revokedAt: new Date(), revokedById: by },
+        });
+      const disabledAdmin = await withTenant(app, s.tenantId, async (tx) => {
+        const userId = await findOrCreateUser(tx, randomPhone(), 'Former admin');
+        await tx.membership.create({
+          data: { tenantId: s.tenantId, userId, role: 'ADMIN', status: 'DISABLED' },
+        });
+        return userId;
+      });
+      const one = await newLogin();
+      await expect(asPerson(s.staff, revoke(one, s.staff))).rejects.toThrow(REVOKER);
+      await expect(asPerson(disabledAdmin, revoke(one, disabledAdmin))).rejects.toThrow(REVOKER);
+      await asPerson(s.owner, revoke(one, s.owner));
+      const two = await newLogin();
+      await asPerson(s.admin, revoke(two, s.admin));
     });
 
     it('a use is recorded by the login itself or a job, never in a person’s request', async () => {

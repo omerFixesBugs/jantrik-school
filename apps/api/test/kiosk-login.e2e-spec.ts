@@ -19,6 +19,7 @@ import {
 } from '@jantrik/shared';
 import sharp from 'sharp';
 import { KIOSK_REQUESTS_PER_IP_PER_MIN } from '../src/devices/kiosk-login.guard.js';
+import { KioskService } from '../src/devices/kiosk.service.js';
 import { addressBucket } from '../src/ingest/ingest.service.js';
 import { FakeClock } from './support/clock.js';
 import {
@@ -821,6 +822,89 @@ describe('kiosk login API (9c)', () => {
       release();
       await batch;
       expect((await revoking).status).toBe(200);
+    });
+
+    /**
+     * Holds the tablet's next call of KioskService[method] (inside its request's transaction)
+     * until released.
+     */
+    const holdNext = (method: 'taps' | 'config') => {
+      const service = h.app.get(KioskService);
+      const original = service[method].bind(service) as (...args: unknown[]) => Promise<unknown>;
+      let entered!: () => void;
+      const inside = new Promise<void>((resolve) => (entered = resolve));
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      vi.spyOn(service, method).mockImplementationOnce((async (...args: unknown[]) => {
+        entered();
+        await gate;
+        return original(...args);
+      }) as never);
+      return { inside, release };
+    };
+    /** True once `p` settles, false after `ms` (it is still waiting). */
+    const settlesWithin = (p: Promise<unknown>, ms: number) =>
+      Promise.race([
+        p.then(
+          () => true,
+          () => true,
+        ),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms)),
+      ]);
+    /** The login's use is due: its next request records it (at most every 5 minutes). */
+    const useDue = (t: Tablet) => h.redis.del(`kiosk-login-used:${t.loginId}`);
+
+    it('a revoke while the tablet’s request records its use: no deadlock, its taps not stored (review round 2 of #185, 1)', async () => {
+      const s = await setup();
+      const t = await pair(s);
+      await useDue(t);
+      const hold = holdNext('taps');
+      const tapping = tap(t, [CARDS[0]!]).then((res) => res);
+      await hold.inside;
+      const revoking = revoke(s, t.loginId).then((res) => res);
+      // The revoke ends on its own unless it waits for the tablet's request.
+      await settlesWithin(revoking, 1500);
+      hold.release();
+      const [tapped, revoked] = await Promise.all([tapping, revoking]);
+      expect([revoked.status, tapped.status]).toEqual([200, 401]);
+      expect(await inTenant(s.tenantId, (tx) => tx.devicePunch.findMany())).toEqual([]);
+    });
+
+    it('switching the kiosk off while the tablet’s request records its use: no deadlock, its taps not stored (review round 2 of #185, 1)', async () => {
+      const s = await setup();
+      const t = await pair(s);
+      await useDue(t);
+      const hold = holdNext('taps');
+      const tapping = tap(t, [CARDS[0]!]).then((res) => res);
+      await hold.inside;
+      const switching = http(h)
+        .patch(`/attendance/devices/${s.kiosk.id}`)
+        .set(bearer(s.office.token))
+        .send({ isActive: false })
+        .then((res) => res);
+      await settlesWithin(switching, 1500);
+      hold.release();
+      const [tapped, switched] = await Promise.all([tapping, switching]);
+      expect([switched.status, tapped.status]).toEqual([200, 404]);
+      expect(await inTenant(s.tenantId, (tx) => tx.devicePunch.findMany())).toEqual([]);
+    });
+
+    it('a login revoked while its request runs: the use is not recorded and the request fails (review round 2 of #185, 1)', async () => {
+      const s = await setup();
+      const t = await pair(s);
+      await useDue(t);
+      const hold = holdNext('config');
+      const reading = as(t)
+        .get('/kiosk/config')
+        .then((res) => res);
+      await hold.inside;
+      const revoking = revoke(s, t.loginId).then((res) => res);
+      await settlesWithin(revoking, 1500);
+      hold.release();
+      const [read, revoked] = await Promise.all([reading, revoking]);
+      expect([revoked.status, read.status]).toEqual([200, 401]);
+      const [row] = (await logins(s)).logins;
+      expect(row).toMatchObject({ id: t.loginId, lastUsedAt: null, revokedAt: expect.any(String) });
     });
 
     it('switching the kiosk off revokes its logins; switching it on restores none', async () => {
