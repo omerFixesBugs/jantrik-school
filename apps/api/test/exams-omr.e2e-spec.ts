@@ -248,7 +248,7 @@ describe('OMR sheets (exam tools 3a)', () => {
     expect(mine.papers).toEqual([
       expect.objectContaining({ id: paper.id, mcqParts: ['MCQ'], sets: ['A', 'B'], mcqCount: 30 }),
     ]);
-    expect(mine.can).toEqual({ seeKeys: true, editKeys: true, results: true });
+    expect(mine.can).toEqual({ seeKeys: true, editKeys: true, results: true, print: true });
     // The office sees every section; the other Mathematics teacher only 6 খ.
     expect((await overview(s.tokens.admin)).sections.map((x) => x.id)).toEqual([
       s.sections.six,
@@ -368,7 +368,7 @@ describe('OMR sheets (exam tools 3a)', () => {
     });
   });
 
-  it('a teacher whose only section of the subject is inactive: results yes, keys no', async () => {
+  it('a teacher whose only section of the subject is inactive: no key, no score, print only', async () => {
     const closed = await addMember(h, s.tenantId, { roles: ['TEACHER'] });
     const sectionId = await withTenant(h.prisma, s.tenantId, async (tx) => {
       const section = await tx.section.create({
@@ -393,27 +393,60 @@ describe('OMR sheets (exam tools 3a)', () => {
     });
     const token = (await otpLogin(h, closed.phone)).accessToken;
     const view = await overview(token);
-    expect(view.can).toEqual({ seeKeys: false, editKeys: false, results: true });
+    expect(view.can).toEqual({ seeKeys: false, editKeys: false, results: false, print: true });
     expect(view.parts.map((p) => [p.key, p.keys])).toEqual([['MCQ', []]]);
     expect(view.papers).toEqual([]);
     expect(JSON.stringify(view)).not.toContain('"answers"');
     const stamps = await stampsOf();
-    await code(putKey({ answers: cycle() }, token).expect(403), 'NOT_ASSIGNED');
+    const notYours = 'OMR_KEY_NOT_YOURS';
+    await code(putKey({ answers: cycle() }, token).expect(403), notYours);
     await code(
       putKey({ setCode: 'B', answers: cycle(), updatedAt: stamps[1]!.updatedAt }, token).expect(
         403,
       ),
+      notYours,
+    );
+    await code(fromPaper({ keys: stamps }, token).expect(403), notYours);
+    // Whatever scores answers against a key is a key route too (else guessed answers and their
+    // scores would give the key away): the results, the preview and the confirm.
+    await code(resultsOf(sectionId, token).expect(403), notYours);
+    await code(
+      http(h)
+        .post(`${omr()}/results/preview`)
+        .set(bearer(token))
+        .send({ sectionId, partKey: 'MCQ', csv: `roll,set,q1\n1,A,a` })
+        .expect(403),
+      notYours,
+    );
+    await code(
+      confirm(
+        {
+          sectionId,
+          entries: [{ studentId: s.students.six[0]!.id, setCode: 'A', answers: cycle() }],
+          keys: stamps,
+        },
+        token,
+      ).expect(403),
+      notYours,
+    );
+    // Their own section's sheets print (no key, no score in them); another section's do not.
+    const print = (
+      await http(h).get(`${omr()}/print`).query({ sectionId }).set(bearer(token)).expect(200)
+    ).body as OmrPrintView;
+    expect(print.section.id).toBe(sectionId);
+    for (const body of [view, print]) {
+      expect(JSON.stringify(body)).not.toMatch(/"(answers|score|scoreH|right|wrong)"/);
+    }
+    await code(resultsOf(s.sections.six, token).expect(403), 'NOT_ASSIGNED');
+    await code(
+      http(h)
+        .get(`${omr()}/print`)
+        .query({ sectionId: s.sections.six })
+        .set(bearer(token))
+        .expect(403),
       'NOT_ASSIGNED',
     );
-    await code(fromPaper({ keys: stamps }, token).expect(403), 'NOT_ASSIGNED');
-    // Their own section's results, as the marks sheet allows: the sets without the answers.
-    const own = (await resultsOf(sectionId, token).expect(200)).body as OmrResultsView;
-    expect(own.keys.map((k) => [k.setCode, k.questionCount])).toEqual([
-      ['A', 30],
-      ['B', 30],
-    ]);
-    expect(JSON.stringify(own)).not.toContain('"answers"');
-    await code(resultsOf(s.sections.six, token).expect(403), 'NOT_ASSIGNED');
+    expect(await audits('omr_scan')).toHaveLength(0);
     // The keys are as they were; the office is unaffected.
     expect(omrStamps(await keysOf(s.tokens.admin))).toEqual(stamps);
     expect((await overview(s.tokens.admin)).can.seeKeys).toBe(true);
