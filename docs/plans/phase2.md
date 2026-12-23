@@ -1651,9 +1651,10 @@ with it.
     `KIOSK_NO_CONTEXT`. `jantrik_ingest` (their owner) may read four columns of the new table.
     The guard first finds the login by its token in a job context (one fixed query, read-only),
     then runs the request in the login's own context, which reads the row again by id and token,
-    and writes the login's use last (review round 2: the kiosk's row is always locked before the
-    login's, so a revoke racing a tablet's request cannot deadlock; a login revoked meanwhile
-    fails the request, 401, and nothing of it is kept).
+    and, after the handler, reads the login again on every request and writes its use when due
+    (review round 2: the kiosk's row is always locked before the login's, so a revoke racing a
+    tablet's request cannot deadlock; a login revoked meanwhile fails the request, 401, and
+    nothing of it is kept).
   - **The table's guard trigger:** a login is made only in a person's context, by an active OWNER
     or ADMIN, naming them as its maker, unused and unrevoked; once revoked it stays revoked;
     `revoked_by_id` is the signed person (an active OWNER or ADMIN, review round 2), or none in a

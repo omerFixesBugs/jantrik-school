@@ -630,11 +630,12 @@ login) has a credential of its own, the only one in the API that is not a person
   runs with the login as the request context's
   **kiosk principal** (`RequestContext.kiosk`; `requirePrincipal()` still throws, so no person's
   service can run by mistake), and `kiosk_store_punches` and `kiosk_seen` read the login from the
-  signed context and check it again. `last_used_at` and `last_ip` are written at most every 5
-  minutes, by the login itself, **after the handler** (review round 2 of #185): every path locks
-  the kiosk's row before the login's (taps, the heartbeat, revoking, switching the kiosk off), so
-  none deadlocks with another. Only an unrevoked login's use is written: a login revoked while its
-  request ran makes the request fail (401) and roll back, so none of its taps is stored.
+  signed context and check it again. **After the handler** (review round 2 of #185), every
+  request reads its login again, and writes `last_used_at` and `last_ip` (by the login itself) when
+  due, at most every 5 minutes: a login revoked while its request ran makes the request fail (401)
+  and roll back, so nothing of it is kept. The write locks the login's row last and the read locks
+  nothing: every path locks the kiosk's row before the login's (taps, the heartbeat, revoking,
+  switching the kiosk off), so none deadlocks with another.
 - **Revoking** is immediate: the row's `revoked_at` (the database refuses the login from the next
   request on) and, after the commit, the token's hash on the deny-list for 24 hours (refused
   before any database work). Revoking takes the kiosk's row lock, as a batch of taps does, so no

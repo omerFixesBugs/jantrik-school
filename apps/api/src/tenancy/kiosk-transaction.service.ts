@@ -37,7 +37,10 @@ const touchKey = (credentialId: string) => `kiosk-login-used:${credentialId}`;
 
 /** Options of KioskTransaction.around. */
 export interface KioskRunOptions {
-  /** Record the login's use (last_used_at, last_ip; default true). */
+  /**
+   * After the handler, read the login again and record its use when due (default true). False
+   * only for a login giving itself up (a tablet paired again), whose handler revokes it.
+   */
   touch?: boolean;
 }
 
@@ -54,11 +57,13 @@ export interface KioskRunOptions {
  *    TRIAL) and its ATTENDANCE module on. Otherwise 401 (no such login: the page asks to pair
  *    again) or 403. Then the request runs with the login as the request context's kiosk
  *    principal (never a person's), `Db.tx` and `afterCommit` as usual.
- * 3. Its use (last_used_at, last_ip) is written last, after the handler (review round 2 of
- *    #185): every path takes the kiosk's row before the login's (a batch of taps, kiosk_seen,
+ * 3. After the handler, every request reads its login again, and writes its use (last_used_at,
+ *    last_ip) when due, at most every 5 minutes (review round 2 of #185): a login revoked while
+ *    the request ran makes it fail (401) and roll back, so nothing it did is kept (a revoke not
+ *    yet committed is ordered after it). The write locks the login's row last and the read locks
+ *    nothing: every path takes the kiosk's row before the login's (a batch of taps, kiosk_seen,
  *    revoking, switching the kiosk off), so none waits for another in the opposite order (a
- *    deadlock). Only an unrevoked login's use is written: one revoked while the request ran
- *    makes it fail (401) and roll back, so nothing it did is kept.
+ *    deadlock).
  */
 @Injectable()
 export class KioskTransaction {
@@ -142,8 +147,11 @@ export class KioskTransaction {
   }
 
   /**
-   * last_used_at and last_ip, at most every KIOSK_LOGIN_TOUCH_SEC (a heartbeat comes a minute),
-   * after the handler. 401 when the login was revoked meanwhile: the whole request rolls back.
+   * After the handler, on every request: the login still unrevoked (a new statement under READ
+   * COMMITTED, so it sees a revoke that committed while the handler waited), else 401 and the
+   * whole request rolls back. Its use (last_used_at, last_ip) is written at most every
+   * KIOSK_LOGIN_TOUCH_SEC (a heartbeat comes a minute) by the same statement; otherwise a plain
+   * read, which locks nothing.
    */
   private async touch(tx: TenantTx, credentialId: string, ip: string | null): Promise<void> {
     const due = await withRedisDeadline(
@@ -151,13 +159,19 @@ export class KioskTransaction {
       REDIS_CALL_TIMEOUT_MS,
       'SERVICE_UNAVAILABLE',
     );
-    if (due !== 'OK') return;
     // As the login itself: kiosk_credentials_guard lets only it (or a job) record a use.
-    const updated = await tx.$executeRaw`
-      UPDATE public.kiosk_credentials
-      SET last_used_at = now(), last_ip = ${ip}::inet, updated_at = now()
-      WHERE id = ${credentialId}::uuid AND revoked_at IS NULL`;
-    if (updated === 0) throw new UnauthorizedException();
+    const active =
+      due === 'OK'
+        ? await tx.$executeRaw`
+            UPDATE public.kiosk_credentials
+            SET last_used_at = now(), last_ip = ${ip}::inet, updated_at = now()
+            WHERE id = ${credentialId}::uuid AND revoked_at IS NULL`
+        : (
+            await tx.$queryRaw<{ one: number }[]>`
+              SELECT 1 AS one FROM public.kiosk_credentials
+              WHERE id = ${credentialId}::uuid AND revoked_at IS NULL`
+          ).length;
+    if (active === 0) throw new UnauthorizedException();
   }
 }
 
