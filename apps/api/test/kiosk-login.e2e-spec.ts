@@ -907,6 +907,52 @@ describe('kiosk login API (9c)', () => {
       expect(row).toMatchObject({ id: t.loginId, lastUsedAt: null, revokedAt: expect.any(String) });
     });
 
+    it('a login revoked while its request waits on the kiosk, its use not due: 401, its taps not stored (review round 2 of #185, follow-up)', async () => {
+      const s = await setup();
+      const t = await pair(s);
+      // An earlier request recorded the use: the next ones within 5 minutes write none.
+      await as(t).get('/kiosk/config').expect(200);
+      expect(await h.redis.exists(`kiosk-login-used:${t.loginId}`)).toBe(1);
+      // The kiosk's row held (a batch in flight); the revoke queues for it, then the tablet.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let locked!: () => void;
+      const isLocked = new Promise<void>((resolve) => (locked = resolve));
+      const batch = inTenant(s.tenantId, async (tx) => {
+        await tx.$queryRaw`SELECT id FROM attendance_devices
+                           WHERE id = ${s.kiosk.id}::uuid FOR NO KEY UPDATE`;
+        locked();
+        await held;
+      });
+      await isLocked;
+      const revoking = revoke(s, t.loginId).then((res) => res);
+      await settlesWithin(revoking, 500);
+      const tapping = tap(t, [CARDS[0]!]).then((res) => res);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      release();
+      await batch;
+      const [revoked, tapped] = await Promise.all([revoking, tapping]);
+      expect([revoked.status, tapped.status]).toEqual([200, 401]);
+      expect(await inTenant(s.tenantId, (tx) => tx.devicePunch.findMany())).toEqual([]);
+    });
+
+    it('a login revoked while its request runs, its use not due: the request fails (review round 2 of #185, follow-up)', async () => {
+      const s = await setup();
+      const t = await pair(s);
+      await as(t).get('/kiosk/config').expect(200);
+      expect(await h.redis.exists(`kiosk-login-used:${t.loginId}`)).toBe(1);
+      const hold = holdNext('config');
+      const reading = as(t)
+        .get('/kiosk/config')
+        .then((res) => res);
+      await hold.inside;
+      const revoking = revoke(s, t.loginId).then((res) => res);
+      await settlesWithin(revoking, 1500);
+      hold.release();
+      const [read, revoked] = await Promise.all([reading, revoking]);
+      expect([revoked.status, read.status]).toEqual([200, 401]);
+    });
+
     it('switching the kiosk off revokes its logins; switching it on restores none', async () => {
       const s = await setup();
       const t = await pair(s);
