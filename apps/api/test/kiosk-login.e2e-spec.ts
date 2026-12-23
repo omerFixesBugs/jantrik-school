@@ -259,6 +259,7 @@ describe('kiosk login API (9c)', () => {
             lastIp: null,
             revokedAt: null,
             revokedBy: null,
+            expired: false,
           },
         ],
         truncated: false,

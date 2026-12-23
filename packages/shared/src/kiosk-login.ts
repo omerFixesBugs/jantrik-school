@@ -132,6 +132,11 @@ export interface KioskLoginView {
   lastIp: string | null;
   revokedAt: string | null;
   revokedBy: PersonRef | null;
+  /**
+   * Not revoked, but unused for KIOSK_LOGIN_IDLE_DAYS: it no longer works (401, as revoked), and
+   * takes no room under KIOSK_LOGIN_MAX. It can still be revoked. False once revoked.
+   */
+  expired: boolean;
 }
 
 /** GET /attendance/devices/:id/kiosk-logins: newest first, at most KIOSK_LOGIN_LIST_MAX. */

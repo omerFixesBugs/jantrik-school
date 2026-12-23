@@ -328,8 +328,8 @@ export class KioskLoginService {
   }
 
   /**
-   * Every active login of a kiosk switched off (DevicesService.update, in its transaction):
-   * revoked with the same actor, audited one by one, and its pending code ended after commit
+   * Every unrevoked login of a kiosk switched off (DevicesService.update, in its transaction),
+   * expired ones too: revoked with the same actor, audited one by one, and its pending code ended after commit
    * (review of 9c, finding 3; if that cleanup fails, the code's kiosk version refuses it).
    * Switching it on again restores none.
    */
@@ -496,10 +496,7 @@ export class KioskLoginService {
     const kiosk = locked[0];
     // Switched off (and maybe on again) or changed since the code was made: refused.
     if (!kiosk || kiosk.updated_at.toISOString() !== pairing.deviceVersion) throw pairRefused();
-    const active = await tx.kioskCredential.count({
-      where: { deviceId: kiosk.id, revokedAt: null },
-    });
-    if (active >= KIOSK_LOGIN_MAX) throw pairRefused();
+    if ((await this.activeCount(kiosk.id)) >= KIOSK_LOGIN_MAX) throw pairRefused();
     const row = await tx.kioskCredential.create({
       data: {
         tenantId: pairing.tenantId,
@@ -518,10 +515,21 @@ export class KioskLoginService {
     return { kiosk: { name: kiosk.name }, login: { id: row.id, name: row.name } };
   }
 
+  /**
+   * A kiosk's active logins: not revoked, nor unused for KIOSK_LOGIN_IDLE_DAYS (the database's
+   * kiosk_credential_active, the rule its kiosk functions use). An expired login takes no room.
+   */
+  private async activeCount(deviceId: string): Promise<number> {
+    const [row] = await this.db.tx.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM kiosk_credentials
+      WHERE device_id = ${deviceId}::uuid
+        AND public.kiosk_credential_active(revoked_at, last_used_at, created_at)`;
+    return row?.n ?? 0;
+  }
+
   /** At most KIOSK_LOGIN_MAX active logins a kiosk. */
   private async assertRoom(deviceId: string): Promise<void> {
-    const active = await this.db.tx.kioskCredential.count({ where: { deviceId, revokedAt: null } });
-    if (active >= KIOSK_LOGIN_MAX) {
+    if ((await this.activeCount(deviceId)) >= KIOSK_LOGIN_MAX) {
       throw apiError(
         409,
         'KIOSK_LOGIN_LIMIT',
@@ -588,10 +596,25 @@ export class KioskLoginService {
     return out;
   }
 
+  /**
+   * The logins as the devices screen shows them. `expired`: not revoked, but unused for
+   * KIOSK_LOGIN_IDLE_DAYS, by the database's own rule and clock (kiosk_credential_active).
+   */
   private async views(rows: KioskCredential[]): Promise<KioskLoginView[]> {
     const names = await staffNames(this.db.tx, [
       ...new Set(rows.flatMap((r) => [r.createdById, ...(r.revokedById ? [r.revokedById] : [])])),
     ]);
+    const unrevoked = rows.filter((r) => r.revokedAt === null).map((r) => r.id);
+    const expired = new Set(
+      unrevoked.length === 0
+        ? []
+        : (
+            await this.db.tx.$queryRaw<{ id: string }[]>`
+              SELECT id::text FROM kiosk_credentials
+              WHERE id = ANY(${unrevoked}::uuid[])
+                AND NOT public.kiosk_credential_active(revoked_at, last_used_at, created_at)`
+          ).map((r) => r.id),
+    );
     return rows.map((r) => ({
       id: r.id,
       name: r.name,
@@ -601,6 +624,7 @@ export class KioskLoginService {
       lastIp: r.lastIp,
       revokedAt: iso(r.revokedAt),
       revokedBy: r.revokedById ? staffRef(names, r.revokedById) : null,
+      expired: expired.has(r.id),
     }));
   }
 }

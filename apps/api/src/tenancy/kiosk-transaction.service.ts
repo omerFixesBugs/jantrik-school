@@ -53,9 +53,10 @@ export interface KioskRunOptions {
  *    login and no person, `withContext({ tenantId, kioskCredentialId })` (review of #185): the
  *    database tells it from our own jobs, so no check that lets a job through lets it through,
  *    and the kiosk functions read the login from the context. In it the login is read again (the
- *    token's hash too): not revoked, of an active KIOSK device; the institute open (ACTIVE or
- *    TRIAL) and its ATTENDANCE module on. Otherwise 401 (no such login: the page asks to pair
- *    again) or 403. Then the request runs with the login as the request context's kiosk
+ *    token's hash too): active (not revoked, and used within KIOSK_LOGIN_IDLE_DAYS: the database's
+ *    kiosk_credential_active, the owner's answer of 23 Dec), of an active KIOSK device; the
+ *    institute open (ACTIVE or TRIAL) and its ATTENDANCE module on. Otherwise 401 (no such login:
+ *    the page asks to pair again) or 403. Then the request runs with the login as the request context's kiosk
  *    principal (never a person's), `Db.tx` and `afterCommit` as usual.
  * 3. After the handler, every request reads its login again, and writes its use (last_used_at,
  *    last_ip) when due, at most every 5 minutes (review round 2 of #185): a login revoked while
@@ -96,7 +97,8 @@ export class KioskTransaction {
           JOIN public.attendance_devices d ON d.tenant_id = c.tenant_id AND d.id = c.device_id
           CROSS JOIN public.tenants t
           WHERE c.id = (SELECT public.app_current_kiosk_credential_id())
-            AND c.token_hash = ${claim.tokenHash} AND c.revoked_at IS NULL
+            AND c.token_hash = ${claim.tokenHash}
+            AND public.kiosk_credential_active(c.revoked_at, c.last_used_at, c.created_at)
             AND d.is_active AND d.kind = 'KIOSK'`;
         if (!row) throw new UnauthorizedException();
         if (!['ACTIVE', 'TRIAL'].includes(row.status) || !row.module) {
@@ -126,7 +128,8 @@ export class KioskTransaction {
   }
 
   /**
-   * The active login the cookie's token names, in the institute the cookie names (RLS), or null:
+   * The active login (kiosk_credential_active: not revoked, nor unused for KIOSK_LOGIN_IDLE_DAYS)
+   * the cookie's token names, in the institute the cookie names (RLS), or null:
    * one fixed statement in a transaction of its own, signed as that institute's job (the login's
    * own context needs its id first). Nothing else runs in it, and it is read-only (review round 2
    * of #185, nit 3): signed as a job, it could otherwise write as one.
@@ -139,7 +142,8 @@ export class KioskTransaction {
         await tx.$executeRaw`SET TRANSACTION READ ONLY`;
         return tx.$queryRaw<{ id: string }[]>`
           SELECT c.id FROM public.kiosk_credentials c
-          WHERE c.token_hash = ${claim.tokenHash} AND c.revoked_at IS NULL`;
+          WHERE c.token_hash = ${claim.tokenHash}
+            AND public.kiosk_credential_active(c.revoked_at, c.last_used_at, c.created_at)`;
       },
       { timeout: REQUEST_TX_TIMEOUT_MS, maxWait: 5_000 },
     );
@@ -147,11 +151,11 @@ export class KioskTransaction {
   }
 
   /**
-   * After the handler, on every request: the login still unrevoked (a new statement under READ
-   * COMMITTED, so it sees a revoke that committed while the handler waited), else 401 and the
-   * whole request rolls back. Its use (last_used_at, last_ip) is written at most every
-   * KIOSK_LOGIN_TOUCH_SEC (a heartbeat comes a minute) by the same statement; otherwise a plain
-   * read, which locks nothing.
+   * After the handler, on every request: the login still active by kiosk_credential_active (a new
+   * statement under READ COMMITTED, so it sees a revoke that committed while the handler waited),
+   * else 401 and the whole request rolls back. Its use (last_used_at, last_ip) is written at most
+   * every KIOSK_LOGIN_TOUCH_SEC (a heartbeat comes a minute) by the same statement, which moves
+   * the login's KIOSK_LOGIN_IDLE_DAYS on; otherwise a plain read, which locks nothing.
    */
   private async touch(tx: TenantTx, credentialId: string, ip: string | null): Promise<void> {
     const due = await withRedisDeadline(
@@ -165,11 +169,13 @@ export class KioskTransaction {
         ? await tx.$executeRaw`
             UPDATE public.kiosk_credentials
             SET last_used_at = now(), last_ip = ${ip}::inet, updated_at = now()
-            WHERE id = ${credentialId}::uuid AND revoked_at IS NULL`
+            WHERE id = ${credentialId}::uuid
+              AND public.kiosk_credential_active(revoked_at, last_used_at, created_at)`
         : (
             await tx.$queryRaw<{ one: number }[]>`
               SELECT 1 AS one FROM public.kiosk_credentials
-              WHERE id = ${credentialId}::uuid AND revoked_at IS NULL`
+              WHERE id = ${credentialId}::uuid
+                AND public.kiosk_credential_active(revoked_at, last_used_at, created_at)`
           ).length;
     if (active === 0) throw new UnauthorizedException();
   }

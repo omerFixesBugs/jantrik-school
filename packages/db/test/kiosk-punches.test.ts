@@ -838,6 +838,19 @@ describe('kiosk_store_punches and kiosk_seen', () => {
       public_exec: false,
     };
     expect(rows).toEqual([
+      // The idle rule of 23 Dec (kiosk-login-idle.test.ts): a plain function of three dates, no
+      // definer, run by the app and by the kiosk functions' owner.
+      {
+        fn: 'kiosk_credential_active',
+        args: 'p_revoked_at timestamp with time zone, p_last_used_at timestamp with time zone, p_created_at timestamp with time zone',
+        owner: 'jantrik_owner',
+        definer: false,
+        config: null,
+        app: true,
+        ingest_app: false,
+        platform: false,
+        public_exec: false,
+      },
       // 9a's arguments: a kiosk login (9c) comes from the signed context, never an argument
       // (review of #185; 9c's draft overloads dropped: one function each).
       { fn: 'kiosk_seen', args: 'p_device_id uuid, p_now timestamp with time zone', ...pinned },

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   formatCount,
   formatKioskPairCode,
+  KIOSK_LOGIN_IDLE_DAYS,
   KIOSK_LOGIN_MAX,
   kioskLoginName,
   toBanglaDigits,
@@ -43,6 +44,7 @@ import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { deviceKeys } from '@/lib/devices/keys';
+import { kioskLoginStateShown } from '@/lib/devices/kiosk-login-state';
 import { useCountdown } from '@/lib/hooks';
 import { displayUserName } from '@/lib/names';
 import { Ascii, formatSeen, useDevicesError } from './kit';
@@ -203,72 +205,75 @@ export function KioskLoginsDialog({
             ) : (
               <>
                 <ul className="flex flex-col divide-y rounded-lg border">
-                  {logins.data.logins.map((l) => (
-                    <li
-                      key={l.id}
-                      className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center"
-                      data-testid="kiosk-login"
-                    >
-                      <div className="flex min-w-0 flex-1 flex-col gap-1">
-                        <span className="flex flex-wrap items-center gap-2">
-                          <TabletSmartphoneIcon
-                            aria-hidden
-                            className="text-muted-foreground size-4 shrink-0"
-                          />
-                          <span className="font-semibold break-words">{l.name}</span>
-                          {l.revokedAt === null ? (
-                            <Pill tone="success">{t('stateActive')}</Pill>
-                          ) : (
-                            <Pill tone="neutral">{t('stateRevoked')}</Pill>
-                          )}
-                        </span>
-                        <span className="text-muted-foreground text-sm">
-                          {t('paired', {
-                            name: displayUserName(l.createdBy, locale),
-                            when: formatSeen(l.createdAt, locale),
-                          })}
-                        </span>
-                        <span className="text-muted-foreground text-sm">
-                          {l.lastUsedAt === null ? (
-                            t('neverUsed')
-                          ) : (
-                            <>
-                              {t('lastUsed', { when: formatSeen(l.lastUsedAt, locale) })}
-                              {l.lastIp && (
-                                <>
-                                  {' · '}
-                                  <Ascii value={l.lastIp} mono className="break-all" />
-                                </>
-                              )}
-                            </>
-                          )}
-                        </span>
-                        {l.revokedAt !== null && (
-                          <span className="text-muted-foreground text-sm">
-                            {l.revokedBy
-                              ? t('revokedBy', {
-                                  name: displayUserName(l.revokedBy, locale),
-                                  when: formatSeen(l.revokedAt, locale),
-                                })
-                              : // Revoked naming no one: the tablet paired again gave it up.
-                                t('revokedAuto', { when: formatSeen(l.revokedAt, locale) })}
+                  {logins.data.logins.map((l) => {
+                    const state = kioskLoginStateShown(l);
+                    return (
+                      <li
+                        key={l.id}
+                        className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center"
+                        data-testid="kiosk-login"
+                      >
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                          <span className="flex flex-wrap items-center gap-2">
+                            <TabletSmartphoneIcon
+                              aria-hidden
+                              className="text-muted-foreground size-4 shrink-0"
+                            />
+                            <span className="font-semibold break-words">{l.name}</span>
+                            <Pill tone={state.tone}>
+                              {t(state.label, {
+                                days: formatCount(KIOSK_LOGIN_IDLE_DAYS, locale),
+                              })}
+                            </Pill>
                           </span>
+                          <span className="text-muted-foreground text-sm">
+                            {t('paired', {
+                              name: displayUserName(l.createdBy, locale),
+                              when: formatSeen(l.createdAt, locale),
+                            })}
+                          </span>
+                          <span className="text-muted-foreground text-sm">
+                            {l.lastUsedAt === null ? (
+                              t('neverUsed')
+                            ) : (
+                              <>
+                                {t('lastUsed', { when: formatSeen(l.lastUsedAt, locale) })}
+                                {l.lastIp && (
+                                  <>
+                                    {' · '}
+                                    <Ascii value={l.lastIp} mono className="break-all" />
+                                  </>
+                                )}
+                              </>
+                            )}
+                          </span>
+                          {l.revokedAt !== null && (
+                            <span className="text-muted-foreground text-sm">
+                              {l.revokedBy
+                                ? t('revokedBy', {
+                                    name: displayUserName(l.revokedBy, locale),
+                                    when: formatSeen(l.revokedAt, locale),
+                                  })
+                                : // Revoked naming no one: the tablet paired again gave it up.
+                                  t('revokedAuto', { when: formatSeen(l.revokedAt, locale) })}
+                            </span>
+                          )}
+                        </div>
+                        {l.revokedAt === null && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="self-start sm:self-center"
+                            onClick={() => setRevoking(l)}
+                            data-testid="kiosk-login-revoke"
+                          >
+                            <UnlinkIcon aria-hidden />
+                            {t('revoke')}
+                          </Button>
                         )}
-                      </div>
-                      {l.revokedAt === null && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="self-start sm:self-center"
-                          onClick={() => setRevoking(l)}
-                          data-testid="kiosk-login-revoke"
-                        >
-                          <UnlinkIcon aria-hidden />
-                          {t('revoke')}
-                        </Button>
-                      )}
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
                 {logins.data.truncated && (
                   <p className="text-muted-foreground text-sm">
