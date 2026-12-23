@@ -388,9 +388,8 @@ describe('schema safety net', () => {
   const IMPORT_UUID_ARGS = ['import_store_punches'];
   // The card-punch kiosk (phase 2 item 9a, Tier C): a kiosk device id, checked inside the same
   // way (an active KIOSK device of the signed context's institute; another institute's is refused,
-  // kiosk-punches.test.ts); the institute and the person come from the context only. Since 9c
-  // they also take a kiosk login's id, checked inside too (an active login of that kiosk in the
-  // context's institute; a revoked one, another kiosk's or another institute's is refused).
+  // kiosk-punches.test.ts); the institute and the person, or the institute and the kiosk login
+  // (9c), come from the context only.
   const KIOSK_UUID_ARGS = ['kiosk_seen', 'kiosk_store_punches'];
 
   it('no SECURITY DEFINER function takes a tenant id parameter', async () => {
@@ -473,7 +472,8 @@ describe('schema safety net', () => {
     SELECT 'function ' || p.proname
     FROM pg_proc p
     WHERE p.pronamespace = 'public'::regnamespace
-      AND p.proname NOT IN ('app_current_tenant_id', 'app_current_user_id', 'app_verified_context')
+      AND p.proname NOT IN ('app_current_tenant_id', 'app_current_user_id', 'app_verified_context',
+                            'app_current_is_job', 'app_current_kiosk_credential_id')
       AND regexp_replace(p.prosrc, $1, '', 'gi') ~* $2
     UNION ALL
     SELECT 'view ' || v.viewname FROM pg_views v
@@ -489,10 +489,11 @@ describe('schema safety net', () => {
     WHERE c.relnamespace = 'public'::regnamespace AND k.contype = 'c'
       AND pg_get_constraintdef(k.oid) ~* $3
     ORDER BY 1`;
-  const NAME = String.raw`"?app_current_(tenant|user)_id"?\s*\(\s*\)`;
+  // 9c, review of #185: the kind's two accessors too.
+  const NAME = String.raw`"?app_current_(tenant_id|user_id|kiosk_credential_id|is_job)"?\s*\(\s*\)`;
   const WRAPPED_CALL = String.raw`\(\s*SELECT\s+("?public"?\.)?${NAME}(\s+AS\s+"?\w+"?)?\s*\)`;
   const BARE_CALL = String.raw`${NAME}|"?app_verified_context"?\s*\(`;
-  const ANY_CALL = String.raw`app_current_(tenant|user)_id|app_verified_context`;
+  const ANY_CALL = String.raw`app_current_(tenant_id|user_id|kiosk_credential_id|is_job)|app_verified_context`;
   const unwrappedCalls = (client: PrismaClient) =>
     client.$queryRawUnsafe<{ what: string }[]>(
       UNWRAPPED_CONTEXT_CALLS,

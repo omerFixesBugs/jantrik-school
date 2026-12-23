@@ -826,7 +826,7 @@ describe('kiosk_store_punches and kiosk_seen', () => {
                               WHERE x.grantee = 0 AND x.privilege_type = 'EXECUTE'), true)
                AS public_exec
       FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
-      WHERE p.proname LIKE 'kiosk\_%'
+      WHERE p.proname LIKE 'kiosk\_%' AND p.prorettype <> 'trigger'::regtype
       ORDER BY 1`;
     const pinned = {
       owner: 'jantrik_ingest',

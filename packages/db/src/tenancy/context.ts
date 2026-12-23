@@ -21,6 +21,33 @@ export type TenantTx = TransactionClient;
 export interface DbContext {
   tenantId?: string | null;
   userId?: string | null;
+  /**
+   * A kiosk login's request (phase 2 item 9c): the login (`kiosk_credentials.id`), with its
+   * institute and no person. Never a job's context: the checks that let a job through refuse it.
+   */
+  kioskCredentialId?: string | null;
+}
+
+/**
+ * Who a signed context is for (docs/database.md → The request context): a person (`userId`, maybe
+ * an institute), a job of ours (an institute and no one), or a kiosk login (an institute and the
+ * login, no person). The database tells them apart (`app_current_is_job()`,
+ * `app_current_kiosk_credential_id()`), so a check that lets our own jobs through without a person
+ * never lets a kiosk login's request through.
+ */
+export type ContextKind = 'person' | 'job' | 'kiosk';
+
+/** The kind `context` is signed as; null for no context. TypeError for a mixed one. */
+export function contextKind(context: DbContext): ContextKind | null {
+  const { tenantId, userId, kioskCredentialId } = context;
+  if (kioskCredentialId) {
+    if (!tenantId || userId) {
+      throw new TypeError('A kiosk login context names its institute and no person');
+    }
+    return 'kiosk';
+  }
+  if (userId) return 'person';
+  return tenantId ? 'job' : null;
 }
 
 /**
@@ -137,10 +164,16 @@ export async function loadRequestContextKeyAsOwner(ownerClient: PrismaClient): P
   return Buffer.from(row.key);
 }
 
-/** What a signed context names: the institute, the person, and the transaction it is valid in. */
+/**
+ * What a signed context names: its kind, the institute, the person, the kiosk login, and the
+ * transaction it is valid in.
+ */
 export interface SignedContextParts {
+  /** Derived from the ids when left out (contextKind); the tests give one to forge mixed values. */
+  kind?: ContextKind;
   tenantId: string | null;
   userId: string | null;
+  kioskCredentialId?: string | null;
   /** `pg_backend_pid()` of the transaction's connection. */
   pid: string;
   /** The transaction's start (`now()`), in microseconds since 1970, as decimal digits. */
@@ -148,14 +181,16 @@ export interface SignedContextParts {
 }
 
 /**
- * The value of `app.context`: `v1:<tenant>:<user>:<pid>:<µs>:<HMAC-SHA256 hex>`. Exported for the
- * tests; the app only signs through `withContext`.
+ * The value of `app.context`: `v2:<kind>:<tenant>:<user>:<kiosk login>:<pid>:<µs>:<HMAC-SHA256
+ * hex>`. Exported for the tests; the app only signs through `withContext`.
  */
 export function signRequestContext(key: Uint8Array, parts: SignedContextParts): string {
   const message = [
-    'v1',
+    'v2',
+    parts.kind ?? contextKind(parts) ?? '',
     parts.tenantId?.toLowerCase() ?? '',
     parts.userId?.toLowerCase() ?? '',
+    parts.kioskCredentialId?.toLowerCase() ?? '',
     parts.pid,
     parts.startedMicros,
   ].join(':');
@@ -175,8 +210,12 @@ export function signRequestContext(key: Uint8Array, parts: SignedContextParts): 
 async function setSignedContext(
   tx: TenantTx,
   loaded: LoadedKey,
-  tenantId: string | null,
-  userId: string | null,
+  context: {
+    kind: ContextKind;
+    tenantId: string | null;
+    userId: string | null;
+    kioskCredentialId: string | null;
+  },
   snapshot: boolean,
 ): Promise<void> {
   const [here] = await tx.$queryRaw<
@@ -209,8 +248,7 @@ async function setSignedContext(
     }
   }
   const value = signRequestContext(key.key, {
-    tenantId,
-    userId,
+    ...context,
     pid: here.pid,
     startedMicros: here.started,
   });
@@ -237,17 +275,26 @@ export async function withContext<T>(
   options?: TxOptions,
 ): Promise<T> {
   const { prisma: transactionOptions, snapshot } = pinnedTransactionOptions(options, true);
-  const { tenantId, userId } = context;
+  const { tenantId, userId, kioskCredentialId } = context;
   if (tenantId) assertUuid('tenant', tenantId);
   if (userId) assertUuid('user', userId);
+  if (kioskCredentialId) assertUuid('kiosk login', kioskCredentialId);
+  const kind = contextKind(context);
   // Loaded before the transaction opens, so a first load never holds a connection.
-  const key = tenantId || userId ? await loadedKey() : null;
+  const key = kind ? await loadedKey() : null;
   return prisma.$transaction(async (raw) => {
     const tx = asTransactionClient(raw);
     // Read-only from its first statement: nothing in the snapshot can write (X1-d).
     if (snapshot) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-    if (key) await setSignedContext(tx, key, tenantId || null, userId || null, snapshot);
-    else {
+    if (key && kind) {
+      const signed = {
+        kind,
+        tenantId: tenantId || null,
+        userId: userId || null,
+        kioskCredentialId: kioskCredentialId || null,
+      };
+      await setSignedContext(tx, key, signed, snapshot);
+    } else {
       // No context: an empty one for this transaction, so a value an injection stored for the
       // session (SET without LOCAL) is never read here (P1-J8 review round 2). The same round
       // trip reads the isolation level back (MD-31).

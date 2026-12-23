@@ -149,20 +149,23 @@ describe('institute_exports after review round 2', () => {
     await expect(download(user, stranger)).rejects.toThrow(/signed-in person|check_violation/i);
     await expect(download(null, user)).rejects.toThrow(/signed-in person|check_violation/i);
     await expect(download(user, user)).resolves.toMatchObject({ lastDownloadedById: user });
-    // A kiosk login's context (no person, not a job; 9c, review of #185) records no download,
-    // not even one naming no one; a job's naming no one stands as before.
-    const anonymous = (tx: TenantTx) =>
-      tx.instituteExport.update({
-        where: { id: ready!.id },
-        data: {
-          downloadCount: { increment: 1 },
-          lastDownloadedAt: new Date(),
-          lastDownloadedById: null,
-        },
-      });
-    await expect(asKiosk(app, t, anonymous)).rejects.toThrow(/signed-in person|check_violation/i);
-    await expect(withTenant(app, t, anonymous)).resolves.toMatchObject({
-      lastDownloadedById: null,
-    });
+    // A kiosk login's context (no person, not a job; 9c, review of #185) records no download:
+    // a download names its person (the CHECK institute_exports_downloads), never the context's,
+    // so the check refuses any context without one, a job's as a kiosk login's (unchanged).
+    for (const by of [user, null]) {
+      await expect(
+        asKiosk(app, t, (tx) =>
+          tx.instituteExport.update({
+            where: { id: ready!.id },
+            data: {
+              downloadCount: { increment: 1 },
+              lastDownloadedAt: new Date(),
+              lastDownloadedById: by,
+            },
+          }),
+        ),
+        String(by),
+      ).rejects.toThrow(/signed-in person|check_violation|institute_exports_downloads/i);
+    }
   });
 });

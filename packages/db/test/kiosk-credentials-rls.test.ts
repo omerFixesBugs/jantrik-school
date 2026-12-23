@@ -1,15 +1,21 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { findOrCreateUser, withTenant, type PrismaClient } from '../src/index.js';
+import {
+  findOrCreateUser,
+  withContext,
+  withTenant,
+  type PrismaClient,
+  type TenantTx,
+} from '../src/index.js';
 import { appClient, createTenant, ownerClient, randomPhone } from './helpers.js';
 
 // Phase 2 item 9c, a kiosk login without a person (Tier C; docs/plans/phase2.md → P2-9.18):
 // forced RLS on kiosk_credentials in two institutes; the composite key to the kiosk stays inside
 // the institute; the grants (never deleted; only the use and revoke columns change; the receiver's
-// role reads four columns, never the hash); the CHECKs. Runs as jantrik_app.
+// role reads four columns, never the hash); the CHECKs. Runs as jantrik_app, a login paired by
+// an ADMIN in their own request (the guard: kiosk-context.test.ts).
 
 const DENIED = /permission denied/i;
-const RLS = /row-level security/i;
 const CHECK = /check constraint/i;
 const FK = /foreign key/i;
 const UNIQUE = /Unique constraint/i;
@@ -51,8 +57,11 @@ describe('kiosk credentials RLS', () => {
     createdById: s.userId,
     ...over,
   });
+  /** As the side's ADMIN, in their own request (kiosk_credentials_guard: kiosk-context.test.ts). */
+  const asAdmin = <T>(s: Side, fn: (tx: TenantTx) => Promise<T>) =>
+    withContext(app, { tenantId: s.tenantId, userId: s.userId }, fn);
   const add = (s: Side, over: Record<string, unknown> = {}) =>
-    withTenant(app, s.tenantId, (tx) => tx.kioskCredential.create({ data: loginData(s, over) }));
+    asAdmin(s, (tx) => tx.kioskCredential.create({ data: loginData(s, over) }));
   const revoked = (s: Side) => ({ revokedAt: new Date(), revokedById: s.userId });
 
   beforeAll(async () => {
@@ -69,18 +78,19 @@ describe('kiosk credentials RLS', () => {
   it("no context sees nothing; B sees, finds by hash, changes and writes none of A's logins", async () => {
     const login = await add(a);
     expect(await app.kioskCredential.findMany()).toEqual([]);
-    await withTenant(app, b.tenantId, async (tx) => {
+    await asAdmin(b, async (tx) => {
       expect(await tx.kioskCredential.findMany({ where: { id: login.id } })).toEqual([]);
       expect(await tx.kioskCredential.count({ where: { tokenHash: login.tokenHash } })).toBe(0);
       expect(
         (await tx.kioskCredential.updateMany({ where: { id: login.id }, data: revoked(b) })).count,
       ).toBe(0);
     });
+    // Refused by the guard first (B's admin is no member of A), RLS behind it.
     await expect(
-      withTenant(app, b.tenantId, (tx) =>
+      asAdmin(b, (tx) =>
         tx.kioskCredential.create({ data: loginData(a, { createdById: b.userId }) }),
       ),
-    ).rejects.toThrow(RLS);
+    ).rejects.toThrow(/KIOSK_LOGIN_MAKER|row-level security/i);
     // A still has its login, active, found by its hash.
     const still = await withTenant(app, a.tenantId, (tx) =>
       tx.kioskCredential.findUniqueOrThrow({ where: { tokenHash: login.tokenHash } }),
@@ -139,7 +149,7 @@ describe('kiosk credentials RLS', () => {
       }),
     );
     expect(used.lastIp).toBe('203.0.113.7');
-    const done = await withTenant(app, t, (tx) =>
+    const done = await asAdmin(a, (tx) =>
       tx.kioskCredential.update({ where: { id: login.id }, data: revoked(a) }),
     );
     expect(done.revokedById).toBe(a.userId);
@@ -182,17 +192,17 @@ describe('kiosk credentials RLS', () => {
     }
     await add(a, { name: 'x'.repeat(60) });
     await add(a, { name: 'অফিসের ট্যাব' });
-    for (const data of [{ revokedAt: new Date() }, { revokedById: a.userId }]) {
-      await expect(add(a, data), JSON.stringify(Object.keys(data))).rejects.toThrow(
-        /kiosk_credentials_revoked/,
-      );
-    }
+    // A revoker only with a revocation; a revocation may name no one (a job's, or the login's
+    // own: review of #185). A login starts active (the guard, before the CHECK).
     const login = await add(a);
     await expect(
-      withTenant(app, a.tenantId, (tx) =>
-        tx.kioskCredential.update({ where: { id: login.id }, data: { revokedAt: new Date() } }),
+      asAdmin(a, (tx) =>
+        tx.kioskCredential.update({ where: { id: login.id }, data: { revokedById: a.userId } }),
       ),
     ).rejects.toThrow(/kiosk_credentials_revoked/);
+    await withTenant(app, a.tenantId, (tx) =>
+      tx.kioskCredential.update({ where: { id: login.id }, data: { revokedAt: new Date() } }),
+    );
     // Every message is a CHECK's.
     await expect(add(a, { name: '' })).rejects.toThrow(CHECK);
   });
