@@ -596,7 +596,8 @@ describe('OMR sheets (exam tools 3a)', () => {
     // The same submission again: nothing is written twice.
     const retry = (await confirm({ submissionId, entries, keys: stamps }).expect(200))
       .body as OmrConfirmResult;
-    expect(retry).toMatchObject({ replayed: true, marksChanged: 0 });
+    // Its counts are not known again: the answer says it was saved before, nothing more.
+    expect(retry).toMatchObject({ replayed: true, marksChanged: 0, keptAbsent: 0, results: [] });
     // The same answers in a new submission (from the marks now shown): no change, no audit.
     const shownNow = [
       { ...entries[0]!, mark: { scoreH: 3000, absent: false } },
@@ -929,7 +930,56 @@ describe('OMR sheets (exam tools 3a)', () => {
       { setCode: 'A', confirmed: 1, rescore: 0 },
       { setCode: 'B', confirmed: 3, rescore: 0 },
     ]);
+    // A set with confirmed answers keeps its question count: they were entered for it.
+    const nowB = (await keysOf())[1]!;
+    const longer = await putKey({
+      setCode: 'B',
+      answers: [...nowB.answers, 0],
+      updatedAt: nowB.updatedAt,
+    }).expect(409);
+    expect(longer.body).toMatchObject({
+      code: 'KEY_COUNT_IN_USE',
+      setCode: 'B',
+      questionCount: 30,
+      confirmed: 3,
+    });
+    expect((await keysOf())[1]!.questionCount).toBe(30);
     expect(one).toBeDefined();
+  });
+
+  it('the counts and the re-score leave out a student who no longer sits the subject', async () => {
+    const one = s.students.six[0]!;
+    const a = (await keysOf())[0]!;
+    const changedA = [(a.answers[0]! + 1) % 4, ...a.answers.slice(1)];
+    const saved = (
+      await putKey({ setCode: 'A', answers: changedA, updatedAt: a.updatedAt }).expect(200)
+    ).body as OmrSubjectView;
+    expect(saved.parts[0]!.used[0]).toEqual({ setCode: 'A', confirmed: 1, rescore: 1 });
+    const status = (to: 'WITHDRAWN' | 'ENROLLED') =>
+      withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.examCandidate.updateMany({
+          where: { examId: exam.id, studentId: one.id },
+          data: { status: to },
+        }),
+      );
+    await status('WITHDRAWN');
+    try {
+      expect((await overview()).parts[0]!.used.map((u) => u.setCode)).toEqual(['B']);
+      const done = (
+        await rescore({ setCode: 'A', updatedAt: saved.parts[0]!.keys[0]!.updatedAt }).expect(200)
+      ).body as OmrRescoreResult;
+      expect(done).toMatchObject({ marksChanged: 0, kept: 0, notYours: 0, refused: [] });
+    } finally {
+      await status('ENROLLED');
+    }
+    // The key as it was: the mark is current again.
+    const nowA = (await keysOf())[0]!;
+    await putKey({ setCode: 'A', answers: a.answers, updatedAt: nowA.updatedAt }).expect(200);
+    expect((await overview()).parts[0]!.used[0]).toEqual({
+      setCode: 'A',
+      confirmed: 1,
+      rescore: 0,
+    });
   });
 
   it('prints the section’s sheets: name, roll, code and the candidate id', async () => {
@@ -1015,6 +1065,9 @@ describe('OMR sheets (exam tools 3a)', () => {
       [409, 'STALE'],
     ]);
     expect((await keysOf()).map((k) => k.setCode)).toEqual(['A', 'B', 'C']);
+    // A set with no confirmed answers takes another question count.
+    const c = (await keysOf())[2]!;
+    await putKey({ setCode: 'C', answers: cycle(2, 31), updatedAt: c.updatedAt }).expect(200);
   });
 
   it('prints only while the exam is open', async () => {
