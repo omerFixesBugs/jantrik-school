@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withContext, withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
-import { appClient, createTenant, randomPhone } from './helpers.js';
+import { appClient, asKiosk, createTenant, randomPhone } from './helpers.js';
 
 // SMS broadcasts (sprint 1 P6b): forced RLS on sms_broadcasts and sms_broadcast_targets, no
 // DELETE on broadcasts (money history), created_by not changeable, the CHECKs, the BROADCAST
@@ -200,6 +200,36 @@ describe('broadcasts RLS', () => {
         ),
       ).rejects.toThrow(refused);
       expect(await row(id)).toMatchObject({ status: 'DRAFT', scheduledById: null });
+    });
+
+    it('a kiosk login’s context (no person, not a job) schedules nothing and retargets nothing; a job is not checked (9c, review of #185)', async () => {
+      const draft = await draftOfA();
+      await expect(
+        asKiosk(
+          app,
+          a,
+          (tx) => tx.$executeRaw`UPDATE sms_broadcasts
+            SET status = 'SCHEDULED', scheduled_at = ${at()}, scheduled_by_id = ${userA}::uuid
+            WHERE id = ${draft}::uuid`,
+        ),
+      ).rejects.toThrow(refused);
+      await expect(
+        asKiosk(
+          app,
+          a,
+          (tx) => tx.$executeRaw`INSERT INTO sms_broadcasts (id, tenant_id, body, recipients,
+              created_by_id, status, scheduled_at, scheduled_by_id, updated_at)
+            VALUES (${randomUUID()}::uuid, ${a}::uuid, 'x', 'STAFF', ${userA}::uuid, 'SCHEDULED',
+              ${at()}, ${userA}::uuid, now())`,
+        ),
+      ).rejects.toThrow(refused);
+      const scheduled = await scheduledByA();
+      const untarget = (tx: TenantTx) =>
+        tx.$executeRaw`DELETE FROM sms_broadcast_targets WHERE broadcast_id = ${scheduled}::uuid`;
+      await expect(asKiosk(app, a, untarget)).rejects.toThrow(refused);
+      expect(await row(draft)).toMatchObject({ status: 'DRAFT', scheduledById: null });
+      // A job's context is not checked, as before.
+      expect(await withTenant(app, a, untarget)).toBe(1);
     });
 
     it('a request cannot change, retarget or bring back a broadcast another person scheduled', async () => {

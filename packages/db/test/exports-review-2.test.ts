@@ -6,7 +6,7 @@ import {
   type PrismaClient,
   type TenantTx,
 } from '../src/index.js';
-import { appClient, createTenant, ownerClient, randomPhone } from './helpers.js';
+import { appClient, asKiosk, createTenant, ownerClient, randomPhone } from './helpers.js';
 
 // institute_exports after review round 2 of #58 (docs/exit.md): the platform may fail only a
 // lost export, as STALE, now; an institute has one ready export at most; a download is recorded
@@ -149,5 +149,20 @@ describe('institute_exports after review round 2', () => {
     await expect(download(user, stranger)).rejects.toThrow(/signed-in person|check_violation/i);
     await expect(download(null, user)).rejects.toThrow(/signed-in person|check_violation/i);
     await expect(download(user, user)).resolves.toMatchObject({ lastDownloadedById: user });
+    // A kiosk login's context (no person, not a job; 9c, review of #185) records no download,
+    // not even one naming no one; a job's naming no one stands as before.
+    const anonymous = (tx: TenantTx) =>
+      tx.instituteExport.update({
+        where: { id: ready!.id },
+        data: {
+          downloadCount: { increment: 1 },
+          lastDownloadedAt: new Date(),
+          lastDownloadedById: null,
+        },
+      });
+    await expect(asKiosk(app, t, anonymous)).rejects.toThrow(/signed-in person|check_violation/i);
+    await expect(withTenant(app, t, anonymous)).resolves.toMatchObject({
+      lastDownloadedById: null,
+    });
   });
 });

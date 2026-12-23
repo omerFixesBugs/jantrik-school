@@ -1,7 +1,14 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { findOrCreateUser, withContext, withTenant, type PrismaClient } from '../src/index.js';
-import { appClient, createTenant, ingestClient, ownerClient, randomPhone } from './helpers.js';
+import {
+  appClient,
+  asKiosk,
+  createTenant,
+  ingestClient,
+  ownerClient,
+  randomPhone,
+} from './helpers.js';
 
 // The card-punch kiosk's way in (phase 2 item 9a, Tier C): kiosk_store_punches and kiosk_seen,
 // owned by jantrik_ingest, run by jantrik_app only, the institute and the person from the signed
@@ -38,25 +45,12 @@ const store = (tx: Tx, deviceId: string, rows: readonly (Tap | unknown)[], now: 
   tx.$queryRaw<Result[]>`
     SELECT * FROM kiosk_store_punches(${deviceId}::uuid, ${now}::timestamptz,
       ${JSON.stringify(rows)}::jsonb)`;
-/** A kiosk login's store (9c): the same call with the login's id. */
-const storeAs = (
-  tx: Tx,
-  credentialId: string | null,
-  deviceId: string,
-  rows: readonly (Tap | unknown)[],
-  now: Date = NOON,
-) =>
-  tx.$queryRaw<Result[]>`
-    SELECT * FROM kiosk_store_punches(${deviceId}::uuid, ${now}::timestamptz,
-      ${JSON.stringify(rows)}::jsonb, ${credentialId}::uuid)`;
 /** [u, wall-clock time, stored, flags] per row. */
 const brief = (rows: Result[]) =>
   rows.map((r) => [r.u, r.t.toISOString().slice(0, 19).replace('T', ' '), r.stored, r.flags]);
 
 const seen = (tx: Tx, deviceId: string, now: Date = NOON) =>
   tx.$executeRaw`SELECT kiosk_seen(${deviceId}::uuid, ${now}::timestamptz)`;
-const seenAs = (tx: Tx, credentialId: string | null, deviceId: string, now: Date = NOON) =>
-  tx.$executeRaw`SELECT kiosk_seen(${deviceId}::uuid, ${now}::timestamptz, ${credentialId}::uuid)`;
 
 /** A refusal: its SQLSTATE and its message, as the driver reports a raised exception. */
 const refused = (sqlState: string, marker: string) =>
@@ -478,41 +472,49 @@ describe('kiosk_store_punches and kiosk_seen', () => {
     ).rejects.toThrow(/invalid request context/);
   });
 
-  describe('a kiosk login (9c): the institute from the context, no person, the login’s id', () => {
-    /** An active login of the kiosk (the API stores a token's SHA-256; any hex serves here). */
-    const newLogin = (i: typeof a, deviceId: string) =>
-      withTenant(app, i.tenantId, (tx) =>
+  describe('a kiosk login (9c): the institute and the login from the signed context, no person', () => {
+    /**
+     * An active login of the kiosk, paired by a new ADMIN of the institute in their own request
+     * (the API stores a token's SHA-256; any hex serves here).
+     */
+    const newLogin = async (i: typeof a, deviceId: string) => {
+      const admin = await withTenant(app, i.tenantId, async (tx) => {
+        const userId = await findOrCreateUser(tx, randomPhone(), 'Office');
+        await tx.membership.create({ data: { tenantId: i.tenantId, userId, role: 'ADMIN' } });
+        return userId;
+      });
+      const login = await withContext(app, { tenantId: i.tenantId, userId: admin }, (tx) =>
         tx.kioskCredential.create({
           data: {
             tenantId: i.tenantId,
             deviceId,
             tokenHash: randomBytes(32).toString('hex'),
             name: 'Gate tablet',
-            createdById: i.userId,
+            createdById: admin,
           },
           select: { id: true },
         }),
-      ).then((c) => c.id);
+      );
+      return login.id;
+    };
+    /** Revoked by a job, naming no one (the person who revokes is not what is tested here). */
     const revoke = (i: typeof a, id: string) =>
       withTenant(app, i.tenantId, (tx) =>
-        tx.kioskCredential.update({
-          where: { id },
-          data: { revokedAt: new Date(), revokedById: i.userId },
-        }),
+        tx.kioskCredential.update({ where: { id }, data: { revokedAt: new Date() } }),
       );
-    /** The kiosk login's context: the institute only (no person). */
-    const asLogin = <T>(i: typeof a, fn: (tx: Tx) => Promise<T>) =>
-      withContext(app, { tenantId: i.tenantId }, fn);
+    /** The kiosk login's own context: its institute and the login, signed; no person. */
+    const asLogin = <T>(i: typeof a, login: string, fn: (tx: Tx) => Promise<T>) =>
+      asKiosk(app, i.tenantId, fn, login);
 
     it('stores and sees for an active login of that kiosk, the same as a person does', async () => {
       const kiosk = await newKiosk(a);
       const login = await newLogin(a, kiosk);
-      const res = await asLogin(a, (tx) =>
-        storeAs(tx, login, kiosk, [{ u: '901', t: wall('09:00:00'), d: 'IN' }]),
+      const res = await asLogin(a, login, (tx) =>
+        store(tx, kiosk, [{ u: '901', t: wall('09:00:00'), d: 'IN' }]),
       );
       expect(brief(res)).toEqual([['901', wall('09:00:00'), true, []]]);
       const at = instant('09:00:30');
-      expect(await asLogin(a, (tx) => seenAs(tx, login, kiosk, at))).toBe(1);
+      expect(await asLogin(a, login, (tx) => seen(tx, kiosk, at))).toBe(1);
       expect(await deviceOf(a, kiosk)).toMatchObject({
         lastSeenAt: at,
         lastPunchAt: instant('09:00:00'),
@@ -523,31 +525,39 @@ describe('kiosk_store_punches and kiosk_seen', () => {
       ]);
     });
 
-    it('a person’s call stands unchanged (no login id, or a null one)', async () => {
+    it('a person’s call stands unchanged', async () => {
       const kiosk = await newKiosk(a);
       await as(a, (tx) => store(tx, kiosk, [{ u: '902', t: wall('09:01:00'), d: 'IN' }]));
-      await as(a, (tx) => storeAs(tx, null, kiosk, [{ u: '903', t: wall('09:02:00'), d: 'IN' }]));
       await as(a, (tx) => seen(tx, kiosk));
-      await as(a, (tx) => seenAs(tx, null, kiosk));
-      expect((await punchesOf(a, kiosk)).map((p) => p.deviceUserId)).toEqual(['902', '903']);
+      expect((await punchesOf(a, kiosk)).map((p) => p.deviceUserId)).toEqual(['902']);
     });
 
-    it('a login needs the institute alone: with a person too, or without the institute, 42501', async () => {
+    it('a job’s context (the institute alone) or none: 42501; nobody names a login as an argument (review of #185)', async () => {
       const kiosk = await newKiosk(a);
       const login = await newLogin(a, kiosk);
       const tap = [{ u: '904', t: wall('09:03:00'), d: 'IN' }];
-      const contexts = [
-        // A person and a login at once: one of the two, never both.
-        (fn: (tx: Tx) => Promise<unknown>) => as(a, fn),
+      for (const run of [
+        (fn: (tx: Tx) => Promise<unknown>) => withContext(app, { tenantId: a.tenantId }, fn),
         (fn: (tx: Tx) => Promise<unknown>) => withContext(app, { userId: a.userId }, fn),
         (fn: (tx: Tx) => Promise<unknown>) => withContext(app, {}, fn),
-      ];
-      for (const run of contexts) {
-        await expect(run((tx) => storeAs(tx, login, kiosk, tap))).rejects.toThrow(NO_CONTEXT);
-        await expect(run((tx) => seenAs(tx, login, kiosk))).rejects.toThrow(NO_CONTEXT);
+      ]) {
+        await expect(run((tx) => store(tx, kiosk, tap))).rejects.toThrow(NO_CONTEXT);
+        await expect(run((tx) => seen(tx, kiosk))).rejects.toThrow(NO_CONTEXT);
       }
-      // The institute alone without a login is no context either (the 9a test above).
-      await expect(asLogin(a, (tx) => storeAs(tx, null, kiosk, tap))).rejects.toThrow(NO_CONTEXT);
+      // The login comes from the signed context only: 9c's draft took it as a fourth argument,
+      // which a person's request (or a job's) could fill with any login's id. No such function now.
+      const forged = (tx: Tx) =>
+        tx.$queryRaw`SELECT * FROM kiosk_store_punches(${kiosk}::uuid, ${NOON}::timestamptz,
+          ${JSON.stringify(tap)}::jsonb, ${login}::uuid)`;
+      const forgedSeen = (tx: Tx) =>
+        tx.$executeRaw`SELECT kiosk_seen(${kiosk}::uuid, ${NOON}::timestamptz, ${login}::uuid)`;
+      for (const run of [
+        (fn: (tx: Tx) => Promise<unknown>) => as(a, fn),
+        (fn: (tx: Tx) => Promise<unknown>) => withContext(app, { tenantId: a.tenantId }, fn),
+      ]) {
+        await expect(run(forged)).rejects.toThrow(/does not exist/);
+        await expect(run(forgedSeen)).rejects.toThrow(/does not exist/);
+      }
       expect(await punchesOf(a, kiosk)).toEqual([]);
       expect((await deviceOf(a, kiosk)).lastSeenAt).toBeNull();
     });
@@ -562,18 +572,16 @@ describe('kiosk_store_punches and kiosk_seen', () => {
       const tap = [{ u: '905', t: wall('09:04:00'), d: 'IN' }];
       for (const login of [revokedLogin, otherKiosksLogin, bLogin, randomUUID()]) {
         await expect(
-          asLogin(a, (tx) => storeAs(tx, login, kiosk, tap)),
+          asLogin(a, login, (tx) => store(tx, kiosk, tap)),
           login,
         ).rejects.toThrow(LOGIN_REFUSED);
         await expect(
-          asLogin(a, (tx) => seenAs(tx, login, kiosk)),
+          asLogin(a, login, (tx) => seen(tx, kiosk)),
           login,
         ).rejects.toThrow(LOGIN_REFUSED);
       }
       // B's login in B's context cannot reach A's kiosk either: it is not found there.
-      await expect(
-        withContext(app, { tenantId: b.tenantId }, (tx) => storeAs(tx, bLogin, kiosk, tap)),
-      ).rejects.toThrow(NOT_FOUND);
+      await expect(asLogin(b, bLogin, (tx) => store(tx, kiosk, tap))).rejects.toThrow(NOT_FOUND);
       expect(await punchesOf(a, kiosk)).toEqual([]);
       expect((await deviceOf(a, kiosk)).lastSeenAt).toBeNull();
       expect((await deviceOf(b, b.kioskId)).lastSeenAt).toBeNull();
@@ -586,8 +594,8 @@ describe('kiosk_store_punches and kiosk_seen', () => {
         tx.attendanceDevice.update({ where: { id: kiosk }, data: { isActive: false } }),
       );
       const tap = [{ u: '906', t: wall('09:05:00'), d: 'IN' }];
-      await expect(asLogin(a, (tx) => storeAs(tx, login, kiosk, tap))).rejects.toThrow(NOT_FOUND);
-      await expect(asLogin(a, (tx) => seenAs(tx, login, kiosk))).rejects.toThrow(NOT_FOUND);
+      await expect(asLogin(a, login, (tx) => store(tx, kiosk, tap))).rejects.toThrow(NOT_FOUND);
+      await expect(asLogin(a, login, (tx) => seen(tx, kiosk))).rejects.toThrow(NOT_FOUND);
     });
   });
 
@@ -830,15 +838,12 @@ describe('kiosk_store_punches and kiosk_seen', () => {
       public_exec: false,
     };
     expect(rows).toEqual([
-      // 9c added the kiosk login's id (old signatures dropped: one function each).
-      {
-        fn: 'kiosk_seen',
-        args: 'p_device_id uuid, p_now timestamp with time zone, p_credential_id uuid',
-        ...pinned,
-      },
+      // 9a's arguments: a kiosk login (9c) comes from the signed context, never an argument
+      // (review of #185; 9c's draft overloads dropped: one function each).
+      { fn: 'kiosk_seen', args: 'p_device_id uuid, p_now timestamp with time zone', ...pinned },
       {
         fn: 'kiosk_store_punches',
-        args: 'p_device_id uuid, p_now timestamp with time zone, p_rows jsonb, p_credential_id uuid',
+        args: 'p_device_id uuid, p_now timestamp with time zone, p_rows jsonb',
         ...pinned,
       },
     ]);

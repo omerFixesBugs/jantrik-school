@@ -570,6 +570,62 @@ describe('kiosk login API (9c)', () => {
       expect(await inTenant(u.tenantId, (tx) => tx.kioskCredential.count())).toBe(0);
     });
 
+    it('making a code is audited: who, which kiosk, never the code (review of #185, nit 7)', async () => {
+      const s = await setup();
+      const made = await makeCode(s);
+      const rows = await inTenant(s.tenantId, (tx) =>
+        tx.auditLog.findMany({ where: { entity: 'kiosk_pairing', entityId: made.id } }),
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        action: 'CREATE',
+        actorUserId: s.office.userId,
+        newValues: { deviceId: s.kiosk.id, name: 'Gate tablet', expiresAt: made.expiresAt },
+      });
+      expect(JSON.stringify(rows[0])).not.toContain(made.code);
+    });
+
+    it('a Redis error after the login is made still pairs the tablet (review of #185, finding 4)', async () => {
+      const s = await setup();
+      const made = await makeCode(s);
+      // markUsed (the devices screen's note that the code was used) fails; nothing else may.
+      const get = h.redis.get.bind(h.redis);
+      const spy = vi
+        .spyOn(h.redis, 'get')
+        .mockImplementation(((key: string) =>
+          key.startsWith('kiosk-pair-state:')
+            ? Promise.reject(new Error('Connection is closed.'))
+            : get(key)) as typeof h.redis.get);
+      const res = await Promise.resolve(pairReq(made.code).expect(200)).finally(() =>
+        spy.mockRestore(),
+      );
+      expect(cookieOf(res)).toMatch(/^jantrik_kiosk=/);
+      const login = (res.body as KioskPairResult).login.id;
+      const value = cookieOf(res)!.split(';')[0]!;
+      await as(value).get('/kiosk/config').expect(200);
+      expect((await logins(s)).logins.map((l) => l.id)).toEqual([login]);
+    });
+
+    it('a tablet paired again with its old cookie gives the old login up; a wrong code changes nothing (review of #185, nit 6)', async () => {
+      const s = await setup();
+      const old = await pair(s);
+      const { code } = await makeCode(s, 'Gate tablet again');
+      await pairReq(wrongFor(code)).set('Cookie', old.cookie).expect(400);
+      await as(old).get('/kiosk/config').expect(200);
+      const res = await pairReq(code).set('Cookie', old.cookie).expect(200);
+      const fresh = (res.body as KioskPairResult).login.id;
+      const list = (await logins(s)).logins;
+      expect(list.find((l) => l.id === old.loginId)).toMatchObject({
+        revokedAt: expect.any(String),
+        revokedBy: null,
+      });
+      expect(list.find((l) => l.id === fresh)).toMatchObject({ revokedAt: null });
+      await as(old).get('/kiosk/config').expect(401);
+      const [, gaveUp] = await audits(s.tenantId, old.loginId);
+      expect(gaveUp).toMatchObject({ action: 'UPDATE', actorUserId: null });
+      expect(gaveUp!.newValues).toMatchObject({ reason: 'PAIRED_AGAIN' });
+    });
+
     it('needs X-Jantrik-Client: kiosk, JSON, and no other site', async () => {
       const s = await setup();
       const { code } = await makeCode(s);
@@ -737,6 +793,33 @@ describe('kiosk login API (9c)', () => {
         `revoked:kiosk:${createHash('sha256').update(t.value.split('.')[1]!).digest('hex')}`,
       );
       await as(t).get('/kiosk/config').expect(401);
+    });
+
+    it('revoking one login waits for a batch in flight on its kiosk: none is stored after it (review of #185, nit 5)', async () => {
+      const s = await setup();
+      const t = await pair(s);
+      // A batch in flight: the kiosk's row locked as kiosk_store_punches locks it, until released.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let locked!: () => void;
+      const isLocked = new Promise<void>((resolve) => (locked = resolve));
+      const batch = inTenant(s.tenantId, async (tx) => {
+        await tx.$queryRaw`SELECT id FROM attendance_devices
+                           WHERE id = ${s.kiosk.id}::uuid FOR NO KEY UPDATE`;
+        locked();
+        await held;
+      });
+      await isLocked;
+      let finished = false;
+      const revoking = revoke(s, t.loginId).then((res) => {
+        finished = true;
+        return res;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(finished).toBe(false);
+      release();
+      await batch;
+      expect((await revoking).status).toBe(200);
     });
 
     it('switching the kiosk off revokes its logins; switching it on restores none', async () => {

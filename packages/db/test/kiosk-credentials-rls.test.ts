@@ -167,6 +167,14 @@ describe('kiosk credentials RLS', () => {
       'tab\there',
       'x'.repeat(61),
       '\u202Eevil',
+      // The zod schema's marks too (review of #185, nit 8): Arabic letter mark, LRM, RLM, the
+      // line and paragraph separators, the byte-order mark.
+      'a\u061Cb',
+      'a\u200Eb',
+      'a\u200Fb',
+      'a\u2028b',
+      'a\u2029b',
+      'a\uFEFFb',
     ]) {
       await expect(add(a, { name }), JSON.stringify(name)).rejects.toThrow(
         /kiosk_credentials_name/,
