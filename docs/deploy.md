@@ -521,6 +521,24 @@ deploy/compose.sh ps
     `migrate` again (the key it made the first time is kept).
   - **Rotating the key:** [database.md](database.md) → The request context.
 
+**Upgrading to the kiosk logins (phase 2 item 9c)** needs no new setting. Its migration makes the
+signed request context name its kind (a person, a job or a kiosk login: `v2:…`) and refuses the
+older `v1:…` one, so an API or worker of the previous release fails every transaction after
+`migrate` until it is replaced. **Stop the API and the worker before `migrate`:**
+
+```bash
+cd /srv/jantrik
+deploy/compose.sh run --rm backup                 # a backup first
+git fetch && git checkout <new tag or commit>
+deploy/compose.sh build
+deploy/compose.sh stop api worker                 # the old release signs the old context
+deploy/compose.sh run --rm migrate
+deploy/compose.sh up -d
+```
+
+With both stopped, requests fail only while they are down (the web app retries). The restore
+check (`deploy/backup/restore-check.sh`) signs the new kind too.
+
 ## 12. Backups
 
 `deploy/compose.sh run --rm backup` runs [`deploy/backup/backup.sh`](../deploy/backup/backup.sh):
