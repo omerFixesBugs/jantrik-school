@@ -1502,8 +1502,8 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
   A tap that cannot be sent is kept in `localStorage` (`jantrik.kiosk:<user>:<tenant>:<device>`:
   the normalised number, the tap's time and the page's own id; never names or photos), shown as
   "saved, will send" with the last 4 digits and its own tone, and sent in order with backoff, on
-  `online` and when the tab is visible. Its time is the browser's clock corrected by the server
-  time of the last answer. The server takes `at` only in the past and up to 12 hours (older taps
+  `online` and when the tab is visible. Its time is a monotonic clock corrected by the server
+  time of the last answer (a step of the PC's clock cannot move it). The server takes `at` only in the past and up to 12 hours (older taps
   are dropped and counted on the page; at most 500 kept). A tap sent more than 10 minutes late gets
   no entry or exit SMS (the real-time rule, `sendsSms`) but still makes an arrival, and turns a
   device-written ABSENT into LATE (devices.md → Students: registers from punches). The page calls
@@ -1595,17 +1595,58 @@ or the staff, with their cards), `GET /attendance/cards.csv`,
     (source `DEFAULTS`), as the "assign default IDs" button does, and sent to the active devices.
   - An ended card is 409 `CARD_ENDED`; a stale `updatedAt` is 409 `STALE`.
 
+**Building 9b-2 (22 Dec).** 9a is on main as built: `kiosk_store_punches` checks a tap's `u`
+only for its shape, not against `device_people` (no new grant); the API sends only the device ID
+of the card's holder, found through `person_cards` and `device_people`. 9b-2 is two Tier B PRs.
+**9b-2a, the API side:** a device of kind KIOSK (the new-device form's "Card kiosk"; every place
+that read "no serial number" as "file import" reads `kind`), the kiosk API (kiosks, config, taps,
+seen, photo, with the limits of P2-9.13), the cutoff change of P2-9.14, the API tests and
+devices.md → Card kiosk. **9b-2b, the pages:** the kiosk page, the `/attendance/kiosk` picker,
+tap to assign, Playwright `kiosk.spec.ts` and the demo kiosk. 9c (Tier C) follows.
+
+- **P2-9.17 Building 9b-2b (details the defaults above leave open).** Default:
+  - **Where it is:** a sidebar entry **Card kiosk** (`/attendance/kiosk`, module ATTENDANCE;
+    OWNER, ADMIN and STAFF, since STAFF has no attendance pages), and on the devices page a
+    kiosk's menu offers "Open the kiosk" and "Tap to assign". Only the kiosk itself drops the
+    shell; the picker and tap to assign keep it.
+  - **The reader check** counts the Enter too: a number is read when every character and the
+    Enter come within 500 ms of the first; a gap of more than 500 ms starts a new number. A read
+    that is not a card number in the institute's format is shown at once as refused, never sent.
+  - **Write first, then send:** every read goes into the queue in `localStorage` before it is
+    sent, so a closed tab loses nothing. With nothing queued before it but taps in flight and
+    the browser online, a tap is sent at once (or right after the request in flight) and its
+    answer fills the panel while it is the tap shown; an earlier tap's answer only updates its
+    row. Anything that waits is shown as "saved, will send" and sent later. Every tap carries
+    `at`, its read time by the corrected clock in whole seconds, the same on every retry, so a
+    retry after a lost answer is the same punch (REPEAT, nothing stored twice). Answers to taps
+    sent from the queue later only update the counts on the page, not the panel. The page normalises a
+    read once and queues that decimal; it sends it with `format: 'DECIMAL'` (a tap's optional
+    format, else the institute's), so a HEX institute never reads the decimal again as hex.
+  - **The queue's limits:** a tap older than 12 hours by the corrected clock, or refused
+    `TOO_OLD`, `FUTURE` or `DROPPED`, is dropped and counted; past 500 queued taps a new tap is not kept ("queue full",
+    counted), so the oldest, the morning's arrivals, are the ones sent. A chunk refused with 400
+    is dropped and counted, so one bad entry cannot hold the queue for ever.
+  - **Language:** the bn/en switch is the usual one (saved for the operator); it is disabled
+    while offline, as switching reloads the page's texts from the server.
+  - **Tap to assign:** `GET /attendance/cards/assign-list?sectionId=` (this year's active
+    students of the section in roll order) or `?staff=true` (active staff, as the people page
+    lists them), each with their device ID and active cards, plus this year's sections for the
+    picker; OWNER/ADMIN, module ATTENDANCE. The page starts at the first person without an active
+    card and, after each card, moves to the next one without; anyone can be chosen from the list.
+
 **Open questions for the owner:**
 
 - The queue called the kiosk Tier B, but storing a punch needs a definer function (`jantrik_app`
   has no INSERT on `device_punches`), so 9a is Tier C. Default: the owner reviews and merges 9a
   (small) first, then 9b is Tier B. The only all-B way, a second set of attendance rules beside
-  `device_punches`, is not advised.
-- Teachers as kiosk operators? Default: no.
+  `device_punches`, is not advised. (Answered on 22 Dec: 9a merged as built; an ID nobody holds
+  stays "unmatched", as an imported file's does.)
+- Teachers as kiosk operators? Default: no. (Answered on 22 Dec: no; OWNER, ADMIN and STAFF only,
+  as P2-9.10.)
 - An OFFLINE alert for kiosks, as devices have? Default: no; the page's own banner and the
-  cutoff's hold-back.
+  cutoff's hold-back. (Answered on 22 Dec: no OFFLINE alert for kiosks.)
 - Settings per kiosk (repeat minutes, out-from, card format) instead of per institute? Default:
-  per institute.
+  per institute. (Answered on 22 Dec: per institute, as built in 9b-1.)
 - (Answered on 20 Dec: the owner asked for 9c as a Tier C draft; it follows 9b-2, since it
   guards 9b-2's routes.)
 
@@ -1739,10 +1780,13 @@ posted later; picture upload off; the URL length limit.
 
 **Open questions for the owner:**
 
-- Digest authentication on top of the key? Default: no (P2-10.3).
+- Digest authentication on top of the key? Default: no (P2-10.3). **Answered 22 Dec: yes**, digest
+  on top of the URL key (see "The owner's decisions of 22 Dec 2026").
 - HTTPS on 443 through Caddy (a deploy change) or only plain HTTP on 4080 like ZKTeco? Default:
-  both; HTTPS advised where the terminal accepts the certificate.
-- The same host as ZKTeco (`device.<domain>`) or its own? Default: the same.
+  both; HTTPS advised where the terminal accepts the certificate. **Answered 22 Dec:** HTTPS on 443
+  preferred; HTTP on 4080 allowed for terminals that cannot do HTTPS.
+- The same host as ZKTeco (`device.<domain>`) or its own? Default: the same. **Answered 22 Dec:**
+  the same host.
 - Sending people to terminals (ISAPI user setup, or ISUP) needs Jantrik to reach them or a second
   protocol. Default: not planned.
 
@@ -1858,3 +1902,32 @@ table, policy, grant, role, `.env`, auth, money or exit change.
   is on.
 - **P2-MK.6 Nav.** Default: as every switchable module: off hides the sidebar item; a page
   opened by a link shows the locked-module page to a role that could open it.
+
+## The owner's decisions of 22 Dec 2026
+
+These answer the open questions of the drafts and plans above. Where a decision differs from a
+default, the decision wins.
+
+- **9a, kiosk punch store (#179, merged):** a tap's device ID is checked for its shape only, not
+  against `device_people`; an unknown ID stays unmatched, as an imported file's does (no new grant
+  to `jantrik_ingest`).
+- **Kiosk defaults (item 9):** approved: no teachers as kiosk operators, no OFFLINE alert for
+  kiosks, the kiosk settings per institute.
+- **Module keys (#176):** a new institute starts with the admission CRM, library, transport and
+  assets off; institutes that exist when it merges (all demo or pilot today) get the four on, so
+  nothing they use disappears.
+- **7a, recycle bin (#168):** the 30-day limit holds for owners and admins too. Restoring a
+  student checks the section's capacity: a warning that OWNER/ADMIN may override. "Add to year"
+  moves to its own later PR.
+- **7b, support tickets (#169):** the platform admin's narrow read of stored screenshots is
+  approved. Only the re-encoded copy of a screenshot is kept, never the original.
+- **7c, balance sheet and cash flow (#170):** the settings are audited only when they change.
+  Year-end closing comes later as its own plan (financial year July–June).
+- **Retention list:** adding a new audit entity to `retention.ts` (marked `NOT_YET_LISTED`) is
+  Tier B, the same rule as the exit list; changing a retention period or the purge logic stays
+  Tier C.
+- **Item 10, Hikvision:** digest authentication on top of the URL key (replaces P2-10.3's "not
+  used"); HTTPS on 443 preferred (a deploy change through Caddy, Tier C when built), HTTP on 4080
+  allowed for terminals that cannot do HTTPS; the same host as ZKTeco (`device.<domain>`).
+- **A flaky test:** `payments-settle.e2e-spec.ts` takes "today" from the same clock as the server,
+  so a CI run that crosses Dhaka midnight (18:00 UTC) no longer fails it (Tier A).

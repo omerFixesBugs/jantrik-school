@@ -22,6 +22,9 @@ export const cardKeys = {
     ['attendance-cards', tenantId, 'list', f.q, f.status, f.kind, f.page] as const,
   person: (tenantId: string | undefined, person: CardPerson) =>
     ['attendance-cards', tenantId, 'person', personQuery(person)] as const,
+  /** Tap to assign's list (P2-9.17): `''` (the sections only), a section's id or `staff`. */
+  assign: (tenantId: string | undefined, who: string) =>
+    ['attendance-cards', tenantId, 'assign', who] as const,
 };
 
 /** Whose cards: a student, or a staff member by their user id. */

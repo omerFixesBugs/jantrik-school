@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { sendableDevices } from '@/lib/devices/people';
 import { CsvImportDialog } from './csv-import';
 import { Ascii, refName, useDevicesError } from './kit';
 import { useInvalidatePeople } from './people-list';
@@ -176,14 +177,14 @@ export function DefaultIdsButton() {
   );
 }
 
-/** Sync every active device; one toast with the totals. */
+/** Sync every active ADMS device; one toast with the totals. */
 export function SendToDevicesButton({ devices }: { devices: DeviceView[] }) {
   const t = useTranslations('devices.people.send');
   const locale = useLocale() as Locale;
   const message = useDevicesError();
   const invalidate = useInvalidatePeople();
   const { client } = useAuth();
-  const active = devices.filter((d) => d.isActive);
+  const active = sendableDevices(devices);
   const send = useMutation({
     mutationFn: async () => {
       const results = await Promise.all(

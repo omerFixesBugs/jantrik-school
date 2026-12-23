@@ -244,8 +244,10 @@ export class DeviceLogImportService {
     now: Date,
   ): Promise<ReadLog> {
     if (!file) throw apiError(422, 'FILE_MISSING', 'Choose a file');
+    // A terminal's log only: a card kiosk's punches are its taps (import_store_punches refuses
+    // one too), so the preview refuses it as the confirm would.
     const device = await this.db.tx.attendanceDevice.findFirst({
-      where: { id: query.deviceId, isActive: true },
+      where: { id: query.deviceId, isActive: true, kind: 'TERMINAL' },
     });
     if (!device) throw new NotFoundException('Device not found');
     const fileName = cleanFileName(file.originalname);
@@ -393,8 +395,8 @@ function cleanFileName(name: string): string {
   return Array.from(base).slice(0, 200).join('') || 'file';
 }
 
-/** Whether the database function raised this marker (its message). */
-function raised(error: unknown, marker: string): boolean {
+/** Whether a database function raised this marker (its message). */
+export function raised(error: unknown, marker: string): boolean {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
   const cause = (error.meta as { driverAdapterError?: { cause?: { originalMessage?: unknown } } })
     ?.driverAdapterError?.cause;

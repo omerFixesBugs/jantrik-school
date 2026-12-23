@@ -22,6 +22,8 @@ export const STAFF_HISTORY_DAYS = 30;
 
 const GATE = { serialNo: 'DEMO00000001', name: 'প্রধান ফটক', gate: 'প্রধান ফটক' };
 const STAFF_ROOM = { serialNo: 'DEMO00000002', name: 'শিক্ষকদের কক্ষ', gate: 'শিক্ষকদের কক্ষ' };
+/** The card kiosk (phase 2 item 9b-2, P2-9.15): "Office card kiosk", a page, no serial number. */
+const KIOSK = { name: 'অফিসের কার্ড কিয়স্ক', gate: 'অফিস' };
 
 const LEAVE_REASON = 'অসুস্থতার ছুটি';
 
@@ -212,9 +214,10 @@ export interface DeviceSeedContext {
 const timeFromDb = (d: Date) => d.toISOString().slice(11, 16);
 
 /**
- * Shapla (step 11): two devices, a device ID for every current student (from the student code)
- * and staff member (from the staff start, skipping students' numbers), an RFID card for ten of
- * those students and two staff (phase 2 item 9b-1), and staff attendance for
+ * Shapla (step 11): two devices and a card kiosk (phase 2 item 9b-2), a device ID for every
+ * current student (from the student code) and staff member (from the staff start, skipping
+ * students' numbers), an RFID card for ten of those students and two staff (phase 2 item 9b-1),
+ * and staff attendance for
  * the working days of the month before the seed date (`planStaffAttendance`). No student punches
  * and no device registers: auto-mark and the entry/exit SMS stay off. Returns the punches for the
  * caller to insert as the owner role: the app role never inserts punches (only the receiver does).
@@ -239,6 +242,10 @@ export async function seedDemoDevices(
     });
   await addDevice(GATE);
   const staffRoom = await addDevice(STAFF_ROOM);
+  // Never opened: its page's heartbeat sets last seen. The cards below work on it.
+  await tx.attendanceDevice.create({
+    data: { tenantId, kind: 'KIOSK', ...KIOSK, direction: 'BOTH', ...by },
+  });
 
   // Students: the digits of their codes; a code without one, or shared, is left for an admin.
   const students = await tx.student.findMany({

@@ -21,6 +21,7 @@ import {
   NotebookPenIcon,
   PackageIcon,
   PhoneForwardedIcon,
+  ScanLineIcon,
   Settings2Icon,
   TreePalmIcon,
   UserCogIcon,
@@ -38,6 +39,7 @@ export type NavKey =
   | 'admission'
   | 'admissionFollowUps'
   | 'attendance'
+  | 'kiosk'
   | 'fees'
   | 'donations'
   | 'accounts'
@@ -160,6 +162,16 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'academic',
     module: 'ATTENDANCE',
     roles: STAFF,
+  },
+  {
+    // The card kiosk (phase 2 item 9b-2, P2-9.17): its picker; the kiosk itself has no shell. The
+    // kiosk API's roles, so a dedicated STAFF account can open one (STAFF has no attendance pages).
+    key: 'kiosk',
+    href: '/attendance/kiosk',
+    icon: ScanLineIcon,
+    group: 'academic',
+    module: 'ATTENDANCE',
+    roles: ['OWNER', 'ADMIN', 'STAFF'],
   },
   {
     // The class routine (build program item 9): CORE; OWNER/ADMIN edit, teachers read their own

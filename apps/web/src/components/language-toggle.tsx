@@ -8,8 +8,19 @@ import type { Locale } from '@/i18n/config';
 import { useSetLocale } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 
-/** bn ⇄ en. Saved in a cookie and, when signed in, on the user (users.locale). */
-export function LanguageToggle({ onBrand }: { onBrand?: boolean }) {
+/**
+ * bn ⇄ en. Saved in a cookie and, when signed in, on the user (users.locale). `disabled`: the
+ * card kiosk while offline (switching reloads the page's texts from the server).
+ */
+export function LanguageToggle({
+  onBrand,
+  disabled = false,
+  title,
+}: {
+  onBrand?: boolean;
+  disabled?: boolean;
+  title?: string;
+}) {
   const locale = useLocale() as Locale;
   const t = useTranslations('common');
   const setLocale = useSetLocale();
@@ -26,8 +37,8 @@ export function LanguageToggle({ onBrand }: { onBrand?: boolean }) {
         onBrand &&
           'border-hero-foreground/30 bg-hero-foreground/10 text-hero-foreground hover:bg-hero-foreground/20 hover:text-hero-foreground',
       )}
-      disabled={pending}
-      title={t('language')}
+      disabled={pending || disabled}
+      title={title ?? t('language')}
       data-testid="language-toggle"
       onClick={() => startTransition(() => setLocale(next))}
     >

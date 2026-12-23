@@ -1,4 +1,10 @@
-import { toAsciiDigits, type DeviceAttendanceSettings } from '@jantrik/shared';
+import {
+  KIOSK_REPEAT_MINUTES_MAX,
+  KIOSK_REPEAT_MINUTES_MIN,
+  toAsciiDigits,
+  type DeviceAttendanceSettings,
+  type KioskSettings,
+} from '@jantrik/shared';
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { inputDigits, normalizeTime } from './time-input';
@@ -17,6 +23,8 @@ export const DEVICE_NUMBER_FIELDS = {
   deviceMaxPunchesPerMinute: [10, 240],
   staffDeviceIdStart: [100, 999_999_999],
   punchRetentionDays: [30, 3650],
+  // The card kiosk (phase 2 item 9b-2): a tap within this many minutes repeats.
+  kioskRepeatMinutes: [KIOSK_REPEAT_MINUTES_MIN, KIOSK_REPEAT_MINUTES_MAX],
 } as const;
 export type DeviceNumberField = keyof typeof DEVICE_NUMBER_FIELDS;
 
@@ -26,6 +34,8 @@ export const DEVICE_TIME_FIELDS = [
   'staffOfficeEnd',
   'deviceHoursStart',
   'deviceHoursEnd',
+  // A BOTH kiosk records OUT from this time.
+  'kioskOutFrom',
 ] as const;
 export type DeviceTimeField = (typeof DEVICE_TIME_FIELDS)[number];
 
@@ -38,7 +48,11 @@ export type DeviceValues = Pick<
 /** The staff ID start is an ID: ASCII digits whatever the language. */
 const ASCII_ONLY: readonly DeviceNumberField[] = ['staffDeviceIdStart'];
 
-export function deviceValues(s: DeviceAttendanceSettings, locale: Locale): DeviceValues {
+/** The settings these fields edit: the device and staff ones and the kiosk's two. */
+export type DeviceSettingsIn = DeviceAttendanceSettings &
+  Pick<KioskSettings, 'kioskRepeatMinutes' | 'kioskOutFrom'>;
+
+export function deviceValues(s: DeviceSettingsIn, locale: Locale): DeviceValues {
   const out = {
     deviceAutoMark: s.deviceAutoMark,
     entrySmsEnabled: s.entrySmsEnabled,

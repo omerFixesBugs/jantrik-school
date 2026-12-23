@@ -63,6 +63,8 @@ export * from './device-log.js';
 export * from './device-log-schema.js';
 export * from './person-cards.js';
 export * from './person-cards-schema.js';
+export * from './kiosk.js';
+export * from './kiosk-schema.js';
 export * from './staff-attendance.js';
 export * from './staff-attendance-api.js';
 export * from './staff-attendance-schema.js';

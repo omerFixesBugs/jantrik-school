@@ -5,6 +5,7 @@ import {
   toCsv,
   type AddCardResult,
   type AttendanceSettings,
+  type CardAssignList,
   type CardImportResult,
   type DevicePersonRef,
   type DeviceView,
@@ -66,6 +67,8 @@ describe('person cards API', () => {
     (await get(token, '/attendance/cards/person', query).expect(200)).body as PersonCards;
   const list = async (token: string, query: Record<string, string> = {}) =>
     (await get(token, '/attendance/cards', query).expect(200)).body as PersonCardsList;
+  const assignList = async (token: string, query: Record<string, string> = {}) =>
+    (await get(token, '/attendance/cards/assign-list', query).expect(200)).body as CardAssignList;
   const end = (token: string, card: PersonCardView, reason = 'LOST', updatedAt = card.updatedAt) =>
     post(token, `/attendance/cards/${card.id}/end`, { reason, updatedAt });
   const upload = (token: string, csv: string | Buffer, apply: boolean, name = 'cards.csv') =>
@@ -224,6 +227,7 @@ describe('person cards API', () => {
         await get(token, '/attendance/cards').expect(403);
         await get(token, '/attendance/cards/person', { studentId: f.students[0]! }).expect(403);
         await get(token, '/attendance/cards.csv').expect(403);
+        await get(token, '/attendance/cards/assign-list', { staff: 'true' }).expect(403);
         await addCard(token, card).expect(403);
         await post(token, `/attendance/cards/${randomUUID()}/end`, {
           reason: 'LOST',
@@ -561,6 +565,88 @@ describe('person cards API', () => {
           ['CREATE', { studentId: g.students[1], cardNo: '1230001', note: null }],
         ],
       );
+    });
+  });
+
+  describe('the assign list (tap to assign on the kiosk)', () => {
+    it("a section's active students in roll order, or the staff, with their device IDs and active cards", async () => {
+      const g = await fixture();
+      // Student 2 holds a card (and so got the default ID); an ended card is left out.
+      const held = await added(g.admin, { studentId: g.students[1], cardNo: '6600001' });
+      const ended = await added(g.admin, { studentId: g.students[1], cardNo: '6600002' });
+      await end(g.admin, ended.card).expect(200);
+
+      const none = await assignList(g.admin);
+      expect(none.people).toEqual([]);
+      expect(none.sections.map((s) => s.name)).toEqual(['A', 'B']);
+      expect(none.sections[0]!.classLevel.nameEn).toBeTruthy();
+      expect([none.cardFormat, none.maxActive]).toEqual(['DECIMAL', 3]);
+
+      const row = (p: CardAssignList['people'][number]) => [
+        p.person.studentCode,
+        p.roll,
+        p.deviceUserId,
+        p.cards.map((c) => c.cardNo),
+      ];
+      const a = await assignList(g.admin, { sectionId: g.sectionA });
+      expect(a.people.map(row)).toEqual([
+        ['C-1001', 1, null, []],
+        ['C-1002', 2, held.deviceUserId, ['6600001']],
+        ['C-1003', 3, null, []],
+      ]);
+      expect(a.people[1]!.person).toEqual(studentRef(g, 1));
+      expect(a.people[1]!.cards).toEqual([
+        { id: held.card.id, cardNo: '6600001', updatedAt: held.card.updatedAt },
+      ]);
+      expect(a.people[1]!.roles).toEqual([]);
+      expect((await assignList(g.admin, { sectionId: g.sectionB })).people.map(row)).toEqual([
+        ['C-1004', 1, null, []],
+      ]);
+
+      // A student who is no longer active, or deleted, leaves the list.
+      await inTenant(g.tenantId, async (tx) => {
+        await tx.student.update({ where: { id: g.students[0]! }, data: { status: 'INACTIVE' } });
+        await tx.student.update({
+          where: { id: g.students[2]! },
+          data: { deletedAt: new Date() },
+        });
+      });
+      expect(
+        (await assignList(g.admin, { sectionId: g.sectionA })).people.map((p) => p.person.id),
+      ).toEqual([g.students[1]]);
+
+      // The staff with an active staff role, in profile order, with their roles.
+      const staff = await assignList(g.admin, { staff: 'true' });
+      expect(staff.people.map((p) => [p.person.kind, p.person.id, p.roll, p.cards])).toEqual(
+        g.staff.map((m) => ['STAFF', m.id, null, []]),
+      );
+      expect(staff.people[0]!.roles).toEqual(['ADMIN']);
+      expect(staff.people[1]!.roles).toEqual(['TEACHER']);
+      expect(staff.people[0]!.person.name).toBe('Staff 1');
+    });
+
+    it("another institute's section, or none of this year's active ones, is 404; bad queries 400", async () => {
+      const other = await fixture();
+      await get(f.admin, '/attendance/cards/assign-list', { sectionId: other.sectionA }).expect(
+        404,
+      );
+      await inTenant(f.tenantId, (tx) =>
+        tx.section.update({ where: { id: f.sectionB }, data: { isActive: false } }),
+      );
+      try {
+        await get(f.admin, '/attendance/cards/assign-list', { sectionId: f.sectionB }).expect(404);
+        expect((await assignList(f.admin)).sections.map((s) => s.id)).toEqual([f.sectionA]);
+      } finally {
+        await inTenant(f.tenantId, (tx) =>
+          tx.section.update({ where: { id: f.sectionB }, data: { isActive: true } }),
+        );
+      }
+      await get(f.admin, '/attendance/cards/assign-list', { sectionId: 'x' }).expect(400);
+      await get(f.admin, '/attendance/cards/assign-list', {
+        sectionId: f.sectionA,
+        staff: 'true',
+      }).expect(400);
+      await get(f.admin, '/attendance/cards/assign-list', { staff: 'yes' }).expect(400);
     });
   });
 
