@@ -8,10 +8,10 @@ import { DEMO, totpNow } from './helpers';
 
 // The proxy run only (plan C, PC-7; CI, after the main run): the real deploy/Caddyfile in front of
 // the built API and the web app's standalone server (as in the production image: no /api
-// rewrite), serving https://app.localhost and https://platform.localhost from Caddy's local CA
-// (CI hands Node its root: NODE_EXTRA_CA_CERTS). These probe what the Caddyfile itself decides
-// (docs/plans/plan-c-same-origin.md → Tests): the API under /api, the platform's API never on the
-// app's host, the cookies' paths, no CORS, one HSTS header.
+// rewrite), serving https://app.localhost:8443 and https://platform.localhost:8443 from Caddy's
+// local CA (CI hands Node its root: NODE_EXTRA_CA_CERTS). These probe what the Caddyfile itself
+// decides (docs/plans/plan-c-same-origin.md → Tests): the API under /api, the platform's API never
+// on the app's host, the cookies' paths, no CORS, one HSTS header.
 
 test.skip(!PROXY_RUN, 'Only behind Caddy (E2E_PROXY=1)');
 
@@ -38,12 +38,15 @@ function probe(
   headers: Record<string, string> = {},
   body?: string,
 ): Promise<Answer> {
+  // `host` is the origin's host with its port (CI serves on 8443, playwright.config.ts →
+  // APP_URL); the certificate's name is the host alone.
+  const { hostname, port } = new URL(`https://${host}`);
   return new Promise((resolve, reject) => {
     const req = request(
       {
         host: '127.0.0.1',
-        port: 443,
-        servername: host,
+        port: Number(port || 443),
+        servername: hostname,
         method,
         path: rawPath,
         agent: false,
