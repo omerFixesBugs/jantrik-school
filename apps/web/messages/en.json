@@ -99,7 +99,17 @@
     "unreadNotices": "{count} unread notices",
     "leaveCount": "Leave: {count} new decisions or waiting applications",
     "readOnly": "This institute is read-only: its access with Jantrik has ended. Owners can still read everything and download the full data export.",
-    "readOnlyExport": "Data export"
+    "readOnlyExport": "Data export",
+    "help": {
+      "button": "Help",
+      "title": "Help",
+      "loading": "Loading the help page…",
+      "failed": "The help page could not be loaded. Check the internet connection and try again.",
+      "draft": "Draft — not yet checked",
+      "verified": "Checked in the app: {date}",
+      "banglaOnly": "The English help pages are not written yet, so this page is shown in Bangla.",
+      "back": "Back"
+    }
   },
   "nav": {
     "dashboard": "Dashboard",
