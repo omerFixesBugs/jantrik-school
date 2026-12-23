@@ -192,7 +192,7 @@
       "assignCards": "Tap to assign cards",
       "kiosk": "Card kiosk",
       "kioskLogins": "Tablet logins",
-      "switchOffKioskBody": "While switched off, it takes no taps, and every tablet paired to it is revoked at once (pair them again after switching it on). Earlier punches stay."
+      "switchOffKioskBody": "While switched off, it takes no taps, and every tablet paired to it is revoked at once (pair them again after switching it on). Taps still waiting on those tablets will not be sent and may be lost: enter those by hand. Earlier punches stay."
     },
     "guide": {
       "title": "Setup guide: {name}",
@@ -276,7 +276,7 @@
       "revokedAuto": "Revoked automatically (the tablet was paired again), {when}",
       "revoke": "Revoke",
       "revokeTitle": "Revoke {name}?",
-      "revokeBody": "The tablet stops at once and cannot send taps; taps still waiting on it are not sent. To use it again, pair it with a new code.",
+      "revokeBody": "The tablet stops at once. Taps still waiting on it (not yet sent, for example while it was offline) will not be sent and may be lost: enter those by hand. To use it again, pair it with a new code.",
       "revoked": "{name} revoked",
       "truncated": "Showing the newest {count}; older ones are left out.",
       "limit": "A kiosk has at most {max} tablets. Revoke one first.",
