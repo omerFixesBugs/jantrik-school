@@ -621,6 +621,14 @@ What is deferred today:
 - **The dashboard below the fold:** the trend, students by class and the term timeline render
   when near the viewport, and their charts' code loads then; the 60-day history and the setup
   checklist are fetched after the first screen's own data.
+- **The user menu** (24 Dec 2026): its code (Base UI's menu, its positioning and list handling,
+  about 30 KB gzipped) was in every app page's first load. It loads through `lib/on-demand.ts` when
+  the browser is idle after the first screen, or when a pointer or focus reaches the button. Until
+  then a stand-in button looks and reads the same (closed menu). A tap on it opens the menu once the
+  code arrives, with the focus handed over. If the code cannot load, the tap says so and the next
+  one tries again. The sidebar's leave count and the connection screen's diary drafts also stopped
+  pulling in modules they do not use (`lib/staff-leave-keys.ts`, `diary-values.ts` in
+  `@jantrik/shared`).
 - **No paint costs on phones:** the canvas is a fixed layer without blur, coaching glass has no
   backdrop filter, hover lifts only on hover-capable pointers.
 - **Theme CSS** is inlined once (under 28 KB) so there is no theme request and no flash.
