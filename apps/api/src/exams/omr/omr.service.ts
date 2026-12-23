@@ -1087,14 +1087,25 @@ export class OmrService {
 
   /**
    * Per MCQ part, the sets with confirmed answers (every section) and how many of their marks are
-   * still an older key's score (ET-3a.11; `omrScanState`).
+   * still an older key's score (ET-3a.11; `omrScanState`). Only the students who sit the subject
+   * now (`sitting`, the re-score's roster): a withdrawn student's answers are never re-scored, so
+   * they are not counted either.
    */
-  private async keyUse(es: ExamSubjectRow, parts: Part[]): Promise<Map<string, OmrKeyUse[]>> {
+  private async keyUse(
+    es: ExamSubjectRow,
+    parts: Part[],
+    sitting: ReadonlySet<string>,
+  ): Promise<Map<string, OmrKeyUse[]>> {
     const tx = this.db.tx;
     const partKeys = parts.map((p) => p.key);
     const [scans, keys, marks] = await Promise.all([
       tx.omrScan.findMany({
-        where: { examSubjectId: es.id, partKey: { in: partKeys }, confirmedAt: { not: null } },
+        where: {
+          examSubjectId: es.id,
+          partKey: { in: partKeys },
+          confirmedAt: { not: null },
+          studentId: { in: [...sitting] },
+        },
         select: { studentId: true, partKey: true, setCode: true, answers: true, scoreH: true },
       }),
       tx.omrKey.findMany({
@@ -1153,6 +1164,9 @@ export class OmrService {
     const tx = this.db.tx;
     const exam = es.examClass.exam;
     const parts = this.mcqParts(es);
+    const candidates =
+      exam.status === 'SETUP' ? [] : await this.roster.candidates(exam.id, es.classLevelId);
+    const sitting = candidates.filter((c) => sits(es, c));
     const [keys, papers, sections, sheets, used] = await Promise.all([
       seesKeys
         ? tx.omrKey.findMany({
@@ -1189,11 +1203,10 @@ export class OmrService {
         where: { examSubjectId: es.id },
         select: { sectionId: true, status: true },
       }),
-      seesKeys ? this.keyUse(es, parts) : new Map<string, OmrKeyUse[]>(),
+      seesKeys
+        ? this.keyUse(es, parts, new Set(sitting.map((c) => c.studentId)))
+        : new Map<string, OmrKeyUse[]>(),
     ]);
-    const candidates =
-      exam.status === 'SETUP' ? [] : await this.roster.candidates(exam.id, es.classLevelId);
-    const sitting = candidates.filter((c) => sits(es, c));
     const keyViews = await this.keyViews(keys);
     const mcqKeys = new Set(parts.map((p) => p.key));
     return {
