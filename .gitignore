@@ -12,6 +12,8 @@ next-env.d.ts
 
 # generated
 packages/db/src/generated/
+# the help pages as the app reads them (apps/web/scripts/build-help.mjs)
+apps/web/public/help/
 
 # turbo
 .turbo/

@@ -545,9 +545,10 @@ check (`deploy/backup/restore-check.sh`) signs the new kind too.
 - **The new API does not refuse to start before `migrate`:** it has no start-up check for this.
   Started first, it fails every institute transaction ("invalid request context") until the
   migration has run, so keep the order above.
-- Every statement of its two migrations can run again: after a failure half-way,
+- Every statement of its three migrations can run again: after a failure half-way,
   `prisma migrate resolve --rolled-back 20261223120000_kiosk_context_kind` (or
-  `20261223210000_kiosk_context_reads`, whichever stopped), then `migrate` again.
+  `20261223210000_kiosk_context_reads` or `20261224090000_kiosk_login_idle`, whichever
+  stopped), then `migrate` again.
 
 ## 12. Backups
 

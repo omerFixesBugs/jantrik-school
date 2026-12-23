@@ -1185,7 +1185,9 @@ on the devices page has **Tablet logins** (OWNER and ADMIN).
 - **Unused for 30 days, a login stops working** (the owner's answer of 23 Dec 2026): its last use
   is `last_used_at`, or when it was paired if it was never used. To the tablet it looks exactly
   like a revoked one (401: "pair this tablet again"). A tablet in use never expires: its use is
-  written at most every 5 minutes, and each write moves the 30 days on. The database enforces it
+  written at most every 5 minutes, and each write moves the 30 days on. The edge is inclusive:
+  exactly 30 days after its last use a login still works, one second later it does not (`>=` in
+  `kiosk_credential_active`; `kiosk-login-idle.test.ts` pins it). The database enforces it
   on its own: `kiosk_credential_active(revoked_at, last_used_at, created_at)` is the one rule, in
   `kiosk_store_punches`, `kiosk_seen` and the API's every read of the login, and an expired login
   records no use, so nothing brings it back ([database.md](database.md) → kiosk_credentials).
