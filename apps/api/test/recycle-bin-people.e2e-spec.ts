@@ -637,6 +637,161 @@ describe('the recycle bin: teachers restore what they deleted (the owner, 20 Dec
     await restore(item.id).expect(200);
   });
 
+  // ─────────── Section capacity on a student's restore (the owner, 22 Dec 2026, 7a) ───────────
+
+  /** A new class 6 section of the current year with this capacity (null: none set). */
+  const sectionOf = (capacity: number | null) =>
+    withTenant(h.prisma, s.tenantId, async (tx) => {
+      const sec = await tx.section.create({
+        data: {
+          tenantId: s.tenantId,
+          academicYearId: s.yearId,
+          classLevelId: s.class6,
+          name: `গ-${randomUUID().slice(0, 6)}`,
+          capacity,
+        },
+      });
+      return { id: sec.id, name: sec.name };
+    });
+  /** `n` ACTIVE students enrolled in the section (straight in: no capacity check), their ids. */
+  const pupilsIn = (sectionId: string, n: number) =>
+    withTenant(h.prisma, s.tenantId, async (tx) => {
+      const ids: string[] = [];
+      for (let i = 1; i <= n; i += 1) {
+        const st = await tx.student.create({
+          data: {
+            tenantId: s.tenantId,
+            studentCode: `C-${randomUUID().slice(0, 8)}`,
+            nameBn: `আসন ${i}`,
+          },
+        });
+        await tx.enrolment.create({
+          data: {
+            tenantId: s.tenantId,
+            studentId: st.id,
+            academicYearId: s.yearId,
+            classLevelId: s.class6,
+            sectionId,
+            roll: i,
+          },
+        });
+        ids.push(st.id);
+      }
+      return ids;
+    });
+  const restoreWith = (id: string, body: object, token = s.tokens.admin) =>
+    http(h).post(`/recycle-bin/${id}/restore`).set(bearer(token)).send(body);
+
+  it('a full section: 409 SECTION_FULL with its numbers, nothing written; "Restore anyway" restores and is audited', async () => {
+    const sec = await sectionOf(2);
+    // 4 enrolled straight in (over its 2); two deactivated: 2 of 2 in their seats.
+    const [a, , , d] = await pupilsIn(sec.id, 4);
+    await deactivate(a!).expect(200);
+    await deactivate(d!).expect(200);
+    const item = await itemOf(a!);
+
+    const refused = await restore(item.id).expect(409);
+    expect(refused.body).toMatchObject({
+      code: 'SECTION_FULL',
+      sectionId: sec.id,
+      sectionName: sec.name,
+      capacity: 2,
+      enrolled: 2,
+    });
+    expect(await studentRow(a!)).toMatchObject({ status: 'INACTIVE' });
+    expect((await itemOf(a!)).restoredAt).toBeNull();
+    // `false` is no override.
+    await code(restoreWith(item.id, { overrideCapacity: false }).expect(409), 'SECTION_FULL');
+
+    await restoreWith(item.id, { overrideCapacity: true }).expect(200);
+    expect(await studentRow(a!)).toMatchObject({ status: 'ACTIVE', deletedAt: null });
+    const [entry] = (await audits('student', a!)).slice(-1);
+    expect(entry).toMatchObject({
+      action: 'UPDATE',
+      actorUserId: s.userIds.admin,
+      newValues: {
+        status: 'ACTIVE',
+        restoredFrom: item.id,
+        capacityOverridden: true,
+        sectionId: sec.id,
+        capacity: 2,
+        enrolled: 2,
+      },
+    });
+
+    // Over its capacity (3 of 2 now): refused too, with the count as it is.
+    const over = await restore((await itemOf(d!)).id).expect(409);
+    expect(over.body).toMatchObject({ code: 'SECTION_FULL', capacity: 2, enrolled: 3 });
+    expect(await studentRow(d!)).toMatchObject({ status: 'INACTIVE' });
+  });
+
+  it('a seat free, or no capacity set: restored without asking, and no override is audited', async () => {
+    const roomy = await sectionOf(2);
+    const [a] = await pupilsIn(roomy.id, 2);
+    await deactivate(a!).expect(200); // 1 of 2
+    // An override sent when the section has room is not recorded as one.
+    await restoreWith((await itemOf(a!)).id, { overrideCapacity: true }).expect(200);
+    const [roomyEntry] = (await audits('student', a!)).slice(-1);
+    expect(roomyEntry!.newValues).not.toHaveProperty('capacityOverridden');
+
+    const none = await sectionOf(null);
+    const [b] = await pupilsIn(none.id, 3);
+    await deactivate(b!).expect(200);
+    await restore((await itemOf(b!)).id).expect(200);
+    expect(await studentRow(b!)).toMatchObject({ status: 'ACTIVE' });
+    const [openEntry] = (await audits('student', b!)).slice(-1);
+    expect(openEntry!.newValues).not.toHaveProperty('capacityOverridden');
+  });
+
+  it('a teacher cannot send the override: a student item is never theirs to restore', async () => {
+    const sec = await sectionOf(1);
+    const [a] = await pupilsIn(sec.id, 1);
+    await deactivate(a!).expect(200);
+    await pupilsIn(sec.id, 1); // full: 1 of 1
+    const item = await itemOf(a!);
+    await code(
+      restoreWith(item.id, { overrideCapacity: true }, s.tokens.teacher).expect(404),
+      'NOT_FOUND',
+    );
+    // One they deactivated as an admin, a teacher since: still an owner's or admin's to restore.
+    const m = await addMember(h, s.tenantId, { roles: ['ADMIN'] });
+    const token = (await otpLogin(h, m.phone)).accessToken;
+    const [b] = await pupilsIn(sec.id, 1);
+    await deactivate(b!, token).expect(200);
+    await http(h)
+      .put(`/staff/${m.userId}/roles`)
+      .set(bearer(s.tokens.owner))
+      .send({ roles: ['TEACHER'] })
+      .expect(200);
+    await code(
+      restoreWith((await itemOf(b!)).id, { overrideCapacity: true }, token).expect(403),
+      'RESTORE_ADMIN_ONLY',
+    );
+    expect(await studentRow(a!)).toMatchObject({ status: 'INACTIVE' });
+    expect(await studentRow(b!)).toMatchObject({ status: 'INACTIVE' });
+  });
+
+  it('two restores at once into one free seat: one restored, the other 409 SECTION_FULL', async () => {
+    const sec = await sectionOf(2);
+    const [, a, b] = await pupilsIn(sec.id, 3);
+    await deactivate(a!).expect(200);
+    await deactivate(b!).expect(200); // 1 of 2: one seat free
+    const [ia, ib] = [await itemOf(a!), await itemOf(b!)];
+    const answers = await Promise.all([restore(ia.id), restore(ib.id, s.tokens.owner)]);
+    expect(answers.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(answers.find((r) => r.status === 409)!.body).toMatchObject({
+      code: 'SECTION_FULL',
+      capacity: 2,
+      enrolled: 2,
+    });
+    const active = await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.enrolment.count({
+        where: { sectionId: sec.id, student: { status: 'ACTIVE', deletedAt: null } },
+      }),
+    );
+    expect(active).toBe(2);
+  });
+
   it('the purge takes a student’s item only: the student row and its history stay', async () => {
     const id = await pupil(12);
     await deactivate(id).expect(200);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '@/lib/api/errors';
 import {
   binCanRestore,
   binKinds,
@@ -7,6 +8,7 @@ import {
   binSeesAll,
   RESTORED_QUERY_ROOTS,
   restoredHref,
+  sectionFullOf,
 } from './recycle-bin';
 
 const ID = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
@@ -132,5 +134,27 @@ describe('the recycle bin: where restored work is', () => {
     expect(
       binRestoreState({ ...item, restoredAt: '2026-07-01T04:00:00.000Z' }, ['ADMIN'], '2026-08-30'),
     ).toBe('restored');
+  });
+});
+
+// The owner's decision of 22 Dec 2026 (7a): a student's restore into a full section is refused
+// with its numbers, and the screen asks "Restore anyway".
+describe('the recycle bin: a full section on a student’s restore', () => {
+  const full = { sectionId: ID, sectionName: 'ক', capacity: 40, enrolled: 41 };
+  const refused = (status: number, code: string | undefined, body: unknown) =>
+    new ApiError(status, code, 'refused', undefined, body);
+
+  it('409 SECTION_FULL gives the section and its numbers', () => {
+    expect(
+      sectionFullOf(refused(409, 'SECTION_FULL', { code: 'SECTION_FULL', message: 'x', ...full })),
+    ).toEqual(full);
+  });
+
+  it('anything else, or a SECTION_FULL without its numbers, is not that question', () => {
+    expect(sectionFullOf(refused(409, 'RESTORE_TAKEN', { code: 'RESTORE_TAKEN' }))).toBeNull();
+    expect(sectionFullOf(refused(422, 'SECTION_FULL', full))).toBeNull();
+    expect(sectionFullOf(refused(409, 'SECTION_FULL', { ...full, capacity: '40' }))).toBeNull();
+    expect(sectionFullOf(refused(409, 'SECTION_FULL', null))).toBeNull();
+    expect(sectionFullOf(new Error('offline'))).toBeNull();
   });
 });
