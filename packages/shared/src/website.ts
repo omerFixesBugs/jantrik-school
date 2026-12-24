@@ -3,6 +3,7 @@
 // nothing is public. The request schemas are in website-schema.ts, the templates in
 // website-templates.ts. No zod here: the site's renderer imports these.
 
+import { isPlainText } from './documents/layout.js';
 import type { FileRef } from './files.js';
 import type { NoticeAudience, NoticeState } from './notices.js';
 import type { ThemePreset } from './themes.js';
@@ -145,6 +146,23 @@ interface ParsedUrl {
   href: string;
 }
 const UrlParser = (globalThis as unknown as { URL: new (input: string) => ParsedUrl }).URL;
+
+/** Characters that print nothing (zero-width spaces and joiners, marks, the BOM). */
+const ZERO_WIDTH = /[\u200b-\u200f\u2060-\u2064\ufeff]/;
+
+/**
+ * The contact e-mail (trimmed): one plain word around an @, with no control, direction or
+ * zero-width character. The CHECK website_settings_contact_email refuses the same, and its
+ * "space" is exactly this \s. The schema and the settings form both use it (no zod here).
+ */
+export function websiteEmailOk(value: string): boolean {
+  return (
+    value.length <= WEBSITE_LIMITS.email &&
+    /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value) &&
+    isPlainText(value, false) &&
+    !ZERO_WIDTH.test(value)
+  );
+}
 
 /**
  * A link's address when it is http or https with a host, else null: anything else (javascript:,

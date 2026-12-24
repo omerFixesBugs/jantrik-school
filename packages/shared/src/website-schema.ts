@@ -15,6 +15,7 @@ import {
   WEBSITE_SOCIAL_NETWORKS,
   WEBSITE_TEMPLATES,
   safeHref,
+  websiteEmailOk,
   websitePageBytes,
   type BiText,
   type WebsiteBlock,
@@ -137,26 +138,12 @@ const phone = z
   )
   .refine((v) => v === null || /^\+?\d{5,15}$/.test(v), { message: 'phone_invalid' });
 
-/** Characters that print nothing (zero-width spaces and joiners, marks, the BOM). */
-const ZERO_WIDTH = /[\u200b-\u200f\u2060-\u2064\ufeff]/;
-
-/**
- * An e-mail address: one plain word around an @ (no control, direction or zero-width character;
- * the CHECK refuses the same, and its "space" is exactly this \s).
- */
+/** An e-mail address (websiteEmailOk, which the settings form uses too). */
 const email = z
   .union([z.null(), z.string()])
   .optional()
   .transform((v) => v?.trim() || null)
-  .refine(
-    (v) =>
-      v === null ||
-      (v.length <= L.email &&
-        /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) &&
-        isPlainText(v, false) &&
-        !ZERO_WIDTH.test(v)),
-    { message: 'email_invalid' },
-  );
+  .refine((v) => v === null || websiteEmailOk(v), { message: 'email_invalid' });
 
 /** PUT /website/settings: the whole form, with the copy's `updatedAt` (null: never saved). */
 export const websiteSettingsSchema = z.strictObject({
