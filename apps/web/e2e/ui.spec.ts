@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { DEMO, passwordLogin } from './helpers';
 
 test('language toggle switches to English and is remembered for the user', async ({ page }) => {
@@ -46,14 +46,16 @@ async function menuChunk(page: Page) {
   let mode: 'pass' | 'fail' | 'hold' = 'pass';
   let held = Promise.resolve();
   let release = () => {};
-  await page.route(/\/_next\/static\/chunks\/.*\.js/, async (route) => {
+  const answer = async (route: Route) => {
     const response = await route.fetch();
     const body = await response.text();
     if (!body.includes('menu-password')) return route.fulfill({ response, body });
     if (mode === 'fail') return route.abort('internetdisconnected');
     await held;
     return route.fulfill({ response, body });
-  });
+  };
+  // A reload drops the chunks still on their way: their routes have nothing left to answer.
+  await page.route(/\/_next\/static\/chunks\/.*\.js/, (route) => answer(route).catch(() => {}));
   return {
     fail: () => {
       mode = 'fail';
@@ -66,6 +68,12 @@ async function menuChunk(page: Page) {
   };
 }
 
+/**
+ * A reload while the menu's chunk is held back: not waiting for the load event, which the chunk
+ * delays when the browser fetches it (idle) before the page has loaded.
+ */
+const reloadHeld = (page: Page) => page.reload({ waitUntil: 'domcontentloaded' });
+
 /** Until its code is here the button is a stand-in, without the id Base UI gives the menu's. */
 const userMenu = (page: Page) => ({
   standIn: page.locator('[data-testid="user-menu"]:not([id])'),
@@ -73,20 +81,29 @@ const userMenu = (page: Page) => ({
   logout: page.getByTestId('logout'),
 });
 
-/** Where the focus settles once the menu opens: the menu itself, or an item (with its test id). */
-async function focusInOpenMenu(page: Page) {
-  const focusAt = () =>
-    page.evaluate(() => {
-      const at = document.activeElement;
-      return `${at?.getAttribute('role')} ${at?.getAttribute('data-testid') ?? ''}`.trim();
-    });
+/**
+ * Where the focus is once the menu opens, as on the menu's own button: on the menu itself after
+ * a pointer, on its first item (the compact layout) after Enter, Space or ArrowDown.
+ */
+const ON_MENU = 'menu';
+const ON_FIRST_ITEM = 'menuitemradio density-compact';
+async function expectMenuFocus(page: Page, where: string) {
   await expect(page.getByTestId('logout')).toBeVisible();
-  await expect.poll(focusAt).toMatch(/^menu/);
-  await page.evaluate(
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const at = document.activeElement;
+        return `${at?.getAttribute('role')} ${at?.getAttribute('data-testid') ?? ''}`.trim();
+      }),
+    )
+    .toBe(where);
+}
+
+/** Two frames: long enough for a menu that would open (Base UI opens on the next frame). */
+const twoFrames = (page: Page) =>
+  page.evaluate(
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   );
-  return focusAt();
-}
 
 test('the user menu loads after the first screen; a press before it arrives opens it as it would have', async ({
   page,
@@ -109,10 +126,12 @@ test('the user menu loads after the first screen; a press before it arrives open
   await expect(reload).toBeVisible();
   await expect(logout).toHaveCount(0);
   chunk.hold();
-  await Promise.all([page.waitForEvent('load'), reload.click()]);
+  await Promise.all([page.waitForEvent('domcontentloaded'), reload.click()]); // as reloadHeld
 
   // A tap while the code is on its way: the wait shows (nothing moves), and the menu opens once
   // the code is here, as a tap on the menu's own button opens it (the focus on the menu itself).
+  await standIn.waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined)); // the name's width
   const box = await standIn.boundingBox();
   await standIn.click();
   await expect(standIn).toHaveAttribute('aria-busy', 'true');
@@ -122,31 +141,29 @@ test('the user menu loads after the first screen; a press before it arrives open
   expect(await standIn.boundingBox()).toEqual(box);
   await expect(logout).toHaveCount(0);
   chunk.release();
-  const tapped = await focusInOpenMenu(page);
-  expect(tapped).toBe('menu');
+  await expectMenuFocus(page, ON_MENU);
   await page.keyboard.press('Escape');
   await expect(logout).toBeHidden();
   await expect(button).toBeFocused();
   await expect(button).toHaveAttribute('aria-expanded', 'false');
   await button.click();
-  expect(await focusInOpenMenu(page)).toBe(tapped);
+  await expectMenuFocus(page, ON_MENU);
   await page.keyboard.press('Escape');
 
   // Enter, and ArrowDown, before the code is here: the menu opens as those keys open it on the
   // menu's own button (an item focused).
   for (const key of ['Enter', 'ArrowDown']) {
     chunk.hold();
-    await page.reload();
+    await reloadHeld(page);
     await standIn.focus();
     await page.keyboard.press(key);
     await expect(standIn).toHaveAttribute('aria-busy', 'true');
     chunk.release();
-    const late = await focusInOpenMenu(page);
-    expect(late, key).toMatch(/^menuitem/);
+    await expectMenuFocus(page, ON_FIRST_ITEM);
     await page.keyboard.press('Escape');
     await expect(button).toBeFocused();
     await page.keyboard.press(key);
-    expect(await focusInOpenMenu(page), key).toBe(late);
+    await expectMenuFocus(page, ON_FIRST_ITEM);
     await page.keyboard.press('Escape');
     await expect(logout).toBeHidden();
   }
@@ -154,35 +171,38 @@ test('the user menu loads after the first screen; a press before it arrives open
   // The code arrives while Space, or a pointer, is still down: the button is not swapped under
   // the press, and the press opens the menu when it ends.
   chunk.hold();
-  await page.reload();
+  await reloadHeld(page);
   await standIn.focus();
   await page.keyboard.down('Space');
   chunk.release();
   await expect(standIn).toHaveAttribute('data-ready', '');
   await page.keyboard.up('Space');
-  const spaced = await focusInOpenMenu(page);
-  expect(spaced).toMatch(/^menuitem/);
+  await expectMenuFocus(page, ON_FIRST_ITEM);
   await page.keyboard.press('Escape');
   await expect(button).toBeFocused();
   await page.keyboard.press('Space');
-  expect(await focusInOpenMenu(page)).toBe(spaced);
+  await expectMenuFocus(page, ON_FIRST_ITEM);
   await page.keyboard.press('Escape');
 
+  // A pointer held down on it, without the focus (taken away mid-press): the press alone keeps it.
   chunk.hold();
-  await page.reload();
+  await reloadHeld(page);
   await standIn.hover();
   await page.mouse.down();
+  await standIn.evaluate((b) => b.blur());
   chunk.release();
   await expect(standIn).toHaveAttribute('data-ready', '');
+  await expect(button).toHaveCount(0);
   await page.mouse.up();
-  expect(await focusInOpenMenu(page)).toBe(tapped);
+  await expectMenuFocus(page, ON_MENU);
   await page.keyboard.press('Escape');
   await expect(logout).toBeHidden();
 });
 
-test('a tap on the user menu stops waiting for its code on a press elsewhere, or after 3 s', async ({
+test('a press on the user menu stops waiting for its code on Escape, a press elsewhere or after 3 s', async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   const chunk = await menuChunk(page);
   const { standIn, button, logout } = userMenu(page);
   chunk.hold();
@@ -196,11 +216,13 @@ test('a tap on the user menu stops waiting for its code on a press elsewhere, or
   await expect(standIn).not.toHaveAttribute('aria-busy');
   chunk.release();
   await expect(button).toBeAttached();
+  await twoFrames(page);
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
   await expect(logout).toHaveCount(0);
 
   // After 3 s, too. The stand-in keeps the focus, so it stays until the focus leaves.
   chunk.hold();
-  await page.reload();
+  await reloadHeld(page);
   await standIn.click();
   await expect(standIn).toHaveAttribute('aria-busy', 'true');
   await expect(standIn).not.toHaveAttribute('aria-busy');
@@ -209,6 +231,20 @@ test('a tap on the user menu stops waiting for its code on a press elsewhere, or
   await expect(logout).toHaveCount(0);
   await page.keyboard.press('Tab');
   await expect(button).toBeAttached();
+  await twoFrames(page);
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await expect(logout).toHaveCount(0);
+
+  // Escape on it, as on the open menu: nothing opens.
+  chunk.hold();
+  await reloadHeld(page);
+  await standIn.focus();
+  await page.keyboard.press('Enter');
+  await expect(standIn).toHaveAttribute('aria-busy', 'true');
+  await page.keyboard.press('Escape');
+  await expect(standIn).not.toHaveAttribute('aria-busy');
+  chunk.release();
+  await expect(standIn).toHaveAttribute('data-ready', '');
   await expect(logout).toHaveCount(0);
 });
 
@@ -238,12 +274,11 @@ test.describe('on a phone', () => {
     await standIn.tap();
     await expect(standIn).toHaveAttribute('aria-busy', 'true');
     chunk.release();
-    const tapped = await focusInOpenMenu(page);
-    expect(tapped).toBe('menu');
+    await expectMenuFocus(page, ON_MENU);
     await page.keyboard.press('Escape');
     await expect(logout).toBeHidden();
     await button.tap();
-    expect(await focusInOpenMenu(page)).toBe(tapped);
+    await expectMenuFocus(page, ON_MENU);
   });
 
   test('if the app never starts, the page says so in Bangla instead of looking dead', async ({
