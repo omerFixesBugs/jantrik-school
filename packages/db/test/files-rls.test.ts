@@ -98,6 +98,7 @@ describe('files and the institute profile (P2)', () => {
       ['a PNG bazar memo', 'BAZAR_MEMO', 'image/png', 10, {}, 'stored_files_mime'],
       ['a PNG diary photo', 'DIARY_IMAGE', 'image/png', 10, {}, 'stored_files_mime'],
       ['a WebP question picture', 'QUESTION_IMAGE', 'image/webp', 10, {}, 'stored_files_mime'],
+      ['a PNG website picture', 'WEBSITE_IMAGE', 'image/png', 10, {}, 'stored_files_mime'],
       ['a photo over 200 KB', 'STUDENT_PHOTO', 'image/jpeg', 204_801, {}, 'stored_files_size'],
       [
         'an applicant photo over 200 KB',
@@ -124,6 +125,14 @@ describe('files and the institute profile (P2)', () => {
         'a question picture over 250 KB',
         'QUESTION_IMAGE',
         'image/png',
+        256_001,
+        {},
+        'stored_files_size',
+      ],
+      [
+        'a website picture over 250 KB',
+        'WEBSITE_IMAGE',
+        'image/webp',
         256_001,
         {},
         'stored_files_size',
@@ -173,6 +182,8 @@ describe('files and the institute profile (P2)', () => {
       ['DIARY_IMAGE', 'image/jpeg', 256_000],
       ['QUESTION_IMAGE', 'image/png', 256_000],
       ['QUESTION_IMAGE', 'image/jpeg', 256_000],
+      ['WEBSITE_IMAGE', 'image/webp', 256_000],
+      ['WEBSITE_IMAGE', 'image/jpeg', 256_000],
     ])('accepts a %s (%s) of exactly its cap', async (kind, mime, size) => {
       await expect(putFile(a, kind, mime, size)).resolves.toMatch(/^[0-9a-f-]{36}$/);
     });

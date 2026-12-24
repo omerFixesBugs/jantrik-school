@@ -239,6 +239,12 @@ export const AUDIT_ENTITIES = {
   // listed, like the device IDs' own entries would be: no money and no marks).
   person_card: 'NOT_YET_LISTED',
   person_cards_batch: 'NOT_YET_LISTED',
+  // Item 8c: the website draft (its settings, a page's text, a public notice, a picture; 2 years
+  // once listed: no money and no marks).
+  website_settings: 'NOT_YET_LISTED',
+  website_page: 'NOT_YET_LISTED',
+  website_post: 'NOT_YET_LISTED',
+  website_gallery_item: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

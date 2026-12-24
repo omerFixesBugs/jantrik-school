@@ -107,6 +107,11 @@ describe('schema safety net', () => {
         'device_log_imports',
         // Phase 2 item 9b-1: RFID cards.
         'person_cards',
+        // Item 8c: the institute website.
+        'website_settings',
+        'website_pages',
+        'website_posts',
+        'website_gallery_items',
         'staff_attendance_days',
         'stored_files',
         'stored_file_usage',
