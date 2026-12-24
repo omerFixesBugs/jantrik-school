@@ -628,12 +628,12 @@ What is deferred today:
   key on it opens the menu once the code arrives, as that press opens the real one (a tap puts the
   focus on the menu, a key on an item): the real button takes over the focus and gets the same
   press. The wait shows as `aria-busy` and, after 300 ms, a ring around the avatar (CSS, nothing
-  moves); it is given up after 3 s or on a press or focus elsewhere. The swap never happens under a
-  press or under a focus with nothing to open. If the code cannot load, the press says so (from the
-  second failure in a row with a reload, as a release may have removed the old code) and the next
-  one tries again. The sidebar's leave count and the connection screen's diary drafts also stopped
-  pulling in modules they do not use (`lib/staff-leave-keys.ts`, `diary-values.ts` in
-  `@jantrik/shared`).
+  moves); it is given up on Escape, after 3 s, or on a press or focus elsewhere. The swap never
+  happens under a press or under a focus with nothing to open. If the code cannot load, the press
+  says so (from the second failure in a row with a reload, as a release may have removed the old
+  code) and the next one tries again. The sidebar's leave count and the connection screen's diary
+  drafts also stopped pulling in modules they do not use (`lib/staff-leave-keys.ts`,
+  `diary-values.ts` in `@jantrik/shared`).
 - **No paint costs on phones:** the canvas is a fixed layer without blur, coaching glass has no
   backdrop filter, hover lifts only on hover-capable pointers.
 - **Theme CSS** is inlined once (under 28 KB) so there is no theme request and no flash.
