@@ -1205,7 +1205,9 @@ NID.
 
 ## Item 8c. Institute website builder
 
-**Plan only (this PR is Tier A). The build is Tier B, then Tier C, size L.**
+**Plan only (this PR is Tier A). The build is Tier B, then Tier C, size L.** Phase 1 of the build
+(the editor and an in-app preview, nothing public), the later phases and P2-8c.13 to P2-8c.20:
+[website-builder.md](website-builder.md).
 
 - **Tier B, the editor:** OWNER/ADMIN write the site inside the app (pages, public notices,
   people, a gallery, settings), from templates kept as data, with a preview in the app. Tenant
