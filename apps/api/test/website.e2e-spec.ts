@@ -155,6 +155,19 @@ describe('website builder', () => {
       });
       expect(res.status, field).toBe(400);
     }
+    // A page past its byte budget (under the 100 KB body limit, P8-x6) is a 400 that says so.
+    const big = Array.from({ length: 28 }, () => ({
+      type: 'text',
+      text: { bn: 'ক'.repeat(1100), en: '' },
+    }));
+    const tooBig = await admin().patch('/website/pages/ABOUT', {
+      blocks: big,
+      updatedAt: about.updatedAt,
+    });
+    expect(tooBig.status).toBe(400);
+    expect(tooBig.body.errors).toContainEqual(
+      expect.objectContaining({ path: 'blocks', message: 'page_too_big' }),
+    );
     const unknownPicture = await admin().patch('/website/pages/ABOUT', {
       blocks: [{ type: 'image', itemId: '0193f5e0-0000-7000-8000-000000000001' }],
       updatedAt: about.updatedAt,
@@ -247,15 +260,47 @@ describe('website builder', () => {
       menu: ['NOTICES', 'ABOUT', 'ADMISSION', 'GALLERY:hidden', 'CONTACT'],
     });
     // Back to the defaults' order and the classic look, from the saved copy.
-    await owner()
-      .put('/website/settings', {
-        ...body,
-        template: 'CLASSIC',
-        menu: menu(),
-        updatedAt: saved.updatedAt,
-      })
-      .expect(200);
+    const back = (
+      await owner()
+        .put('/website/settings', {
+          ...body,
+          template: 'CLASSIC',
+          menu: menu(),
+          updatedAt: saved.updatedAt,
+        })
+        .expect(200)
+    ).body as WebsiteSettingsView;
     expect(await audits(row.id)).toHaveLength(2);
+    // A save that changes only the menu moves the copy's time too: a second person saving from
+    // the older copy is STALE, never quietly undoing the menu.
+    const menuOnly = (
+      await admin()
+        .put('/website/settings', {
+          ...body,
+          template: 'CLASSIC',
+          menu: menu(['CONTACT']),
+          updatedAt: back.updatedAt,
+        })
+        .expect(200)
+    ).body as WebsiteSettingsView;
+    expect(menuOnly.updatedAt).not.toBe(back.updatedAt);
+    expect(menuOnly.menu.find((m) => m.kind === 'CONTACT')).toEqual({
+      kind: 'CONTACT',
+      inMenu: false,
+    });
+    const fromOld = await owner().put('/website/settings', {
+      ...body,
+      template: 'CLASSIC',
+      menu: menu(),
+      updatedAt: back.updatedAt,
+    });
+    expect(fromOld.status).toBe(409);
+    expect(fromOld.body.code).toBe('STALE');
+    const entries3 = await audits(row.id);
+    expect(entries3).toHaveLength(3);
+    expect(entries3[2]!.newValues).toEqual({
+      menu: ['ABOUT', 'ADMISSION', 'NOTICES', 'GALLERY', 'CONTACT:hidden'],
+    });
   });
 
   it('public notices: written, edited from the copy, deleted; each audited', async () => {
@@ -274,9 +319,28 @@ describe('website builder', () => {
     await admin()
       .post('/website/posts', { title: { bn: '' }, body: { bn: 'x' }, postedOn: today })
       .expect(400);
+    // A day outside the CHECK's 2000–2100 is a 400, never a database error.
+    for (const postedOn of ['1999-12-31', '2101-01-01']) {
+      await admin()
+        .post('/website/posts', { title: { bn: 'ক' }, body: { bn: 'খ' }, postedOn })
+        .expect(400);
+      await admin()
+        .patch(`/website/posts/${made.id}`, { postedOn, updatedAt: made.updatedAt })
+        .expect(400);
+    }
+    // An edit of the title alone keeps the pin (a field not sent is left as it is).
+    const retitled = (
+      await admin()
+        .patch(`/website/posts/${made.id}`, {
+          title: { bn: 'বার্ষিক ক্রীড়া প্রতিযোগিতা', en: 'Sports day' },
+          updatedAt: made.updatedAt,
+        })
+        .expect(200)
+    ).body as WebsitePostView;
+    expect(retitled).toMatchObject({ pinned: true, title: { bn: 'বার্ষিক ক্রীড়া প্রতিযোগিতা' } });
     const edited = (
       await owner()
-        .patch(`/website/posts/${made.id}`, { pinned: false, updatedAt: made.updatedAt })
+        .patch(`/website/posts/${made.id}`, { pinned: false, updatedAt: retitled.updatedAt })
         .expect(200)
     ).body as WebsitePostView;
     expect(edited.pinned).toBe(false);
@@ -293,21 +357,29 @@ describe('website builder', () => {
     ).body as WebsitePostView;
     await http(h).delete(`/website/posts/${gone.id}`).set(bearer(s.admin)).expect(204);
     await admin().get(`/website/posts/${gone.id}`).expect(404);
-    expect((await audits(made.id)).map((a) => a.action)).toEqual(['CREATE', 'UPDATE']);
+    expect((await audits(made.id)).map((a) => a.action)).toEqual(['CREATE', 'UPDATE', 'UPDATE']);
     expect((await audits(gone.id)).map((a) => a.action)).toEqual(['CREATE', 'DELETE']);
-    expect((await audits(made.id))[1]!.newValues).toEqual({ pinned: false });
+    expect((await audits(made.id))[1]!.newValues).toEqual({
+      title: { bn: 'বার্ষিক ক্রীড়া প্রতিযোগিতা', en: 'Sports day' },
+    });
+    expect((await audits(made.id))[2]!.newValues).toEqual({ pinned: false });
   });
 
-  it('copy from a notice: its text only, today, once; never a withdrawn one or another’s', async () => {
+  it('copy from a notice: its text only, today, once; only one that is out, for everyone', async () => {
     const notice = (
       await admin()
         .post('/notices', {
           title: 'পরীক্ষার সময়সূচি',
           body: 'বার্ষিক পরীক্ষা ১০ ডিসেম্বর শুরু।\nসবাইকে সময়মতো আসতে হবে।',
-          audience: 'STAFF',
+          audience: 'GUARDIANS',
         })
         .expect(201)
     ).body as NoticeManageItem;
+    // A draft stays inside the app (P2-8c.17).
+    const draft = await admin().post(`/website/posts/from-notice/${notice.id}`);
+    expect(draft.status).toBe(422);
+    expect(draft.body.code).toBe('NOTICE_NOT_PUBLISHED');
+    await admin().post(`/notices/${notice.id}/publish`, {}).expect(200);
     const copied = (await admin().post(`/website/posts/from-notice/${notice.id}`).expect(201))
       .body as WebsitePostView;
     expect(copied).toMatchObject({
@@ -335,6 +407,21 @@ describe('website builder', () => {
     const refused = await admin().post(`/website/posts/from-notice/${withdrawn.id}`);
     expect(refused.status).toBe(422);
     expect(refused.body.code).toBe('NOTICE_WITHDRAWN');
+    // A staff-only notice, published, stays inside the app too.
+    const staffOnly = (
+      await admin()
+        .post('/notices', { title: 'শিক্ষকদের সভা', body: 'বিকেল ৩টায়', audience: 'STAFF' })
+        .expect(201)
+    ).body as NoticeManageItem;
+    await admin().post(`/notices/${staffOnly.id}/publish`, {}).expect(200);
+    const narrow = await admin().post(`/website/posts/from-notice/${staffOnly.id}`);
+    expect(narrow.status).toBe(422);
+    expect(narrow.body.code).toBe('NOTICE_NOT_FOR_ALL');
+    expect(
+      await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.websitePost.count({ where: { noticeId: { in: [staffOnly.id, withdrawn.id] } } }),
+      ),
+    ).toBe(0);
     // Another institute's notice does not exist here; a teacher may not copy.
     const theirs = (
       await api(h, other.admin)
@@ -499,7 +586,8 @@ describe('website builder', () => {
         social: [{ network: 'FACEBOOK', url: 'https://facebook.com/school' }],
       },
       description: { bn: 'একটি আদর্শ বিদ্যালয়', en: '' },
-      menu: ['HOME', 'ABOUT', 'ADMISSION', 'NOTICES', 'GALLERY', 'CONTACT'],
+      // CONTACT left the menu in the settings test; its page stays in the snapshot.
+      menu: ['HOME', 'ABOUT', 'ADMISSION', 'NOTICES', 'GALLERY'],
       admissionPath: `/apply/${s.slug}`,
     });
     expect(snap.theme.preset).toBe('SCHOOL');
@@ -512,7 +600,7 @@ describe('website builder', () => {
       ['CONTACT', 'contact'],
     ]);
     expect(snap.posts.map((p) => p.title.bn)).toEqual(
-      expect.arrayContaining(['বার্ষিক ক্রীড়া', 'পরীক্ষার সময়সূচি']),
+      expect.arrayContaining(['বার্ষিক ক্রীড়া প্রতিযোগিতা', 'পরীক্ষার সময়সূচি']),
     );
     expect(snap.pictures).toEqual([
       expect.objectContaining({

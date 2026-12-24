@@ -5,6 +5,7 @@ import {
   WEBSITE_PAGE_PATHS,
   WEBSITE_SNAPSHOT_VERSION,
   WEBSITE_TEMPLATE_TOKENS,
+  canonicalJson,
   websiteBlockSchema,
   websiteStarterPages,
   type BiText,
@@ -195,7 +196,8 @@ export class WebsiteService {
         newValues['title'] = { bn: input.title.bn, en: titleEn };
       }
     }
-    if (input.blocks && JSON.stringify(input.blocks) !== JSON.stringify(oldBlocks)) {
+    // jsonb reads back with its own key order: compare key-sorted.
+    if (input.blocks && canonicalJson(input.blocks) !== canonicalJson(oldBlocks)) {
       await this.checkPictures(input.blocks);
       data.blocks = input.blocks as unknown as Prisma.InputJsonValue;
       oldValues['blocks'] = blockCounts(oldBlocks);
@@ -303,14 +305,23 @@ export class WebsiteService {
     const newValues: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(fields)) {
       const was = before ? (before as Record<string, unknown>)[key] : undefined;
-      if (!before || JSON.stringify(was ?? null) !== JSON.stringify(value ?? null)) {
+      if (!before || canonicalJson(was ?? null) !== canonicalJson(value ?? null)) {
         if (before) oldValues[key] = was ?? null;
         newValues[key] = value ?? null;
       }
     }
 
+    const pages = await this.ensurePages();
+    const menuBefore = pages
+      .filter((p) => p.kind !== 'HOME')
+      .map((p) => `${p.kind}${p.inMenu ? '' : ':hidden'}`);
+    const menuAfter = input.menu.map((m) => `${m.kind}${m.inMenu ? '' : ':hidden'}`);
+    const menuChanged = menuBefore.join() !== menuAfter.join();
+
+    // The settings row is the form's copy: any change, the menu's too, moves its `updated_at`,
+    // so a second person saving from an older copy is 409 STALE rather than undoing this.
     const row = before
-      ? Object.keys(newValues).length > 0
+      ? Object.keys(newValues).length > 0 || menuChanged
         ? await tx.websiteSettings.update({
             where: { id: before.id },
             data: { ...fields, updatedById: this.userId },
@@ -320,7 +331,6 @@ export class WebsiteService {
           data: { tenantId: this.tenantId, ...fields, updatedById: this.userId },
         });
 
-    const pages = await this.ensurePages();
     // Before the first save the pages were made from the default template.
     const templateChanged = (before?.template ?? 'CLASSIC') !== input.template;
     if (templateChanged) {
@@ -337,11 +347,7 @@ export class WebsiteService {
         });
       }
     }
-    const menuBefore = pages
-      .filter((p) => p.kind !== 'HOME')
-      .map((p) => `${p.kind}${p.inMenu ? '' : ':hidden'}`);
-    const menuAfter = input.menu.map((m) => `${m.kind}${m.inMenu ? '' : ':hidden'}`);
-    if (menuBefore.join() !== menuAfter.join()) {
+    if (menuChanged) {
       for (const [i, entry] of input.menu.entries()) {
         const page = pages.find((p) => p.kind === entry.kind)!;
         if (page.sortOrder !== i + 1 || page.inMenu !== entry.inMenu) {

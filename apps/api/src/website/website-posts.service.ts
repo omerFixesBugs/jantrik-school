@@ -3,6 +3,7 @@ import type { Prisma } from '@jantrik/db';
 import {
   WEBSITE_LIMITS,
   dateToDb,
+  noticeCopyRefusal,
   todayAt,
   type CreateWebsitePost,
   type IsoDate,
@@ -23,6 +24,13 @@ import { WebsiteService } from './website.service.js';
 const CONTROLS_IN_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 // eslint-disable-next-line no-control-regex
 const CONTROLS_IN_LINE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g;
+
+/** Why a notice stays off the website (P2-8c.17), in the API's English. */
+const REFUSAL_TEXT = {
+  NOTICE_WITHDRAWN: 'A withdrawn notice cannot go on the website',
+  NOTICE_NOT_PUBLISHED: 'Only a published notice can go on the website',
+  NOTICE_NOT_FOR_ALL: 'Only a notice for everyone or all guardians can go on the website',
+} as const;
 
 /** The first `max` characters (whole code points). */
 const cut = (v: string, max: number) => [...v].slice(0, max).join('').trim();
@@ -97,15 +105,16 @@ export class WebsitePostsService {
   }
 
   /**
-   * POST /website/posts/from-notice/:noticeId: a notice the notices screen shows OWNER/ADMIN,
-   * not withdrawn, copied as text (its title and body become the Bangla side; P2-8c.17). One
-   * post per notice; later edits of either never reach the other.
+   * POST /website/posts/from-notice/:noticeId: a notice that is out (published, its time come,
+   * never withdrawn) and addressed to everyone or all guardians with no class narrowing it, copied
+   * as text (its title and body become the Bangla side; P2-8c.17). Anything else stays inside
+   * the app: 422 NOTICE_WITHDRAWN, NOTICE_NOT_PUBLISHED or NOTICE_NOT_FOR_ALL. One post per
+   * notice; later edits of either never reach the other.
    */
   async fromNotice(noticeId: string): Promise<WebsitePostView> {
     const notice = await this.notices.manageOne(noticeId);
-    if (notice.status === 'WITHDRAWN') {
-      throw apiError(422, 'NOTICE_WITHDRAWN', 'A withdrawn notice cannot go on the website');
-    }
+    const refusal = noticeCopyRefusal(notice);
+    if (refusal) throw apiError(422, refusal, REFUSAL_TEXT[refusal]);
     await this.assertRoom();
     const tx = this.db.tx;
     const copied = await tx.websitePost.findFirst({ where: { noticeId }, select: { id: true } });
