@@ -165,6 +165,13 @@ function encodersFor(kind: StoredFileKind): { flatten: boolean; encoders: Encode
       // A diagram printed on a paper (phase 2 item 2a, P2-2.3): on white, a PNG keeps its lines
       // sharp; a photo that will not fit as a PNG becomes a JPEG.
       return { flatten: true, encoders: [png(256), ...[85, 75, 65, 55, 45].map(jpeg)] };
+    case 'WEBSITE_IMAGE':
+      // A picture on the institute's website (item 8c, P2-8c.12): a photo seen on phones; WebP is
+      // smaller at the same look; a JPEG only when no WebP fits. On white, like a printed photo.
+      return {
+        flatten: true,
+        encoders: [...[80, 72, 64, 56, 48].map(webp), ...[70, 55, 45].map(jpeg)],
+      };
     case 'DOCUMENT_ASSET':
       // P8 (the document designer) decides how its assets are processed; nothing uploads one yet.
       throw new Error('DOCUMENT_ASSET uploads are not supported yet');

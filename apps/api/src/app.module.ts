@@ -47,6 +47,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
 import { PromotionModule } from './promotion/promotion.module.js';
 import { LibraryModule } from './library/library.module.js';
 import { TransportModule } from './transport/transport.module.js';
+import { WebsiteModule } from './website/website.module.js';
 import { AssetsModule } from './assets/assets.module.js';
 import { LogRetentionModule } from './retention/log-retention.module.js';
 import { RedisModule } from './redis/redis.module.js';
@@ -127,6 +128,8 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     TransportModule,
     // Phase 2 item 6: the asset register (docs/assets.md).
     AssetsModule,
+    // Item 8c: the institute website builder, phase 1 (docs/website.md): nothing public.
+    WebsiteModule,
     DocumentsModule,
     ExportsModule,
     ExitsModule,

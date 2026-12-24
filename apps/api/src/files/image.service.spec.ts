@@ -210,6 +210,29 @@ describe('processImage', () => {
     expect(photo.bytes.length).toBeLessThanOrEqual(250 * 1024);
   });
 
+  it('a website picture (P2-8c.12) is a WebP within 1600 px and 250 KB, on white', async () => {
+    // A smooth photo with a transparent corner: WebP, shrunk into the box, flattened onto white.
+    const gradient = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="3200" height="2400"><defs><linearGradient id="g"><stop offset="0" stop-color="#1a7f5a"/><stop offset="1" stop-color="#f4c430"/></linearGradient></defs><rect x="200" y="200" width="3000" height="2200" fill="url(#g)"/></svg>`,
+    );
+    const photo = await processImage('WEBSITE_IMAGE', await sharp(gradient).png().toBuffer());
+    expect(photo.mime).toBe('image/webp');
+    expect([photo.width, photo.height]).toEqual([1600, 1200]);
+    expect(photo.bytes.length).toBeLessThanOrEqual(250 * 1024);
+    const corner = await sharp(photo.bytes)
+      .extract({ left: 0, top: 0, width: 1, height: 1 })
+      .raw()
+      .toBuffer();
+    expect([...corner].slice(0, 3).every((v) => v > 245)).toBe(true);
+    // Noise that no WebP fits still ends within the cap, as WebP or JPEG.
+    const noisy = await processImage(
+      'WEBSITE_IMAGE',
+      await noise(3000, 4000, 3).jpeg({ quality: 95 }).toBuffer(),
+    );
+    expect(['image/webp', 'image/jpeg']).toContain(noisy.mime);
+    expect(noisy.bytes.length).toBeLessThanOrEqual(250 * 1024);
+  });
+
   it('a signature is a PNG within 600 × 240', async () => {
     const out = await processImage('SIGNATURE', await noise(1200, 400).jpeg().toBuffer());
     expect(out.mime).toBe('image/png');
