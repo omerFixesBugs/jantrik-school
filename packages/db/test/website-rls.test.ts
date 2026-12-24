@@ -355,6 +355,29 @@ describe('website RLS', () => {
         /website_settings_contact_email/,
       ],
       [
+        'an e-mail with a zero-width space',
+        () => settings(c, { contactEmail: 'office\u200b@school.org' }),
+        /website_settings_contact_email/,
+      ],
+      [
+        'an e-mail with U+0085',
+        () => settings(c, { contactEmail: 'office\u0085@school.org' }),
+        /website_settings_contact_email/,
+      ],
+      [
+        'an e-mail with a no-break space',
+        () => settings(c, { contactEmail: 'office\u00a0@school.org' }),
+        /website_settings_contact_email/,
+      ],
+      [
+        'blocks over 100 000 bytes',
+        () =>
+          page(c, {
+            blocks: Array(12).fill({ type: 'text', text: { bn: 'ক'.repeat(3000), en: '' } }),
+          }),
+        /website_pages_blocks/,
+      ],
+      [
         'an empty address',
         () => settings(c, { contactAddressBn: ' ' }),
         /website_settings_contact_address/,
@@ -392,5 +415,16 @@ describe('website RLS', () => {
         blocks: [{ type: 'text', text: { bn: '<script>alert(1)</script>', en: '' } }],
       }),
     ).resolves.toBeTruthy();
+    // A page at the schema's byte budget (WEBSITE_LIMITS.pageBytes, 90 000 bytes of JSON) with
+    // the most separators jsonb's text can add (30 lists of 20 items) still fits the CHECK.
+    const item = { bn: 'ক'.repeat(40), en: 'a'.repeat(8) };
+    const lists = Array.from({ length: 30 }, () => ({ type: 'list', items: Array(20).fill(item) }));
+    const bytes = Buffer.byteLength(JSON.stringify(lists));
+    expect(bytes).toBeGreaterThan(85_000);
+    expect(bytes).toBeLessThanOrEqual(90_000);
+    await expect(page(c, { kind: 'GALLERY', sortOrder: 4, blocks: lists })).resolves.toBeTruthy();
+    // An e-mail the schema takes (plain letters, Bangla too) the CHECK takes.
+    const d = await side();
+    await expect(settings(d, { contactEmail: 'অফিস@বিদ্যালয়.বাংলা' })).resolves.toBeTruthy();
   });
 });
