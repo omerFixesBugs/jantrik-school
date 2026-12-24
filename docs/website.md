@@ -24,9 +24,11 @@ institute's own pages and the students-by-class block. See the plan for both lis
 
 - **Six fixed pages**: home, about, admission, notices, gallery, contact. Each is a name (bn, en)
   and a list of **blocks** (at most 30): heading, text, picture (one of the gallery's), list,
-  link, contact details, a list of the website's notices, a row of gallery pictures. The pages
-  are made from the template on the first read (P2-8c.16); a page nobody has edited follows a
-  template change, an edited one keeps its texts.
+  link, contact details, a list of the website's notices, a row of gallery pictures; together at
+  most 90 000 bytes, which the editor shows as one types (P2-8c.19). A picture block whose
+  picture was deleted from the gallery is marked on the block (choose another or remove it). The
+  pages are made from the template on the first read (P2-8c.16); a page nobody has edited follows
+  a template change, an edited one keeps its texts.
 - **Content is data** (P2-8c.4): plain text with line breaks, no HTML, scripts, embeds or custom
   CSS. A link is clickable only to http or https (`safeHref`: the schema refuses others, and the
   renderer checks again and shows anything else as text). The map is a link. The renderer
@@ -35,7 +37,9 @@ institute's own pages and the students-by-class block. See the plan for both lis
 - **Admission** (P2-8c.8): the page's text and an "অনলাইনে আবেদন করুন" button to
   `/apply/<slug>`, the existing application page (it says whether applications are open).
 - **The website's notices**: written on `/website/posts`, or copied from the notice board (text
-  only, today, not pinned; a withdrawn notice cannot be copied; each notice once: P2-8c.17).
+  only, today, not pinned; each notice once). Only a published notice for everyone or all
+  guardians can be copied: never a draft, a scheduled notice, a staff notice, one for some
+  classes or sections, or a withdrawn one (P2-8c.17). A post's date is 2000 to 2100.
   Important ones first, then the newest. They never reach the notice board, nor it them.
 - **Gallery**: pictures in albums, with captions (P2-8c.12): a `WEBSITE_IMAGE` file each (WebP,
   JPEG as a fallback, within 1600 px and 250 KB, on white), counted in the institute's storage,
@@ -69,8 +73,10 @@ All under `/website`, `@RequireModule('CORE')`, `@Roles('OWNER', 'ADMIN')`: `GET
 `PATCH|DELETE gallery/:id`, `GET gallery/:id/image` (private, no-cache); `GET preview`. Edits send
 `updatedAt` (409 `STALE`); every write is audited (`website_settings`, `website_page`,
 `website_post`, `website_gallery_item`). Codes: `STALE`, `POSTS_FULL` (500), `PICTURES_FULL`
-(300), `NOTICE_COPIED`, `NOTICE_WITHDRAWN`, `NOTICE_EMPTY`, `PICTURE_NOT_FOUND`, and the image
-codes of the files module.
+(300), `NOTICE_COPIED`, `NOTICE_NOT_PUBLISHED`, `NOTICE_NOT_FOR_ALL`, `NOTICE_WITHDRAWN`,
+`NOTICE_EMPTY`, `PICTURE_NOT_FOUND`, the 400 messages `page_too_big` (a page over 90 000 bytes of
+blocks, under the 100 KB body limit, P8-x6) and `date_out_of_range`, and the image codes of the
+files module.
 
 ## Tests
 

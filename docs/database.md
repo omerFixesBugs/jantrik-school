@@ -2619,23 +2619,28 @@ columns on `attendance_settings`. No policy, grant or function of an existing ta
 
 ### The institute website (phase 2 item 8c, docs/website.md)
 
-Two migrations. `20261224013105_stored_file_kind_website_image` adds `WEBSITE_IMAGE` to
+Three migrations. `20261224013105_stored_file_kind_website_image` adds `WEBSITE_IMAGE` to
 `stored_file_kind`, alone (a new enum value cannot be used in the transaction that adds it).
 `20261224013244_website_builder`: the enums `website_template` (CLASSIC, MODERN) and
 `website_page_kind` (HOME, ABOUT, ADMISSION, NOTICES, GALLERY, CONTACT) and four tenant tables.
 Forced RLS with the wrapped `tenant_isolation` policy and `UNIQUE (tenant_id, id)` on all four;
 every key `ON DELETE RESTRICT ON UPDATE RESTRICT`. No role, definer function or policy for
 anyone but `jantrik_app`: nothing here is readable without a login (the public part is phase 3,
-Tier C).
+Tier C). `20261224024735_website_checks` re-makes two CHECKs to match the schema
+(`website_pages_blocks`, `website_settings_contact_email`, below).
 
 - **`website_settings`**: one row per institute (`UNIQUE (tenant_id)`), written on the first
   save: `template`, `theme_preset` (NULL: the institute's app theme), `contact_address_bn/_en`
-  (1–300, line breaks allowed), `contact_phone` (`^\+?[0-9]{5,15}$`), `contact_email` (≤ 254),
+  (1–300, line breaks allowed), `contact_phone` (`^\+?[0-9]{5,15}$`), `contact_email` (≤ 254;
+  one word around an @ with no JS-`\s` space, and no control, bidi or zero-width character:
+  `20261224024735_website_checks`, so nothing the schema accepts fails it, U+0085 included),
   `map_url` (`^https?://[^[:space:]]+$`, ≤ 500), `social_links` (a JSON array of at most 5),
   `search_description_bn/_en` (1–300), `updated_by_id`. Grants `SELECT, INSERT` and UPDATE of
   those columns and `updated_at`; no DELETE.
 - **`website_pages`**: `kind` (`UNIQUE (tenant_id, kind)`), `title_bn` (1–60) and `title_en`,
-  `blocks` (a JSON array of at most 30, at most 400 000 bytes; its shape is the shared
+  `blocks` (a JSON array of at most 30, at most 100 000 bytes since
+  `20261224024735_website_checks`; the schema allows 90 000 bytes of its JSON, under the 100 KB
+  body limit, P8-x6; its shape is the shared
   `websiteBlockSchema`), `sort_order` (0–20), `in_menu`, `updated_by_id` (NULL until a person
   edits the page: a template change re-makes only such pages). `website_pages_home`: HOME is
   first and in the menu. Made from the template on the first read (no backfill). Grants `SELECT,

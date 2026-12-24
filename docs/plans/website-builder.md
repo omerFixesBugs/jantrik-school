@@ -84,16 +84,28 @@ Results by roll stay off (asked in phase2.md).
 - **P2-8c.16 Changing the template.** Default: the template is the layout and the starter pages.
   Pages are made from it on the first read; a page nobody has edited yet (`updated_by_id` NULL)
   follows a template change, an edited page keeps its texts.
-- **P2-8c.17 Copy from a notice.** Default: any notice the notices screen shows OWNER/ADMIN
-  except a withdrawn one (422 NOTICE_WITHDRAWN); text only: the notice's title and body become the
-  post's Bangla title and body (a notice has one language), today's date, not pinned. One post per
-  notice (409 NOTICE_COPIED); later edits of either never reach the other.
+- **P2-8c.17 Copy from a notice.** Default (changed in review): only a notice that is already
+  out to everyone: published (its publish time has passed; `noticeState` PUBLISHED or EXPIRED)
+  and addressed to everyone or all guardians (audience `ALL` or `GUARDIANS`, with no class or
+  section targets). The picker lists only those and says so in words; the API refuses the rest
+  with 422 `NOTICE_NOT_PUBLISHED` (a draft or a scheduled notice), `NOTICE_NOT_FOR_ALL` (`STAFF`,
+  or targeted to some classes or sections) or `NOTICE_WITHDRAWN` (shared `noticeCopyRefusal`).
+  The posts become public in phase 3, so a draft, a staff notice or one meant for some classes
+  must never get there by a copy. Alternative for the owner: list every notice, show its audience
+  and state, and ask to confirm. Text only: the notice's title and body become the post's Bangla
+  title and body (a notice has one language), today's date, not pinned. One post per notice (409
+  NOTICE_COPIED); later edits of either never reach the other.
 - **P2-8c.18 Contact.** Default: name, address, phone, e-mail and logo come from the institute
   profile (the registered name when it has none); the settings may override the address, phone
   and e-mail. The map is an http(s) link (a maps share link), never an embed. Social links:
   Facebook, YouTube, Instagram, X and LinkedIn, each once, https only.
 - **P2-8c.19 Limits.** Default: 30 blocks a page, 500 posts, 300 pictures (P2-8c.12); text blocks
-  up to 3000 characters a language, a post's body up to 5000 (as a notice).
+  up to 3000 characters a language, a post's body up to 5000 (as a notice). A page's blocks take
+  at most 90 000 bytes of JSON (`WEBSITE_LIMITS.pageBytes`, 400 `page_too_big`), under the API's
+  100 KB body limit (P8-x6): 30 full Bangla blocks would be about 270 KB a language. The editor
+  shows the size as one types, warns past 80 % and does not send a page over it; the CHECK allows
+  100 000 bytes (the stored jsonb text adds a space after each `:` and `,`). A post's date is
+  2000-01-01 to 2100-12-31, as its CHECK.
 - **P2-8c.20 Pictures in the preview.** Default: read through an OWNER/ADMIN route
   (`GET /website/gallery/:id/image`, `Cache-Control: private`), as every stored file today; the
   public image route is phase 3.
