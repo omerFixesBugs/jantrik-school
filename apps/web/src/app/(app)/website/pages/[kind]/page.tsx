@@ -4,6 +4,7 @@ import { useMutation } from '@tanstack/react-query';
 import {
   WEBSITE_LIMITS,
   WEBSITE_PAGE_PATHS,
+  formatCount,
   isPlainText,
   isWebsitePageKind,
   pickText,
@@ -204,7 +205,10 @@ function PageForm({
           role={size.over ? 'alert' : undefined}
           data-testid="website-page-size"
         >
-          {t('pageSize', { kb: kilobytes(size.bytes), max: kilobytes(size.max) })}
+          {t('pageSize', {
+            kb: formatCount(kilobytes(size.bytes), locale),
+            max: formatCount(kilobytes(size.max), locale),
+          })}
           {size.over ? ` ${t('pageTooBig')}` : size.near ? ` ${t('pageNear')}` : ''}
         </p>
       </SectionCard>
