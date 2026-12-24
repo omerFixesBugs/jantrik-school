@@ -248,6 +248,12 @@ export const ROUTE_MESSAGES = {
   /** The asset register (phase 2 item 6): the list, an asset, labels, summary, settings. */
   assets: ['assets', 'setup'],
 
+  /**
+   * The website builder (phase 2 item 8c): the overview, a page's blocks, the public notices, the
+   * gallery, the settings and the preview (the site's own words come from packages/shared).
+   */
+  website: ['website', 'setup'],
+
   /** Daily lesson evaluation (build program item 2): the sheet and its print. */
   lessonEval: ['lessonEval.common', 'lessonEval.print', 'lessonEval.sheet'],
 

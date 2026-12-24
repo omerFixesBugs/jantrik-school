@@ -13,6 +13,7 @@ import {
   ReceiptTextIcon,
   CalendarCheckIcon,
   HandHeartIcon,
+  HouseIcon,
   IdCardIcon,
   LayoutDashboardIcon,
   LibraryBigIcon,
@@ -57,7 +58,8 @@ export type NavKey =
   | 'documents'
   | 'setup'
   | 'plan'
-  | 'staff';
+  | 'staff'
+  | 'website';
 
 /** Sidebar groups, in display order. */
 export type NavGroup = 'overview' | 'academic' | 'accounts' | 'admin';
@@ -340,6 +342,17 @@ export const NAV_ITEMS: NavItem[] = [
     key: 'staff',
     href: '/staff',
     icon: UserCogIcon,
+    group: 'admin',
+    module: 'CORE',
+    roles: ['OWNER', 'ADMIN'],
+  },
+  {
+    // The institute website builder (phase 2 item 8c, docs/website.md): the editor and its preview
+    // behind the login, nothing public yet; module CORE, OWNER/ADMIN (P2-8c.9, P2-8c.11). The
+    // shell already carries the house icon (its breadcrumb), so the item adds no icon.
+    key: 'website',
+    href: '/website',
+    icon: HouseIcon,
     group: 'admin',
     module: 'CORE',
     roles: ['OWNER', 'ADMIN'],

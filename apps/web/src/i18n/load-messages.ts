@@ -97,6 +97,9 @@ const TRANSPORT_AREAS = ['transport'] as const;
 /** The asset register (phase 2 item 6) likewise: messages/assets/<area>.<locale>.json, into `assets`. */
 const ASSETS_AREAS = ['assets'] as const;
 
+/** The website builder (phase 2 item 8c) likewise: messages/website/<area>.<locale>.json, into `website`. */
+const WEBSITE_AREAS = ['website'] as const;
+
 /** Every message of a language (server side; the browser gets each route's part). */
 export async function loadMessages(locale: Locale): Promise<Record<string, unknown>> {
   const base = (await import(`../../messages/${locale}.json`)).default;
@@ -206,6 +209,11 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
       async (area) => (await import(`../../messages/assets/${area}.${locale}.json`)).default,
     ),
   );
+  const website = await Promise.all(
+    WEBSITE_AREAS.map(
+      async (area) => (await import(`../../messages/website/${area}.${locale}.json`)).default,
+    ),
+  );
   return {
     ...base,
     admissions: Object.assign({}, ...admissions),
@@ -229,5 +237,6 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
     library: Object.assign({}, ...library),
     transport: Object.assign({}, ...transport),
     assets: Object.assign({}, ...assets),
+    website: Object.assign({}, ...website),
   };
 }
