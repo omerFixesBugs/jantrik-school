@@ -2,6 +2,7 @@ import {
   WEBSITE_LIMITS as L,
   isPlainText,
   safeHref,
+  websitePageBytes,
   type BiText,
   type WebsiteBlock,
   type WebsiteBlockType,
@@ -75,6 +76,9 @@ const biOk = (t: BiText, max: number, breaks = false) =>
   /\S/u.test(t.bn) && textOk(t.bn, max, breaks) && textOk(t.en, max, breaks);
 const countOk = (n: number, max: number) => Number.isInteger(n) && n >= 1 && n <= max;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** websiteUrlSchema: at most L.url characters as typed, and as safeHref normalises it. */
+const urlOk = (url: string) =>
+  [...url.trim()].length <= L.url && (safeHref(url.trim())?.length ?? Infinity) <= L.url;
 
 export function blockOk(b: WebsiteBlock): boolean {
   switch (b.type) {
@@ -91,7 +95,7 @@ export function blockOk(b: WebsiteBlock): boolean {
         b.items.every((i) => biOk(i, L.listItem))
       );
     case 'link':
-      return biOk(b.label, L.linkLabel) && safeHref(b.url) !== null;
+      return biOk(b.label, L.linkLabel) && urlOk(b.url);
     case 'contact':
       return true;
     case 'posts':
@@ -103,13 +107,59 @@ export function blockOk(b: WebsiteBlock): boolean {
   }
 }
 
-/** The blocks the API would refuse (by position): the editor marks them and does not send. */
-export function blockProblems(blocks: readonly WebsiteBlock[]): Set<number> {
+/**
+ * The picture blocks whose picture is no longer in the gallery (deleted since, P2-8c.13): the API
+ * refuses the save with 422 PICTURE_NOT_FOUND, so the editor says so on the block first.
+ */
+export function missingPictures(
+  blocks: readonly WebsiteBlock[],
+  pictureIds: ReadonlySet<string>,
+): Set<number> {
   const out = new Set<number>();
+  blocks.forEach((b, i) => {
+    if (b.type === 'image' && UUID.test(b.itemId) && !pictureIds.has(b.itemId)) out.add(i);
+  });
+  return out;
+}
+
+/**
+ * The blocks the API would refuse (by position): the editor marks them and does not send. With
+ * the gallery's ids, a picture block whose picture was deleted is one of them.
+ */
+export function blockProblems(
+  blocks: readonly WebsiteBlock[],
+  pictureIds?: ReadonlySet<string>,
+): Set<number> {
+  const out = pictureIds ? missingPictures(blocks, pictureIds) : new Set<number>();
   blocks.forEach((b, i) => {
     if (!blockOk(b)) out.add(i);
   });
   return out;
+}
+
+/**
+ * The page's size as the API counts it (UTF-8 bytes of its blocks' JSON), against the budget
+ * under the 100 KB body limit (P8-x6): the editor shows it as one types and does not send a page
+ * over it (400 `page_too_big`).
+ */
+export function pageSize(blocks: readonly WebsiteBlock[]): {
+  bytes: number;
+  max: number;
+  over: boolean;
+  near: boolean;
+} {
+  const bytes = websitePageBytes(blocks);
+  return { bytes, max: L.pageBytes, over: bytes > L.pageBytes, near: bytes > L.pageBytes * 0.8 };
+}
+
+/** Bytes as whole kilobytes (1000 bytes), rounded up so a page just over shows over. */
+export const kilobytes = (bytes: number) => Math.ceil(bytes / 1000);
+
+/** A 400 whose errors say the page is over its byte budget. */
+export function pageTooBigError(e: unknown): boolean {
+  if (!(e instanceof ApiError) || e.status !== 400) return false;
+  const errors = (e.body as { errors?: { message?: string }[] } | null)?.errors ?? [];
+  return errors.some((err) => err.message === 'page_too_big');
 }
 
 /** The blocks a 400 names (its field paths `blocks.<n>.…`). */

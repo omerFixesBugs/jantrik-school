@@ -3,10 +3,12 @@
 import { useMutation } from '@tanstack/react-query';
 import {
   WEBSITE_LIMITS,
+  WEBSITE_POST_DATES,
   formatCount,
   isIsoDate,
   isPlainText,
   formatDate,
+  noticeCopyRefusal,
   pickText,
   todayIn,
   type BiText,
@@ -187,12 +189,14 @@ function PostDialog({ post, onClose }: { post: WebsitePostView | null; onClose: 
   const [tried, setTried] = useState(false);
   const input = { title, body, postedOn, pinned };
   // The schema's rules, without zod in the browser (the API checks again).
+  const dateOk =
+    isIsoDate(postedOn) && postedOn >= WEBSITE_POST_DATES.min && postedOn <= WEBSITE_POST_DATES.max;
   const valid =
     /\S/u.test(title.bn) &&
     /\S/u.test(body.bn) &&
     [title.bn, title.en].every((v) => isPlainText(v, false)) &&
     [body.bn, body.en].every((v) => isPlainText(v.replace(/\r\n?/g, '\n'), true)) &&
-    isIsoDate(postedOn);
+    dateOk;
   const save = useMutation({
     mutationFn: () =>
       post
@@ -245,6 +249,9 @@ function PostDialog({ post, onClose }: { post: WebsitePostView | null; onClose: 
         type="date"
         value={postedOn}
         onChange={setPostedOn}
+        min={WEBSITE_POST_DATES.min}
+        max={WEBSITE_POST_DATES.max}
+        error={tried && !dateOk ? t('dateProblem') : null}
         required
       />
       <ToggleField
@@ -278,7 +285,8 @@ function CopyDialog({ posts, onClose }: { posts: WebsitePostView[]; onClose: () 
     },
     onError: (e) => toast.error(describe(e)),
   });
-  const list = (notices.data ?? []).filter((n) => n.status !== 'WITHDRAWN');
+  // Only what may go on the public website (P2-8c.17): published, for everyone or all guardians.
+  const list = (notices.data ?? []).filter((n) => noticeCopyRefusal(n) === null);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
@@ -288,6 +296,7 @@ function CopyDialog({ posts, onClose }: { posts: WebsitePostView[]; onClose: () 
         <DialogHeader>
           <DialogTitle>{t('copyTitle')}</DialogTitle>
           <DialogDescription>{t('copyHint')}</DialogDescription>
+          <p className="text-muted-foreground text-sm">{t('copyRule')}</p>
         </DialogHeader>
         {notices.error ? (
           <p className="text-destructive text-sm" role="alert">
@@ -305,7 +314,6 @@ function CopyDialog({ posts, onClose }: { posts: WebsitePostView[]; onClose: () 
                   <span className="font-medium break-words">{n.title}</span>
                   <span className="text-muted-foreground flex flex-wrap items-center gap-2 text-sm">
                     {formatDate(n.publishAt ?? n.createdAt, locale, 'medium')}
-                    {n.status === 'DRAFT' && <Pill>{t('draft')}</Pill>}
                   </span>
                 </div>
                 {copied.has(n.id) ? (

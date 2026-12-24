@@ -30,7 +30,9 @@
     "NOTICE_EMPTY": "The notice has no text to copy.",
     "PICTURE_NOT_FOUND": "A picture block has no gallery picture chosen, or the picture was deleted.",
     "notFound": "Not found; it may have been deleted.",
-    "checkForm": "Some fields are not right; check them and try again."
+    "checkForm": "Some fields are not right; check them and try again.",
+    "NOTICE_NOT_PUBLISHED": "Only a published notice can go on the website; publish it on the notice board first.",
+    "NOTICE_NOT_FOR_ALL": "Only a notice for everyone or for all guardians can go on the website, not one for staff or for some classes."
   },
   "overview": {
     "intro": "Arrange the pages' texts, the website's notices and its pictures here; the preview shows how it looks on a phone and a computer.",
@@ -94,7 +96,11 @@
     "album": "Album",
     "allAlbums": "All albums",
     "contactNote": "Shows the address, phone, e-mail and map link from the settings.",
-    "postsNote": "The website's notices: important ones first, then the newest."
+    "postsNote": "The website's notices: important ones first, then the newest.",
+    "pictureGone": "The picture in this block was deleted from the gallery: choose another or remove the block.",
+    "pageSize": "Page size: {kb} KB of {max} KB",
+    "pageNear": "The page is nearly at its size limit.",
+    "pageTooBig": "The page is too big to save: shorten or remove some blocks."
   },
   "posts": {
     "hint": "These notices show only on the website; the app's notice board is separate.",
@@ -105,8 +111,7 @@
     "copyOne": "Copy",
     "copied": "On the website",
     "copyDone": "The notice was copied to the website",
-    "noNoticesToCopy": "There is no notice to copy.",
-    "draft": "Draft",
+    "noNoticesToCopy": "There is no notice to copy: only published notices for everyone or for all guardians can go on the website.",
     "empty": "No notices yet.",
     "count": "{count} notices (at most {max})",
     "titleField": "Title",
@@ -123,7 +128,9 @@
     "deleteBody": "The notice leaves the website; the notice board's notice stays as it is.",
     "deleted": "The notice was deleted",
     "fromNotice": "From the notice board",
-    "needTitle": "Give the Bangla title and text."
+    "needTitle": "Give the Bangla title and text.",
+    "copyRule": "Only published notices for everyone or for all guardians are listed: drafts, scheduled notices, staff notices and notices for some classes never go on the website.",
+    "dateProblem": "Choose a date from 1 January 2000 to 31 December 2100."
   },
   "gallery": {
     "consentTitle": "A guardian's consent before a student's picture",

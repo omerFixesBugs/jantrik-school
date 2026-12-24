@@ -54,6 +54,8 @@ test('website: edit the about page → add a notice → both in the 390 px previ
   await expect(blocks).toHaveCount(before + 1);
   await blocks.last().getByLabel('লেখা (বাংলা)', { exact: true }).fill(about);
   await expect(page.getByTestId('website-unsaved')).toBeVisible();
+  // The page's size shows as one types, against its budget (৯০ KB).
+  await expect(page.getByTestId('website-page-size')).toContainText('৯০ KB');
   expect(await findLayoutProblems(page)).toEqual([]);
   await page.getByTestId('website-page-save').click();
   await expect(page.getByText('সংরক্ষণ হয়েছে')).toBeVisible();

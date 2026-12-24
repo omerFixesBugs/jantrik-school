@@ -33,9 +33,13 @@ import {
 } from '@/components/website/kit';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { cn } from '@/lib/utils';
 import {
   blockProblems,
   draftBlocks,
+  kilobytes,
+  pageSize,
+  pageTooBigError,
   problemsFromError,
   toDraft,
   type DraftBlock,
@@ -105,7 +109,10 @@ function PageForm({
   const body = { title, blocks: draftBlocks(blocks), updatedAt: saved.updatedAt };
   const dirty =
     JSON.stringify([title, body.blocks]) !== JSON.stringify([saved.title, saved.blocks]);
-  const problems = new Set([...(tried ? blockProblems(body.blocks) : []), ...refused]);
+  const pictureIds = new Set(gallery.pictures.map((p) => p.id));
+  const problems = new Set([...(tried ? blockProblems(body.blocks, pictureIds) : []), ...refused]);
+  // The page's size as one types, against its budget under the API's body limit (P8-x6).
+  const size = pageSize(body.blocks);
   const titleOk =
     title.bn.trim().length > 0 &&
     [...title.bn.trim()].length <= WEBSITE_LIMITS.pageTitle &&
@@ -122,13 +129,17 @@ function PageForm({
     onError: (e) => {
       if (websiteErrorCode(e) === 'STALE') setStale(true);
       setRefused(problemsFromError(e));
-      toast.error(describe(e));
+      toast.error(pageTooBigError(e) ? t('pageTooBig') : describe(e));
     },
   });
   const submit = () => {
     setTried(true);
     setRefused(new Set());
-    if (!titleOk || blockProblems(body.blocks).size > 0) {
+    if (size.over) {
+      toast.error(t('pageTooBig'));
+      return;
+    }
+    if (!titleOk || blockProblems(body.blocks, pictureIds).size > 0) {
       toast.error(te('checkForm'));
       return;
     }
@@ -185,6 +196,17 @@ function PageForm({
           pictures={gallery.pictures}
           problems={problems}
         />
+        <p
+          className={cn(
+            'text-sm',
+            size.over ? 'text-destructive' : size.near ? 'text-warning' : 'text-muted-foreground',
+          )}
+          role={size.over ? 'alert' : undefined}
+          data-testid="website-page-size"
+        >
+          {t('pageSize', { kb: kilobytes(size.bytes), max: kilobytes(size.max) })}
+          {size.over ? ` ${t('pageTooBig')}` : size.near ? ` ${t('pageNear')}` : ''}
+        </p>
       </SectionCard>
       <div className="bg-background/95 sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center gap-3 border-t px-1 py-3">
         <Button type="submit" disabled={save.isPending} data-testid="website-page-save">

@@ -25,6 +25,7 @@ import {
   MAX_POSTS_IN_BLOCK,
   albumsOf,
   clampCount,
+  missingPictures,
   moveItem,
   newBlock,
   pictureNumbers,
@@ -51,6 +52,11 @@ export function BlockList({
   const t = useTranslations('website.editor');
   const [type, setType] = useState<WebsiteBlockType>('text');
   const full = blocks.length >= WEBSITE_LIMITS.blocks;
+  // A picture deleted from the gallery since: said on its block at once, not only after a save.
+  const gone = missingPictures(
+    blocks.map((d) => d.block),
+    new Set(pictures.map((p) => p.id)),
+  );
   const set = (i: number, block: WebsiteBlock) =>
     onChange(blocks.map((d, j) => (j === i ? { ...d, block } : d)));
   return (
@@ -64,7 +70,7 @@ export function BlockList({
               key={d.key}
               className={cn(
                 'flex flex-col gap-3 rounded-lg border p-3',
-                problems.has(i) && 'border-destructive',
+                (problems.has(i) || gone.has(i)) && 'border-destructive',
               )}
               data-testid={`website-block-${i}`}
               data-type={d.block.type}
@@ -111,10 +117,16 @@ export function BlockList({
                 onChange={(b) => set(i, b)}
                 pictures={pictures}
               />
-              {problems.has(i) && (
+              {gone.has(i) ? (
                 <p className="text-destructive text-sm" role="alert">
-                  {t('blockProblem')}
+                  {t('pictureGone')}
                 </p>
+              ) : (
+                problems.has(i) && (
+                  <p className="text-destructive text-sm" role="alert">
+                    {t('blockProblem')}
+                  </p>
+                )
               )}
             </li>
           ))}

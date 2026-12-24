@@ -10,6 +10,7 @@ import {
   isPlainText,
   safeHref,
   toAsciiDigits,
+  websiteEmailOk,
   type ThemePreset,
   type WebsiteMenuEntry,
   type WebsitePageSummary,
@@ -143,9 +144,7 @@ const phoneOk = (v: string | null | undefined) =>
       .trim()
       .replace(/[\s\-().]/g, ''),
   );
-const emailOk = (v: string | null | undefined) =>
-  !v?.trim() ||
-  (v.trim().length <= WEBSITE_LIMITS.email && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim()));
+const emailOk = (v: string | null | undefined) => !v?.trim() || websiteEmailOk(v.trim());
 const textsOk = (f: Form) =>
   [f.addressBn, f.addressEn].every((v) => isPlainText(v.replace(/\r\n?/g, '\n'), true)) &&
   [f.searchDescriptionBn, f.searchDescriptionEn].every((v) => isPlainText(v, false));
