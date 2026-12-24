@@ -23,6 +23,52 @@ import { isStaff, PASSWORD_PATH, primaryRole } from '@/lib/navigation';
 import { clearRecents } from '@/lib/recents';
 import { useTheme } from '@/lib/theme';
 
+/** How the shell's stand-in button was used while this code was on its way (app-shell.tsx). */
+export type Activation =
+  /** A tap or a click: the menu opens as for a pointer, with the focus on the menu itself. */
+  | { by: 'pointer'; pointerType: string }
+  /** Enter or Space (`key`), or a screen reader's click (no key): it opens as from the keyboard. */
+  | { by: 'click'; key?: string }
+  /** ArrowDown or ArrowUp: it opens with the first or the last item focused. */
+  | { by: 'arrow'; key: string };
+
+/**
+ * Hands the stand-in's focus and press over to the menu's own button, as the browser would have
+ * delivered them to it: Base UI opens a menu on mousedown, puts the focus on the menu itself
+ * when a pointer opened it, and on an item, which one depending on the key, when a key did.
+ */
+export function takeOver(button: HTMLElement, focus: boolean, activation?: Activation) {
+  if (focus) button.focus();
+  if (activation?.by === 'pointer') {
+    const box = button.getBoundingClientRect();
+    const mouse = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: window,
+      detail: 1,
+      button: 0,
+      clientX: box.left + box.width / 2,
+      clientY: box.top + box.height / 2,
+    };
+    const pointer = { ...mouse, pointerId: 1, isPrimary: true, width: 1, height: 1 };
+    const { pointerType } = activation;
+    button.dispatchEvent(
+      new PointerEvent('pointerdown', { ...pointer, pointerType, buttons: 1, pressure: 0.5 }),
+    );
+    button.dispatchEvent(new MouseEvent('mousedown', { ...mouse, buttons: 1 }));
+    button.dispatchEvent(new PointerEvent('pointerup', { ...pointer, pointerType }));
+    button.dispatchEvent(new MouseEvent('mouseup', mouse));
+    button.dispatchEvent(new PointerEvent('click', { ...pointer, pointerType }));
+  } else if (activation) {
+    const { key } = activation;
+    if (key) {
+      button.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    }
+    if (activation.by === 'click') button.click();
+  }
+}
+
 /**
  * The top bar's user menu: the person, layout, light/dark, help (under 390 px), password,
  * switching institute, logging out. The shell loads this file after the first screen
