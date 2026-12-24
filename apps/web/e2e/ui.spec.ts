@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { DEMO, passwordLogin } from './helpers';
 
 test('language toggle switches to English and is remembered for the user', async ({ page }) => {
@@ -37,68 +37,179 @@ test('language toggle switches to English and is remembered for the user', async
   await expect(page.getByRole('link', { name: 'শিক্ষার্থী তালিকা' })).toBeVisible();
 });
 
-test('the user menu loads after the first screen: a tap before or as it arrives opens it', async ({
-  page,
-}) => {
-  // The menu's code is the chunk with its items (app-shell.tsx → UserMenu, lib/on-demand.ts):
-  // first it cannot load, then it is held back until the test lets it through.
-  let menuChunk: 'fail' | Promise<void> = 'fail';
-  let menuUrl = '';
+/**
+ * The user menu's code loads after the first screen (app-shell.tsx → UserMenu, lib/on-demand.ts).
+ * Its chunk (the one with the menu's items) can be made to fail, or held back until the test lets
+ * it through.
+ */
+async function menuChunk(page: Page) {
+  let mode: 'pass' | 'fail' | 'hold' = 'pass';
+  let held = Promise.resolve();
   let release = () => {};
-  const holdMenuChunk = () => {
-    menuChunk = new Promise<void>((resolve) => (release = resolve));
-  };
   await page.route(/\/_next\/static\/chunks\/.*\.js/, async (route) => {
     const response = await route.fetch();
     const body = await response.text();
     if (!body.includes('menu-password')) return route.fulfill({ response, body });
-    menuUrl = route.request().url();
-    if (menuChunk === 'fail') return route.abort('internetdisconnected');
-    await menuChunk;
+    if (mode === 'fail') return route.abort('internetdisconnected');
+    await held;
     return route.fulfill({ response, body });
   });
+  return {
+    fail: () => {
+      mode = 'fail';
+    },
+    hold: () => {
+      mode = 'hold';
+      held = new Promise((resolve) => (release = resolve));
+    },
+    release: () => release(),
+  };
+}
+
+/** Until its code is here the button is a stand-in, without the id Base UI gives the menu's. */
+const userMenu = (page: Page) => ({
+  standIn: page.locator('[data-testid="user-menu"]:not([id])'),
+  button: page.locator('[data-testid="user-menu"][id]'),
+  logout: page.getByTestId('logout'),
+});
+
+/** Where the focus settles once the menu opens: the menu itself, or an item (with its test id). */
+async function focusInOpenMenu(page: Page) {
+  const focusAt = () =>
+    page.evaluate(() => {
+      const at = document.activeElement;
+      return `${at?.getAttribute('role')} ${at?.getAttribute('data-testid') ?? ''}`.trim();
+    });
+  await expect(page.getByTestId('logout')).toBeVisible();
+  await expect.poll(focusAt).toMatch(/^menu/);
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  return focusAt();
+}
+
+test('the user menu loads after the first screen; a press before it arrives opens it as it would have', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const chunk = await menuChunk(page);
+  const { standIn, button, logout } = userMenu(page);
+  chunk.fail();
   await passwordLogin(page, DEMO.shaplaOwner);
   await expect(page).toHaveURL(/\/dashboard$/);
-  const button = page.getByTestId('user-menu');
-  const logout = page.getByTestId('logout');
 
-  // No code: the tap says so, and nothing opens.
-  await button.click();
-  await expect(page.getByText('মেনুটি আনা গেল না।')).toBeVisible();
+  // No code: a tap says so and nothing opens. From the second failure in a row the message
+  // offers a reload (a release may have removed the old code).
+  const reload = page.getByRole('button', { name: 'আবার লোড করুন', exact: true });
+  await standIn.click();
+  await expect(page.getByText('মেনুটি খোলা গেল না।')).toBeVisible();
+  await expect(reload).toHaveCount(0);
+  await expect(standIn).not.toHaveAttribute('aria-busy');
+  await standIn.click();
+  await expect(reload).toBeVisible();
   await expect(logout).toHaveCount(0);
+  chunk.hold();
+  await Promise.all([page.waitForEvent('load'), reload.click()]);
 
-  // The next tap tries again; the menu opens once its code is here, with the focus in it.
-  holdMenuChunk();
-  await button.click();
-  await page.waitForTimeout(300);
-  await expect(logout).toHaveCount(0);
-  release();
-  await expect(logout).toBeVisible();
+  // A tap while the code is on its way: the wait shows (nothing moves), and the menu opens once
+  // the code is here, as a tap on the menu's own button opens it (the focus on the menu itself).
+  const box = await standIn.boundingBox();
+  await standIn.click();
+  await expect(standIn).toHaveAttribute('aria-busy', 'true');
   await expect
-    .poll(() => page.evaluate(() => document.activeElement?.closest('[role="menu"]') !== null))
-    .toBe(true);
+    .poll(() => standIn.evaluate((b) => getComputedStyle(b, '::after').opacity))
+    .toBe('1'); // the ring shows after 300 ms
+  expect(await standIn.boundingBox()).toEqual(box);
+  await expect(logout).toHaveCount(0);
+  chunk.release();
+  const tapped = await focusInOpenMenu(page);
+  expect(tapped).toBe('menu');
   await page.keyboard.press('Escape');
   await expect(logout).toBeHidden();
   await expect(button).toBeFocused();
   await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await button.click();
+  expect(await focusInOpenMenu(page)).toBe(tapped);
+  await page.keyboard.press('Escape');
 
-  // The code arrives while the button is pressed: the press still ends in an open menu.
-  holdMenuChunk();
-  menuUrl = '';
+  // Enter, and ArrowDown, before the code is here: the menu opens as those keys open it on the
+  // menu's own button (an item focused).
+  for (const key of ['Enter', 'ArrowDown']) {
+    chunk.hold();
+    await page.reload();
+    await standIn.focus();
+    await page.keyboard.press(key);
+    await expect(standIn).toHaveAttribute('aria-busy', 'true');
+    chunk.release();
+    const late = await focusInOpenMenu(page);
+    expect(late, key).toMatch(/^menuitem/);
+    await page.keyboard.press('Escape');
+    await expect(button).toBeFocused();
+    await page.keyboard.press(key);
+    expect(await focusInOpenMenu(page), key).toBe(late);
+    await page.keyboard.press('Escape');
+    await expect(logout).toBeHidden();
+  }
+
+  // The code arrives while Space, or a pointer, is still down: the button is not swapped under
+  // the press, and the press opens the menu when it ends.
+  chunk.hold();
   await page.reload();
-  await expect(button).toHaveAttribute('aria-haspopup', 'menu');
-  await expect.poll(() => menuUrl).not.toBe(''); // the idle load asked for it
-  await button.hover();
+  await standIn.focus();
+  await page.keyboard.down('Space');
+  chunk.release();
+  await expect(standIn).toHaveAttribute('data-ready', '');
+  await page.keyboard.up('Space');
+  const spaced = await focusInOpenMenu(page);
+  expect(spaced).toMatch(/^menuitem/);
+  await page.keyboard.press('Escape');
+  await expect(button).toBeFocused();
+  await page.keyboard.press('Space');
+  expect(await focusInOpenMenu(page)).toBe(spaced);
+  await page.keyboard.press('Escape');
+
+  chunk.hold();
+  await page.reload();
+  await standIn.hover();
   await page.mouse.down();
-  release();
-  await expect
-    .poll(() => page.evaluate((url) => performance.getEntriesByName(url).length, menuUrl))
-    .toBe(1);
-  await page.waitForTimeout(200);
+  chunk.release();
+  await expect(standIn).toHaveAttribute('data-ready', '');
   await page.mouse.up();
-  await expect(logout).toBeVisible();
+  expect(await focusInOpenMenu(page)).toBe(tapped);
   await page.keyboard.press('Escape');
   await expect(logout).toBeHidden();
+});
+
+test('a tap on the user menu stops waiting for its code on a press elsewhere, or after 3 s', async ({
+  page,
+}) => {
+  const chunk = await menuChunk(page);
+  const { standIn, button, logout } = userMenu(page);
+  chunk.hold();
+  await passwordLogin(page, DEMO.shaplaOwner);
+  await expect(page).toHaveURL(/\/dashboard$/);
+
+  // A press elsewhere: the person moved on, so the code that comes later opens nothing.
+  await standIn.click();
+  await expect(standIn).toHaveAttribute('aria-busy', 'true');
+  await page.getByRole('heading', { level: 1, name: 'ড্যাশবোর্ড' }).click(); // not a control
+  await expect(standIn).not.toHaveAttribute('aria-busy');
+  chunk.release();
+  await expect(button).toBeAttached();
+  await expect(logout).toHaveCount(0);
+
+  // After 3 s, too. The stand-in keeps the focus, so it stays until the focus leaves.
+  chunk.hold();
+  await page.reload();
+  await standIn.click();
+  await expect(standIn).toHaveAttribute('aria-busy', 'true');
+  await expect(standIn).not.toHaveAttribute('aria-busy');
+  chunk.release();
+  await expect(standIn).toHaveAttribute('data-ready', '');
+  await expect(logout).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  await expect(button).toBeAttached();
+  await expect(logout).toHaveCount(0);
 });
 
 test.describe('on a phone', () => {
@@ -114,6 +225,25 @@ test.describe('on a phone', () => {
     await expect(page.getByRole('dialog')).toBeHidden();
     await expect(page.getByTestId('students-cards')).toContainText('ALO-26-001');
     await expect(page.getByTestId('students-table')).toBeHidden();
+  });
+
+  test('the user menu opens from a tap before its code is here as from a tap after', async ({
+    page,
+  }) => {
+    const chunk = await menuChunk(page);
+    const { standIn, button, logout } = userMenu(page);
+    chunk.hold();
+    await passwordLogin(page, DEMO.aloOwner);
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await standIn.tap();
+    await expect(standIn).toHaveAttribute('aria-busy', 'true');
+    chunk.release();
+    const tapped = await focusInOpenMenu(page);
+    expect(tapped).toBe('menu');
+    await page.keyboard.press('Escape');
+    await expect(logout).toBeHidden();
+    await button.tap();
+    expect(await focusInOpenMenu(page)).toBe(tapped);
   });
 
   test('if the app never starts, the page says so in Bangla instead of looking dead', async ({
