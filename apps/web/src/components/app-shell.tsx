@@ -81,8 +81,11 @@ interface StandIn {
   waiting?: Activation;
   watch?: AbortController;
   giveUp?: number;
-  /** The pointer type of the last press, and the key behind a keyboard click. */
-  pointerType?: string;
+  /**
+   * The pointerdown of a press on it that has not clicked yet (kept after a drag off or a scroll,
+   * until the next click), and the key behind a keyboard click.
+   */
+  down?: PointerEvent;
   key?: string;
   /** Activations in a row that the code failed to load for. */
   failures: number;
@@ -341,12 +344,13 @@ function UserMenu({
     const part = userMenuPart.value;
     const button = trigger.current;
     if (!part || !button) return;
-    const replay = standIn.current.waiting;
+    const { waiting: replay, down } = standIn.current;
     const focus = document.activeElement === button;
-    // The swap remounts the button: never under a press (a pointer, or Space, still down: its
-    // click would be lost), nor under a focus with nothing to replay (Tab passing by). A click
-    // or key on it, its blur, or the next pointer on it settles it.
-    if (button.matches(':active') || (!replay && focus)) {
+    // The swap remounts the button. With nothing to replay it waits while a press is on it (its
+    // click would be lost) or while it has the focus (Tab passing by, Space held down): a click
+    // or key on it, its blur, or the next pointer on it settles it. A replay goes at once: its
+    // click, or its key, ended the press.
+    if (!replay && (focus || down)) {
       setReady(true);
       return;
     }
@@ -400,11 +404,12 @@ function UserMenu({
         onFocus: load,
         onBlur: settle,
         onPointerDown: (e) => {
-          standIn.current.pointerType = e.pointerType;
+          standIn.current.down = e.nativeEvent;
           load();
         },
         onKeyDown: (e) => {
           standIn.current.key = e.key === 'Enter' || e.key === ' ' ? e.key : undefined;
+          if (e.key === 'Escape') stop(); // as on the menu: nothing opens
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
             activate({ by: 'arrow', key: e.key });
@@ -412,11 +417,11 @@ function UserMenu({
         },
         onClick: (e) => {
           const s = standIn.current;
+          const { down } = s;
+          s.down = undefined; // the press has clicked
           // No detail: a click without a pointer (Enter, Space, a screen reader), as Base UI reads it.
           activate(
-            e.detail
-              ? { by: 'pointer', pointerType: s.pointerType || 'mouse' }
-              : { by: 'click', key: s.key },
+            e.detail ? { by: 'pointer', down, click: e.nativeEvent } : { by: 'click', key: s.key },
           );
         },
       };

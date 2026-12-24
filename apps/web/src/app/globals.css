@@ -449,7 +449,8 @@
 
 /* A press that waits (aria-busy) on a round button with an avatar at its start (the user menu's
    stand-in, app-shell.tsx → UserMenu): a ring turns around the avatar, only after 300 ms, and
-   out of the layout, so nothing moves. Under reduced motion it stands still. */
+   out of the layout, so nothing moves. Primary-ink, as thin marks on a surface are (it holds its
+   contrast in dark too). Under reduced motion it stands still. */
 @keyframes wait-ring {
   to {
     transform: rotate(1turn);
@@ -469,7 +470,7 @@
     top: calc(50% - 16px);
     width: 32px;
     height: 32px;
-    border: 2px solid var(--primary);
+    border: 2px solid var(--primary-ink);
     border-top-color: transparent;
     border-radius: 9999px;
     pointer-events: none;

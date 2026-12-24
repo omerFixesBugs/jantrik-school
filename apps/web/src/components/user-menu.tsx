@@ -25,8 +25,12 @@ import { useTheme } from '@/lib/theme';
 
 /** How the shell's stand-in button was used while this code was on its way (app-shell.tsx). */
 export type Activation =
-  /** A tap or a click: the menu opens as for a pointer, with the focus on the menu itself. */
-  | { by: 'pointer'; pointerType: string }
+  /**
+   * A tap or a click, with its own pointerdown (none if it came without one): the menu opens as
+   * for that pointer. A physical press puts the focus on the menu itself; a screen reader's
+   * (TalkBack, VoiceOver: no size, no pressure) stays one, and Base UI opens the menu for it.
+   */
+  | { by: 'pointer'; down?: PointerEvent; click: MouseEvent }
   /** Enter or Space (`key`), or a screen reader's click (no key): it opens as from the keyboard. */
   | { by: 'click'; key?: string }
   /** ArrowDown or ArrowUp: it opens with the first or the last item focused. */
@@ -39,32 +43,45 @@ export type Activation =
  */
 export function takeOver(button: HTMLElement, focus: boolean, activation?: Activation) {
   if (focus) button.focus();
+  const play = (event: Event) => button.dispatchEvent(event);
   if (activation?.by === 'pointer') {
+    const { down, click } = activation;
     const box = button.getBoundingClientRect();
-    const mouse = {
+    const mouse: MouseEventInit = {
       bubbles: true,
       cancelable: true,
       composed: true,
       view: window,
-      detail: 1,
       button: 0,
+      detail: click.detail,
       clientX: box.left + box.width / 2,
       clientY: box.top + box.height / 2,
     };
-    const pointer = { ...mouse, pointerId: 1, isPrimary: true, width: 1, height: 1 };
-    const { pointerType } = activation;
-    button.dispatchEvent(
-      new PointerEvent('pointerdown', { ...pointer, pointerType, buttons: 1, pressure: 0.5 }),
+    // The press's own pointer, as it came: its type, id, size, pressure, buttons and detail.
+    const pointer: PointerEventInit | undefined = down && {
+      ...mouse,
+      detail: down.detail,
+      pointerId: down.pointerId,
+      pointerType: down.pointerType,
+      isPrimary: down.isPrimary,
+      width: down.width,
+      height: down.height,
+      pressure: down.pressure,
+      buttons: down.buttons,
+    };
+    if (pointer) play(new PointerEvent('pointerdown', pointer));
+    play(new MouseEvent('mousedown', { ...mouse, buttons: down?.buttons ?? 1 }));
+    if (pointer) play(new PointerEvent('pointerup', { ...pointer, pressure: 0, buttons: 0 }));
+    play(new MouseEvent('mouseup', mouse));
+    const clicked = { ...mouse, buttons: click.buttons };
+    play(
+      pointer
+        ? new PointerEvent('click', { ...pointer, ...clicked, pressure: 0 })
+        : new MouseEvent('click', clicked),
     );
-    button.dispatchEvent(new MouseEvent('mousedown', { ...mouse, buttons: 1 }));
-    button.dispatchEvent(new PointerEvent('pointerup', { ...pointer, pointerType }));
-    button.dispatchEvent(new MouseEvent('mouseup', mouse));
-    button.dispatchEvent(new PointerEvent('click', { ...pointer, pointerType }));
   } else if (activation) {
     const { key } = activation;
-    if (key) {
-      button.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-    }
+    if (key) play(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
     if (activation.by === 'click') button.click();
   }
 }

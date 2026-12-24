@@ -75,7 +75,7 @@
     "openMenu": "Open menu",
     "navigation": "Navigation",
     "userMenu": "User menu",
-    "menuFailed": "The menu could not be loaded. Check your internet connection and try again.",
+    "menuFailed": "The menu could not be opened. Check your internet connection and try again.",
     "menuReload": "Reload",
     "switchInstitute": "Switch institute",
     "logout": "Log out",
