@@ -21,10 +21,10 @@ Public results by roll stay off and out of this PR." Confirmed Tier B on 24 Dec.
   - `website_pages`: `kind` (`website_page_kind`: HOME, ABOUT, ADMISSION, NOTICES, GALLERY,
     CONTACT; `UNIQUE (tenant_id, kind)`), titles bn/en, `blocks` (jsonb, the shared zod schema),
     `sort_order`, `in_menu`, `updated_by_id` (NULL until a person edits it). Grants `SELECT,
-    INSERT`, UPDATE of the editable columns; no DELETE (the fixed pages are never deleted).
+INSERT`, UPDATE of the editable columns; no DELETE (the fixed pages are never deleted).
   - `website_posts`: title and body bn/en, `posted_on`, `pinned`, `notice_id` (composite to
     `notices`, nullable, one post per notice), who wrote and changed it. Grants `SELECT, INSERT,
-    DELETE`, UPDATE of the editable columns (never the notice).
+DELETE`, UPDATE of the editable columns (never the notice).
   - `website_gallery_items`: `album_bn`/`album_en`, `image_file_id` + `image_file_kind` (always
     WEBSITE_IMAGE, composite to `stored_files (tenant_id, id, kind)`, unique), captions bn/en,
     `sort_order`. The same grants as posts (never the file: a new picture is a new item).
