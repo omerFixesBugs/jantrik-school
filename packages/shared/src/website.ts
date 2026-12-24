@@ -4,6 +4,7 @@
 // website-templates.ts. No zod here: the site's renderer imports these.
 
 import type { FileRef } from './files.js';
+import type { NoticeAudience, NoticeState } from './notices.js';
 import type { ThemePreset } from './themes.js';
 
 /** The fixed pages, in their starting menu order (P2-8c, one row per kind per institute). */
@@ -79,7 +80,30 @@ export const WEBSITE_LIMITS = {
   phone: 20,
   searchDescription: 300,
   socialLinks: WEBSITE_SOCIAL_NETWORKS.length,
+  /**
+   * A page's blocks as JSON, in UTF-8 bytes: well under the API's 100 KB body limit (P8-x6), with
+   * room for the title and the rest of the save. The CHECK allows a little more (jsonb's text
+   * adds a space after each `:` and `,`).
+   */
+  pageBytes: 90_000,
 } as const;
+
+/** The days a post may carry (the CHECK's range). */
+export const WEBSITE_POST_DATES = { min: '2000-01-01', max: '2100-12-31' } as const;
+
+/** A string's length in UTF-8 bytes (no TextEncoder: this package has no DOM types). */
+export function utf8Bytes(value: string): number {
+  let n = 0;
+  for (const ch of value) {
+    const cp = ch.codePointAt(0)!;
+    n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+/** The size a page's blocks take, as the save sends them (WEBSITE_LIMITS.pageBytes). */
+export const websitePageBytes = (blocks: readonly unknown[]): number =>
+  utf8Bytes(JSON.stringify(blocks));
 
 /**
  * A text in both languages. An empty `en` shows the Bangla text, marked `lang="bn"` (P2-8c.6);
@@ -367,3 +391,20 @@ export const WEBSITE_WORDS = {
   },
 } as const satisfies Record<'bn' | 'en', unknown>;
 export type WebsiteWords = (typeof WEBSITE_WORDS)['bn' | 'en'];
+
+/**
+ * Why a notice may not be copied to the website (P2-8c.17), or null when it may: only a notice
+ * that is out (published, its time come, withdrawn never) and addressed to everyone or to all
+ * guardians, with no class or section narrowing it. A draft, a scheduled notice, a staff-only one
+ * or one for some classes stays inside the app, as the later public site would show the copy.
+ */
+export function noticeCopyRefusal(notice: {
+  state: NoticeState;
+  audience: NoticeAudience;
+  targets: readonly unknown[];
+}): 'NOTICE_WITHDRAWN' | 'NOTICE_NOT_PUBLISHED' | 'NOTICE_NOT_FOR_ALL' | null {
+  if (notice.state === 'WITHDRAWN') return 'NOTICE_WITHDRAWN';
+  if (notice.state === 'DRAFT' || notice.state === 'SCHEDULED') return 'NOTICE_NOT_PUBLISHED';
+  if (notice.audience === 'STAFF' || notice.targets.length > 0) return 'NOTICE_NOT_FOR_ALL';
+  return null;
+}

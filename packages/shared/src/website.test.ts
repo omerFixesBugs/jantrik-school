@@ -4,13 +4,17 @@ import {
   WEBSITE_LIMITS,
   WEBSITE_PAGE_KINDS,
   WEBSITE_PAGE_PATHS,
+  noticeCopyRefusal,
   pickText,
   safeHref,
+  utf8Bytes,
+  websitePageBytes,
   websitePageForPath,
 } from './website.js';
 import {
   createWebsitePostSchema,
   updateWebsitePageSchema,
+  updateWebsitePostSchema,
   websiteBlockSchema,
   websiteBlocksSchema,
   websiteSettingsSchema,
@@ -109,6 +113,36 @@ describe('the block schema', () => {
       }).success,
     ).toBe(false);
   });
+
+  it(`at most ${WEBSITE_LIMITS.pageBytes} bytes of blocks a page (under the 100 KB body, P8-x6)`, () => {
+    expect([utf8Bytes('a'), utf8Bytes('é'), utf8Bytes('ক'), utf8Bytes('😀')]).toEqual([1, 2, 3, 4]);
+    // 30 full text blocks in both languages would be about 540 KB of Bangla: refused by size.
+    const full = Array(WEBSITE_LIMITS.blocks).fill({
+      type: 'text',
+      text: { bn: 'ক'.repeat(WEBSITE_LIMITS.text), en: 'ক'.repeat(WEBSITE_LIMITS.text) },
+    });
+    const refused = websiteBlocksSchema.safeParse(full);
+    expect(refused.success).toBe(false);
+    expect(refused.error?.issues.map((i) => i.message)).toEqual(['page_too_big']);
+    // Just within and just past the budget: Bangla text spread over blocks of 3000 characters.
+    const spread = (n: number) =>
+      Array.from({ length: Math.ceil(n / WEBSITE_LIMITS.text) }, (_, i) => ({
+        type: 'text',
+        text: {
+          bn: 'ক'.repeat(Math.min(WEBSITE_LIMITS.text, n - i * WEBSITE_LIMITS.text)),
+          en: '',
+        },
+      }));
+    let lo = 0;
+    let hi = WEBSITE_LIMITS.pageBytes;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (websitePageBytes(spread(mid)) <= WEBSITE_LIMITS.pageBytes) lo = mid;
+      else hi = mid - 1;
+    }
+    expect(websiteBlocksSchema.safeParse(spread(lo)).success).toBe(true);
+    expect(websiteBlocksSchema.safeParse(spread(lo + 1)).success).toBe(false);
+  });
 });
 
 describe('the settings and posts schemas', () => {
@@ -145,6 +179,13 @@ describe('the settings and posts schemas', () => {
       { menu: [...menu.slice(1), menu[1]] },
       { menu: [{ kind: 'HOME', inMenu: true }, ...menu.slice(1)] },
       { phone: 'call us' },
+      // An e-mail with a character that prints nothing or turns the text (the CHECK refuses
+      // the same; U+0085 is no "space" to JavaScript but one to some databases).
+      { email: 'office\u200b@school.org' },
+      { email: 'office@school\ufeff.org' },
+      { email: 'office\u0085@school.org' },
+      { email: 'office\u202e@school.org' },
+      { email: 'office @school.org' },
     ]) {
       expect(
         websiteSettingsSchema.safeParse({ ...base, ...bad }).success,
@@ -166,6 +207,56 @@ describe('the settings and posts schemas', () => {
       postedOn: '2026-12-24',
       pinned: false,
     });
+  });
+
+  it('a post’s day lies in 2000–2100 (the CHECK), else 400 and never a database error', () => {
+    const post = (postedOn: string) => ({ title: { bn: 'ক' }, body: { bn: 'খ' }, postedOn });
+    for (const ok of ['2000-01-01', '2100-12-31', '২০২৬-১২-২৪']) {
+      expect(createWebsitePostSchema.safeParse(post(ok)).success, ok).toBe(true);
+    }
+    for (const bad of ['1999-12-31', '2101-01-01', '0001-01-01', '9999-12-31']) {
+      expect(createWebsitePostSchema.safeParse(post(bad)).success, bad).toBe(false);
+    }
+    const updatedAt = new Date().toISOString();
+    expect(updateWebsitePostSchema.safeParse({ postedOn: '1999-12-31', updatedAt }).success).toBe(
+      false,
+    );
+  });
+
+  it('an edit leaves out what it does not send: no `pinned`, no unpinning', () => {
+    const updatedAt = new Date().toISOString();
+    const parsed = updateWebsitePostSchema.parse({ title: { bn: 'নতুন শিরোনাম' }, updatedAt });
+    expect(parsed).toEqual({ title: { bn: 'নতুন শিরোনাম', en: '' }, updatedAt });
+    expect('pinned' in parsed).toBe(false);
+    expect(updateWebsitePostSchema.parse({ pinned: true, updatedAt }).pinned).toBe(true);
+    expect(updateWebsitePostSchema.safeParse({ updatedAt, extra: 1 }).success).toBe(false);
+  });
+
+  it('an e-mail in Bangla letters is kept (it is plain text)', () => {
+    expect(websiteSettingsSchema.parse({ ...base, email: 'অফিস@বিদ্যালয়.বাংলা' }).email).toBe(
+      'অফিস@বিদ্যালয়.বাংলা',
+    );
+  });
+});
+
+describe('copying a notice (P2-8c.17)', () => {
+  const notice = (over: Partial<Parameters<typeof noticeCopyRefusal>[0]> = {}) =>
+    noticeCopyRefusal({ state: 'PUBLISHED', audience: 'ALL', targets: [], ...over });
+
+  it('takes a notice that is out, for everyone or all guardians', () => {
+    expect(notice()).toBeNull();
+    expect(notice({ audience: 'GUARDIANS' })).toBeNull();
+    expect(notice({ state: 'EXPIRED' })).toBeNull();
+  });
+
+  it('refuses a draft, a scheduled, a withdrawn, a staff-only or a class-targeted notice', () => {
+    expect(notice({ state: 'DRAFT' })).toBe('NOTICE_NOT_PUBLISHED');
+    expect(notice({ state: 'SCHEDULED' })).toBe('NOTICE_NOT_PUBLISHED');
+    expect(notice({ state: 'WITHDRAWN' })).toBe('NOTICE_WITHDRAWN');
+    expect(notice({ audience: 'STAFF' })).toBe('NOTICE_NOT_FOR_ALL');
+    expect(notice({ audience: 'GUARDIANS', targets: [{ classLevelId: 'x' }] })).toBe(
+      'NOTICE_NOT_FOR_ALL',
+    );
   });
 });
 

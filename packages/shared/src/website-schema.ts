@@ -11,9 +11,11 @@ import { THEME_PRESETS } from './themes.js';
 import {
   WEBSITE_LIMITS as L,
   WEBSITE_PAGE_KINDS,
+  WEBSITE_POST_DATES,
   WEBSITE_SOCIAL_NETWORKS,
   WEBSITE_TEMPLATES,
   safeHref,
+  websitePageBytes,
   type BiText,
   type WebsiteBlock,
 } from './website.js';
@@ -98,7 +100,11 @@ export const websiteBlockSchema = z.discriminatedUnion('type', [
   }),
 ]) satisfies z.ZodType<WebsiteBlock, unknown>;
 
-export const websiteBlocksSchema = z.array(websiteBlockSchema).max(L.blocks);
+/** A page's blocks: at most 30, and at most WEBSITE_LIMITS.pageBytes of JSON (P8-x6). */
+export const websiteBlocksSchema = z
+  .array(websiteBlockSchema)
+  .max(L.blocks)
+  .refine((blocks) => websitePageBytes(blocks) <= L.pageBytes, { message: 'page_too_big' });
 
 /** The `updatedAt` the form opened on: an older copy is 409 STALE. */
 const updatedAt = z.iso.datetime({ offset: true });
@@ -131,13 +137,26 @@ const phone = z
   )
   .refine((v) => v === null || /^\+?\d{5,15}$/.test(v), { message: 'phone_invalid' });
 
+/** Characters that print nothing (zero-width spaces and joiners, marks, the BOM). */
+const ZERO_WIDTH = /[\u200b-\u200f\u2060-\u2064\ufeff]/;
+
+/**
+ * An e-mail address: one plain word around an @ (no control, direction or zero-width character;
+ * the CHECK refuses the same, and its "space" is exactly this \s).
+ */
 const email = z
   .union([z.null(), z.string()])
   .optional()
   .transform((v) => v?.trim() || null)
-  .refine((v) => v === null || (v.length <= L.email && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)), {
-    message: 'email_invalid',
-  });
+  .refine(
+    (v) =>
+      v === null ||
+      (v.length <= L.email &&
+        /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) &&
+        isPlainText(v, false) &&
+        !ZERO_WIDTH.test(v)),
+    { message: 'email_invalid' },
+  );
 
 /** PUT /website/settings: the whole form, with the copy's `updatedAt` (null: never saved). */
 export const websiteSettingsSchema = z.strictObject({
@@ -177,23 +196,35 @@ export const websiteSettingsSchema = z.strictObject({
 export type WebsiteSettingsSave = z.output<typeof websiteSettingsSchema>;
 export type WebsiteSettingsBody = z.input<typeof websiteSettingsSchema>;
 
+/** A post's day: YYYY-MM-DD (Bangla digits too), within the CHECK's range. */
+const postedOn = z.preprocess(
+  (v) => (typeof v === 'string' ? toAsciiDigits(v.trim()) : v),
+  isoDateSchema.refine(
+    (d) => d >= WEBSITE_POST_DATES.min && d <= WEBSITE_POST_DATES.max,
+    'date_out_of_range',
+  ),
+);
+
 /** POST /website/posts. */
 export const createWebsitePostSchema = z.strictObject({
   title: bi(L.postTitle),
   body: bi(L.postBody, true),
-  postedOn: z.preprocess(
-    (v) => (typeof v === 'string' ? toAsciiDigits(v.trim()) : v),
-    isoDateSchema,
-  ),
+  postedOn,
   pinned: z.boolean().default(false),
 });
 export type CreateWebsitePost = z.output<typeof createWebsitePostSchema>;
 
-/** PATCH /website/posts/:id: only what changed. */
-export const updateWebsitePostSchema = createWebsitePostSchema
-  .partial()
-  .extend({ updatedAt })
-  .strict();
+/**
+ * PATCH /website/posts/:id: only what changed. Written out, not `.partial()` of the create
+ * schema: an optional field keeps its default under zod 4, so a save without `pinned` would unpin.
+ */
+export const updateWebsitePostSchema = z.strictObject({
+  title: bi(L.postTitle).optional(),
+  body: bi(L.postBody, true).optional(),
+  postedOn: postedOn.optional(),
+  pinned: z.boolean().optional(),
+  updatedAt,
+});
 export type UpdateWebsitePost = z.output<typeof updateWebsitePostSchema>;
 
 /** The album an upload goes into (POST /website/gallery?albumBn=…&albumEn=…). */
