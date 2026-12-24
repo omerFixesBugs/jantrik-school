@@ -30,6 +30,7 @@ test('website: edit the about page → add a notice → both in the 390 px previ
   // The about page: a link that is not http(s) is marked and not sent; a text block is saved.
   await page.getByTestId('website-page-ABOUT').click();
   await expect(page).toHaveURL(/\/website\/pages\/ABOUT$/);
+  await expect(page.getByTestId('website-blocks')).toBeVisible();
   const blocks = page.getByTestId('website-blocks').locator(':scope > li');
   const before = await blocks.count();
   expect(before).toBeGreaterThan(0);
