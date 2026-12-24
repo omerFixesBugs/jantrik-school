@@ -2617,6 +2617,54 @@ columns on `attendance_settings`. No policy, grant or function of an existing ta
   keys, grants, the active-number index, every CHECK, the settings' defaults and range);
   `schema-safety.test.ts` lists the table.
 
+### The institute website (phase 2 item 8c, docs/website.md)
+
+Two migrations. `20261224013105_stored_file_kind_website_image` adds `WEBSITE_IMAGE` to
+`stored_file_kind`, alone (a new enum value cannot be used in the transaction that adds it).
+`20261224013244_website_builder`: the enums `website_template` (CLASSIC, MODERN) and
+`website_page_kind` (HOME, ABOUT, ADMISSION, NOTICES, GALLERY, CONTACT) and four tenant tables.
+Forced RLS with the wrapped `tenant_isolation` policy and `UNIQUE (tenant_id, id)` on all four;
+every key `ON DELETE RESTRICT ON UPDATE RESTRICT`. No role, definer function or policy for
+anyone but `jantrik_app`: nothing here is readable without a login (the public part is phase 3,
+Tier C).
+
+- **`website_settings`**: one row per institute (`UNIQUE (tenant_id)`), written on the first
+  save: `template`, `theme_preset` (NULL: the institute's app theme), `contact_address_bn/_en`
+  (1–300, line breaks allowed), `contact_phone` (`^\+?[0-9]{5,15}$`), `contact_email` (≤ 254),
+  `map_url` (`^https?://[^[:space:]]+$`, ≤ 500), `social_links` (a JSON array of at most 5),
+  `search_description_bn/_en` (1–300), `updated_by_id`. Grants `SELECT, INSERT` and UPDATE of
+  those columns and `updated_at`; no DELETE.
+- **`website_pages`**: `kind` (`UNIQUE (tenant_id, kind)`), `title_bn` (1–60) and `title_en`,
+  `blocks` (a JSON array of at most 30, at most 400 000 bytes; its shape is the shared
+  `websiteBlockSchema`), `sort_order` (0–20), `in_menu`, `updated_by_id` (NULL until a person
+  edits the page: a template change re-makes only such pages). `website_pages_home`: HOME is
+  first and in the menu. Made from the template on the first read (no backfill). Grants `SELECT,
+INSERT` and UPDATE of the title, blocks, order, menu, `updated_by_id` and `updated_at`; never
+  `kind`; no DELETE.
+- **`website_posts`**: the website's notices: `title_bn` (1–150), `title_en`, `body_bn` (1–5000,
+  line breaks allowed), `body_en`, `posted_on` (2000–2100), `pinned`, `notice_id` (`(tenant_id,
+notice_id)` → `notices`; `UNIQUE (tenant_id, notice_id)`: a notice is copied once),
+  `created_by_id`, `updated_by_id`. Index `(tenant_id, pinned, posted_on DESC)`. Grants `SELECT,
+INSERT, DELETE` and UPDATE of the texts, date, pin, `updated_by_id`, `updated_at`; never
+  `notice_id` or `created_by_id`.
+- **`website_gallery_items`**: `album_bn` (1–60), `album_en`, `(tenant_id, image_file_id,
+image_file_kind)` → `stored_files (tenant_id, id, kind)` with `image_file_kind` always
+  `WEBSITE_IMAGE` (a CHECK; `UNIQUE (tenant_id, image_file_id, image_file_kind)`), `caption_bn/_en`
+  (1–200), `sort_order` (0–10 000), `created_by_id`, `updated_by_id`. Index `(tenant_id, album_bn,
+sort_order)`. Grants `SELECT, INSERT, DELETE` and UPDATE of the album, caption, order,
+  `updated_by_id`, `updated_at`; never the file.
+- **`stored_files`**: `stored_files_mime` and `stored_files_size` re-made word for word from
+  `20261218111151_question_bank` with `WEBSITE_IMAGE` added (WebP or JPEG, at most 256 000
+  bytes; `NOT VALID`, then `VALIDATE`). A website picture counts in the institute's storage; at
+  most 300 a site (P2-8c.12), counted under the files lock.
+- Stale writes: pages, settings, posts and pictures compare `updated_at` (409 `STALE`); page,
+  settings and new-post writes take the site's advisory lock.
+- Exit: INSTITUTE (`src/exit/tables.ts`; `map_url` and `social_links` reviewed: links, not
+  secrets). Audit entities `website_settings`, `website_page`, `website_post`,
+  `website_gallery_item`, NOT_YET_LISTED in the retention list. Tests: `website-rls.test.ts`
+  (isolation, composite keys, uniques, grants, every CHECK), `files-rls.test.ts` (the kind's mime
+  and size), `schema-safety.test.ts` lists the four tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one
