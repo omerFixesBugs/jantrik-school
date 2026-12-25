@@ -235,6 +235,10 @@ export const AUDIT_ENTITIES = {
   asset_settings: 'NOT_YET_LISTED',
   asset_category: 'NOT_YET_LISTED',
   asset_location: 'NOT_YET_LISTED',
+  // Phase 2 item 7b: support tickets (opened, closed, a status set by Jantrik) and their messages
+  // (each written by the institute or Jantrik; 2 years once listed: no money and no marks).
+  support_ticket: 'NOT_YET_LISTED',
+  support_message: 'NOT_YET_LISTED',
   // Phase 2 item 7a: the recycle bin's items (restored, or purged after their 30 days; the
   // deletes themselves are their modules' entries). No money and no marks: 2 years once listed.
   recycle_bin_item: 'NOT_YET_LISTED',

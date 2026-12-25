@@ -38,7 +38,10 @@ export interface JantrikClsStore extends ClsStore {
 /** A request's method class and whether its route may write in a read-only institute. */
 export interface RequestAccess {
   write: boolean;
-  /** `@AllowedWhenReadOnly()`: the export and the person's own password (docs/exit.md). */
+  /**
+   * `@AllowedWhenReadOnly()`: the export, the person's own password, and opening or replying to a
+   * support ticket (POST /support/tickets, POST /support/tickets/:id/messages; docs/exit.md).
+   */
   allowedWhenReadOnly: boolean;
 }
 

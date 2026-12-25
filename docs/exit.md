@@ -109,15 +109,15 @@ only SMS and audit rows past their period, in every institute.** Code:
 
 One ZIP:
 
-| Path                      | What                                                                                                                                                                                                          |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `README.md`               | In Bangla and English: what each file is, its columns and row count, what is not included and why, the institute and the time                                                                                 |
-| `manifest.json`           | Format version, the export, the institute, the time, and per file its path, table, class, rows, columns, size and SHA-256; the excluded columns with their reasons                                            |
-| `data/<table>.csv`        | One CSV per exported table, ids kept so rows can be joined                                                                                                                                                    |
-| `people/students.csv`     | Students with their current class, section, roll and guardians (not the deleted ones)                                                                                                                         |
-| `people/staff.csv`        | Staff as the institute recorded them (staff profiles), with their roles                                                                                                                                       |
-| `people/guardians.csv`    | Guardians with their children                                                                                                                                                                                 |
-| `files/<kind>/<id>.<ext>` | Student photos, logo, signature, seal, document artwork, bazar memo photos (`student-photo`, `logo`, `bazar-memo`, …: the stored files) and admission applicants' photos (`admission-photo/<application id>`) |
+| Path                      | What                                                                                                                                                                                                                                                     |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `README.md`               | In Bangla and English: what each file is, its columns and row count, what is not included and why, the institute and the time                                                                                                                            |
+| `manifest.json`           | Format version, the export, the institute, the time, and per file its path, table, class, rows, columns, size and SHA-256; the excluded columns with their reasons                                                                                       |
+| `data/<table>.csv`        | One CSV per exported table, ids kept so rows can be joined                                                                                                                                                                                               |
+| `people/students.csv`     | Students with their current class, section, roll and guardians (not the deleted ones)                                                                                                                                                                    |
+| `people/staff.csv`        | Staff as the institute recorded them (staff profiles), with their roles                                                                                                                                                                                  |
+| `people/guardians.csv`    | Guardians with their children                                                                                                                                                                                                                            |
+| `files/<kind>/<id>.<ext>` | Student photos, logo, signature, seal, document artwork, bazar memo photos, support screenshots (`student-photo`, `logo`, `bazar-memo`, `support-screenshot`, …: the stored files) and admission applicants' photos (`admission-photo/<application id>`) |
 
 CSV rules: UTF-8 with a BOM (Excel shows Bangla), CRLF, RFC 4180 quoting. Money columns
 (`…_paisa`) get a `…_taka` column next to them; every time (`timestamptz`) is ISO in UTC plus a
@@ -254,6 +254,16 @@ application with its decision, cancel request and end, refused and cancelled one
 **Classified with build program item 10b** (8 Dec 2026, the class diary): `INSTITUTE`:
 `diary_entries` (withdrawn entries with their reasons too).
 
+**Classified with phase 2 item 7b** (19 Dec 2026, support tickets): `INSTITUTE`:
+`support_tickets` (every ticket, closed ones too) and `support_ticket_messages` (both sides of the
+thread), `platform_admin_id` excluded: which Jantrik staff member wrote a reply is Jantrik's, not
+the institute's (the message still says it came from Jantrik).
+
+**Classified with the owner's decision of 20 Dec 2026** (7b, screenshots): `INSTITUTE`:
+`support_ticket_screenshots` (which screenshot is on which message, its place on the ticket). The
+images are stored files of kind `SUPPORT_SCREENSHOT`, which the export writes under
+`files/support-screenshot/`. Nothing deletes a ticket today; if tickets are ever removed, their
+screenshots and the stored files go with them.
 **Classified with phase 2 item 7a** (19 Dec 2026, the recycle bin): `INSTITUTE`:
 `recycle_bin_items` (the owners' deleted work is still theirs for its 30 days). Each snapshot holds
 rows of `INSTITUTE` tables only, which exclude no column and hold no file column, so an item's
@@ -437,8 +447,11 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   GET (and HEAD) passes; every other method answers **403 `INSTITUTE_READ_ONLY`**, checked in one
   place, the request transaction's institute check (`assertTenantAccess`), which every institute
   request passes, uploads included. Allowed writes (`@AllowedWhenReadOnly()`): starting the
-  export and its download link (`/institute/exports`), and the person's own password code and set
-  (`/me/password`; an owner who signs in with a code needs a password to export). The download
+  export and its download link (`/institute/exports`), the person's own password code and set
+  (`/me/password`; an owner who signs in with a code needs a password to export), and asking
+  Jantrik: opening a support ticket and replying in one (`POST /support/tickets` and
+  `POST /support/tickets/:id/messages`, phase 2 item 7b, P2-7b.7; closing one is refused). Reading
+  a ticket still marks Jantrik's replies seen (one column of the institute's own ticket). The download
   link accepts an `ARCHIVED` institute. GETs that tidy up as they read (a lost export failed as
   STALE, an import's expired raw rows cleared) still do.
 - **No SMS and no jobs** (X-N): `TenantJobRunner` refuses a job of an `ARCHIVED` or `DELETED`

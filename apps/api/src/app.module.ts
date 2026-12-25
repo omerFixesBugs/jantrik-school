@@ -48,6 +48,7 @@ import { PromotionModule } from './promotion/promotion.module.js';
 import { LibraryModule } from './library/library.module.js';
 import { TransportModule } from './transport/transport.module.js';
 import { AssetsModule } from './assets/assets.module.js';
+import { SupportModule } from './support/support.module.js';
 import { LogRetentionModule } from './retention/log-retention.module.js';
 import { RecycleBinModule } from './recycle-bin/recycle-bin.module.js';
 import { RedisModule } from './redis/redis.module.js';
@@ -128,6 +129,8 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     TransportModule,
     // Phase 2 item 6: the asset register (docs/assets.md).
     AssetsModule,
+    // Phase 2 item 7b: support tickets, the institute's side (docs/platform.md → Support tickets).
+    SupportModule,
     // Phase 2 item 7a: the recycle bin (docs/recycle-bin.md).
     RecycleBinModule,
     DocumentsModule,

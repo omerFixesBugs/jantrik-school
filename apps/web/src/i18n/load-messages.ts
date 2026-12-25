@@ -98,6 +98,13 @@ const TRANSPORT_AREAS = ['transport'] as const;
 const ASSETS_AREAS = ['assets'] as const;
 
 /**
+ * Support tickets (phase 2 item 7b): messages/support/support.<locale>.json is the institute's
+ * `support`; messages/support/platform.<locale>.json is the platform's `platformSupport`.
+ */
+const SUPPORT_AREAS = ['support'] as const;
+const PLATFORM_SUPPORT_AREAS = ['platform'] as const;
+
+/**
  * The recycle bin (phase 2 item 7a) likewise: messages/recycle-bin/<area>.<locale>.json, into
  * `recycleBin`.
  */
@@ -212,6 +219,16 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
       async (area) => (await import(`../../messages/assets/${area}.${locale}.json`)).default,
     ),
   );
+  const support = await Promise.all(
+    SUPPORT_AREAS.map(
+      async (area) => (await import(`../../messages/support/${area}.${locale}.json`)).default,
+    ),
+  );
+  const platformSupport = await Promise.all(
+    PLATFORM_SUPPORT_AREAS.map(
+      async (area) => (await import(`../../messages/support/${area}.${locale}.json`)).default,
+    ),
+  );
   const recycleBin = await Promise.all(
     RECYCLE_BIN_AREAS.map(
       async (area) => (await import(`../../messages/recycle-bin/${area}.${locale}.json`)).default,
@@ -240,6 +257,8 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
     library: Object.assign({}, ...library),
     transport: Object.assign({}, ...transport),
     assets: Object.assign({}, ...assets),
+    support: Object.assign({}, ...support),
+    platformSupport: Object.assign({}, ...platformSupport),
     recycleBin: Object.assign({}, ...recycleBin),
   };
 }
