@@ -467,4 +467,20 @@ describe('platform billing', () => {
     ]);
     expect(inv!.totalPaisa).toBe(3000);
   });
+
+  it('ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS are free until the S3 billing change: no invoice line, the same total (P2-MK.2)', async () => {
+    const t = await school({
+      modules: ['ATTENDANCE', 'ADMISSION_CRM', 'LIBRARY', 'TRANSPORT', 'ASSETS'],
+      students: 2,
+    });
+    await setPlan(t.id);
+    const m = month(-2);
+    await generate(m);
+    const [inv] = await invoicesOf(t.id);
+    expect(inv!.lines.map((l) => [l.kind, l.amountPaisa])).toEqual([
+      ['CORE', 2000],
+      ['ATTENDANCE', 1000],
+    ]);
+    expect(inv!.totalPaisa).toBe(3000);
+  });
 });

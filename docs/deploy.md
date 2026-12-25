@@ -521,6 +521,29 @@ deploy/compose.sh ps
     `migrate` again (the key it made the first time is kept).
   - **Rotating the key:** [database.md](database.md) → The request context.
 
+**Upgrading to the phase 2 module keys** (the admission CRM, library, transport and assets each
+under their own key; `20261222064700_module_keys_on_for_existing`) needs no new setting. Its
+migration turns the four on for every existing institute. **Stop the API and the worker before
+`migrate`:**
+
+```bash
+cd /srv/jantrik
+deploy/compose.sh run --rm backup                 # a backup first
+git fetch && git checkout <new tag or commit>
+deploy/compose.sh build
+deploy/compose.sh stop api worker                 # the old release cannot read the new rows
+deploy/compose.sh run --rm migrate
+deploy/compose.sh up -d
+```
+
+- **Why stop them first:** the previous release's database client does not know the four new
+  module names and fails on any row that has one ("Value … not found in enum"). Left running
+  after `migrate`, the old API answers 500 on module-guarded pages each time an institute's
+  5-minute modules cache runs out, and the old worker's jobs fail, until `up -d` replaces them.
+  With both stopped, requests fail only while they are down (the web app retries).
+- The new API reads a new access-cache generation (3), so no modules list cached before the
+  migration is used.
+
 ## 12. Backups
 
 `deploy/compose.sh run --rm backup` runs [`deploy/backup/backup.sh`](../deploy/backup/backup.sh):
@@ -656,6 +679,10 @@ deleted, <n> audit entries deleted, <n> failures` once a day (01:00 Asia/Dhaka) 
   log: alert when it is missing for two days or reports failures (an institute whose old SMS or
   audit rows were not removed: the lines before it name the institute), ([exit.md](exit.md) →
   Retention).
+- **The recycle bin's purge** (the same job) logs `Recycle bin purge: <n> institutes, <n> items
+purged, <n> files deleted, <n> read-only skipped, <n> failures` right after it: alert when it
+  is missing or reports failures (the lines before it name the institute: an item left past its
+  30 days, or a purge that failed) ([recycle-bin.md](recycle-bin.md)).
 - **The worker** has no HTTP: watch `deploy/compose.sh logs --tail 100 worker` for errors, and
   queue growth in Redis (`deploy/compose.sh exec redis redis-cli --scan --pattern 'jantrik:*:wait'`
   then `LLEN` of each).

@@ -63,6 +63,8 @@ describe('schema safety net', () => {
         'support_ticket_messages',
         // The owner's decision of 20 Dec 2026: screenshots on a ticket (Tier C).
         'support_ticket_screenshots',
+        // Phase 2 item 7a: the recycle bin.
+        'recycle_bin_items',
         'appearance_settings',
         'fee_settings',
         'fee_heads',

@@ -9,6 +9,8 @@ to confirm). Database: [database.md](database.md) → The books.
 
 Item 3a is the books themselves, entered by hand. Item 3b posts the fees' and the donations'
 money into them (a separate PR stacked on 3a; [Posting](#posting-from-fees-and-donations-3b)).
+Phase 2 item 7c adds the balance sheet and the cash flow statement, read from the same books
+([below](#the-balance-sheet-and-cash-flow-phase-2-item-7c)).
 
 ## Who does what
 
@@ -42,7 +44,9 @@ never deleted; an unused one of the institute's own is deleted; a default accoun
 system key) is never deleted, and the two above are never deactivated. An asset, liability or
 equity account (cash, bank, advances, payables, …) closes only when its balance is 0 (422
 `ACCOUNT_NOT_EMPTY`, with the balance; the database too); an income or expense account closes with
-its balance (AC-29).
+its balance (AC-29). An account without a book (but 3001 and 3101) may carry a **cash flow class**
+(phase 2 item 7c: operating, investing, financing, or the default for its kind and group); set by
+OWNER/ADMIN in the chart.
 
 Two admins never undo each other's edit of an account (review of #170): the chart lists each
 account's `updatedAt`, and `PATCH chart/:id` sends it back with only the fields changed (a UTC
@@ -51,8 +55,11 @@ UPDATE`, so a voucher line's foreign key check still passes), then compared: a c
 meanwhile answers 409 `STALE`. Only the fields that differ are written and audited, and
 `updated_at` moves on with each write. The setup page sends only what changed, from the copy the
 rename form opened on; on `STALE` the form keeps what was typed and offers a reload, and a row's
-switch (close, overdraft) refreshes the chart. Groups and funds are edited as before (no version
-check yet).
+switch (close, overdraft) refreshes the chart. The "Cash flow" choice (phase 2 item 7c) goes
+through the same check: it sends only `cashFlowClass` with the row's `updatedAt`, one write per
+row at a time; on `STALE` the row says the choice was not saved and offers Reload, never a silent
+overwrite. Groups and funds are edited as before (no version check yet); the books' settings take
+it for the financial year's start month ([below](#the-balance-sheet-and-cash-flow-phase-2-item-7c)).
 
 ## Funds
 
@@ -131,6 +138,14 @@ fold the opening journal into the opening balance.
 All on screen (Bangla digits for amounts and dates in Bangla), A4 print and CSV (UTF-8 with BOM,
 taka with two decimals, formula-safe). Live vouchers only. At most 366 days a period.
 
+**CSV negatives are numbers** (the owner, 20 Dec 2026, in every report's CSV, not only these):
+the one cell writer, `csvCell` (`packages/shared/src/csv.ts`, through `toCsv`), writes a cell that
+is exactly an ASCII number (`^-?\d+(\.\d+)?$`, e.g. `-120.00`, `-5`) as is, so a spreadsheet adds
+it up; every other cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return still gets
+a leading `'` (`-1+1`, `-cmd`, `-1e5`, `- 5` stay text). Before, a negative such as a ledger's
+credit balance or a deficit was written as text (`'-120.00`), which SUM skipped. The institute
+export (docs/exit.md) has its own writer with the same rule already.
+
 - **Cash book / bank book / ledger** (`GET /accounts/reports/ledger?accountId&from&to[&fundId]`):
   the opening balance (everything before `from`, the opening journal included), each line with the
   balance after it (Dr/Cr), the totals and the closing balance; for a cash or bank account each
@@ -146,6 +161,91 @@ taka with two decimals, formula-safe). Live vouchers only. At most 366 days a pe
   out, closing (each voucher's net movement in the fund).
 - **Overview** (`GET /accounts/overview`): funds' money, each cash and bank account's balance,
   this month's income and expense.
+- **Balance sheet** (`…/balance-sheet?asOf[&fundId]`) and **cash flow** (`…/cash-flow?from&to[&fundId]`),
+  phase 2 item 7c: [below](#the-balance-sheet-and-cash-flow-phase-2-item-7c).
+
+## The balance sheet and cash flow (phase 2 item 7c)
+
+Two more reports of the same books (decisions P2-7c.1…6 in
+[plans/phase2.md](plans/phase2.md) → Item 7c; a Tier C draft, the owner merges). Read only: no
+voucher, posting, fund rule or other report changes. The arithmetic is pure, in
+`packages/shared/src/accounts-statements.ts` (`balanceSheet`, `cashFlow`, `cashFlowRows`,
+`defaultCashFlowClass`, `cashFlowClassAllowed`); the API
+(`apps/api/src/accounts/accounts-statements.service.ts`) only sums lines in SQL, each report's
+sums in one statement (one moment of the books under READ COMMITTED: a voucher committing while a
+report reads is either wholly in it or not), and hands the sums to it. Both run the short posting first (the posting banner), both 409 `NOT_STARTED` before
+the books start; a day after today is 422 `FUTURE_DATE`, a day before the start 422
+`BEFORE_START` (with `booksStartDate`), an unknown fund 404, a bad date or more than 366 days 400.
+
+- **Balance sheet** (`GET /accounts/reports/balance-sheet?asOf[&fundId]`, `/csv`;
+  `/accounts/reports/balance-sheet?asOf&fund`): each account's balance on live vouchers to the
+  day, the opening journal included. **Assets** (ASSET, debit less credit) by group, the groups
+  holding a cash or bank account first, then any cash or bank account with no group ("Other cash
+  and bank"); **liabilities** (LIABILITY, credit less debit); **funds**
+  (EQUITY: opening balances, fund transfers, any other); then the **surplus (deficit)** by
+  financial year (the owner's decisions of 20 Dec 2026), two lines that add up to the income less
+  expense from the books' start (no year-end closing: nothing is carried into a fund):
+  - "Surplus (deficit) of earlier financial years": from the books' start to the day before the
+    financial year holding `asOf` began; left out when zero in total and in every fund (the books
+    started in the year), as other zero lines are;
+  - "Surplus (deficit) of financial year 2026–27": from that year's start, or the books' start if
+    later (`yearFrom`), to `asOf`; always shown, with its period and a link "Income and expense by
+    period" (that report opens on its own period).
+
+  The year starts on the 1st of the books' **financial year start month**
+  (`accounts_settings.financial_year_start_month`, 1–12, **July** by default:
+  July–June); `financialYearOf(day, startMonth)` (`packages/shared/src/financial-year.ts`) gives
+  its start, end and label ("2026–27", the end year in two digits; start month 1 is the calendar
+  year, "2026"), and `financialYearSplit` the two periods. The label shows through
+  `formatFinancialYear` (Bangla digits in bn) on screen, in print and in the CSV. The API's one
+  statement of sums groups each account apart for the days before the year began (`earlier`);
+  `balanceSheet` counts that part of the income and expense accounts as the earlier surplus. The
+  answer keeps `surplusByFund`/`surplusPaisa` (their sum) and adds `financialYear`, `yearFrom`,
+  `earlierSurplus…` and `yearSurplus…`. The **start month** is set in setup ("The books' dates",
+  OWNER/ADMIN): `PATCH /accounts/setup` with `financialYearStartMonth` (1–12, else 400). Every
+  settings write, the start and the lock date included, carries the settings' `updatedAt` (else
+  400; review round 2 of #170): #175's version check, the row always locked first and then read,
+  409 `STALE` from an older copy, only the changed fields written and audited as
+  `accounts_settings`, `updated_at` moving on with each write. The setup page's start month and
+  the lock date's Save and Remove send it, one settings write at a time, and say "not saved,
+  Reload" on 409 STALE. (The books' first start is `POST setup/start`, with no row to compare.) "Liabilities, funds and surplus" equals the assets, in total and in each fund: a
+  column per fund (only the funds with a figure) and the total for all funds, one column for one
+  fund. Odd balances stay where the kind puts them, negative and marked ("credit balance" on an
+  asset such as an overdrawn bank, "debit balance" on a liability); an account with no group sits
+  under "Other assets" ("Other liabilities", "Other funds"); zero lines are left out. If the two
+  sides ever differ the report shows the difference in red and the API logs an error: never a
+  balancing figure.
+
+- **Cash flow** (`GET /accounts/reports/cash-flow?from&to[&fundId]`, `/csv`;
+  `/accounts/reports/cash-flow?from&to&fund`), the **direct** method by counter-account: opening
+  money (the cash and bank books before `from`, or the opening journal when `from` is the start),
+  each book's opening and closing; then, in every live voucher of the period that has a cash or
+  bank line (not the opening journal), each line on another account, its sign reversed, is money
+  in or out for that account, so a voucher's flows add up to its change in cash. A contra (cash to
+  bank) is no flow. Fund transfers' account (3101) is "transfers between funds": zero in total,
+  shown in one fund's view. Flows by class (operating, investing, financing), each by account,
+  with each class's net; then the net change and the closing money. Opening + flows + transfers =
+  closing, in total and in each fund; a difference would show in red.
+- **Classification** (`accounts.cash_flow_class`, NULL = the default): INCOME and EXPENSE
+  operating; the default chart's ADVANCES and PAYABLES groups (staff advances, payables, salaries
+  payable) operating; any other ASSET without a book investing (furniture, land, a fixed
+  deposit); any other LIABILITY (a loan) and EQUITY financing. `PATCH /accounts/chart/:id` takes
+  `cashFlowClass` (a class, or null for the default; OWNER/ADMIN, audited as `account`); a book
+  account or 3001/3101 is refused (422 `CASH_FLOW_CLASS`; the database too). A non-operating line
+  classified by default is marked in the report (and its CSV note) with a link to the chart, so a
+  wrong default shows.
+- **Format**: Bangla digits, dates and taka through the shared formatters; A4 print with the
+  income and expense report's signature lines. CSV (`balance-sheet-<asOf>.csv`,
+  `cash-flow-<from>-<to>.csv`): BOM, code and account, a column per fund (balance sheet, all
+  funds), the total, a note (odd balance, by default). The cash flow's lines in "In" and "Out"
+  columns, both positive (the direct method's layout), the totals, books and net in "Net". Taka
+  with two decimals (`takaText`); a negative with a minus, `-120.00`, a plain number (above:
+  CSV negatives are numbers; round 1 wrote it in brackets, `(120.00)`, replaced by the owner's
+  decision of 20 Dec 2026).
+- **Cost**: one statement of indexed sums per report (the cash flow's in three parts joined by
+  `UNION ALL`), then the chart and names, sequential in one transaction. On a scratch database
+  with 5,000 vouchers (about 10,000 lines) the balance sheet's sum took about 17 ms and the cash
+  flow's three parts about 80 ms in all.
 
 ## Posting from fees and donations (3b)
 
@@ -356,9 +456,10 @@ set):
 `/accounts` (module ACCOUNTS): `GET overview`, `GET setup` (chart, groups, funds, settings,
 today), `GET funds`, `GET vouchers?from&to[&type]&page&pageSize`, `GET vouchers/:id`,
 `POST vouchers`, `POST fund-transfers`, `GET reports/{ledger,day-book,trial-balance,
-income-expense,funds}[/csv]`; OWNER/ADMIN: `POST setup/start`, `PATCH setup` (start date while
-nothing is live; lock date OWNER only), `POST|PATCH|DELETE chart/:id` (`PATCH` with the
-account's `updatedAt`, else 409 `STALE`), `POST|PATCH|DELETE
+income-expense,funds,balance-sheet,cash-flow}[/csv]` (the last two: phase 2 item 7c); OWNER/ADMIN: `POST setup/start`, `PATCH setup` (start date while
+nothing is live; lock date OWNER only; 7c: the financial year's start month; every write with the
+settings' `updatedAt`, else 400, 409 `STALE` from an older copy), `POST|PATCH|DELETE chart/:id` (`PATCH` with the
+account's `updatedAt`, else 409 `STALE`; 7c: it takes `cashFlowClass`), `POST|PATCH|DELETE
 groups/:id`, `POST|PATCH funds/:id` (4c: `paysSalaries`), `PUT opening`, `POST vouchers/:id/void`. Posting (3b):
 `GET postings` (what waits, the held ones), `POST postings/sync`, `GET postings/maps`; OWNER/ADMIN
 `PUT postings/maps` (one map: a method, a fee head, the fines or a donation fund; 4c: a payroll
@@ -371,7 +472,9 @@ review rounds 1 and 2 of #84).
 `/accounts` (overview and quick entry), `/accounts/vouchers` (list), `/accounts/vouchers/new`
 (a simple two-field form for a receipt, payment or contra; "several lines" and every journal show
 each line), `/accounts/vouchers/:id` (print with signature lines, void), `/accounts/transfer`,
-`/accounts/reports/…`, `/accounts/setup` (start, lock date, funds, chart, and in 3b the posting
+`/accounts/reports/…` (7c: `balance-sheet`, `cash-flow`), `/accounts/setup` (start, lock date,
+7c's financial year start month with this financial year shown,
+funds, chart with 7c's "Cash flow" choice on an account without a book, and in 3b the posting
 maps; 4c: payroll's maps and the "pays salaries" of a restricted fund or one holding a donation
 fund's money) and `/accounts/setup/opening` (4c: payroll's part, staff advances and salaries payable at the
 books' start per fund, and the opening advances for a voucher by hand). The posting banner (3b) shows above the overview and every
@@ -399,7 +502,43 @@ CONSTRAINTS ALL IMMEDIATE`, every day's money (a back-dated payment, the void of
   void.
 - `apps/web/e2e/accounts.spec.ts` (CI): a receipt and a payment at 390 px in Bangla, the cash
   book and a balanced trial balance; (3b) a donation posted into the day book, the posting maps in
-  setup.
+  setup; (7c) the balance sheet balanced for all funds and for the zakat fund, and the cash flow
+  from the books' start ending at the cash and bank books' money.
+- 7c: `packages/shared/src/accounts-statements.test.ts` (classes, odd balances, the difference,
+  transfers in one fund's view, flags) and the property test in `accounts.test.ts` extended (the
+  sheet balances and the flows add up, in total and in each fund; a contra and the opening journal
+  give no flow; review round 1 of #170: three books, receipts and payments on several books in
+  one or two funds, classes set at random, and the cash flow's closing on a day equal to the
+  sheet's cash and bank lines that day, in total, per fund and per book);
+  `packages/db/test/accounts-rls.test.ts` (the `cash_flow_class` CHECK and grant; the
+  `financial_year_start_month` default, CHECK and grant);
+  `apps/api/test/accounts.e2e-spec.ts` → "the balance sheet and the cash flow" (both reports'
+  numbers typed for the known data set, all funds and one, the CSVs in bn and en, roles, the
+  module off, not started, bad input, the classification: a loan and furniture, flags, odd bank
+  balance, audit) and "… a second book, by hand" (three books, three funds, a void, a contra
+  between banks; a bank with no group listed with the money; a voucher committed while the cash
+  flow reads makes no difference); `apps/web/src/lib/accounts-reports.test.ts` (a report's day
+  from the URL).
+- 7c, the owner's decisions of 20 Dec 2026: `packages/shared/src/financial-year.test.ts`
+  (`financialYearOf` at 30 June and 1 July, 29 February, start months 1 and 12, the century, a bad
+  month; `financialYearSplit` with the books started in an earlier year and in the middle of one;
+  the label and month names in Bangla digits); `accounts-statements.test.ts` (the split on known
+  books) and the property test in `accounts.test.ts` (40 seeds, vouchers over 500 days, every
+  start month on two days, each month's earlier part not zero on some day: the two parts add up
+  to the old line, each the income less expense of its own days, the sheet balanced,
+  in total and in each fund); `packages/shared/src/csv.test.ts` (`-120.00`, `-5` written as
+  numbers; `-1+1`, `-cmd`, `=1`, `+1`, `@x`, `-1e5`, `- 5` and more still escaped);
+  `apps/api/test/accounts.e2e-spec.ts` → "the surplus by financial year" (the settings' month and
+  `updatedAt`, roles, bounds, 409 STALE, two at once, the audit; "Remove the lock" waiting for
+  another session's uncommitted lock date, then 409 STALE; the sheet's two parts per fund,
+  on the year's first day and the day before; the CSV's lines in bn and en), "CSV: a negative is a
+  plain number" (the ledger's credit balance, a deficit in income and expense) and the balance
+  sheet's and cash flow's CSV negatives; "two admins editing one account" → a rename and a cash
+  flow class from the old copy (409 STALE, nothing lost); `apps/web/src/lib/accounts-chart.test.ts`
+  (the cash flow choice's body) and `accounts-settings.test.ts` (the start month's and the lock
+  date's bodies); `apps/web/e2e/accounts.spec.ts` (the 2026–27 line; January makes it the
+  calendar year; a lock saved and removed). A settings PATCH without `updatedAt` is 400
+  (`accounts.test.ts` schemas, "the lock date" e2e).
 - 3b: `packages/shared/src/accounts-posting.test.ts` (keys, default maps, receipt and reversed
   lines); `packages/db/test/accounts-posting-rls.test.ts` (forced RLS, grants, the status checks,
   final rows, the maps' shape and fixed fund link, a posted transfer's reversal out of a restricted

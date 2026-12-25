@@ -190,6 +190,10 @@ export async function createTenant(
       | 'ACCOUNTS'
       | 'PAYROLL'
       | 'LESSON_EVAL'
+      | 'ADMISSION_CRM'
+      | 'LIBRARY'
+      | 'TRANSPORT'
+      | 'ASSETS'
     )[];
     /** An `institute_types.key` (template data); NCTB_SCHOOL_BN by default. */
     instituteTypeKey?: string;

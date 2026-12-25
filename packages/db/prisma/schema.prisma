@@ -68,6 +68,15 @@ enum ModuleKey {
   /// Homework and the class diary (build program item 10b, docs/diary.md): free until the S3
   /// billing change (HW-1).
   DIARY
+  /// The admission CRM: leads, sources, follow-ups (phase 2 item 3, docs/admission.md → Leads).
+  /// Its own key since the owner's decision of 20 Dec 2026; free until the S3 billing change.
+  ADMISSION_CRM
+  /// The library (phase 2 item 4, docs/library.md): free until the S3 billing change.
+  LIBRARY
+  /// Transport (phase 2 item 5, docs/transport.md): free until the S3 billing change.
+  TRANSPORT
+  /// The asset register (phase 2 item 6, docs/assets.md): free until the S3 billing change.
+  ASSETS
 
   @@map("module_key")
 }
@@ -834,6 +843,9 @@ model User {
   // Support tickets (phase 2 item 7b).
   supportTicketsOpened  SupportTicket[]        @relation("SupportTicketOpenedBy")
   supportTicketMessages SupportTicketMessage[] @relation("SupportTicketMessageBy")
+  // The recycle bin (phase 2 item 7a).
+  recycleBinDeleted  RecycleBinItem[] @relation("RecycleBinItemDeletedBy")
+  recycleBinRestored RecycleBinItem[] @relation("RecycleBinItemRestoredBy")
 
   // RFID cards (phase 2 item 9b-1).
   personCardsCreated PersonCard[] @relation("PersonCardCreatedBy")
@@ -1115,6 +1127,8 @@ model Tenant {
   supportTickets           SupportTicket[]
   supportTicketMessages    SupportTicketMessage[]
   supportTicketScreenshots SupportTicketScreenshot[]
+  // The recycle bin (phase 2 item 7a).
+  recycleBinItems RecycleBinItem[]
 
   // RFID cards (phase 2 item 9b-1).
   personCards PersonCard[]
@@ -7646,6 +7660,16 @@ enum AccountBook {
   @@map("account_book")
 }
 
+/// Where an account's cash movements sit in the cash flow statement (phase 2 item 7c,
+/// docs/accounts.md → Balance sheet and cash flow). NULL on an account is the default rule.
+enum CashFlowClass {
+  OPERATING
+  INVESTING
+  FINANCING
+
+  @@map("cash_flow_class")
+}
+
 enum VoucherType {
   /// Money in: debits cash or bank accounts only.
   RECEIPT
@@ -7686,18 +7710,21 @@ enum VoucherStatus {
 /// The institute's books: when they start and the lock date (one row, written when the books are
 /// started).
 model AccountsSettings {
-  id             String    @id @default(uuid(7)) @db.Uuid
-  tenantId       String    @map("tenant_id") @db.Uuid
+  id                      String    @id @default(uuid(7)) @db.Uuid
+  tenantId                String    @map("tenant_id") @db.Uuid
   /// The opening day: the opening journal's date; no voucher before it.
-  booksStartDate DateTime  @map("books_start_date") @db.Date
+  booksStartDate          DateTime  @map("books_start_date") @db.Date
   /// On or before this day nothing is entered or voided (set by the OWNER).
-  lockDate       DateTime? @map("lock_date") @db.Date
+  lockDate                DateTime? @map("lock_date") @db.Date
   /// 3b: every fees and donations money event before this moment has its posting row (the
   /// posting's own cursor; cleared when the books' start moves).
-  postingCursor  DateTime? @map("posting_cursor") @db.Timestamptz(3)
-  updatedById    String?   @map("updated_by_id") @db.Uuid
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  postingCursor           DateTime? @map("posting_cursor") @db.Timestamptz(3)
+  /// Phase 2 item 7c (the owner, 20 Dec 2026): the financial year starts on the 1st of this month
+  /// (1-12, July by default); the balance sheet splits the surplus at it.
+  financialYearStartMonth Int       @default(7) @map("financial_year_start_month") @db.SmallInt
+  updatedById             String?   @map("updated_by_id") @db.Uuid
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   updatedBy User?  @relation("AccountsSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -7732,24 +7759,27 @@ model AccountGroup {
 
 /// One account of the chart (a ledger head). Deactivated once used, deleted only while unused.
 model Account {
-  id             String       @id @default(uuid(7)) @db.Uuid
-  tenantId       String       @map("tenant_id") @db.Uuid
+  id             String         @id @default(uuid(7)) @db.Uuid
+  tenantId       String         @map("tenant_id") @db.Uuid
   /// ASCII code, unique in the institute (e.g. 1001); the chart is listed by code.
   code           String
-  nameBn         String       @map("name_bn")
-  nameEn         String?      @map("name_en")
+  nameBn         String         @map("name_bn")
+  nameEn         String?        @map("name_en")
   kind           AccountKind
-  groupId        String?      @map("group_id") @db.Uuid
+  groupId        String?        @map("group_id") @db.Uuid
   /// CASH or BANK: an ASSET whose lines make the cash or the bank book. Never changes.
   book           AccountBook?
   /// The accounts the code needs (CASH, OPENING_BALANCE, FUND_TRANSFERS, FEE_INCOME, …). Never changes.
-  systemKey      String?      @map("system_key")
-  isActive       Boolean      @default(true) @map("is_active")
+  systemKey      String?        @map("system_key")
+  isActive       Boolean        @default(true) @map("is_active")
   /// A BANK account allowed below zero (an overdraft; the owner or an admin, audited). Every other
   /// cash or bank account is never below zero on any day (AC-27).
-  allowOverdraft Boolean      @default(false) @map("allow_overdraft")
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  allowOverdraft Boolean        @default(false) @map("allow_overdraft")
+  /// The cash flow statement's class (OWNER/ADMIN, audited); NULL: the default rule (phase 2 item
+  /// 7c). Never on a cash or bank account, the opening balance or the fund transfers account.
+  cashFlowClass  CashFlowClass? @map("cash_flow_class")
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant            Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   /// Composite with the kind: an account's group is of its own kind.
@@ -9330,4 +9360,65 @@ model DiaryRead {
   @@unique([tenantId, entryId, userId])
   @@index([tenantId, userId])
   @@map("diary_reads")
+}
+
+// ───────────────────────────── The recycle bin (phase 2 item 7a) ─────────────────────────────
+
+/// What the recycle bin holds (phase 2 item 7a, docs/recycle-bin.md): deletes that lose more than
+/// a minute of typing and come back cleanly.
+enum RecycleBinKind {
+  QUESTION
+  QUESTION_PAPER
+  ROUTINE_VERSION
+  /// A deactivated student (the owner, 20 Dec 2026): what "Deactivate" changed, never the
+  /// student's rows (the row stays).
+  STUDENT
+
+  @@map("recycle_bin_kind")
+}
+
+/// A deleted piece of work, kept 30 days (phase 2 item 7a, P2-7a.1): its rows as they were
+/// (`snapshot`), so OWNER/ADMIN can restore it; then purged by the daily log retention job
+/// (P2-7a.5). The restrictive policy `recycle_bin_purge_only` lets no row go before
+/// `purge_after`, unless the institute is DELETED (the exit's purge, X2b).
+model RecycleBinItem {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  tenantId     String         @map("tenant_id") @db.Uuid
+  kind         RecycleBinKind
+  /// The deleted root row's id (a question, a paper, a routine version), or the deactivated
+  /// student's.
+  entityId     String         @map("entity_id") @db.Uuid
+  /// What the list shows: a question's first line, a paper's title, a routine's start date.
+  label        String
+  /// The list's counts and names, by kind (a JSON object).
+  summary      Json
+  /// Each table's rows as `to_jsonb`, parents first, with each table's column list.
+  snapshot     Json
+  /// Stored files the item keeps (a question's picture): deleted at the purge unless restored.
+  heldFileIds  String[]       @default([]) @map("held_file_ids") @db.Uuid
+  deletedById  String         @map("deleted_by_id") @db.Uuid
+  /// The database's time of the delete; the app cannot write it (no INSERT grant). A database
+  /// default (`transaction_timestamp()`, which is `now()`; Prisma fills `@default(now())` in
+  /// itself), so a create never sends it.
+  deletedAt    DateTime       @default(dbgenerated("transaction_timestamp()")) @map("deleted_at") @db.Timestamptz(3)
+  /// Always `deleted_at` + 30 days (CHECK); the app cannot write it.
+  purgeAfter   DateTime       @default(dbgenerated("(now() + '30 days'::interval)")) @map("purge_after") @db.Timestamptz(3)
+  restoredAt   DateTime?      @map("restored_at") @db.Timestamptz(3)
+  restoredById String?        @map("restored_by_id") @db.Uuid
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  deletedBy  User   @relation("RecycleBinItemDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  restoredBy User?  @relation("RecycleBinItemRestoredBy", fields: [restoredById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// Also the list's index: newest first by id (UUIDv7, so by the time of the delete), keyset.
+  @@unique([tenantId, id])
+  /// One item not restored per deleted row.
+  @@unique([tenantId, kind, entityId], map: "recycle_bin_items_one_live", where: raw("restored_at IS NULL"))
+  /// The purge (P2-7a.5).
+  @@index([tenantId, purgeAfter])
+  @@index([deletedById])
+  @@index([restoredById])
+  @@map("recycle_bin_items")
 }

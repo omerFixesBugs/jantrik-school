@@ -642,4 +642,84 @@ describe('platform institute functions', () => {
       ['INSTITUTE_MODULE_ON', 'LESSON_EVAL'],
     ]);
   });
+
+  it('ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS (the owner, 20 Dec 2026): each on and off for an institute made before them, audited on both sides; CORE refused, DIARY kept', async () => {
+    const KEYS = ['ADMISSION_CRM', 'LIBRARY', 'TRANSPORT', 'ASSETS'] as const;
+    expect(await setModuleAllowList()).toEqual(expect.arrayContaining([...KEYS]));
+    const t = await createTenant(app);
+    // An institute made before the keys has no row for them (no backfill): "off".
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantModule.deleteMany({ where: { moduleKey: { in: [...KEYS] } } }),
+    );
+    const setModule = (module: string, enabled: boolean) =>
+      asPlatform(async (tx) => {
+        const [row] = await tx.$queryRaw<{ changed: boolean }[]>`
+          SELECT platform_set_module(${t.id}::uuid, ${module}, ${enabled}, '127.0.0.1') AS changed`;
+        return row!.changed;
+      });
+    for (const key of KEYS) {
+      expect(await setModule(key, false)).toBe(false);
+      expect(await setModule(key, true)).toBe(true);
+      expect(await setModule(key, true)).toBe(false);
+      const rows = await withTenant(app, t.id, (tx) =>
+        tx.tenantModule.findMany({ where: { moduleKey: key } }),
+      );
+      expect(rows).toEqual([
+        expect.objectContaining({ enabled: true, enabledAt: expect.any(Date) }),
+      ]);
+      expect(await setModule(key, false)).toBe(true);
+      const off = await withTenant(app, t.id, (tx) =>
+        tx.tenantModule.findMany({ where: { moduleKey: key } }),
+      );
+      expect(off).toEqual([expect.objectContaining({ enabled: false, enabledAt: null })]);
+    }
+    await expect(setModule('CORE', false)).rejects.toThrow(/PLATFORM_CORE_REQUIRED/);
+    // DIARY (the definition this one replaces) still switches: every name was kept.
+    expect(await setModule('DIARY', true)).toBe(true);
+
+    const platformLogs = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: t.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    const switched = KEYS.flatMap((k) => [
+      ['INSTITUTE_MODULE_ON', k],
+      ['INSTITUTE_MODULE_OFF', k],
+    ]);
+    expect(platformLogs.map((l) => [l.action, l.entityId])).toEqual([
+      ...switched,
+      ['INSTITUTE_MODULE_ON', 'DIARY'],
+    ]);
+    expect(platformLogs.every((l) => l.adminId === session.adminId && l.ip === '127.0.0.1')).toBe(
+      true,
+    );
+    // The institute's own log: the same changes, no actor, naming the platform admin.
+    const instituteLogs = await withTenant(owner, t.id, (tx) =>
+      tx.auditLog.findMany({ where: { entity: 'tenant_module' }, orderBy: { createdAt: 'asc' } }),
+    );
+    expect(
+      instituteLogs.map((l) => [
+        l.actorUserId,
+        (l.oldValues as { module: string; enabled: boolean }).enabled,
+        l.newValues,
+      ]),
+    ).toEqual([
+      ...KEYS.flatMap((k) => [
+        [
+          null,
+          false,
+          { module: k, enabled: true, via: 'platform', platformAdminId: session.adminId },
+        ],
+        [
+          null,
+          true,
+          { module: k, enabled: false, via: 'platform', platformAdminId: session.adminId },
+        ],
+      ]),
+      [
+        null,
+        false,
+        { module: 'DIARY', enabled: true, via: 'platform', platformAdminId: session.adminId },
+      ],
+    ]);
+  });
 });

@@ -249,6 +249,8 @@ export const ROUTE_MESSAGES = {
 
   /** The asset register (phase 2 item 6): the list, an asset, labels, summary, settings. */
   assets: ['assets', 'setup'],
+  /** The recycle bin (phase 2 item 7a): its list, preview and restore; OWNER/ADMIN, a teacher's own. */
+  recycleBin: ['recycleBin', 'setup'],
 
   /** Support tickets (phase 2 item 7b): the list, a new ticket, a ticket's thread. */
   support: ['setup', 'support'],

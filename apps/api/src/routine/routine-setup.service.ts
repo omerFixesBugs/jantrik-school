@@ -16,6 +16,7 @@ import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
 import { RequestContext } from '../common/request-context.js';
 import { Db } from '../tenancy/db.service.js';
+import { RoutineBinAdapter } from './routine-bin.adapter.js';
 import {
   bySection,
   isBellOverlap,
@@ -95,6 +96,7 @@ export class RoutineSetupService {
     private readonly context: RequestContext,
     private readonly audit: AuditService,
     private readonly clock: Clock,
+    private readonly bin: RoutineBinAdapter,
   ) {}
 
   private get tenantId(): string {
@@ -258,7 +260,11 @@ export class RoutineSetupService {
     return { ...version, note };
   }
 
-  /** Only a version not yet in force, with its bell and cells (RT-2). */
+  /**
+   * Only a version not yet in force, with its bell and cells (RT-2). Kept in the recycle bin
+   * first, in this transaction (phase 2 item 7a): OWNER/ADMIN may restore it for 30 days while its
+   * start day is still ahead.
+   */
   async deleteVersion(id: string): Promise<void> {
     const tx = this.db.tx;
     await lockVersion(tx, id);
@@ -270,6 +276,7 @@ export class RoutineSetupService {
         'A routine already in force is kept; make a new one from a later date',
       );
     }
+    const binItemId = await this.bin.keep(id);
     await tx.routineEntry.deleteMany({ where: { versionId: id } });
     await tx.routinePeriod.deleteMany({ where: { versionId: id } });
     await tx.routineVersion.delete({ where: { id } });
@@ -283,6 +290,7 @@ export class RoutineSetupService {
         periods: version.periodCount,
         cells: version.cellCount,
       },
+      newValues: { binItemId },
     });
   }
 

@@ -69,7 +69,7 @@ describe('asset register', () => {
   };
 
   const school = async (): Promise<School> => {
-    const tenant = await createTenant(h);
+    const tenant = await createTenant(h, { modules: ['ASSETS'] });
     const member = async (roles: ('ADMIN' | 'TEACHER' | 'STAFF')[], name: string) => {
       const m = await addMember(h, tenant.id, { roles, name });
       return { userId: m.userId, phone: m.phone };

@@ -1626,7 +1626,8 @@ rounds 1 and 2 of #78 (not on main yet): a database that applied an earlier vers
   - **`accounts_settings`** (one per institute): `books_start_date`, `lock_date` (NULL or from the
     start), `updated_by_id`. Grants `SELECT, INSERT`, `UPDATE (books_start_date, lock_date,
 updated_by_id, updated_at)`. The start moves only while no voucher is live
-    (`ACCOUNTS_START_FIXED`).
+    (`ACCOUNTS_START_FIXED`). (Phase 2 item 7c adds `financial_year_start_month` and its column
+    grant: [below](#balance-sheet-and-cash-flow-phase-2-item-7c-docsaccountsmd).)
   - **`account_groups`**: names, kind, order, `system_key` (the default chart's). `UNIQUE
 (tenant_id, id, kind)` for the accounts' key. DELETE granted (an unused one).
   - **`accounts`**: `code` (`^[0-9A-Z][0-9A-Z.-]{0,11}$`, unique), names, `kind`, `group_id` →
@@ -1638,7 +1639,8 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
     key never change (`ACCOUNT_FIXED`); an asset, liability or equity account closes only at a
     balance of 0 (`ACCOUNT_NOT_EMPTY`; review round 2); an overdraft is taken back only while the
     account is at zero or more on every day (`ACCOUNT_OVERDRAWN`). `UPDATE` granted on `code`,
-    the names, `group_id`, `is_active`, `allow_overdraft` and `updated_at`.
+    the names, `group_id`, `is_active`, `allow_overdraft` and `updated_at` (phase 2 item 7c adds
+    `cash_flow_class`: [below](#balance-sheet-and-cash-flow-phase-2-item-7c-docsaccountsmd)).
   - **`account_funds`**: names, `is_general` (one per institute, never closed or restricted),
     `restricted` (never lifted: `ACCOUNT_FUND_RESTRICTION_PERMANENT`), `is_active` (closes only
     when its money is 0: `ACCOUNT_FUND_NOT_EMPTY`), order. Partial uniques: one General fund, one
@@ -2650,6 +2652,114 @@ bytes)` and the policy `platform_support_screenshot` (FOR SELECT: `kind = 'SUPPO
   kind's caps); `platform-institutes.test.ts` (the tables it may read: `stored_files` and
   `support_ticket_screenshots` added); `schema-safety.test.ts` (the table and the function).
 
+### The recycle bin (phase 2 item 7a, docs/recycle-bin.md)
+
+Two migrations. `20261219112744_recycle_bin`: the enum `recycle_bin_kind` (QUESTION,
+QUESTION_PAPER, ROUTINE_VERSION) and one tenant table. No policy, grant, column or function of an
+existing table changes (the three deletes it keeps are ordinary module code).
+`20261220191100_recycle_bin_students` (the owner's decision of 20 Dec 2026): the enum value
+`STUDENT` only (`ALTER TYPE … ADD VALUE`, alone in its migration). A STUDENT item's `entity_id` is
+the deactivated student, its `snapshot.tables` is empty and `snapshot.undo` holds what the
+deactivation changed (the status before, its `deleted_at`, the released rolls): the `students` row
+is never copied and never deleted, so its purge removes the item only (`RECYCLE_BIN_TABLES.STUDENT`
+is empty).
+
+- **`recycle_bin_items`**: one deleted piece of work, kept 30 days. `kind`, `entity_id` (the
+  deleted root row: it comes back under its own id), `label` (1–200, trimmed, one line, no control
+  or direction-override characters), `summary` (a JSON object: the list's names and counts),
+  `snapshot` (a JSON object whose `tables` is an array: each table's rows as `to_jsonb`, parents
+  first, with the table's columns and their types at the delete), `held_file_ids` (uuid[], at most
+  10, no NULL: a question's picture), `deleted_by_id`, `deleted_at` (default
+  `transaction_timestamp()`), `purge_after` (default `now() + 30 days`; CHECK exactly
+  `deleted_at + 30 days`), `restored_at` and `restored_by_id` (both or neither, CHECK; never before
+  the delete). Forced RLS with the wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)` (also the
+  list's index: keyset by UUIDv7 id, newest first); partial unique `recycle_bin_items_one_live
+(tenant_id, kind, entity_id) WHERE restored_at IS NULL` (one live item per deleted row); indexes
+  `(tenant_id, purge_after)` (the purge) and on both user keys. Keys `ON DELETE RESTRICT`.
+- **Grants:** `SELECT, DELETE`; INSERT of every column **but** `deleted_at`, `purge_after`,
+  `restored_at` and `restored_by_id`, so the app cannot write an item's times (they are the
+  database's) nor insert one already restored; `UPDATE (restored_at, restored_by_id, updated_at)`
+  only.
+- **The restrictive policy `recycle_bin_purge_only`** (`AS RESTRICTIVE FOR DELETE`, every role):
+  a row may go only once `purge_after <= now()`, or when its institute is `DELETED` (X2b's purge).
+  So no request, job or bug removes an item before its 30 days: there is no "delete forever".
+- **The trigger `recycle_bin_items_update_guard`** (BEFORE UPDATE; plain plpgsql, not a definer,
+  `search_path` pinned, no EXECUTE for PUBLIC): an item's one update is its restore. A restored
+  item never changes again (`RECYCLE_BIN_RESTORED`); an update of one not restored must restore
+  it and change nothing but `restored_at`, `restored_by_id` and `updated_at`
+  (`RECYCLE_BIN_RESTORE_ONLY`). So no request or bug clears a restore or rewrites who restored it
+  and when. A trigger, not a restrictive UPDATE policy: a row lock (`SELECT … FOR UPDATE`, the
+  purge's and the restore's) is checked against UPDATE policies too, and the purge must still lock
+  a restored item. The table's owner (migrations; tests that age an item) is not bound (review
+  round 1 of #168). The restore's own check (`ALREADY_RESTORED`, under the row lock) comes first,
+  so a request never reaches the trigger's error.
+- Exit: INSTITUTE (`src/exit/tables.ts`); every snapshot table is INSTITUTE with no excluded or file
+  column (tested), so the export holds nothing a snapshot would not. Audit entity
+  `recycle_bin_item`, NOT_YET_LISTED in the retention list. The tables each kind keeps are
+  `RECYCLE_BIN_TABLES` (`src/recycle-bin/tables.ts`).
+- Tests: `recycle-bin-rls.test.ts` (isolation, the database's times, the exact grants, the policy
+  at 30 days ± 1 ms in one transaction and at 29 and 31 days as the app, a restored item kept to
+  its day, the update guard (a restore the app can neither skip, clear nor rewrite; a restored
+  item still lockable; the owner not bound; not a definer, its search_path pinned), the exact
+  policies, a DELETED institute's items deletable at once and an ARCHIVED one's not, the
+  one-live index, every CHECK; P2-7a.2: every key that cascades or sets NULL from a snapshot table comes
+  from a table of that kind's list, parents first, all INSTITUTE without excluded columns);
+  `schema-safety.test.ts` lists the table.
+
+### Balance sheet and cash flow (phase 2 item 7c, docs/accounts.md)
+
+One migration, `20261220010316_accounts_cash_flow_class`: the enum `cash_flow_class` (OPERATING,
+INVESTING, FINANCING) and one nullable column on the existing **`accounts`** table,
+`cash_flow_class` (NULL: the cash flow report's default rule for the account's kind and group).
+CHECK `accounts_cash_flow_class`: NULL on a book account (cash, bank, mobile money) and on the
+`OPENING_BALANCE` and `FUND_TRANSFERS` system accounts. `GRANT UPDATE (cash_flow_class) ON accounts
+TO jantrik_app`. No policy, trigger, function or other grant changes; the reports only read.
+Exit: unchanged (`accounts` is INSTITUTE). Tests: `accounts-rls.test.ts` (the CHECK for the app
+and the owner role, an insert with a book refused, another institute's row untouched, the exact
+UPDATE columns of `accounts`).
+
+The owner's decisions of 20 Dec 2026 add one more migration,
+`20261220154834_accounts_financial_year_start_month`: one column on the existing
+**`accounts_settings`** table, `financial_year_start_month` (`SMALLINT NOT NULL DEFAULT 7`: the
+financial year starts on the 1st of this month, July by default; the balance sheet splits the
+surplus at it), CHECK `accounts_settings_financial_year_start_month` (1–12), and `GRANT UPDATE
+(financial_year_start_month) ON accounts_settings TO jantrik_app`. The DEFAULT fills every existing
+row. No policy, trigger, function or other grant changes; the settings guard is unchanged (it
+checks only the start date). Exit: unchanged (`accounts_settings` is INSTITUTE). Tests:
+`accounts-rls.test.ts` (July by default; 1 and 12 set by the app; 0, 13 and NULL refused, the
+owner role too; another institute's row untouched; the exact UPDATE columns of
+`accounts_settings`).
+
+### Module keys for the CRM, library, transport and assets (docs/plans/phase2.md → Module keys)
+
+The owner's decision of 20 Dec 2026: the admission CRM, the library, transport and the asset
+register each get their own module key in place of CORE. Three migrations, Tier C; no table,
+policy, grant, role or column changes.
+
+- `20261220124920_module_keys_phase2`: `module_key` + `ADMISSION_CRM`, `LIBRARY`, `TRANSPORT`,
+  `ASSETS`, alone (a new enum value cannot be used in the transaction that adds it). A missing
+  `tenant_modules` row is "off". Never invoiced (`UNPRICED_MODULES`, P2-MK.2).
+- `20261220124930_platform_module_keys_phase2`: `platform_set_module` from its latest definition
+  (DIARY's, `20261207900200`) with the four added to the list, its body otherwise word for word
+  (CREATE OR REPLACE as `jantrik_platform` keeps its owner and grants). The rule of the lesson
+  evaluation's switch holds: every module of the latest definition is carried; no open branch
+  redefined it when this was written. `platform-institutes.test.ts` checks the list against
+  `PLATFORM_MODULES` and switches each of the four on and off for an institute made before them,
+  audited in both logs.
+- `20261222064700_module_keys_on_for_existing` (the owner's answer of 22 Dec 2026, P2-MK.3): a
+  data backfill, run once at deploy as `jantrik_platform` (`SET ROLE`, with the grants and
+  policies `platform_set_module` writes with; nothing added). Every institute not `DELETED` gets
+  an ON row (`enabled_at` now) for each of the four it has no row for; `ON CONFLICT DO NOTHING`
+  keeps a row already there, on or off, so a second run does nothing. Each row inserted is audited
+  as the platform's switch audits one: `platform_audit_logs` (`actor` CLI, no admin,
+  `details.via` "migration") and the institute's `audit_logs` (no actor). A fresh database has no
+  institute then (the seeds turn the four on). A migration cannot bump the API's Redis modules
+  cache, so the same release reads a new cache generation (`ACCESS_CACHE_GENERATION` 3): no list
+  cached before the deploy is used. The previous release cannot read the new rows (its client does
+  not know the four values), so the API and worker stop before `migrate` (deploy.md → Upgrades).
+  Tested by
+  `module-keys-backfill.test.ts` (the file's SQL, in a rolled-back owner transaction).
+
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
 One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and
@@ -2833,11 +2943,14 @@ opens (`packages/db/src/tenancy/isolation.ts`):
   MANUAL one. The API returns a NULL updater like a staff member without a profile (no name, and
   an empty id), with `updatedByDevice: true`. A person's change to a record makes that record
   MANUAL; a DEVICE register they edit stays DEVICE and gets them as its updater.
-- **Don't backfill tenant rows in a migration.** Migrations run as `jantrik_owner`, and FORCE RLS
-  hides every tenant row from it, so an `INSERT … SELECT FROM tenants` silently inserts nothing.
-  Create per-tenant rows in `provisionTenant()`, and give existing tenants defaults in code
+- **Don't backfill tenant rows in a migration** as `jantrik_owner`: FORCE RLS hides every tenant
+  row from it, so an `INSERT … SELECT FROM tenants` silently inserts nothing. Create per-tenant
+  rows in `provisionTenant()`, and give existing tenants defaults in code
   (e.g. `AttendanceSettingsService.load()` falls back to the institute type's defaults until
-  an admin saves the settings).
+  an admin saves the settings). The one exception so far is a platform table that the platform
+  role may already write for every institute: `SET ROLE jantrik_platform` with its existing
+  policies and grants (nothing added), with a test that runs the migration's SQL and checks the
+  rows (`20261222064700_module_keys_on_for_existing`, `module-keys-backfill.test.ts`).
 - **A new CHECK on an existing tenant table is checked against every row** (RLS does not apply
   to that scan), so it fails on rows that break it. When it failed here (part 5, on the test
   database), the statements before the error had stayed applied: the old constraint was dropped
@@ -2849,6 +2962,13 @@ opens (`packages/db/src/tenancy/isolation.ts`):
 - **SMS dedupe:** `sms_logs` has a partial unique index on `(tenant_id, dedupe_key)`, so one key
   (e.g. `absent:<student_id>:<date>`) can produce at most one SMS per tenant, ever. Rows held back
   by the daily cap keep their key too.
+- **A column change on a recycle bin table** (phase 2 item 7a, docs/recycle-bin.md): adding,
+  renaming or dropping a column of any of the 7 snapshot tables (`RECYCLE_BIN_TABLES`:
+  `questions`, `question_papers`, `question_paper_items`, `question_paper_sets`,
+  `routine_versions`, `routine_periods`, `routine_entries`), or changing its type, makes the bin's
+  items of that kind unrestorable (409 `RESTORE_SCHEMA_CHANGED`) until they are purged, for up to
+  30 days. Plan such a change (when the bin holds few of them, and say so to the institutes), or
+  add a snapshot upgrader for the kind in the same change.
 - CHECK constraints, RLS, grants and functions live in hand-written SQL migrations. Partial unique
   indexes are declared in the Prisma schema (`partialIndexes` preview feature), so Prisma knows
   about them and won't try to drop them.

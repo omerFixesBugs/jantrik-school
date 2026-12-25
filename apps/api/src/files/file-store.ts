@@ -51,6 +51,12 @@ export interface FileStore {
   /** Deletes a file (nothing may still point at it) and gives its size back to the total. */
   delete(id: string): Promise<void>;
   /**
+   * Deletes these files (nothing may still point at them) in one statement and gives their sizes
+   * back to the total in one update; unknown ids are left out. Returns the ids deleted. The
+   * recycle bin's purge: a night's held files at once (docs/recycle-bin.md, P2-7a.6).
+   */
+  deleteMany(ids: readonly string[]): Promise<string[]>;
+  /**
    * The institute's files with their bytes, in id order after `after` (null: from the first),
    * at most `limit`: the full export reads them page by page (docs/exit.md).
    */

@@ -104,6 +104,12 @@ const ASSETS_AREAS = ['assets'] as const;
 const SUPPORT_AREAS = ['support'] as const;
 const PLATFORM_SUPPORT_AREAS = ['platform'] as const;
 
+/**
+ * The recycle bin (phase 2 item 7a) likewise: messages/recycle-bin/<area>.<locale>.json, into
+ * `recycleBin`.
+ */
+const RECYCLE_BIN_AREAS = ['bin'] as const;
+
 /** Every message of a language (server side; the browser gets each route's part). */
 export async function loadMessages(locale: Locale): Promise<Record<string, unknown>> {
   const base = (await import(`../../messages/${locale}.json`)).default;
@@ -223,6 +229,11 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
       async (area) => (await import(`../../messages/support/${area}.${locale}.json`)).default,
     ),
   );
+  const recycleBin = await Promise.all(
+    RECYCLE_BIN_AREAS.map(
+      async (area) => (await import(`../../messages/recycle-bin/${area}.${locale}.json`)).default,
+    ),
+  );
   return {
     ...base,
     admissions: Object.assign({}, ...admissions),
@@ -248,5 +259,6 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
     assets: Object.assign({}, ...assets),
     support: Object.assign({}, ...support),
     platformSupport: Object.assign({}, ...platformSupport),
+    recycleBin: Object.assign({}, ...recycleBin),
   };
 }
