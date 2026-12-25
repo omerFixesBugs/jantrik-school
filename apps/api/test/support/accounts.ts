@@ -97,6 +97,14 @@ export function accountsApi(h: Harness, token: string) {
       const seen = (await setup()).accounts.find((a) => a.id === id)!.updatedAt;
       return req.patch(`/accounts/chart/${id}`, { ...body, updatedAt: seen }).expect(status);
     },
+    /**
+     * PATCH /accounts/setup from the settings as they are now: their `updatedAt` goes with every
+     * write (review round 2 of #170). Answers the response, checked for `status`.
+     */
+    editSettings: async (body: object, status = 200): Promise<Response> => {
+      const seen = (await setup()).settings!.updatedAt;
+      return req.patch('/accounts/setup', { ...body, updatedAt: seen }).expect(status);
+    },
     voucher: async (
       type: VoucherType,
       date: string,

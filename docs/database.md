@@ -1625,7 +1625,8 @@ rounds 1 and 2 of #78 (not on main yet): a database that applied an earlier vers
   - **`accounts_settings`** (one per institute): `books_start_date`, `lock_date` (NULL or from the
     start), `updated_by_id`. Grants `SELECT, INSERT`, `UPDATE (books_start_date, lock_date,
 updated_by_id, updated_at)`. The start moves only while no voucher is live
-    (`ACCOUNTS_START_FIXED`).
+    (`ACCOUNTS_START_FIXED`). (Phase 2 item 7c adds `financial_year_start_month` and its column
+    grant: [below](#balance-sheet-and-cash-flow-phase-2-item-7c-docsaccountsmd).)
   - **`account_groups`**: names, kind, order, `system_key` (the default chart's). `UNIQUE
 (tenant_id, id, kind)` for the accounts' key. DELETE granted (an unused one).
   - **`accounts`**: `code` (`^[0-9A-Z][0-9A-Z.-]{0,11}$`, unique), names, `kind`, `group_id` →
@@ -1637,7 +1638,8 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
     key never change (`ACCOUNT_FIXED`); an asset, liability or equity account closes only at a
     balance of 0 (`ACCOUNT_NOT_EMPTY`; review round 2); an overdraft is taken back only while the
     account is at zero or more on every day (`ACCOUNT_OVERDRAWN`). `UPDATE` granted on `code`,
-    the names, `group_id`, `is_active`, `allow_overdraft` and `updated_at`.
+    the names, `group_id`, `is_active`, `allow_overdraft` and `updated_at` (phase 2 item 7c adds
+    `cash_flow_class`: [below](#balance-sheet-and-cash-flow-phase-2-item-7c-docsaccountsmd)).
   - **`account_funds`**: names, `is_general` (one per institute, never closed or restricted),
     `restricted` (never lifted: `ACCOUNT_FUND_RESTRICTION_PERMANENT`), `is_active` (closes only
     when its money is 0: `ACCOUNT_FUND_NOT_EMPTY`), order. Partial uniques: one General fund, one
@@ -2559,6 +2561,30 @@ kind = 'PROBLEM' AND closed_at IS NULL` (the problems list). Grants `SELECT, INS
   `asset_settings`, `asset_category`, `asset_location`, NOT_YET_LISTED in the retention list.
   Tests: `assets-rls.test.ts` (isolation, composite keys, grants, the one-resolution index, every
   CHECK); `schema-safety.test.ts` lists the five tables.
+
+### Balance sheet and cash flow (phase 2 item 7c, docs/accounts.md)
+
+One migration, `20261220010316_accounts_cash_flow_class`: the enum `cash_flow_class` (OPERATING,
+INVESTING, FINANCING) and one nullable column on the existing **`accounts`** table,
+`cash_flow_class` (NULL: the cash flow report's default rule for the account's kind and group).
+CHECK `accounts_cash_flow_class`: NULL on a book account (cash, bank, mobile money) and on the
+`OPENING_BALANCE` and `FUND_TRANSFERS` system accounts. `GRANT UPDATE (cash_flow_class) ON accounts
+TO jantrik_app`. No policy, trigger, function or other grant changes; the reports only read.
+Exit: unchanged (`accounts` is INSTITUTE). Tests: `accounts-rls.test.ts` (the CHECK for the app
+and the owner role, an insert with a book refused, another institute's row untouched, the exact
+UPDATE columns of `accounts`).
+
+The owner's decisions of 20 Dec 2026 add one more migration,
+`20261220154834_accounts_financial_year_start_month`: one column on the existing
+**`accounts_settings`** table, `financial_year_start_month` (`SMALLINT NOT NULL DEFAULT 7`: the
+financial year starts on the 1st of this month, July by default; the balance sheet splits the
+surplus at it), CHECK `accounts_settings_financial_year_start_month` (1–12), and `GRANT UPDATE
+(financial_year_start_month) ON accounts_settings TO jantrik_app`. The DEFAULT fills every existing
+row. No policy, trigger, function or other grant changes; the settings guard is unchanged (it
+checks only the start date). Exit: unchanged (`accounts_settings` is INSTITUTE). Tests:
+`accounts-rls.test.ts` (July by default; 1 and 12 set by the app; 0, 13 and NULL refused, the
+owner role too; another institute's row untouched; the exact UPDATE columns of
+`accounts_settings`).
 
 ### Module keys for the CRM, library, transport and assets (docs/plans/phase2.md → Module keys)
 

@@ -21,6 +21,8 @@ import {
 import type { Response } from 'express';
 import type { z } from 'zod';
 import {
+  balanceSheetQuerySchema,
+  cashFlowQuerySchema,
   createAccountFundSchema,
   createAccountGroupSchema,
   createAccountSchema,
@@ -44,6 +46,8 @@ import {
   type AccountFundView,
   type AccountsOverview,
   type AccountsSetup,
+  type BalanceSheetReport,
+  type CashFlowReport,
   type DayBook,
   type FundsReport,
   type IncomeExpenseReport,
@@ -66,6 +70,7 @@ import { AccountsPostingMaps } from './accounts-posting-maps.service.js';
 import { ACCOUNTS_POSTING_QUEUE, AccountsPostingProcessor } from './accounts-posting.processor.js';
 import { AccountsPostingService } from './accounts-posting.service.js';
 import { AccountsReportsService } from './accounts-reports.service.js';
+import { AccountsStatementsService } from './accounts-statements.service.js';
 import { AccountsService } from './accounts.service.js';
 
 class StartBooksDto extends zodDto(startBooksSchema) {}
@@ -86,6 +91,8 @@ class DayBookQueryDto extends zodDto(dayBookQuerySchema) {}
 class TrialBalanceQueryDto extends zodDto(trialBalanceQuerySchema) {}
 class IncomeExpenseQueryDto extends zodDto(incomeExpenseQuerySchema) {}
 class FundsReportQueryDto extends zodDto(fundsReportQuerySchema) {}
+class BalanceSheetQueryDto extends zodDto(balanceSheetQuerySchema) {}
+class CashFlowQueryDto extends zodDto(cashFlowQuerySchema) {}
 class PayrollAccountDto extends zodDto(payrollAccountSchema) {}
 type PostingMapBody = z.output<typeof postingMapSchema>;
 
@@ -132,6 +139,7 @@ export class AccountsController {
     private readonly reports: AccountsReportsService,
     private readonly posting: AccountsPostingService,
     private readonly maps: AccountsPostingMaps,
+    private readonly statements: AccountsStatementsService,
   ) {}
 
   /** A report's answer with what still waits to be posted, as of it (3b: the banner on paper). */
@@ -272,6 +280,38 @@ export class AccountsController {
   ): Promise<string> {
     return sendCsv(res, await this.reports.fundsReportCsv(q, q.locale));
   }
+
+  // Phase 2 item 7c: the balance sheet and the cash flow statement (read-only, as every report).
+
+  @Get('reports/balance-sheet')
+  @UseGuards(PostFirstGuard)
+  balanceSheet(@Query() q: BalanceSheetQueryDto): Promise<BalanceSheetReport> {
+    return this.withStatus(this.statements.balanceSheet(q));
+  }
+
+  @Get('reports/balance-sheet/csv')
+  @UseGuards(PostFirstGuard)
+  async balanceSheetCsv(
+    @Query() q: BalanceSheetQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
+    return sendCsv(res, await this.statements.balanceSheetCsv(q, q.locale));
+  }
+
+  @Get('reports/cash-flow')
+  @UseGuards(PostFirstGuard)
+  cashFlow(@Query() q: CashFlowQueryDto): Promise<CashFlowReport> {
+    return this.withStatus(this.statements.cashFlow(q));
+  }
+
+  @Get('reports/cash-flow/csv')
+  @UseGuards(PostFirstGuard)
+  async cashFlowCsv(
+    @Query() q: CashFlowQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
+    return sendCsv(res, await this.statements.cashFlowCsv(q, q.locale));
+  }
 }
 
 /**
@@ -384,6 +424,7 @@ export class AccountsAdminController {
   providers: [
     AccountsService,
     AccountsReportsService,
+    AccountsStatementsService,
     AccountsPostingMaps,
     AccountsPostingService,
     AccountsPostingProcessor,

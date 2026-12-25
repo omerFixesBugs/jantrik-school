@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { copyDefaultChart, type Prisma } from '@jantrik/db';
 import {
   SYSTEM_ACCOUNTS,
+  cashFlowClassAllowed,
   checkVoucher,
   dateFromDb,
   dateToDb,
@@ -200,6 +201,8 @@ export class AccountsService {
       ? {
           booksStartDate: dateFromDb(s.booksStartDate),
           lockDate: s.lockDate ? dateFromDb(s.lockDate) : null,
+          financialYearStartMonth: s.financialYearStartMonth,
+          updatedAt: s.updatedAt.toISOString(),
         }
       : null;
   }
@@ -278,6 +281,7 @@ export class AccountsService {
         systemKey: a.systemKey,
         isActive: a.isActive,
         allowOverdraft: a.allowOverdraft,
+        cashFlowClass: a.cashFlowClass,
         used: usedIds.has(a.id),
         updatedAt: a.updatedAt.toISOString(),
       })),
@@ -314,28 +318,41 @@ export class AccountsService {
   }
 
   /**
-   * The books' start (OWNER/ADMIN, only while no voucher is live) and the lock date (the OWNER
-   * only; at least the start, at most yesterday, AC-7; null removes it).
+   * The books' start (OWNER/ADMIN, only while no voucher is live), the lock date (the OWNER only;
+   * at least the start, at most yesterday, AC-7; null removes it) and the financial year's start
+   * month (OWNER/ADMIN, 1–12; phase 2 item 7c, the owner's decisions of 20 Dec 2026). Every
+   * write carries the `updatedAt` the settings showed (#175's version check; review round 2 of
+   * #170): the row is always locked first, then read, so a write never decides from a copy
+   * another session is changing, and a copy someone changed meanwhile answers 409 STALE instead
+   * of undoing that change. Only the fields that differ are written and audited, and
+   * `updated_at` moves on with each write; a request that changes nothing writes nothing.
    */
   async updateSettings(input: SettingsInput): Promise<AccountsSetup> {
     const tx = this.db.tx;
+    // FOR NO KEY UPDATE, as the write itself takes: a voucher's guard reads the row FOR SHARE.
+    await tx.$queryRaw`SELECT id::text AS id FROM public.accounts_settings FOR NO KEY UPDATE`;
     const current = await tx.accountsSettings.findFirst();
     if (!current) throw apiError(409, 'NOT_STARTED', 'The books have not been started');
+    if (current.updatedAt.getTime() !== new Date(input.updatedAt).getTime()) {
+      throw apiError(409, 'STALE', 'Someone changed the settings meanwhile: reload and try again');
+    }
     const { today } = await this.today();
-    const old = {
+    const before = {
       booksStartDate: dateFromDb(current.booksStartDate),
       lockDate: current.lockDate ? dateFromDb(current.lockDate) : null,
+      financialYearStartMonth: current.financialYearStartMonth,
     };
-    const next = {
-      booksStartDate: input.booksStartDate ?? old.booksStartDate,
-      lockDate: input.lockDate === undefined ? old.lockDate : input.lockDate,
+    const next: typeof before = {
+      booksStartDate: input.booksStartDate ?? before.booksStartDate,
+      lockDate: input.lockDate === undefined ? before.lockDate : input.lockDate,
+      financialYearStartMonth: input.financialYearStartMonth ?? before.financialYearStartMonth,
     };
-    if (input.lockDate !== undefined && next.lockDate !== old.lockDate) {
+    if (input.lockDate !== undefined && next.lockDate !== before.lockDate) {
       if (!(await this.roles()).includes('OWNER')) {
         throw apiError(403, 'OWNER_ONLY', 'Only the owner sets the lock date');
       }
     }
-    if (next.booksStartDate !== old.booksStartDate) {
+    if (next.booksStartDate !== before.booksStartDate) {
       if (next.booksStartDate > today) {
         throw apiError(422, 'FUTURE_DATE', 'The books cannot start after today');
       }
@@ -347,20 +364,35 @@ export class AccountsService {
     if (next.lockDate !== null && (next.lockDate < next.booksStartDate || next.lockDate >= today)) {
       throw apiError(422, 'LOCK_DATE_RANGE', 'The lock date is from the books’ start to yesterday');
     }
+    const changed = (Object.keys(next) as (keyof typeof before)[]).filter(
+      (key) => next[key] !== before[key],
+    );
+    if (changed.length === 0) return this.setup();
+    const pick = (from: typeof before) =>
+      Object.fromEntries(changed.map((key) => [key, from[key]])) as Partial<typeof before>;
     await tx.accountsSettings.update({
       where: { id: current.id },
       data: {
-        booksStartDate: dateToDb(next.booksStartDate),
-        lockDate: next.lockDate ? dateToDb(next.lockDate) : null,
+        ...(changed.includes('booksStartDate')
+          ? { booksStartDate: dateToDb(next.booksStartDate) }
+          : {}),
+        ...(changed.includes('lockDate')
+          ? { lockDate: next.lockDate ? dateToDb(next.lockDate) : null }
+          : {}),
+        ...(changed.includes('financialYearStartMonth')
+          ? { financialYearStartMonth: next.financialYearStartMonth }
+          : {}),
         updatedById: this.me(),
+        // Always later than the copy it replaces (the version an edit compares).
+        updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)),
       },
     });
     await this.audit.record({
       entity: 'accounts_settings',
       entityId: current.id,
       action: 'UPDATE',
-      oldValues: old,
-      newValues: next,
+      oldValues: pick(before),
+      newValues: pick(next),
     });
     return this.setup();
   }
@@ -447,6 +479,16 @@ export class AccountsService {
     ) {
       throw apiError(422, 'OVERDRAFT_BANK_ONLY', 'Only a bank account may be allowed an overdraft');
     }
+    // The cash flow's class (phase 2 item 7c): never on a cash or bank account, the opening
+    // balance or the fund transfers account (the database's accounts_cash_flow_class); null is
+    // the default rule and always allowed.
+    if (input.cashFlowClass && !cashFlowClassAllowed(account)) {
+      throw apiError(
+        422,
+        'CASH_FLOW_CLASS',
+        'A cash or bank account, the opening balance and fund transfers take no cash flow class',
+      );
+    }
     // Its money is read under the lock taken above.
     if (closing && balanceSheet) {
       // An asset, liability or equity account closes only at 0 (review round 2: a closed one's
@@ -482,6 +524,7 @@ export class AccountsService {
       groupId: account.groupId,
       isActive: account.isActive,
       allowOverdraft: account.allowOverdraft,
+      cashFlowClass: account.cashFlowClass,
     };
     const after: typeof before = {
       code: input.code ?? account.code,
@@ -490,6 +533,8 @@ export class AccountsService {
       groupId,
       isActive: input.isActive ?? account.isActive,
       allowOverdraft: input.allowOverdraft ?? account.allowOverdraft,
+      cashFlowClass:
+        input.cashFlowClass === undefined ? account.cashFlowClass : input.cashFlowClass,
     };
     const data: Partial<typeof before> = {};
     const old: Partial<typeof before> = {};
