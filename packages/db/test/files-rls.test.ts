@@ -98,6 +98,14 @@ describe('files and the institute profile (P2)', () => {
       ['a PNG bazar memo', 'BAZAR_MEMO', 'image/png', 10, {}, 'stored_files_mime'],
       ['a PNG diary photo', 'DIARY_IMAGE', 'image/png', 10, {}, 'stored_files_mime'],
       ['a WebP question picture', 'QUESTION_IMAGE', 'image/webp', 10, {}, 'stored_files_mime'],
+      [
+        'a WebP support screenshot',
+        'SUPPORT_SCREENSHOT',
+        'image/webp',
+        10,
+        {},
+        'stored_files_mime',
+      ],
       ['a PNG website picture', 'WEBSITE_IMAGE', 'image/png', 10, {}, 'stored_files_mime'],
       ['a photo over 200 KB', 'STUDENT_PHOTO', 'image/jpeg', 204_801, {}, 'stored_files_size'],
       [
@@ -126,6 +134,14 @@ describe('files and the institute profile (P2)', () => {
         'QUESTION_IMAGE',
         'image/png',
         256_001,
+        {},
+        'stored_files_size',
+      ],
+      [
+        'a support screenshot over 1 MB',
+        'SUPPORT_SCREENSHOT',
+        'image/png',
+        1_048_577,
         {},
         'stored_files_size',
       ],
@@ -182,6 +198,8 @@ describe('files and the institute profile (P2)', () => {
       ['DIARY_IMAGE', 'image/jpeg', 256_000],
       ['QUESTION_IMAGE', 'image/png', 256_000],
       ['QUESTION_IMAGE', 'image/jpeg', 256_000],
+      ['SUPPORT_SCREENSHOT', 'image/png', 1_048_576],
+      ['SUPPORT_SCREENSHOT', 'image/jpeg', 1_048_576],
       ['WEBSITE_IMAGE', 'image/webp', 256_000],
       ['WEBSITE_IMAGE', 'image/jpeg', 256_000],
     ])('accepts a %s (%s) of exactly its cap', async (kind, mime, size) => {

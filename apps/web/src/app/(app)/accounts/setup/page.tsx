@@ -3,7 +3,13 @@
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ACCOUNT_KINDS,
+  CASH_FLOW_CLASSES,
+  cashFlowClassAllowed,
+  defaultCashFlowClass,
+  financialYearOf,
   formatDate,
+  formatFinancialYear,
+  formatMonthName,
   type AccountKind,
   type AccountView,
   type AccountsSetup,
@@ -31,12 +37,14 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import {
   accountEdit,
+  cashFlowChoice,
   closedRename,
   renameReducer,
   type AccountEditForm,
   type AccountNames,
   type NamesText,
 } from '@/lib/accounts-chart';
+import { financialYearEdit, lockDateEdit, monthChoice } from '@/lib/accounts-settings';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { canSee, navItem } from '@/lib/navigation';
@@ -152,13 +160,74 @@ function Settings({ setup }: { setup: AccountsSetup }) {
   const locale = useLocale() as Locale;
   const { owns } = useAccountsRoles();
   const write = useWrite();
+  const queryClient = useQueryClient();
   const settings = setup.settings!;
   const [lock, setLock] = useState(settings.lockDate ?? '');
+  // Every settings write (the start month, phase 2 item 7c; the lock date's Save and Remove,
+  // review round 2 of #170): one at a time, from the settings' updatedAt; a 409 STALE says so
+  // here, with Reload, never silently.
+  const [busy, setBusy] = useState(false);
+  const [stale, setStale] = useState(false);
+  const year = financialYearOf(setup.today, settings.financialYearStartMonth);
+  const save = async (body: object | null) => {
+    if (!body || busy) return;
+    setBusy(true);
+    try {
+      if (await write('/accounts/setup', 'PATCH', body, () => setStale(true))) setStale(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const chooseMonth = (value: string) => save(financialYearEdit(settings, monthChoice(value)));
+  const reloadSettings = async () => {
+    setBusy(true);
+    try {
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      setStale(false);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <SectionCard id="accounts-settings" title={t('settingsTitle')}>
       <p data-testid="accounts-start-date">
         {t('startedOn', { date: formatDate(settings.booksStartDate, locale, 'long') })}
       </p>
+      <SelectField
+        id="accounts-fy-start"
+        label={t('fyStart')}
+        hint={t('fyStartHint')}
+        className="max-w-xs"
+        value={String(settings.financialYearStartMonth)}
+        disabled={busy}
+        onChange={(v) => void chooseMonth(v)}
+        options={Array.from({ length: 12 }, (_, i) => ({
+          value: String(i + 1),
+          label: formatMonthName(i + 1, locale),
+        }))}
+      />
+      <p className="text-muted-foreground text-sm" data-testid="accounts-fy-now">
+        {t('fyNow', {
+          label: formatFinancialYear(year.label, locale),
+          from: formatDate(year.start, locale, 'long'),
+          to: formatDate(year.end, locale, 'long'),
+        })}
+      </p>
+      {stale && (
+        <Alert data-testid="accounts-settings-stale" className="max-w-xl">
+          <AlertDescription className="text-foreground">{t('staleSettings')}</AlertDescription>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="mt-1 w-fit"
+            disabled={busy}
+            onClick={() => void reloadSettings()}
+          >
+            {t('reload')}
+          </Button>
+        </Alert>
+      )}
       <p className="text-muted-foreground text-sm">{t('lockHint')}</p>
       {owns ? (
         <div className="flex flex-wrap items-end gap-2">
@@ -174,16 +243,19 @@ function Settings({ setup }: { setup: AccountsSetup }) {
           <Button
             variant="outline"
             data-testid="accounts-lock-save"
-            onClick={() => void write('/accounts/setup', 'PATCH', { lockDate: lock || null })}
+            disabled={busy}
+            onClick={() => void save(lockDateEdit(settings, lock))}
           >
             {t('lockSave')}
           </Button>
           {settings.lockDate && (
             <Button
               variant="ghost"
+              data-testid="accounts-lock-remove"
+              disabled={busy}
               onClick={() => {
                 setLock('');
-                void write('/accounts/setup', 'PATCH', { lockDate: null });
+                void save(lockDateEdit(settings, ''));
               }}
             >
               {t('lockRemove')}
@@ -458,6 +530,16 @@ function Chart({ setup }: { setup: AccountsSetup }) {
   // of #175).
   const pending = useRef(new Set<string>());
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+  // Rows whose "Cash flow" choice was 409 STALE (phase 2 item 7c): the message and Reload stay
+  // until Reload or a choice that goes through, so a refused choice is never silent.
+  const [cashFlowStale, setCashFlowStale] = useState<ReadonlySet<string>>(() => new Set());
+  const markCashFlowStale = (id: string, stale: boolean) =>
+    setCashFlowStale((was) => {
+      const next = new Set(was);
+      if (stale) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   const [code, setCode] = useState('');
   const [nameBn, setNameBn] = useState('');
   const [nameEn, setNameEn] = useState('');
@@ -467,6 +549,12 @@ function Chart({ setup }: { setup: AccountsSetup }) {
   const [groupName, setGroupName] = useState('');
   const [groupKind, setGroupKind] = useState<AccountKind>('EXPENSE');
   const groupsOf = (k: AccountKind) => setup.groups.filter((g) => g.kind === k);
+  /** The default rule's class (P2-7c.4): by the account's kind and its group's system key. */
+  const defaultClassOf = (a: AccountView) =>
+    defaultCashFlowClass({
+      kind: a.kind,
+      groupSystemKey: setup.groups.find((g) => g.id === a.groupId)?.systemKey ?? null,
+    });
 
   const addAccount = async (e: FormEvent) => {
     e.preventDefault();
@@ -610,6 +698,51 @@ function Chart({ setup }: { setup: AccountsSetup }) {
           )}
         </span>
       </div>
+      {/* Phase 2 item 7c: where the account's cash movements sit in the cash flow statement. */}
+      {cashFlowClassAllowed(a) && (
+        <SelectField
+          id={`account-${a.id}-cash-flow`}
+          label={t('cashFlow')}
+          className="max-w-xs"
+          value={a.cashFlowClass ?? ''}
+          disabled={busy.has(a.id)}
+          // Only the class, with the row's updatedAt (#175's version check): 409 STALE says so here.
+          onChange={(v) =>
+            void rowWrite(a.id, async () => {
+              const saved = await edit(a, { cashFlowClass: cashFlowChoice(v) }, () =>
+                markCashFlowStale(a.id, true),
+              );
+              if (saved) markCashFlowStale(a.id, false);
+              return saved;
+            })
+          }
+          placeholder={t('cashFlowDefault', {
+            name: t(`cashFlowClass.${defaultClassOf(a)}`),
+          })}
+          options={CASH_FLOW_CLASSES.map((c) => ({ value: c, label: t(`cashFlowClass.${c}`) }))}
+        />
+      )}
+      {cashFlowStale.has(a.id) && (
+        <Alert data-testid={`account-${a.id}-cash-flow-stale`} className="my-1 max-w-xl">
+          <AlertDescription className="text-foreground">{t('staleCashFlow')}</AlertDescription>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="mt-1 w-fit"
+            disabled={busy.has(a.id)}
+            onClick={() =>
+              void rowWrite(a.id, async () => {
+                await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+                markCashFlowStale(a.id, false);
+                return true;
+              })
+            }
+          >
+            {t('reload')}
+          </Button>
+        </Alert>
+      )}
       {rename.form?.base.id === a.id && renameEditor(rename.form)}
     </li>
   );

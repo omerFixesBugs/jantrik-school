@@ -17,6 +17,7 @@ import {
   IdCardIcon,
   LayoutDashboardIcon,
   LibraryBigIcon,
+  LifeBuoyIcon,
   MegaphoneIcon,
   MessageSquareTextIcon,
   NotebookPenIcon,
@@ -24,6 +25,7 @@ import {
   PhoneForwardedIcon,
   ScanLineIcon,
   Settings2Icon,
+  Trash2Icon,
   TreePalmIcon,
   UserCogIcon,
   UsersIcon,
@@ -58,7 +60,9 @@ export type NavKey =
   | 'documents'
   | 'setup'
   | 'plan'
+  | 'support'
   | 'staff'
+  | 'recycleBin'
   | 'website';
 
 /** Sidebar groups, in display order. */
@@ -339,12 +343,33 @@ export const NAV_ITEMS: NavItem[] = [
     roles: ['OWNER', 'ADMIN'],
   },
   {
+    // Support tickets (phase 2 item 7b, P2-7b): the institute asks Jantrik and reads its answers.
+    // OWNER/ADMIN; the API's guard is the same.
+    key: 'support',
+    href: '/support',
+    icon: LifeBuoyIcon,
+    group: 'admin',
+    module: 'CORE',
+    roles: ['OWNER', 'ADMIN'],
+  },
+  {
     key: 'staff',
     href: '/staff',
     icon: UserCogIcon,
     group: 'admin',
     module: 'CORE',
     roles: ['OWNER', 'ADMIN'],
+  },
+  {
+    // The recycle bin (phase 2 item 7a, docs/recycle-bin.md): deleted questions, draft papers and
+    // routine versions kept 30 days; OWNER/ADMIN look and restore (the deletes stay each module's).
+    key: 'recycleBin',
+    href: '/recycle-bin',
+    icon: Trash2Icon,
+    group: 'admin',
+    module: 'CORE',
+    // A teacher's own deleted items, "Items you deleted" (the owner's decision of 20 Dec 2026).
+    roles: ['OWNER', 'ADMIN', 'TEACHER'],
   },
   {
     // The institute website builder (phase 2 item 8c, docs/website.md): the editor and its preview

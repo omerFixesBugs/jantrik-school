@@ -14,6 +14,7 @@ export const STORED_FILE_KINDS = [
   'BAZAR_MEMO',
   'DIARY_IMAGE',
   'QUESTION_IMAGE',
+  'SUPPORT_SCREENSHOT',
   'WEBSITE_IMAGE',
 ] as const;
 export type StoredFileKind = (typeof STORED_FILE_KINDS)[number];
@@ -70,6 +71,13 @@ export const FILE_LIMITS: Record<StoredFileKind, FileLimit> = {
   QUESTION_IMAGE: {
     maxBytes: 250 * 1024,
     box: { width: 1600, height: 1600 },
+    mimes: ['image/png', 'image/jpeg'],
+  },
+  // A screenshot on a support ticket (7b, the owner's decision of 20 Dec 2026): up to 5 MB sent,
+  // kept as a PNG (text stays sharp) or, when that will not fit, a JPEG of at most 1 MB.
+  SUPPORT_SCREENSHOT: {
+    maxBytes: 1024 * 1024,
+    box: { width: 2400, height: 2400 },
     mimes: ['image/png', 'image/jpeg'],
   },
   // A picture on the institute's website (item 8c, P2-8c.12): a photo for phones and desktops;

@@ -280,6 +280,62 @@ describe('imageFailure (review round 2)', () => {
   });
 });
 
+describe('a support screenshot: a total deadline (review round 3)', () => {
+  // The worst a screenshot can be: 2400 × 2400 of noise (the box), under 5 MB as a JPEG. It took
+  // 11 encodes and 15–18 s before; now no encode starts past the 8 s deadline, nor one that its
+  // own earlier try says would end past it, so the worst is the deadline and one encode begun
+  // before it.
+  const worst = () => noise(2400, 2400).jpeg({ quality: 70 }).toBuffer();
+  const BUDGET_MS = 12_000;
+
+  it('a phone screenshot stays a sharp PNG at its own size, at once', async () => {
+    const rows = Array.from(
+      { length: 30 },
+      (_, i) =>
+        `<rect x="40" y="${200 + i * 70}" width="1000" height="56" rx="8" fill="${i % 2 ? '#f1f5f9' : '#e0f2fe'}"/>` +
+        `<text x="60" y="${238 + i * 70}" font-family="sans-serif" font-size="28" fill="#0f172a">Row ${i + 1}: marks of class ${(i % 10) + 1}, section A, entered</text>`,
+    ).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="2400"><rect width="1080" height="2400" fill="#fff"/><rect width="1080" height="160" fill="#1d4ed8"/>${rows}</svg>`;
+    const input = await sharp(Buffer.from(svg)).png().toBuffer();
+    const started = Date.now();
+    const out = await processImage('SUPPORT_SCREENSHOT', input);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(out.mime).toBe('image/png');
+    expect([out.width, out.height]).toEqual([1080, 2400]);
+    expect(out.bytes.length).toBeLessThanOrEqual(1024 * 1024);
+  });
+
+  it('a phone photo of a screen becomes a JPEG in the 2400 px box, well inside the deadline', async () => {
+    const input = await noise(4000, 3000).blur(1.2).jpeg({ quality: 90 }).toBuffer();
+    const started = Date.now();
+    const out = await processImage('SUPPORT_SCREENSHOT', input);
+    expect(Date.now() - started).toBeLessThan(8_000);
+    expect(out.mime).toBe('image/jpeg');
+    expect([out.width, out.height]).toEqual([2400, 1800]);
+    expect(out.bytes.length).toBeLessThanOrEqual(1024 * 1024);
+  });
+
+  it('past its deadline nothing more is tried: 422 IMAGE_TIMEOUT', async () => {
+    const input = await worst();
+    const started = Date.now();
+    expect(await code(processImage('SUPPORT_SCREENSHOT', input, { deadlineMs: 0 }))).toBe(
+      'IMAGE_TIMEOUT',
+    );
+    // The decode only: not one encode began.
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it('the worst case fits the cap or gets 422 IMAGE_TIMEOUT, within the budget', async () => {
+    const input = await worst();
+    expect(input.length).toBeLessThan(5 * 1024 * 1024);
+    const started = Date.now();
+    expect(['resolved', 'IMAGE_TIMEOUT']).toContain(
+      await code(processImage('SUPPORT_SCREENSHOT', input)),
+    );
+    expect(Date.now() - started).toBeLessThan(BUDGET_MS);
+  });
+});
+
 describe('PNG metadata', () => {
   it('strips EXIF from a PNG too (the eXIf chunk), whatever it becomes', async () => {
     const input = await noise(300, 300)

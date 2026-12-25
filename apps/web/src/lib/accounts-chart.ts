@@ -1,17 +1,27 @@
-import type { AccountView, UpdateAccountInput } from '@jantrik/shared';
+import {
+  CASH_FLOW_CLASSES,
+  type AccountView,
+  type CashFlowClass,
+  type UpdateAccountInput,
+} from '@jantrik/shared';
 
-/** What the chart's account edit changes: the names (the rename form) or a switch. */
+/**
+ * What the chart's account edit changes: the names (the rename form), a switch, or the "Cash
+ * flow" choice (phase 2 item 7c; null: the default rule).
+ */
 export interface AccountEditForm {
   nameBn?: string;
   nameEn?: string | null;
   isActive?: boolean;
   allowOverdraft?: boolean;
+  cashFlowClass?: CashFlowClass | null;
 }
 
 type AccountCopy = Pick<
   AccountView,
   'nameBn' | 'nameEn' | 'isActive' | 'allowOverdraft' | 'updatedAt'
->;
+> &
+  Partial<Pick<AccountView, 'cashFlowClass'>>;
 
 /**
  * The body of PATCH /accounts/chart/:id (review of #170): only what differs from the copy the form
@@ -33,7 +43,15 @@ export function accountEdit(base: AccountCopy, form: AccountEditForm): UpdateAcc
   if (form.allowOverdraft !== undefined && form.allowOverdraft !== base.allowOverdraft) {
     body.allowOverdraft = form.allowOverdraft;
   }
+  if (form.cashFlowClass !== undefined && form.cashFlowClass !== (base.cashFlowClass ?? null)) {
+    body.cashFlowClass = form.cashFlowClass;
+  }
   return Object.keys(body).length > 0 ? { ...body, updatedAt: base.updatedAt } : null;
+}
+
+/** The "Cash flow" select's value as a class: empty (the default rule) or anything else is null. */
+export function cashFlowChoice(value: string): CashFlowClass | null {
+  return (CASH_FLOW_CLASSES as readonly string[]).includes(value) ? (value as CashFlowClass) : null;
 }
 
 /** An account's names, as the rename form holds them. */
