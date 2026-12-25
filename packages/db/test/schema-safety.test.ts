@@ -58,6 +58,8 @@ describe('schema safety net', () => {
         'asset_locations',
         'assets',
         'asset_log_entries',
+        // Phase 2 item 7a: the recycle bin.
+        'recycle_bin_items',
         'appearance_settings',
         'fee_settings',
         'fee_heads',

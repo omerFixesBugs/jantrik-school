@@ -247,6 +247,8 @@ export const ROUTE_MESSAGES = {
 
   /** The asset register (phase 2 item 6): the list, an asset, labels, summary, settings. */
   assets: ['assets', 'setup'],
+  /** The recycle bin (phase 2 item 7a): its list, preview and restore; OWNER/ADMIN, a teacher's own. */
+  recycleBin: ['recycleBin', 'setup'],
 
   /** Daily lesson evaluation (build program item 2): the sheet and its print. */
   lessonEval: ['lessonEval.common', 'lessonEval.print', 'lessonEval.sheet'],

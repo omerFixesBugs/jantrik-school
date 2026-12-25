@@ -43,6 +43,8 @@ import { FILE_STORE, type FileStore } from '../../files/file-store.js';
 import { staffNames, staffRef } from '../../staff/staff.module.js';
 import { Db } from '../../tenancy/db.service.js';
 import { ExamAccessService } from '../exam-access.service.js';
+import { PaperBinAdapter } from './paper-bin.adapter.js';
+import { teachesSubjectInYear } from './paper-teachers.js';
 
 /** The exam subject a paper hangs on, with what the checks and the screens need. */
 const EXAM_SUBJECT = {
@@ -179,6 +181,7 @@ export class QuestionPapersService {
     private readonly audit: AuditService,
     private readonly clock: Clock,
     private readonly documentData: DocumentDataService,
+    private readonly bin: PaperBinAdapter,
     @Inject(FILE_STORE) private readonly files: FileStore,
   ) {}
 
@@ -453,17 +456,22 @@ export class QuestionPapersService {
     return this.get(examId, examSubjectId, paperId);
   }
 
-  /** DELETE …/papers/:paperId: a draft only (P2-2.21); its items go with it. */
+  /**
+   * DELETE …/papers/:paperId: a draft only (P2-2.21); its items go with it. Kept in the recycle
+   * bin first, in this transaction (phase 2 item 7a): OWNER/ADMIN may restore it for 30 days.
+   */
   async remove(examId: string, examSubjectId: string, paperId: string): Promise<void> {
     const loaded = await this.load(examId, examSubjectId, paperId, { forUpdate: true });
     assertEditable(loaded, loaded.paper.version);
     const items = await this.db.tx.questionPaperItem.count({ where: { paperId } });
+    const binItemId = await this.bin.keep(paperId);
     await this.db.tx.questionPaper.delete({ where: { id: paperId } });
     await this.audit.record({
       entity: 'question_paper',
       entityId: paperId,
       action: 'DELETE',
       oldValues: { examSubjectId, title: loaded.paper.title, items },
+      newValues: { binItemId },
     });
   }
 
@@ -833,15 +841,11 @@ export class QuestionPapersService {
     if (!raw) throw apiError(404, 'NOT_FOUND', 'Exam subject not found');
     const { examClass, ...rest } = raw;
     const es: ExamSubjectRow = { ...rest, ...examClass };
-    if (!caller.isAdmin) {
-      const teaches = await this.db.tx.sectionSubjectTeacher.count({
-        where: {
-          userId: caller.userId,
-          subjectId: es.subjectId,
-          section: { isActive: true, academicYearId: es.exam.academicYearId },
-        },
-      });
-      if (teaches === 0) throw apiError(403, 'NOT_ASSIGNED', 'You do not teach this subject');
+    if (
+      !caller.isAdmin &&
+      !(await teachesSubjectInYear(this.db.tx, caller.userId, es.subjectId, es.exam.academicYearId))
+    ) {
+      throw apiError(403, 'NOT_ASSIGNED', 'You do not teach this subject');
     }
     return es;
   }

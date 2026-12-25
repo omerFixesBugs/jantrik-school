@@ -2562,6 +2562,60 @@ kind = 'PROBLEM' AND closed_at IS NULL` (the problems list). Grants `SELECT, INS
   Tests: `assets-rls.test.ts` (isolation, composite keys, grants, the one-resolution index, every
   CHECK); `schema-safety.test.ts` lists the five tables.
 
+### The recycle bin (phase 2 item 7a, docs/recycle-bin.md)
+
+Two migrations. `20261219112744_recycle_bin`: the enum `recycle_bin_kind` (QUESTION,
+QUESTION_PAPER, ROUTINE_VERSION) and one tenant table. No policy, grant, column or function of an
+existing table changes (the three deletes it keeps are ordinary module code).
+`20261220191100_recycle_bin_students` (the owner's decision of 20 Dec 2026): the enum value
+`STUDENT` only (`ALTER TYPE … ADD VALUE`, alone in its migration). A STUDENT item's `entity_id` is
+the deactivated student, its `snapshot.tables` is empty and `snapshot.undo` holds what the
+deactivation changed (the status before, its `deleted_at`, the released rolls): the `students` row
+is never copied and never deleted, so its purge removes the item only (`RECYCLE_BIN_TABLES.STUDENT`
+is empty).
+
+- **`recycle_bin_items`**: one deleted piece of work, kept 30 days. `kind`, `entity_id` (the
+  deleted root row: it comes back under its own id), `label` (1–200, trimmed, one line, no control
+  or direction-override characters), `summary` (a JSON object: the list's names and counts),
+  `snapshot` (a JSON object whose `tables` is an array: each table's rows as `to_jsonb`, parents
+  first, with the table's columns and their types at the delete), `held_file_ids` (uuid[], at most
+  10, no NULL: a question's picture), `deleted_by_id`, `deleted_at` (default
+  `transaction_timestamp()`), `purge_after` (default `now() + 30 days`; CHECK exactly
+  `deleted_at + 30 days`), `restored_at` and `restored_by_id` (both or neither, CHECK; never before
+  the delete). Forced RLS with the wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)` (also the
+  list's index: keyset by UUIDv7 id, newest first); partial unique `recycle_bin_items_one_live
+(tenant_id, kind, entity_id) WHERE restored_at IS NULL` (one live item per deleted row); indexes
+  `(tenant_id, purge_after)` (the purge) and on both user keys. Keys `ON DELETE RESTRICT`.
+- **Grants:** `SELECT, DELETE`; INSERT of every column **but** `deleted_at`, `purge_after`,
+  `restored_at` and `restored_by_id`, so the app cannot write an item's times (they are the
+  database's) nor insert one already restored; `UPDATE (restored_at, restored_by_id, updated_at)`
+  only.
+- **The restrictive policy `recycle_bin_purge_only`** (`AS RESTRICTIVE FOR DELETE`, every role):
+  a row may go only once `purge_after <= now()`, or when its institute is `DELETED` (X2b's purge).
+  So no request, job or bug removes an item before its 30 days: there is no "delete forever".
+- **The trigger `recycle_bin_items_update_guard`** (BEFORE UPDATE; plain plpgsql, not a definer,
+  `search_path` pinned, no EXECUTE for PUBLIC): an item's one update is its restore. A restored
+  item never changes again (`RECYCLE_BIN_RESTORED`); an update of one not restored must restore
+  it and change nothing but `restored_at`, `restored_by_id` and `updated_at`
+  (`RECYCLE_BIN_RESTORE_ONLY`). So no request or bug clears a restore or rewrites who restored it
+  and when. A trigger, not a restrictive UPDATE policy: a row lock (`SELECT … FOR UPDATE`, the
+  purge's and the restore's) is checked against UPDATE policies too, and the purge must still lock
+  a restored item. The table's owner (migrations; tests that age an item) is not bound (review
+  round 1 of #168). The restore's own check (`ALREADY_RESTORED`, under the row lock) comes first,
+  so a request never reaches the trigger's error.
+- Exit: INSTITUTE (`src/exit/tables.ts`); every snapshot table is INSTITUTE with no excluded or file
+  column (tested), so the export holds nothing a snapshot would not. Audit entity
+  `recycle_bin_item`, NOT_YET_LISTED in the retention list. The tables each kind keeps are
+  `RECYCLE_BIN_TABLES` (`src/recycle-bin/tables.ts`).
+- Tests: `recycle-bin-rls.test.ts` (isolation, the database's times, the exact grants, the policy
+  at 30 days ± 1 ms in one transaction and at 29 and 31 days as the app, a restored item kept to
+  its day, the update guard (a restore the app can neither skip, clear nor rewrite; a restored
+  item still lockable; the owner not bound; not a definer, its search_path pinned), the exact
+  policies, a DELETED institute's items deletable at once and an ARCHIVED one's not, the
+  one-live index, every CHECK; P2-7a.2: every key that cascades or sets NULL from a snapshot table comes
+  from a table of that kind's list, parents first, all INSTITUTE without excluded columns);
+  `schema-safety.test.ts` lists the table.
+
 ### Balance sheet and cash flow (phase 2 item 7c, docs/accounts.md)
 
 One migration, `20261220010316_accounts_cash_flow_class`: the enum `cash_flow_class` (OPERATING,
@@ -2818,6 +2872,13 @@ opens (`packages/db/src/tenancy/isolation.ts`):
 - **SMS dedupe:** `sms_logs` has a partial unique index on `(tenant_id, dedupe_key)`, so one key
   (e.g. `absent:<student_id>:<date>`) can produce at most one SMS per tenant, ever. Rows held back
   by the daily cap keep their key too.
+- **A column change on a recycle bin table** (phase 2 item 7a, docs/recycle-bin.md): adding,
+  renaming or dropping a column of any of the 7 snapshot tables (`RECYCLE_BIN_TABLES`:
+  `questions`, `question_papers`, `question_paper_items`, `question_paper_sets`,
+  `routine_versions`, `routine_periods`, `routine_entries`), or changing its type, makes the bin's
+  items of that kind unrestorable (409 `RESTORE_SCHEMA_CHANGED`) until they are purged, for up to
+  30 days. Plan such a change (when the bin holds few of them, and say so to the institutes), or
+  add a snapshot upgrader for the kind in the same change.
 - CHECK constraints, RLS, grants and functions live in hand-written SQL migrations. Partial unique
   indexes are declared in the Prisma schema (`partialIndexes` preview feature), so Prisma knows
   about them and won't try to drop them.

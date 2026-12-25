@@ -23,6 +23,7 @@ import {
   PhoneForwardedIcon,
   ScanLineIcon,
   Settings2Icon,
+  Trash2Icon,
   TreePalmIcon,
   UserCogIcon,
   UsersIcon,
@@ -57,7 +58,8 @@ export type NavKey =
   | 'documents'
   | 'setup'
   | 'plan'
-  | 'staff';
+  | 'staff'
+  | 'recycleBin';
 
 /** Sidebar groups, in display order. */
 export type NavGroup = 'overview' | 'academic' | 'accounts' | 'admin';
@@ -343,6 +345,17 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'admin',
     module: 'CORE',
     roles: ['OWNER', 'ADMIN'],
+  },
+  {
+    // The recycle bin (phase 2 item 7a, docs/recycle-bin.md): deleted questions, draft papers and
+    // routine versions kept 30 days; OWNER/ADMIN look and restore (the deletes stay each module's).
+    key: 'recycleBin',
+    href: '/recycle-bin',
+    icon: Trash2Icon,
+    group: 'admin',
+    module: 'CORE',
+    // A teacher's own deleted items, "Items you deleted" (the owner's decision of 20 Dec 2026).
+    roles: ['OWNER', 'ADMIN', 'TEACHER'],
   },
 ];
 

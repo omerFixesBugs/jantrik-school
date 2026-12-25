@@ -235,6 +235,9 @@ export const AUDIT_ENTITIES = {
   asset_settings: 'NOT_YET_LISTED',
   asset_category: 'NOT_YET_LISTED',
   asset_location: 'NOT_YET_LISTED',
+  // Phase 2 item 7a: the recycle bin's items (restored, or purged after their 30 days; the
+  // deletes themselves are their modules' entries). No money and no marks: 2 years once listed.
+  recycle_bin_item: 'NOT_YET_LISTED',
   // Phase 2 item 9b-1: RFID cards (one added or ended, and a CSV upload's batch; 2 years once
   // listed, like the device IDs' own entries would be: no money and no marks).
   person_card: 'NOT_YET_LISTED',
