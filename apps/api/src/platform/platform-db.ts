@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { TenantTx } from '@jantrik/db';
 import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
+import { databaseError, errorLabel } from '../common/startup-check.js';
 
 /** The platform request's transaction (app.platform_session set by PlatformContextInterceptor). */
 @Injectable()
@@ -64,6 +65,13 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
   ],
   PLATFORM_NO_OPEN_EXIT: [409, 'NO_OPEN_EXIT', 'The institute has no exit to cancel'],
   PLATFORM_EXIT_PURGED: [409, 'EXIT_PURGED', 'The institute’s data was already deleted'],
+  // Support tickets and the trial-request inbox (phase 2 item 7b).
+  PLATFORM_TICKET_CLOSED: [409, 'TICKET_CLOSED', 'This ticket is closed'],
+  PLATFORM_BAD_TICKET_STATUS: [422, 'BAD_TICKET_STATUS', 'Not a status for this', 'status'],
+  PLATFORM_BODY_REQUIRED: [422, 'BODY_REQUIRED', 'Write a message', 'body'],
+  PLATFORM_NOTE_REQUIRED: [422, 'NOTE_REQUIRED', 'A note of 3 to 500 characters', 'note'],
+  PLATFORM_TRIAL_REQUEST_CLOSED: [409, 'TRIAL_REQUEST_CLOSED', 'The request is already closed'],
+  PLATFORM_STALE: [409, 'STALE', 'Someone changed this meanwhile: reload and try again'],
 };
 
 export function platformDbError(error: unknown): never {
@@ -74,6 +82,35 @@ export function platformDbError(error: unknown): never {
   if (known) {
     const [status, code, text, field] = known;
     throw apiError(status, code, text, field ? { field } : undefined);
+  }
+  throw error;
+}
+
+/**
+ * A value the database refused as such: a CHECK (23514), a character text cannot hold (22021, a
+ * NUL), an untranslatable one (22P05), or a time it cannot take (22007, 22008, 22009). The request
+ * schemas refuse these first.
+ */
+const BAD_INPUT = new Set(['23514', '22021', '22P05', '22007', '22008', '22009']);
+const supportLog = new Logger('PlatformSupport');
+
+/**
+ * `platformDbError` for the support and trial-request routes only (phase 2 item 7b); every other
+ * platform route keeps `platformDbError` alone, where such a failure is a logged 500. The closed-
+ * ticket trigger (`SUPPORT_TICKET_CLOSED`) is 409 TICKET_CLOSED. A value the database refused that
+ * the request schema let through is a 400, logged at warn by its codes only (a CHECK's message
+ * repeats the row, so it is never logged or echoed).
+ */
+export function supportDbError(error: unknown): never {
+  const message = error instanceof Error ? error.message : '';
+  if (/PLATFORM_[A-Z_]+/.test(message)) platformDbError(error);
+  if (/SUPPORT_TICKET_CLOSED/.test(message)) {
+    throw apiError(409, 'TICKET_CLOSED', 'This ticket is closed');
+  }
+  const code = databaseError(error)?.code;
+  if (typeof code === 'string' && BAD_INPUT.has(code)) {
+    supportLog.warn(`A value the database refused, answered 400: ${errorLabel(error)}`);
+    throw new BadRequestException({ statusCode: 400, message: 'Validation failed', errors: [] });
   }
   throw error;
 }

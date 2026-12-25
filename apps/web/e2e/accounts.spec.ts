@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { AccountsOverview, CashFlowReport } from '@jantrik/shared';
 import { expect, test, type Page } from '@playwright/test';
 import { DEMO, api, apiLogin, passwordLogin } from './helpers';
 import { findLayoutProblems } from './layout-check';
@@ -131,5 +132,85 @@ test.describe.serial('accounts: vouchers, the cash book and the trial balance', 
     await expect(maps).toBeVisible();
     await expect(maps).toContainText('বিকাশ');
     await expectClean(page, 'setup 390');
+  });
+
+  // Phase 2 item 7c: the balance sheet balances, in total and in one fund; the cash flow from the
+  // books' start ends at the cash and bank books' money today (all posted by the test above).
+  test('the balance sheet balances; the cash flow ends at the books’ money', async () => {
+    const sameCells = async () => {
+      const assets = await page.getByTestId('bs-assets-line').locator('td').allInnerTexts();
+      const claims = await page.getByTestId('bs-claims-line').locator('td').allInnerTexts();
+      expect(assets.length).toBeGreaterThan(1);
+      expect(claims.slice(1).map((c) => c.trim())).toEqual(assets.slice(1).map((c) => c.trim()));
+      await expect(page.getByTestId('bs-difference')).toHaveCount(0);
+      await expect(page.getByTestId('bs-balanced')).toBeVisible();
+    };
+    await page.goto('/accounts/reports');
+    await page.getByTestId('report-link-balanceSheet').click();
+    await expect(page).toHaveURL(/\/accounts\/reports\/balance-sheet$/);
+    await expect(page.getByTestId('balance-sheet-table')).toContainText('1001 · হাতে নগদ');
+    await expect(page.getByTestId('bs-surplus')).toHaveText(/[০-৯]/);
+    // The surplus by financial year (the owner, 20 Dec 2026): July–June by default, so on
+    // 21 October 2026 the year's line is 2026–27's, in Bangla digits.
+    await expect(page.getByTestId('bs-surplus')).toContainText('অর্থবছর ২০২৬–২৭');
+    await sameCells();
+    await expectClean(page, 'balance sheet 390');
+    await page
+      .getByRole('combobox', { name: 'তহবিল', exact: true })
+      .selectOption({ label: 'যাকাত তহবিল' });
+    // One fund: its own column only (the fund is the screen's choice, as in the trial balance).
+    await expect(page.getByTestId('balance-sheet-table').locator('thead th')).toHaveText([
+      'হিসাব',
+      'যাকাত তহবিল',
+    ]);
+    await sameCells();
+
+    const token = await apiLogin(DEMO.madrasaOwner);
+    const overview = await api<AccountsOverview>(token, '/accounts/overview');
+    const from = overview.settings!.booksStartDate;
+    const to = overview.today;
+    const flow = await api<CashFlowReport>(
+      token,
+      `/accounts/reports/cash-flow?from=${from}&to=${to}`,
+    );
+    expect(flow.differencePaisa).toBe(0);
+    expect(flow.closingPaisa).toBe(overview.books.reduce((s, b) => s + b.balancePaisa, 0));
+    expect(flow.netPaisa).toBe(flow.closingPaisa - flow.openingPaisa);
+
+    await page.goto('/accounts/reports');
+    await page.getByTestId('report-link-cashFlow').click();
+    await expect(page).toHaveURL(/\/accounts\/reports\/cash-flow$/);
+    await page.goto(`/accounts/reports/cash-flow?from=${from}&to=${to}`);
+    await expect(page.getByTestId('cf-operating').getByTestId('cf-row').first()).toBeVisible();
+    await expect(page.getByTestId('cf-closing')).toHaveText(/[০-৯]/);
+    await expect(page.getByTestId('cf-difference')).toHaveCount(0);
+    await expectClean(page, 'cash flow 390');
+
+    // The start month in setup: January makes it the calendar year; then back to July.
+    await page.goto('/accounts/setup');
+    const fyStart = page.locator('#accounts-fy-start');
+    await expect(fyStart).toHaveValue('7');
+    await fyStart.selectOption('1');
+    await expect(page.getByTestId('accounts-fy-now')).toContainText('২০২৬,');
+    await page.goto('/accounts/reports/balance-sheet');
+    await expect(page.getByTestId('bs-surplus')).toContainText('অর্থবছর ২০২৬-এর');
+    await sameCells();
+    await page.goto('/accounts/setup');
+    await page.locator('#accounts-fy-start').selectOption('7');
+    await expect(page.getByTestId('accounts-fy-now')).toContainText('২০২৬–২৭');
+    // The lock date's Save and Remove carry the settings' updatedAt too (review round 2 of #170).
+    await page.locator('#accounts-lock-date').fill('2026-10-01');
+    await page.getByTestId('accounts-lock-save').click();
+    await expect(page.getByTestId('accounts-lock-remove')).toBeVisible();
+    await page.getByTestId('accounts-lock-remove').click();
+    await expect(page.getByTestId('accounts-lock-remove')).toHaveCount(0);
+    await expect(page.locator('#accounts-lock-date')).toHaveValue('');
+    await expect(page.getByTestId('accounts-settings-stale')).toHaveCount(0);
+
+    // A malformed day in the URL opens the default, never a broken page (review round 1 of #170).
+    await page.goto('/accounts/reports/balance-sheet?asOf=x');
+    await expect(page.getByTestId('bs-balanced')).toBeVisible();
+    await page.goto('/accounts/reports/cash-flow?from=x&to=2026-13-01');
+    await expect(page.getByTestId('cf-closing')).toHaveText(/[০-৯]/);
   });
 });

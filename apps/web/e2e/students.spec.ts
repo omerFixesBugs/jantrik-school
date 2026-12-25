@@ -10,7 +10,17 @@ async function expectClean(page: Page, where: string) {
 
 test.use({ viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true });
 
-test('admission with Bangla digits → profile → deactivate', async ({ page }) => {
+test('admission with Bangla digits → profile → deactivate → restored from the recycle bin', async ({
+  page,
+}, testInfo) => {
+  // A retry admits her again with its own roll (the first try's may be hers again, restored).
+  const [roll, rollBn] = (
+    [
+      ['33', '৩৩'],
+      ['34', '৩৪'],
+      ['35', '৩৫'],
+    ] as const
+  )[testInfo.retry] ?? ['36', '৩৬'];
   await passwordLogin(page, DEMO.shaplaOwner);
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto('/students');
@@ -29,7 +39,7 @@ test('admission with Bangla digits → profile → deactivate', async ({ page })
   await page.locator('#st-gender').selectOption('FEMALE');
   await page.locator('#enrol-class').selectOption({ label: 'নবম শ্রেণি' });
   await page.locator('#enrol-section').selectOption({ index: 1 });
-  await page.locator('#enrol-roll').fill('৩৩');
+  await page.locator('#enrol-roll').fill(rollBn);
   const guardian = page.getByTestId('guardian-row').first();
   await guardian.getByLabel(/^মোবাইল নম্বর/).fill('০১৮১১০০০৯৯৯');
   await guardian.getByLabel('নাম (বাংলায়)').fill('জাহানারা বেগম');
@@ -48,15 +58,47 @@ test('admission with Bangla digits → profile → deactivate', async ({ page })
   await expect(page.getByTestId('profile-details-list')).toContainText('20112692512345671');
   await expect(page.getByTestId('profile-guardians-list')).toContainText('01811-000999');
   await expect(page.getByTestId('profile-guardians-list')).toContainText('অ্যাপে লগইন করতে পারেন');
-  await expect(page.getByTestId('enrolment-row').first()).toContainText('রোল: 33');
+  await expect(page.getByTestId('enrolment-row').first()).toContainText(`রোল: ${roll}`);
   await expectClean(page, 'profile');
 
-  // Deactivate: read-only afterwards.
+  // Deactivate: read-only afterwards; the dialog says it can be undone from the recycle bin.
   await page.getByTestId('deactivate').tap();
-  await page.getByTestId('confirm-dialog').getByRole('button', { name: 'নিষ্ক্রিয় করুন' }).tap();
+  const confirm = page.getByTestId('confirm-dialog');
+  await expect(confirm).toContainText('৩০ দিনের মধ্যে রিসাইকেল বিন থেকে');
+  await confirm.getByRole('button', { name: 'নিষ্ক্রিয় করুন' }).tap();
   await expect(profile).toContainText('তারিখে নিষ্ক্রিয় করা হয়েছে');
   await expect(page.getByTestId('edit-student')).toHaveCount(0);
   await expect(page.getByTestId('enrolment-row').first()).not.toContainText('রোল');
+  const studentUrl = page.url();
+
+  // In the recycle bin (the owner's decision of 20 Dec 2026): her class, roll and status before.
+  await page.goto('/recycle-bin');
+  const item = page
+    .getByTestId('bin-item')
+    .filter({ hasText: 'নুসরাত জাহান' })
+    .filter({ hasText: `রোল: ${roll}` })
+    .first();
+  await expect(item).toHaveAttribute('data-kind', 'STUDENT');
+  await expect(item).toContainText('নবম শ্রেণি');
+  await expect(item).toContainText('আগে: সক্রিয়');
+  await expectClean(page, 'the student in the recycle bin');
+  await item.getByTestId('bin-view').tap();
+  const preview = page.getByTestId('bin-preview');
+  await expect(preview.getByTestId('bin-preview-student')).toContainText('সক্রিয়');
+  await expect(preview).toContainText(`রোল ${roll}: ফেরত দেওয়া হবে`);
+  await expectClean(page, 'the student preview');
+
+  // Restored: active again with her roll, editable, at the same address.
+  await preview.getByTestId('bin-preview-restore').tap();
+  const outcome = page.getByTestId('bin-outcome');
+  await expect(outcome).toContainText('ফিরে এসেছে: সক্রিয়');
+  await expect(outcome.getByTestId('bin-outcome-note')).toHaveCount(0);
+  await outcome.getByTestId('bin-open').tap();
+  await expect(page).toHaveURL(studentUrl);
+  await expect(profile).toContainText('নুসরাত জাহান');
+  await expect(profile).not.toContainText('তারিখে নিষ্ক্রিয় করা হয়েছে');
+  await expect(page.getByTestId('edit-student')).toBeVisible();
+  await expect(page.getByTestId('enrolment-row').first()).toContainText(`রোল: ${roll}`);
 });
 
 test('a student leaves (transferred) and comes back; nothing is deleted (P5)', async ({ page }) => {

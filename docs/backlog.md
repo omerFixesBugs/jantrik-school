@@ -98,15 +98,20 @@ Adding a key touches:
 - `platform_set_module`'s hard-coded list;
 - the per-module price columns in `tenant_subscriptions`, `InvoiceLineKind` and the billing SQL;
 - `@RequireModule` on the routes and pages that move;
-- `tenant_modules` rows for existing institutes. A migration cannot backfill them: forced RLS hides
-  tenant rows from the owner role, and `provisioning_only` blocks the app. Use a platform function.
+- `tenant_modules` rows for existing institutes, if they need one. Forced RLS hides tenant rows
+  from the owner role and `provisioning_only` blocks the app, so a migration backfills them as
+  `jantrik_platform` (`SET ROLE`), as `20261222064700_module_keys_on_for_existing` does. Such a
+  release stops the API and worker before `migrate` (the old client cannot read the new enum
+  values) and bumps `ACCESS_CACHE_GENERATION` (docs/deploy.md → Upgrades).
 
 **DONATIONS** (madrasa pack 2a, decision MD-2) already has its key and its platform switch, and is
 free until this change: it needs its price column, `InvoiceLineKind` value and billing SQL here
 (`UNPRICED_MODULES` in `packages/shared/src/platform.ts` then loses it).
 
 **DIARY** (the class diary, build program item 10b, decision HW-1) is the same: a key with its
-platform switch and guards, free (`UNPRICED_MODULES`) until the owner prices it here.
+platform switch and guards, free (`UNPRICED_MODULES`) until the owner prices it here. So are
+**ADMISSION_CRM**, **LIBRARY**, **TRANSPORT** and **ASSETS** (the owner's decision of 20 Dec 2026,
+[plans/phase2.md](plans/phase2.md) → Module keys, P2-MK.2).
 
 ## Diary photos: the retention job, DI-1b (owner: January 2027)
 

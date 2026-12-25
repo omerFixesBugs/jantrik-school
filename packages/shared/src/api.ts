@@ -22,7 +22,15 @@ export type ModuleKey =
   /** Staff salaries (build program item 4): structures, runs, payslips; free (PY-1). */
   | 'PAYROLL'
   /** Homework and the class diary (build program item 10b): free (HW-1). */
-  | 'DIARY';
+  | 'DIARY'
+  /** The admission CRM: leads, sources, follow-ups (phase 2 item 3); its own key since 20 Dec 2026. */
+  | 'ADMISSION_CRM'
+  /** The library (phase 2 item 4): free (P2-MK.2). */
+  | 'LIBRARY'
+  /** Transport (phase 2 item 5, docs/transport.md): its routes, pages and the guardian's card. */
+  | 'TRANSPORT'
+  /** The asset register (phase 2 item 6): free (P2-MK.2). */
+  | 'ASSETS';
 
 /** GET /me/context — everything the web shell needs after login or switch. */
 export interface MeContext {

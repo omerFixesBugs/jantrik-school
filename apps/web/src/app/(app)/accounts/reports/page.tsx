@@ -16,7 +16,10 @@ export default function ReportsPage() {
   );
 }
 
-/** The books' reports: the cash and bank books, the ledger, the day book, the trial balance, … */
+/**
+ * The books' reports: the cash and bank books, the ledger, the day book, the trial balance, …, and
+ * (phase 2 item 7c) the balance sheet and the cash flow.
+ */
 function ReportList() {
   const t = useTranslations('accounts.reports');
   const setup = useSetup();
@@ -37,6 +40,8 @@ function ReportList() {
     { key: 'trialBalance', href: '/accounts/reports/trial-balance' },
     { key: 'incomeExpense', href: '/accounts/reports/income-expense' },
     { key: 'funds', href: '/accounts/reports/funds' },
+    { key: 'balanceSheet', href: '/accounts/reports/balance-sheet' },
+    { key: 'cashFlow', href: '/accounts/reports/cash-flow' },
   ] as const;
   return (
     <div className="flex flex-col gap-(--section-gap)">

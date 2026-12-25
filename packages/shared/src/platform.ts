@@ -88,13 +88,18 @@ export const PLATFORM_MODULES = [
   'ACCOUNTS',
   'PAYROLL',
   'DIARY',
+  'ADMISSION_CRM',
+  'LIBRARY',
+  'TRANSPORT',
+  'ASSETS',
 ] as const;
 export type PlatformModule = (typeof PLATFORM_MODULES)[number];
 /**
  * Modules with no price yet: never on an invoice (the billing SQL prices CORE, ATTENDANCE, FEES
  * and EXAMS only). HIFZ (madrasa pack 1b, MP-14), DONATIONS (2a, MD-2), BOARDING (2b, MB-2),
- * LESSON_EVAL (build program item 2, DL-1), ACCOUNTS (item 3, AC-2), PAYROLL (item 4, PY-1) and
- * DIARY (item 10b, HW-1) are free until the S3 billing change (docs/backlog.md).
+ * LESSON_EVAL (build program item 2, DL-1), ACCOUNTS (item 3, AC-2), PAYROLL (item 4, PY-1),
+ * DIARY (item 10b, HW-1), and ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS (phase 2, P2-MK.2) are
+ * free until the S3 billing change (docs/backlog.md).
  */
 export const UNPRICED_MODULES: readonly PlatformModule[] = [
   'HIFZ',
@@ -104,6 +109,10 @@ export const UNPRICED_MODULES: readonly PlatformModule[] = [
   'ACCOUNTS',
   'PAYROLL',
   'DIARY',
+  'ADMISSION_CRM',
+  'LIBRARY',
+  'TRANSPORT',
+  'ASSETS',
 ];
 export const INSTITUTE_STATUS_VALUES = [
   'TRIAL',

@@ -19,10 +19,12 @@ import {
   type VoucherType,
 } from './accounts.js';
 import type { PostingStatusView } from './accounts-posting.js';
+import { CASH_FLOW_CLASSES, type CashFlowClass } from './accounts-statements.js';
 import type { PersonRef } from './attendance.js';
 import type { IsoDate } from './dates.js';
 import { isoDateSchema } from './dates-schema.js';
 import { toAsciiDigits } from './digits.js';
+import type { FinancialYear } from './financial-year.js';
 import { hasLetterOrDigit, hasUnsafeText } from './donations.js';
 
 const safe = { message: 'Invisible or control characters are not allowed' };
@@ -107,6 +109,12 @@ export interface AccountView extends AccountRef {
    * below zero on any day (AC-27).
    */
   allowOverdraft: boolean;
+  /**
+   * The cash flow statement's class set in the chart (phase 2 item 7c); null: the default rule
+   * (`defaultCashFlowClass`). Never on a cash or bank account, the opening balance or the fund
+   * transfers account.
+   */
+  cashFlowClass: CashFlowClass | null;
   /** Whether a voucher line uses it (then it is deactivated, never deleted). */
   used: boolean;
   /**
@@ -196,6 +204,13 @@ export interface OpeningPayrollByHand {
 export interface AccountsSettingsView {
   booksStartDate: IsoDate;
   lockDate: IsoDate | null;
+  /**
+   * The financial year starts on the 1st of this month, 1–12, July by default (phase 2 item 7c,
+   * the owner's decisions of 20 Dec 2026: the balance sheet splits the surplus at it).
+   */
+  financialYearStartMonth: number;
+  /** When the settings last changed (an ISO instant, UTC): a start month edit sends it back. */
+  updatedAt: string;
 }
 
 /** GET /accounts/setup: the books' settings (null until started), the chart and the funds. */
@@ -212,18 +227,46 @@ export interface AccountsSetup {
 /** POST /accounts/setup/start (OWNER/ADMIN): the opening day; copies the default chart if missing. */
 export const startBooksSchema = z.object({ booksStartDate: isoDateSchema });
 
+/** The range a copy's `updatedAt` is in: anything else is a malformed request (400, never 500). */
+const SEEN_FROM = Date.UTC(2000, 0, 1);
+const SEEN_UNTIL = Date.UTC(2100, 0, 1);
+
 /**
- * PATCH /accounts/setup: the books' start (OWNER/ADMIN, while no voucher is live) and the lock
- * date (OWNER only; null removes it).
+ * A row's `updatedAt` as the client last read it: a UTC instant (`…Z`, as the API answers it) in a
+ * sane range. A write from an older copy is 409 STALE, so it never undoes another person's change.
+ */
+const seenSchema = z.iso.datetime().refine(
+  (v) => {
+    const at = Date.parse(v);
+    return at >= SEEN_FROM && at < SEEN_UNTIL;
+  },
+  { message: 'Not a time this was read at' },
+);
+
+/**
+ * PATCH /accounts/setup: the books' start (OWNER/ADMIN, while no voucher is live), the lock date
+ * (OWNER only; null removes it) and the financial year's start month (OWNER/ADMIN, 1–12; phase 2
+ * item 7c). The month goes with the `updatedAt` the settings showed (an older copy is 409 STALE,
+ * as an account's edit; review of #170); the start and the lock date may send it too (then it is
+ * checked), and are taken without it as before.
  */
 export const updateAccountsSettingsSchema = z
   .object({
     booksStartDate: isoDateSchema.optional(),
     lockDate: isoDateSchema.nullable().optional(),
+    financialYearStartMonth: z.number().int().min(1).max(12).optional(),
+    // Every write carries the updatedAt the settings showed (#175's version check; review round
+    // 2 of #170): a copy someone changed meanwhile is 409 STALE, never written over. The row
+    // always exists here: the books' first start is POST /accounts/setup/start.
+    updatedAt: seenSchema,
   })
-  .refine((v) => v.booksStartDate !== undefined || v.lockDate !== undefined, {
-    message: 'Nothing to change',
-  });
+  .refine(
+    (v) =>
+      v.booksStartDate !== undefined ||
+      v.lockDate !== undefined ||
+      v.financialYearStartMonth !== undefined,
+    { message: 'Nothing to change' },
+  );
 
 export const createAccountGroupSchema = z.object({
   nameBn: name(80),
@@ -255,26 +298,12 @@ export const createAccountSchema = z
   });
 export type CreateAccountInput = z.input<typeof createAccountSchema>;
 
-/** The range a copy's `updatedAt` is in: anything else is a malformed request (400, never 500). */
-const SEEN_FROM = Date.UTC(2000, 0, 1);
-const SEEN_UNTIL = Date.UTC(2100, 0, 1);
-
-/**
- * A row's `updatedAt` as the client last read it: a UTC instant (`…Z`, as the API answers it) in a
- * sane range. A write from an older copy is 409 STALE, so it never undoes another person's change.
- */
-const seenSchema = z.iso.datetime().refine(
-  (v) => {
-    const at = Date.parse(v);
-    return at >= SEEN_FROM && at < SEEN_UNTIL;
-  },
-  { message: 'Not a time this was read at' },
-);
-
 /**
  * PATCH /accounts/chart/:id: only the fields changed, with the `updatedAt` the chart showed (an
  * older copy is 409 STALE; review of #170). The kind, the book and a system key never change.
- * `allowOverdraft` only on a bank account (AC-27).
+ * `allowOverdraft` only on a bank account (AC-27). `cashFlowClass` (phase 2 item 7c): a class, or
+ * null for the default rule; never on a cash or bank account, the opening balance or the fund
+ * transfers account.
  */
 export const updateAccountSchema = z.object({
   code: accountCodeSchema.optional(),
@@ -283,6 +312,7 @@ export const updateAccountSchema = z.object({
   groupId: uuidSchema.nullable().optional(),
   isActive: z.boolean().optional(),
   allowOverdraft: z.boolean().optional(),
+  cashFlowClass: z.enum(CASH_FLOW_CLASSES).nullable().optional(),
   updatedAt: seenSchema,
 });
 export type UpdateAccountInput = z.input<typeof updateAccountSchema>;
@@ -571,4 +601,125 @@ export interface AccountsOverview {
   books: { account: AccountRef; balancePaisa: number }[];
   /** This month so far: income and expense in total. */
   month: { incomePaisa: number; expensePaisa: number };
+}
+
+// ─────────────────────────── The balance sheet and cash flow (phase 2 item 7c) ───────────────────────────
+
+/** GET /accounts/reports/balance-sheet?asOf&fundId: as of a day from the books' start to today. */
+export const balanceSheetQuerySchema = z.object({
+  asOf: isoDateSchema,
+  fundId: uuidSchema.optional(),
+  locale: localeSchema,
+});
+
+type FundPick = Pick<AccountFundRef, 'id' | 'nameBn' | 'nameEn'>;
+
+export interface BalanceSheetGroup {
+  /** null: the accounts with no group ("Other assets", "Other liabilities", "Other funds"). */
+  group: Pick<AccountGroupView, 'id' | 'nameBn' | 'nameEn'> | null;
+  /**
+   * With `group: null`: the cash and bank accounts that have no group, listed after the groups
+   * holding cash or bank and before the others ("Other cash and bank"). Always false with a group.
+   */
+  cashAndBank: boolean;
+  rows: {
+    account: AccountRef;
+    /** In the kind's own direction (an asset's debit balance, a liability's credit balance). */
+    byFund: Record<string, number>;
+    totalPaisa: number;
+    /** An asset with a credit balance or a liability with a debit one: negative and marked. */
+    odd: boolean;
+  }[];
+  byFund: Record<string, number>;
+  totalPaisa: number;
+}
+
+export interface BalanceSheetSectionView {
+  groups: BalanceSheetGroup[];
+  byFund: Record<string, number>;
+  totalPaisa: number;
+}
+
+export interface BalanceSheetReport {
+  /** 3b: what of the fees' and donations' money waits, as of this answer (posted first). */
+  posting?: PostingStatusView;
+  asOf: IsoDate;
+  booksStartDate: IsoDate;
+  /** The one fund asked for (`fundId`), or null for every fund. */
+  fund: FundPick | null;
+  /** The columns: the funds with anything on the sheet, in order (the one fund with `fundId`). */
+  funds: FundPick[];
+  assets: BalanceSheetSectionView;
+  liabilities: BalanceSheetSectionView;
+  /** The fund accounts (equity): the opening balances, the transfers between funds, any other. */
+  equity: BalanceSheetSectionView;
+  /**
+   * Income less expense from the books' start to the day (a deficit below zero): the two lines
+   * below added up (the owner's decisions of 20 Dec 2026: the surplus split by financial year).
+   */
+  surplusByFund: Record<string, number>;
+  surplusPaisa: number;
+  /** The financial year holding `asOf` (`financialYearOf`, the settings' start month). */
+  financialYear: FinancialYear;
+  /** Where the year's surplus starts: the year's start, or the books' start if that is later. */
+  yearFrom: IsoDate;
+  /**
+   * Of earlier financial years: from the books' start to the day before the year began (0, and
+   * the line left out, when the books started in the year).
+   */
+  earlierSurplusByFund: Record<string, number>;
+  earlierSurplusPaisa: number;
+  /** Of the financial year: from `yearFrom` to `asOf`. */
+  yearSurplusByFund: Record<string, number>;
+  yearSurplusPaisa: number;
+  /** Liabilities + funds + surplus. */
+  claimsByFund: Record<string, number>;
+  claimsPaisa: number;
+  /** Assets less (liabilities + funds + surplus): 0 when the books balance; never added anywhere. */
+  differenceByFund: Record<string, number>;
+  differencePaisa: number;
+  balanced: boolean;
+  institute: { name: string };
+}
+
+/** GET /accounts/reports/cash-flow?from&to&fundId: at most 366 days, from the books' start. */
+export const cashFlowQuerySchema = rangeOk(
+  z.object({ ...rangeSchema, fundId: uuidSchema.optional(), locale: localeSchema }),
+);
+
+export interface CashFlowLineView {
+  account: AccountRef;
+  /** Cash in above zero, out below. */
+  paisa: number;
+  cashFlowClass: CashFlowClass;
+  byDefault: boolean;
+  /** Outside operating by the default rule: marked so a wrong default shows. */
+  flagged: boolean;
+}
+
+export interface CashFlowSectionView {
+  lines: CashFlowLineView[];
+  totalPaisa: number;
+}
+
+export interface CashFlowReport {
+  /** 3b: what of the fees' and donations' money waits, as of this answer (posted first). */
+  posting?: PostingStatusView;
+  from: IsoDate;
+  to: IsoDate;
+  fund: FundPick | null;
+  /** Each cash and bank account: its balance before the period and at its end. */
+  books: { account: AccountRef; openingPaisa: number; closingPaisa: number }[];
+  openingPaisa: number;
+  operating: CashFlowSectionView;
+  investing: CashFlowSectionView;
+  financing: CashFlowSectionView;
+  /** Money between funds: 0 for every fund together, in or out in one fund's view. */
+  transfersPaisa: number;
+  netPaisa: number;
+  /** The cash and bank accounts at the period's end, from the books. */
+  closingPaisa: number;
+  /** The closing less (opening + net): 0 when the books balance; never added anywhere. */
+  differencePaisa: number;
+  institute: { name: string };
 }
