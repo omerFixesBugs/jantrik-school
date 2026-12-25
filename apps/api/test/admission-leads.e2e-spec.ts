@@ -83,8 +83,8 @@ describe('admission CRM: leads', () => {
 
   beforeAll(async () => {
     h = await createHarness();
-    s = await admissionSchool(h);
-    other = await admissionSchool(h);
+    s = await admissionSchool(h, { modules: ['ADMISSION_CRM'] });
+    other = await admissionSchool(h, { modules: ['ADMISSION_CRM'] });
     cycle = await admissionCycle(h, s);
     cc6 = cycle.classes.find((c) => c.classLevel.id === s.class6)!.id;
     cc7 = cycle.classes.find((c) => c.classLevel.id === s.class7)!.id;
@@ -914,7 +914,7 @@ describe('admission CRM: leads', () => {
 
     it('the CSV names the stage in the language asked and says when its 10 000-row cap cut it', async () => {
       // A fresh institute, so the row count is exactly this test's.
-      const t = await admissionSchool(h);
+      const t = await admissionSchool(h, { modules: ['ADMISSION_CRM'] });
       const a = api(h, t.tokens.admin);
       const src = (await a.get('/admission/lead-sources').expect(200))
         .body as AdmissionLeadSourceView[];
@@ -954,7 +954,7 @@ describe('admission CRM: leads', () => {
 
     it('the report counts leads by source and stage in the range, with the conversion rate', async () => {
       // A fresh institute, so the counts are exactly this test's.
-      const t = await admissionSchool(h);
+      const t = await admissionSchool(h, { modules: ['ADMISSION_CRM'] });
       const tc = await admissionCycle(h, t);
       const tcc6 = tc.classes.find((c) => c.classLevel.id === t.class6)!.id;
       const a = api(h, t.tokens.admin);

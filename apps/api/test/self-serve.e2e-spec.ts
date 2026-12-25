@@ -298,7 +298,7 @@ describe('self-serve UX', () => {
       await http(h).get('/plan/module-requests').set(bearer(tokens['TEACHER']!)).expect(403);
       for (const body of [
         { module: 'CORE' },
-        { module: 'TRANSPORT' },
+        { module: 'NOT_A_MODULE' },
         {},
         { module: 'HIFZ', x: 1 },
       ]) {

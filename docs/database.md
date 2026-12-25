@@ -1625,7 +1625,8 @@ rounds 1 and 2 of #78 (not on main yet): a database that applied an earlier vers
   - **`accounts_settings`** (one per institute): `books_start_date`, `lock_date` (NULL or from the
     start), `updated_by_id`. Grants `SELECT, INSERT`, `UPDATE (books_start_date, lock_date,
 updated_by_id, updated_at)`. The start moves only while no voucher is live
-    (`ACCOUNTS_START_FIXED`).
+    (`ACCOUNTS_START_FIXED`). (Phase 2 item 7c adds `financial_year_start_month` and its column
+    grant: [below](#balance-sheet-and-cash-flow-phase-2-item-7c-docsaccountsmd).)
   - **`account_groups`**: names, kind, order, `system_key` (the default chart's). `UNIQUE
 (tenant_id, id, kind)` for the accounts' key. DELETE granted (an unused one).
   - **`accounts`**: `code` (`^[0-9A-Z][0-9A-Z.-]{0,11}$`, unique), names, `kind`, `group_id` →
@@ -1637,7 +1638,8 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
     key never change (`ACCOUNT_FIXED`); an asset, liability or equity account closes only at a
     balance of 0 (`ACCOUNT_NOT_EMPTY`; review round 2); an overdraft is taken back only while the
     account is at zero or more on every day (`ACCOUNT_OVERDRAWN`). `UPDATE` granted on `code`,
-    the names, `group_id`, `is_active`, `allow_overdraft` and `updated_at`.
+    the names, `group_id`, `is_active`, `allow_overdraft` and `updated_at` (phase 2 item 7c adds
+    `cash_flow_class`: [below](#balance-sheet-and-cash-flow-phase-2-item-7c-docsaccountsmd)).
   - **`account_funds`**: names, `is_general` (one per institute, never closed or restricted),
     `restricted` (never lifted: `ACCOUNT_FUND_RESTRICTION_PERMANENT`), `is_active` (closes only
     when its money is 0: `ACCOUNT_FUND_NOT_EMPTY`), order. Partial uniques: one General fund, one
@@ -2614,6 +2616,60 @@ is empty).
   from a table of that kind's list, parents first, all INSTITUTE without excluded columns);
   `schema-safety.test.ts` lists the table.
 
+### Balance sheet and cash flow (phase 2 item 7c, docs/accounts.md)
+
+One migration, `20261220010316_accounts_cash_flow_class`: the enum `cash_flow_class` (OPERATING,
+INVESTING, FINANCING) and one nullable column on the existing **`accounts`** table,
+`cash_flow_class` (NULL: the cash flow report's default rule for the account's kind and group).
+CHECK `accounts_cash_flow_class`: NULL on a book account (cash, bank, mobile money) and on the
+`OPENING_BALANCE` and `FUND_TRANSFERS` system accounts. `GRANT UPDATE (cash_flow_class) ON accounts
+TO jantrik_app`. No policy, trigger, function or other grant changes; the reports only read.
+Exit: unchanged (`accounts` is INSTITUTE). Tests: `accounts-rls.test.ts` (the CHECK for the app
+and the owner role, an insert with a book refused, another institute's row untouched, the exact
+UPDATE columns of `accounts`).
+
+The owner's decisions of 20 Dec 2026 add one more migration,
+`20261220154834_accounts_financial_year_start_month`: one column on the existing
+**`accounts_settings`** table, `financial_year_start_month` (`SMALLINT NOT NULL DEFAULT 7`: the
+financial year starts on the 1st of this month, July by default; the balance sheet splits the
+surplus at it), CHECK `accounts_settings_financial_year_start_month` (1–12), and `GRANT UPDATE
+(financial_year_start_month) ON accounts_settings TO jantrik_app`. The DEFAULT fills every existing
+row. No policy, trigger, function or other grant changes; the settings guard is unchanged (it
+checks only the start date). Exit: unchanged (`accounts_settings` is INSTITUTE). Tests:
+`accounts-rls.test.ts` (July by default; 1 and 12 set by the app; 0, 13 and NULL refused, the
+owner role too; another institute's row untouched; the exact UPDATE columns of
+`accounts_settings`).
+
+### Module keys for the CRM, library, transport and assets (docs/plans/phase2.md → Module keys)
+
+The owner's decision of 20 Dec 2026: the admission CRM, the library, transport and the asset
+register each get their own module key in place of CORE. Three migrations, Tier C; no table,
+policy, grant, role or column changes.
+
+- `20261220124920_module_keys_phase2`: `module_key` + `ADMISSION_CRM`, `LIBRARY`, `TRANSPORT`,
+  `ASSETS`, alone (a new enum value cannot be used in the transaction that adds it). A missing
+  `tenant_modules` row is "off". Never invoiced (`UNPRICED_MODULES`, P2-MK.2).
+- `20261220124930_platform_module_keys_phase2`: `platform_set_module` from its latest definition
+  (DIARY's, `20261207900200`) with the four added to the list, its body otherwise word for word
+  (CREATE OR REPLACE as `jantrik_platform` keeps its owner and grants). The rule of the lesson
+  evaluation's switch holds: every module of the latest definition is carried; no open branch
+  redefined it when this was written. `platform-institutes.test.ts` checks the list against
+  `PLATFORM_MODULES` and switches each of the four on and off for an institute made before them,
+  audited in both logs.
+- `20261222064700_module_keys_on_for_existing` (the owner's answer of 22 Dec 2026, P2-MK.3): a
+  data backfill, run once at deploy as `jantrik_platform` (`SET ROLE`, with the grants and
+  policies `platform_set_module` writes with; nothing added). Every institute not `DELETED` gets
+  an ON row (`enabled_at` now) for each of the four it has no row for; `ON CONFLICT DO NOTHING`
+  keeps a row already there, on or off, so a second run does nothing. Each row inserted is audited
+  as the platform's switch audits one: `platform_audit_logs` (`actor` CLI, no admin,
+  `details.via` "migration") and the institute's `audit_logs` (no actor). A fresh database has no
+  institute then (the seeds turn the four on). A migration cannot bump the API's Redis modules
+  cache, so the same release reads a new cache generation (`ACCESS_CACHE_GENERATION` 3): no list
+  cached before the deploy is used. The previous release cannot read the new rows (its client does
+  not know the four values), so the API and worker stop before `migrate` (deploy.md → Upgrades).
+  Tested by
+  `module-keys-backfill.test.ts` (the file's SQL, in a rolled-back owner transaction).
+
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
 One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and
@@ -2797,11 +2853,14 @@ opens (`packages/db/src/tenancy/isolation.ts`):
   MANUAL one. The API returns a NULL updater like a staff member without a profile (no name, and
   an empty id), with `updatedByDevice: true`. A person's change to a record makes that record
   MANUAL; a DEVICE register they edit stays DEVICE and gets them as its updater.
-- **Don't backfill tenant rows in a migration.** Migrations run as `jantrik_owner`, and FORCE RLS
-  hides every tenant row from it, so an `INSERT … SELECT FROM tenants` silently inserts nothing.
-  Create per-tenant rows in `provisionTenant()`, and give existing tenants defaults in code
+- **Don't backfill tenant rows in a migration** as `jantrik_owner`: FORCE RLS hides every tenant
+  row from it, so an `INSERT … SELECT FROM tenants` silently inserts nothing. Create per-tenant
+  rows in `provisionTenant()`, and give existing tenants defaults in code
   (e.g. `AttendanceSettingsService.load()` falls back to the institute type's defaults until
-  an admin saves the settings).
+  an admin saves the settings). The one exception so far is a platform table that the platform
+  role may already write for every institute: `SET ROLE jantrik_platform` with its existing
+  policies and grants (nothing added), with a test that runs the migration's SQL and checks the
+  rows (`20261222064700_module_keys_on_for_existing`, `module-keys-backfill.test.ts`).
 - **A new CHECK on an existing tenant table is checked against every row** (RLS does not apply
   to that scan), so it fails on rows that break it. When it failed here (part 5, on the test
   database), the statements before the error had stayed applied: the old constraint was dropped

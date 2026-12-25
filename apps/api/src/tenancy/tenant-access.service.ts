@@ -21,8 +21,13 @@ const CACHE_TTL_SEC = 300;
  * values that the new one would read. P1-J8 (generation 2): between `migrate` and the restart,
  * the old API sets settings the database no longer believes, reads no institute data, and would
  * cache empty roles and modules for CACHE_TTL_SEC (403s, skipped device and import jobs).
+ * Generation 3 (module keys, 22 Dec 2026): `20261222064700_module_keys_on_for_existing` turns the
+ * admission CRM, library, transport and assets on for existing institutes, but a modules list
+ * cached before it (without the four) would lock those pages for up to CACHE_TTL_SEC after the
+ * new API starts. (The previous release cannot read those rows at all, so its API and worker stop
+ * before `migrate`: docs/deploy.md → Upgrades.)
  */
-export const ACCESS_CACHE_GENERATION = 2;
+export const ACCESS_CACHE_GENERATION = 3;
 /** The institute's modules-cache version, bumped after the platform switches a module. */
 export const modulesVersionKey = (tenantId: string) => `tenant:${tenantId}:modules:ver`;
 export const modulesKey = (tenantId: string, version: string) =>

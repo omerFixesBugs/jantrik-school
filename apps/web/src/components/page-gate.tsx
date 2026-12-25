@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import { ButtonLink } from '@/components/ui/button';
 import { useMeContext } from '@/lib/hooks';
-import { canSee, lockedModule, navItem, type NavKey } from '@/lib/navigation';
+import { canSee, lockedModule, managerGate, navItem, type NavKey } from '@/lib/navigation';
 
 // A module the institute does not have (phase 2 item 1): its own code, loaded only then.
 const LockedModule = dynamic(
@@ -44,6 +44,14 @@ export function PageGate({ page, children }: { page: NavKey; children: ReactNode
       {children}
     </ContextGate>
   );
+}
+
+/**
+ * PageGate for an OWNER/ADMIN page under an item that more roles open (managerGate): the item's
+ * module and a manager; a manager without the module sees the locked-module page.
+ */
+export function ManagerPageGate({ page, children }: { page: NavKey; children: ReactNode }) {
+  return <ContextGate {...managerGate(page)}>{children}</ContextGate>;
 }
 
 /**

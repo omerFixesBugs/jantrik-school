@@ -454,6 +454,9 @@
     "requestedText": "Jantrik will contact you. Nothing changes until then.",
     "askOwner": "Only the institute's owner can ask Jantrik for it. Please let them know.",
     "seeAll": "See all modules",
+    "name": {
+      "ADMISSION_CRM": "Admission enquiries (CRM)"
+    },
     "about": {
       "CORE": "Students, guardians, staff, classes, notices, documents and the setup.",
       "ATTENDANCE": "Daily attendance by class or period, absent SMS to guardians, and attendance reports.",
@@ -465,7 +468,11 @@
       "LESSON_EVAL": "A mark for each day’s lesson, by subject, for teachers and guardians.",
       "ACCOUNTS": "The chart of accounts, vouchers, funds and reports such as the trial balance.",
       "PAYROLL": "Salary structures, monthly salary runs, payslips and advances.",
-      "DIARY": "Homework and the class diary, with photos and an evening SMS to guardians."
+      "DIARY": "Homework and the class diary, with photos and an evening SMS to guardians.",
+      "ADMISSION_CRM": "Families who asked about admission: where they heard of you, follow-up calls and visits, and turning an enquiry into an application.",
+      "LIBRARY": "The catalogue with barcode labels, lending to students and staff, returns, renewals and the overdue list.",
+      "TRANSPORT": "Routes, stops and vehicles, which student rides from which stop, the driver’s list to print, and the route and driver’s number for guardians.",
+      "ASSETS": "The institute's furniture and equipment with QR labels: where each is, its condition, problems and service."
     }
   },
   "plan": {
@@ -1514,7 +1521,11 @@
       "LESSON_EVAL": "Lesson evaluation",
       "ACCOUNTS": "Accounts",
       "PAYROLL": "Payroll",
-      "DIARY": "Diary"
+      "DIARY": "Diary",
+      "ADMISSION_CRM": "Admission enquiries (CRM)",
+      "LIBRARY": "Library",
+      "TRANSPORT": "Transport",
+      "ASSETS": "Assets"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",

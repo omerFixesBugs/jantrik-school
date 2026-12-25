@@ -75,8 +75,8 @@ describe('library', () => {
 
   beforeAll(async () => {
     h = await createHarness();
-    s = await admissionSchool(h);
-    other = await admissionSchool(h);
+    s = await admissionSchool(h, { modules: ['LIBRARY'] });
+    other = await admissionSchool(h, { modules: ['LIBRARY'] });
     today = testToday(h);
     sectionId = s.sectionThisYear;
     guardianPhone = randomPhone();
