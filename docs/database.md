@@ -2829,9 +2829,9 @@ image_file_kind)` → `stored_files (tenant_id, id, kind)` with `image_file_kind
 sort_order)`. Grants `SELECT, INSERT, DELETE` and UPDATE of the album, caption, order,
   `updated_by_id`, `updated_at`; never the file.
 - **`stored_files`**: `stored_files_mime` and `stored_files_size` re-made word for word from
-  `20261218111151_question_bank` with `WEBSITE_IMAGE` added (WebP or JPEG, at most 256 000
-  bytes; `NOT VALID`, then `VALIDATE`). A website picture counts in the institute's storage; at
-  most 300 a site (P2-8c.12), counted under the files lock.
+  `20261220230000_support_screenshots` (`SUPPORT_SCREENSHOT` included) with `WEBSITE_IMAGE`
+  added (WebP or JPEG, at most 256 000 bytes; `NOT VALID`, then `VALIDATE`). A website picture
+  counts in the institute's storage; at most 300 a site (P2-8c.12), counted under the files lock.
 - Stale writes: pages, settings, posts and pictures compare `updated_at` (409 `STALE`); page,
   settings and new-post writes take the site's advisory lock.
 - Exit: INSTITUTE (`src/exit/tables.ts`; `map_url` and `social_links` reviewed: links, not

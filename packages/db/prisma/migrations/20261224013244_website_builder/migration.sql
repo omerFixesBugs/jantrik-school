@@ -296,9 +296,10 @@ ALTER TABLE website_gallery_items
 
 -- The stored files' formats and caps per kind (docs/files.md, FILE_LIMITS in
 -- packages/shared/src/files.ts) gain WEBSITE_IMAGE: a WebP or a JPEG of at most 250 KB
--- (P2-8c.12). Every other kind's rule is the same as in 20261218111151_question_bank, word for
--- word. Dropped and added in one statement (never a moment without them), NOT VALID (every row
--- already meets the old rules, which the new ones contain), then validated.
+-- (P2-8c.12). Every other kind's rule is the same as in 20261220230000_support_screenshots (the
+-- last to re-make them, SUPPORT_SCREENSHOT included), word for word. Dropped and added in one
+-- statement (never a moment without them), NOT VALID (every row already meets the old rules,
+-- which the new ones contain), then validated.
 ALTER TABLE stored_files
   DROP CONSTRAINT stored_files_mime,
   DROP CONSTRAINT stored_files_size,
@@ -310,6 +311,7 @@ ALTER TABLE stored_files
     OR (kind = 'BAZAR_MEMO' AND mime = 'image/jpeg')
     OR (kind = 'DIARY_IMAGE' AND mime = 'image/jpeg')
     OR (kind = 'QUESTION_IMAGE' AND mime IN ('image/png', 'image/jpeg'))
+    OR (kind = 'SUPPORT_SCREENSHOT' AND mime IN ('image/png', 'image/jpeg'))
     OR (kind = 'WEBSITE_IMAGE' AND mime IN ('image/webp', 'image/jpeg'))
   ) NOT VALID,
   ADD CONSTRAINT stored_files_size CHECK (
@@ -322,6 +324,7 @@ ALTER TABLE stored_files
       WHEN 'BAZAR_MEMO' THEN 262144
       WHEN 'DIARY_IMAGE' THEN 256000
       WHEN 'QUESTION_IMAGE' THEN 256000
+      WHEN 'SUPPORT_SCREENSHOT' THEN 1048576
       WHEN 'WEBSITE_IMAGE' THEN 256000
       ELSE 102400
     END
