@@ -1,16 +1,13 @@
 'use client';
 
-import { isColorScheme, isDensity, toBanglaDigits, type MeContext } from '@jantrik/shared';
+import { toBanglaDigits, type MeContext } from '@jantrik/shared';
 import {
   Building2Icon,
   CalendarDaysIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  CircleHelpIcon,
   HouseIcon,
-  KeyRoundIcon,
   LockIcon,
-  LogOutIcon,
   MenuIcon,
   MoonIcon,
   PanelLeftCloseIcon,
@@ -18,50 +15,81 @@ import {
   SunIcon,
 } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useRef, useState, type ReactNode, type Ref } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { toast } from 'sonner';
 import { AppCommands, PaletteButton } from '@/components/app-commands';
 import { Logo } from '@/components/brand';
 import { HelpButton, useHelpPage } from '@/components/help/help-button';
 import { LanguageToggle } from '@/components/language-toggle';
 import { PersonAvatar } from '@/components/person-avatar';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
+import type { Activation } from '@/components/user-menu';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { DensityProvider, useDensity } from '@/lib/density';
+import { DensityProvider } from '@/lib/density';
 import { ThemeProvider, useTheme } from '@/lib/theme';
-import { clearRecents } from '@/lib/recents';
 import { useLabel } from '@/lib/hooks';
 import { displayUserName } from '@/lib/names';
 import { useNavLabel } from '@/lib/nav-label';
 import {
   canSee,
-  isStaff,
   NAV_GROUPS,
   NAV_ITEMS,
   navItemForPath,
   PASSWORD_PATH,
   primaryRole,
 } from '@/lib/navigation';
+import { onDemand, whenIdle } from '@/lib/on-demand';
 import { NoticeUnreadBadge } from '@/components/notices/notice-unread-badge';
 import { LeaveBadge } from '@/components/staff-leave/leave-badge';
 import { cn } from '@/lib/utils';
 
 const COLLAPSED_KEY = 'jantrik.sidebar.collapsed';
+
+/**
+ * The user menu's code (the menu, its positioning and keyboard handling, its items: about 30 KB
+ * gzipped) is not in any page's first load (docs/design.md → Performance budget). It loads with
+ * plain import() (lib/on-demand.ts) once the browser is idle after the first screen, or as soon
+ * as a pointer or focus reaches the button; until then the same button stands in for it.
+ */
+const userMenuPart = onDemand(() => import('@/components/user-menu'));
+
+/** The menu once its code is here, and what the stand-in hands over to its button. */
+interface LoadedMenu {
+  part: NonNullable<typeof userMenuPart.value>;
+  /** The stand-in had the focus. */
+  focus: boolean;
+  replay?: Activation;
+}
+
+/** The stand-in's bookkeeping between events (none of it is drawn). */
+interface StandIn {
+  /** An activation waiting for the code, and what ends the wait (3 s, a press or focus elsewhere). */
+  waiting?: Activation;
+  watch?: AbortController;
+  giveUp?: number;
+  /**
+   * The pointerdown of a press on it that has not clicked yet (kept after a drag off or a scroll,
+   * until the next click), and the key behind a keyboard click.
+   */
+  down?: PointerEvent;
+  key?: string;
+  /** Activations in a row that the code failed to load for. */
+  failures: number;
+}
 
 /** "শিক্ষাবর্ষ ২০২৬" / "Session 2026" — year names are dates, so Bangla digits in Bangla. */
 function useYearText(context: MeContext): string | null {
@@ -273,6 +301,15 @@ function SchemeToggle() {
   );
 }
 
+/**
+ * The user menu's button, and the menu once its code is here (`userMenuPart`). Before that the
+ * same button stands in: a pointer or focus on it starts the load, and a tap, Enter, Space or an
+ * arrow key opens the menu as soon as it arrives, the way that press would have opened it (the
+ * menu's own button takes over the focus and gets the same press, user-menu.tsx → takeOver). The
+ * wait shows on the button after a moment and is given up after 3 s, or on a press or focus
+ * elsewhere. If the code cannot load, a press says so (from the second failure in a row with a
+ * reload: a release may have removed the old code), and the next one tries again.
+ */
 function UserMenu({
   context,
   onHelp,
@@ -280,112 +317,131 @@ function UserMenu({
 }: {
   context: MeContext;
   onHelp?: () => void;
-  trigger: Ref<HTMLButtonElement>;
+  trigger: RefObject<HTMLButtonElement | null>;
 }) {
   const t = useTranslations('shell');
-  const tRoles = useTranslations('roles');
   const locale = useLocale() as Locale;
-  const { client, session } = useAuth();
-  const router = useRouter();
-  const { density, setDensity } = useDensity();
-  const { scheme, setScheme } = useTheme();
+  const { session } = useAuth();
   const name = displayUserName(session?.user, locale);
-  const role = primaryRole(context.roles);
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            ref={trigger}
-            variant="ghost"
-            className="min-w-(--control-h) gap-2 rounded-full ps-1 pe-1 sm:pe-2.5"
-            aria-label={t('userMenu')}
-            data-testid="user-menu"
-          >
-            <PersonAvatar name={name} size="sm" className="size-7 data-[size=sm]:size-7" />
-            <span className="hidden max-w-36 truncate text-sm font-medium xl:inline">{name}</span>
-            <ChevronDownIcon aria-hidden className="text-muted-foreground hidden sm:block" />
-          </Button>
-        }
-      />
-      <DropdownMenuContent align="end" className="w-64">
-        {/* Base UI: a menu label must live inside a group. */}
-        <DropdownMenuGroup>
-          <DropdownMenuLabel className="flex items-center gap-3 px-2.5 py-2">
-            <PersonAvatar name={name} size="lg" />
-            <span className="flex min-w-0 flex-col">
-              <span className="text-foreground truncate text-sm font-semibold">{name}</span>
-              {role && <span className="truncate text-xs">{tRoles(role)}</span>}
-            </span>
-          </DropdownMenuLabel>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup
-          value={density}
-          onValueChange={(value) => {
-            if (isDensity(value)) setDensity(value);
-          }}
-        >
-          <DropdownMenuLabel>{t('density')}</DropdownMenuLabel>
-          <DropdownMenuRadioItem value="compact" data-testid="density-compact">
-            {t('densityCompact')}
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="comfortable" data-testid="density-comfortable">
-            {t('densityComfortable')}
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup
-          value={scheme}
-          onValueChange={(value) => {
-            if (isColorScheme(value)) setScheme(value);
-          }}
-        >
-          <DropdownMenuLabel>{t('colorScheme')}</DropdownMenuLabel>
-          <DropdownMenuRadioItem value="LIGHT" data-testid="scheme-light">
-            {t('schemeLight')}
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="DARK" data-testid="scheme-dark">
-            {t('schemeDark')}
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="SYSTEM" data-testid="scheme-system">
-            {t('schemeSystem')}
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        {/* Under 390 px the bar has no room for "?": this screen's help page is here instead. */}
-        {onHelp && (
-          <DropdownMenuItem className="min-[390px]:hidden" onClick={onHelp} data-testid="menu-help">
-            <CircleHelpIcon aria-hidden />
-            {t('help.button')}
-          </DropdownMenuItem>
-        )}
-        {/* Passwords are for staff (sprint 1 P1); guardians and students sign in with a code. */}
-        {isStaff(context.roles) && (
-          <DropdownMenuItem onClick={() => router.push(PASSWORD_PATH)} data-testid="menu-password">
-            <KeyRoundIcon aria-hidden />
-            {t('password')}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem onClick={() => router.push('/select-institute')}>
-          <Building2Icon aria-hidden />
-          {t('switchInstitute')}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          variant="destructive"
-          onClick={() => {
-            // Office computers are shared: the palette's recent records go with the person.
-            clearRecents();
-            void client.logout();
-          }}
-          data-testid="logout"
-        >
-          <LogOutIcon aria-hidden />
-          {t('logout')}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+  const [loaded, setLoaded] = useState<LoadedMenu | null>(() =>
+    userMenuPart.value ? { part: userMenuPart.value, focus: false } : null,
   );
+  // An activation waits: aria-busy, and a ring around the avatar after 300 ms (`wait-ring`).
+  const [busy, setBusy] = useState(false);
+  // The code is here, and the swap waits for a press or the focus to end (`data-ready`).
+  const [ready, setReady] = useState(false);
+  const standIn = useRef<StandIn>({ failures: 0 });
+
+  /** Ends a wait: the code is here, or the person has moved on. */
+  const stop = useCallback(() => {
+    const s = standIn.current;
+    s.waiting = undefined;
+    s.watch?.abort();
+    window.clearTimeout(s.giveUp);
+    setBusy(false);
+  }, []);
+  const settle = useCallback(() => {
+    const part = userMenuPart.value;
+    const button = trigger.current;
+    if (!part || !button) return;
+    const { waiting: replay, down } = standIn.current;
+    const focus = document.activeElement === button;
+    // The swap remounts the button. With nothing to replay it waits while a press is on it (its
+    // click would be lost) or while it has the focus (Tab passing by, Space held down): a click
+    // or key on it, its blur, or the next pointer on it settles it. A replay goes at once: its
+    // click, or its key, ended the press.
+    if (!replay && (focus || down)) {
+      setReady(true);
+      return;
+    }
+    stop();
+    setLoaded((was) => was ?? { part, focus, replay });
+  }, [stop, trigger]);
+  const load = useCallback(() => {
+    // Once the code is here the stand-in goes for good, so every failure counted is one in a row.
+    userMenuPart.load().then(settle, () => {
+      const s = standIn.current;
+      if (!s.waiting) return; // an idle, hover or focus load, or a wait given up: the next try loads
+      stop();
+      s.failures += 1;
+      const reload = { label: t('menuReload'), onClick: () => window.location.reload() };
+      toast.error(t('menuFailed'), s.failures > 1 ? { action: reload } : undefined);
+    });
+  }, [settle, stop, t]);
+  useEffect(() => (loaded ? undefined : whenIdle(load)), [loaded, load]);
+  useEffect(() => stop, [stop]);
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    if (loaded && button) loaded.part.takeOver(button, loaded.focus, loaded.replay);
+  }, [loaded, trigger]);
+
+  /** Waits for the code to open the menu as `activation` would have. */
+  const activate = (activation: Activation) => {
+    const s = standIn.current;
+    stop();
+    s.waiting = activation;
+    setBusy(true);
+    const watch = new AbortController();
+    s.watch = watch;
+    const elsewhere = (e: Event) => {
+      if (!(e.target instanceof Node && trigger.current?.contains(e.target))) stop();
+    };
+    for (const type of ['pointerdown', 'focusin']) {
+      window.addEventListener(type, elsewhere, { capture: true, signal: watch.signal });
+    }
+    s.giveUp = window.setTimeout(stop, 3000);
+    load();
+  };
+
+  // The stand-in looks and reads like the menu's button (closed), and loads the menu.
+  const standInProps: ComponentProps<'button'> | undefined = loaded
+    ? undefined
+    : {
+        'aria-haspopup': 'menu',
+        'aria-expanded': false,
+        'aria-busy': busy || undefined,
+        onPointerEnter: load,
+        onFocus: load,
+        onBlur: settle,
+        onPointerDown: (e) => {
+          standIn.current.down = e.nativeEvent;
+          load();
+        },
+        onKeyDown: (e) => {
+          standIn.current.key = e.key === 'Enter' || e.key === ' ' ? e.key : undefined;
+          if (e.key === 'Escape') stop(); // as on the menu: nothing opens
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            activate({ by: 'arrow', key: e.key });
+          }
+        },
+        onClick: (e) => {
+          const s = standIn.current;
+          const { down } = s;
+          s.down = undefined; // the press has clicked
+          // No detail: a click without a pointer (Enter, Space, a screen reader), as Base UI reads it.
+          activate(
+            e.detail ? { by: 'pointer', down, click: e.nativeEvent } : { by: 'click', key: s.key },
+          );
+        },
+      };
+  const button = (
+    <Button
+      ref={trigger}
+      variant="ghost"
+      className="wait-ring min-w-(--control-h) gap-2 rounded-full ps-1 pe-1 sm:pe-2.5"
+      aria-label={t('userMenu')}
+      data-ready={!loaded && ready ? '' : undefined}
+      data-testid="user-menu"
+      {...standInProps}
+    >
+      <PersonAvatar name={name} size="sm" className="size-7 data-[size=sm]:size-7" />
+      <span className="hidden max-w-36 truncate text-sm font-medium xl:inline">{name}</span>
+      <ChevronDownIcon aria-hidden className="text-muted-foreground hidden sm:block" />
+    </Button>
+  );
+  if (!loaded) return button;
+  return <loaded.part.UserMenu context={context} name={name} onHelp={onHelp} trigger={button} />;
 }
 
 /**
