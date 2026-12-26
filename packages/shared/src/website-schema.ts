@@ -331,3 +331,4 @@ export const updateWebsiteOwnPageSchema = z.strictObject({
   updatedAt,
 });
 export type UpdateWebsiteOwnPage = z.output<typeof updateWebsiteOwnPageSchema>;
+export type UpdateWebsiteOwnPageBody = z.input<typeof updateWebsiteOwnPageSchema>;
