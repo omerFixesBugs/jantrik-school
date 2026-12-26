@@ -13,6 +13,7 @@ import {
   websiteEmailOk,
   type ThemePreset,
   type WebsiteMenuEntry,
+  type WebsiteOwnPagesView,
   type WebsitePageSummary,
   type WebsiteSettingsBody,
   type WebsiteSettingsView,
@@ -43,7 +44,8 @@ import { moveItem } from '@/lib/website/blocks';
 /**
  * The website's settings (phase 2 item 8c): the template (P2-8c.16), the colours (P2-8c.15), the
  * contact details over the profile's, the map link and the social links (P2-8c.18), the search
- * description, and the menu (P2-8c.14). One form, saved whole with its `updatedAt`.
+ * description, and the menu: the fixed pages and the institute's own, ordered together (P2-8c.14,
+ * P2-8c.25). One form, saved whole with its `updatedAt`.
  */
 export default function WebsiteSettingsPage() {
   return (
@@ -58,6 +60,7 @@ function Settings() {
   const describe = useWebsiteError();
   const settings = useWebsiteQuery<WebsiteSettingsView>('/website/settings');
   const pages = useWebsiteQuery<WebsitePageSummary[]>('/website/pages');
+  const own = useWebsiteQuery<WebsiteOwnPagesView>('/website/own-pages');
   return (
     <div className="flex flex-col gap-5">
       <BackLink href="/website" label={tc('back')} />
@@ -69,9 +72,10 @@ function Settings() {
         <Skeleton className="h-96 rounded-xl" />
       ) : (
         <SettingsForm
-          key={settings.data.updatedAt ?? 'new'}
+          key={`${settings.data.updatedAt ?? 'new'} ${settings.data.menu.length}`}
           saved={settings.data}
           pages={pages.data ?? []}
+          ownPages={own.data?.pages ?? []}
         />
       )}
     </div>
@@ -152,9 +156,11 @@ const textsOk = (f: Form) =>
 function SettingsForm({
   saved,
   pages,
+  ownPages,
 }: {
   saved: WebsiteSettingsView;
   pages: WebsitePageSummary[];
+  ownPages: WebsiteOwnPagesView['pages'];
 }) {
   const t = useTranslations('website.settings');
   const tc = useTranslations('website.common');
@@ -195,10 +201,19 @@ function SettingsForm({
   });
   const profile = (value: string | null) =>
     value ? t('fromProfile', { value }) : t('profileEmpty');
-  const pageName = (kind: WebsiteMenuEntry['kind']) => {
-    const p = pages.find((x) => x.kind === kind);
-    return p ? pickText(p.title, locale).text : tc(`kinds.${kind}`);
+  const pageName = (m: WebsiteMenuEntry) => {
+    if (m.ownPageId) {
+      const own = ownPages.find((x) => x.id === m.ownPageId);
+      return own ? `${pickText(own.title, locale).text} (/p/${own.path})` : t('ownPage');
+    }
+    const p = pages.find((x) => x.kind === m.kind);
+    return p
+      ? pickText(p.title, locale).text
+      : tc(`kinds.${m.kind as Exclude<typeof m.kind, 'OWN'>}`);
   };
+  /** A menu entry's key: the fixed page's kind, or the own page's path (its id until known). */
+  const entryKey = (m: WebsiteMenuEntry) =>
+    m.ownPageId ? `p-${ownPages.find((x) => x.id === m.ownPageId)?.path ?? m.ownPageId}` : m.kind;
   const home = pages.find((p) => p.kind === 'HOME');
   const shown = (key: 'phone' | 'email' | 'mapUrl') => (tried ? problem[key] : null);
   return (
@@ -368,12 +383,12 @@ function SettingsForm({
           </li>
           {form.menu.map((m, i) => (
             <li
-              key={m.kind}
+              key={m.ownPageId ?? m.kind}
               className="flex flex-wrap items-center justify-between gap-3 py-2"
-              data-testid={`website-menu-${m.kind}`}
+              data-testid={`website-menu-${entryKey(m)}`}
             >
               <ToggleField
-                id={`website-menu-${m.kind}-shown`}
+                id={`website-menu-${entryKey(m)}-shown`}
                 checked={m.inMenu}
                 onChange={(inMenu) =>
                   set(
@@ -381,7 +396,7 @@ function SettingsForm({
                     form.menu.map((x, j) => (j === i ? { ...x, inMenu } : x)),
                   )
                 }
-                label={pageName(m.kind)}
+                label={pageName(m)}
                 hint={t('inMenu')}
               />
               <div className="flex gap-1">
@@ -389,7 +404,7 @@ function SettingsForm({
                   type="button"
                   size="icon"
                   variant="ghost"
-                  aria-label={t('moveUp', { page: pageName(m.kind) })}
+                  aria-label={t('moveUp', { page: pageName(m) })}
                   disabled={i === 0}
                   onClick={() => set('menu', moveItem(form.menu, i, -1))}
                 >
@@ -399,7 +414,7 @@ function SettingsForm({
                   type="button"
                   size="icon"
                   variant="ghost"
-                  aria-label={t('moveDown', { page: pageName(m.kind) })}
+                  aria-label={t('moveDown', { page: pageName(m) })}
                   disabled={i === form.menu.length - 1}
                   onClick={() => set('menu', moveItem(form.menu, i, 1))}
                 >

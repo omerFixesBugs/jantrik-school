@@ -4,7 +4,9 @@ import {
   formatCount,
   pickText,
   type WebsiteGalleryView,
+  type WebsiteOwnPagesView,
   type WebsitePageSummary,
+  type WebsitePeopleView,
   type WebsitePostView,
 } from '@jantrik/shared';
 import { ChevronRightIcon, EyeIcon } from 'lucide-react';
@@ -24,8 +26,9 @@ import {
 import type { Locale } from '@/i18n/config';
 
 /**
- * The website builder's overview (phase 2 item 8c, OWNER/ADMIN): its pages, notices, gallery and
- * settings, the preview, and in words that nothing is public yet (going public is phase 3).
+ * The website builder's overview (phase 2 item 8c, OWNER/ADMIN): its pages, people and own pages
+ * (phase 2a), notices, gallery and settings, the preview, and in words that nothing is public yet
+ * (going public is phase 3).
  */
 export default function WebsitePage() {
   return (
@@ -42,6 +45,8 @@ function Overview() {
   const pages = useWebsiteQuery<WebsitePageSummary[]>('/website/pages');
   const posts = useWebsiteQuery<WebsitePostView[]>('/website/posts');
   const gallery = useWebsiteQuery<WebsiteGalleryView>('/website/gallery');
+  const people = useWebsiteQuery<WebsitePeopleView>('/website/people');
+  const own = useWebsiteQuery<WebsiteOwnPagesView>('/website/own-pages');
   const count = (n: number | undefined) =>
     n === undefined ? '' : t('count', { count: formatCount(n, locale) });
   return (
@@ -89,7 +94,27 @@ function Overview() {
           </ul>
         )}
       </SectionCard>
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <PartCard
+          href="/website/people"
+          title={t('peopleTitle')}
+          hint={t('peopleHint')}
+          testId="website-people-card"
+        >
+          <span className="text-2xl font-semibold tabular-nums">
+            {count(people.data?.people.length)}
+          </span>
+        </PartCard>
+        <PartCard
+          href="/website/own-pages"
+          title={t('ownTitle')}
+          hint={t('ownHint')}
+          testId="website-own-pages-card"
+        >
+          <span className="text-2xl font-semibold tabular-nums">
+            {count(own.data?.pages.length)}
+          </span>
+        </PartCard>
         <PartCard
           href="/website/posts"
           title={t('postsTitle')}

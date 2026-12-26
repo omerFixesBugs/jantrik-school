@@ -266,6 +266,9 @@ export const AUDIT_ENTITIES = {
   website_page: 'NOT_YET_LISTED',
   website_post: 'NOT_YET_LISTED',
   website_gallery_item: 'NOT_YET_LISTED',
+  // Phase 2a: a person on the people page, an own page (2 years once listed, as the rest).
+  website_person: 'NOT_YET_LISTED',
+  website_own_page: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

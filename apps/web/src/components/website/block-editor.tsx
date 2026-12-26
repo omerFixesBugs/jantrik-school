@@ -3,10 +3,12 @@
 import {
   WEBSITE_BLOCK_TYPES,
   WEBSITE_LIMITS,
+  WEBSITE_PERSON_GROUPS,
   pickText,
   safeHref,
   type WebsiteBlock,
   type WebsiteBlockType,
+  type WebsitePersonGroup,
   type WebsitePictureView,
 } from '@jantrik/shared';
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon, XIcon } from 'lucide-react';
@@ -173,6 +175,7 @@ function BlockFields({
   pictures: WebsitePictureView[];
 }) {
   const t = useTranslations('website.editor');
+  const tc = useTranslations('website.common');
   switch (block.type) {
     case 'heading':
       return (
@@ -309,6 +312,28 @@ function BlockFields({
             max={MAX_PICTURES_IN_BLOCK}
             onChange={(count) => onChange({ ...block, count })}
           />
+        </div>
+      );
+    case 'people':
+      return (
+        <div className="flex flex-col gap-2">
+          <SelectField
+            id={`${id}-group`}
+            label={t('group')}
+            value={block.group ?? ''}
+            onChange={(v) => onChange({ ...block, group: v ? (v as WebsitePersonGroup) : null })}
+            options={[
+              { value: '', label: t('allGroups') },
+              ...WEBSITE_PERSON_GROUPS.map((g) => ({ value: g, label: tc(`groups.${g}`) })),
+            ]}
+            className="min-w-48"
+          />
+          <p className="text-muted-foreground text-sm">
+            {t('peopleNote')}{' '}
+            <Link href="/website/people" className="text-link underline">
+              {t('peopleLink')}
+            </Link>
+          </p>
         </div>
       );
   }

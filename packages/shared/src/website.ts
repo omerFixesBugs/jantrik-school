@@ -1,6 +1,6 @@
 // The institute website builder (item 8c, docs/plans/website-builder.md): the pages, the blocks,
-// the limits, link safety and the draft's snapshot. Phase 1 is the editor and an in-app preview;
-// nothing is public. The request schemas are in website-schema.ts, the templates in
+// the limits, link safety and the draft's snapshot. Phase 1 is the editor and an in-app preview,
+// phase 2a adds the people page and the institute's own pages; nothing is public. The request schemas are in website-schema.ts, the templates in
 // website-templates.ts. No zod here: the site's renderer imports these.
 
 import { isPlainText } from './documents/layout.js';
@@ -12,6 +12,7 @@ import type { ThemePreset } from './themes.js';
 export const WEBSITE_PAGE_KINDS = [
   'HOME',
   'ABOUT',
+  'PEOPLE',
   'ADMISSION',
   'NOTICES',
   'GALLERY',
@@ -25,6 +26,7 @@ export const isWebsitePageKind = (v: unknown): v is WebsitePageKind =>
 export const WEBSITE_PAGE_PATHS: Record<WebsitePageKind, string> = {
   HOME: '',
   ABOUT: 'about',
+  PEOPLE: 'people',
   ADMISSION: 'admission',
   NOTICES: 'notices',
   GALLERY: 'gallery',
@@ -54,8 +56,13 @@ export const WEBSITE_BLOCK_TYPES = [
   'contact',
   'posts',
   'gallery',
+  'people',
 ] as const;
 export type WebsiteBlockType = (typeof WEBSITE_BLOCK_TYPES)[number];
+
+/** The people page's groups (phase 2a), in the order a people block of all groups shows them. */
+export const WEBSITE_PERSON_GROUPS = ['TEACHER', 'STAFF', 'COMMITTEE'] as const;
+export type WebsitePersonGroup = (typeof WEBSITE_PERSON_GROUPS)[number];
 
 /** Limits shared by the schemas, the editor and the CHECKs (P2-8c.19). */
 export const WEBSITE_LIMITS = {
@@ -81,6 +88,14 @@ export const WEBSITE_LIMITS = {
   phone: 20,
   searchDescription: 300,
   socialLinks: WEBSITE_SOCIAL_NETWORKS.length,
+  /** People a site shows (phase 2a, P2-8c.24). */
+  people: 200,
+  /** A person's name and designation, each a line (a staff name is at most 100). */
+  personName: 100,
+  designation: 100,
+  /** The institute's own pages (P2-8c.24), each at /p/<path> (P2-8c.26). */
+  ownPages: 10,
+  ownPagePath: 40,
   /**
    * A page's blocks as JSON, in UTF-8 bytes: well under the API's 100 KB body limit (P8-x6), with
    * room for the title and the rest of the save. The CHECK allows a little more (jsonb's text
@@ -135,7 +150,24 @@ export type WebsiteBlock =
   | { type: 'link'; label: BiText; url: string }
   | { type: 'contact' }
   | { type: 'posts'; count: number }
-  | { type: 'gallery'; album: string | null; count: number };
+  | { type: 'gallery'; album: string | null; count: number }
+  /** The people page's people (phase 2a): one group, or every group under its name (null). */
+  | { type: 'people'; group: WebsitePersonGroup | null };
+
+/**
+ * An own page's path (P2-8c.26): ASCII lower-case letters, digits and single hyphens, 1–40,
+ * starting and ending with a letter or digit. The CHECK website_own_pages_path says the same.
+ */
+export function isWebsiteOwnPagePath(value: string): boolean {
+  return (
+    value.length >= 1 &&
+    value.length <= WEBSITE_LIMITS.ownPagePath &&
+    /^[a-z0-9]+(-[a-z0-9]+)*$/.test(value)
+  );
+}
+
+/** The site path of an own page: `p/<path>` (P2-8c.26). */
+export const websiteOwnPageSitePath = (path: string): string => `p/${path}`;
 
 /** The WHATWG URL parser (Node and every browser have it; this package has no DOM types). */
 interface ParsedUrl {
@@ -192,9 +224,14 @@ export interface WebsiteSocialLink {
   url: string;
 }
 
-/** One entry of the settings' menu: the five pages after home, in order (P2-8c.14). */
+/**
+ * One entry of the settings' menu, after home: a fixed page by its kind, or an own page (kind OWN)
+ * by its id. Every page after home is in the list once, in order (P2-8c.14, P2-8c.25).
+ */
 export interface WebsiteMenuEntry {
-  kind: Exclude<WebsitePageKind, 'HOME'>;
+  kind: Exclude<WebsitePageKind, 'HOME'> | 'OWN';
+  /** The own page's id (kind OWN); null for a fixed page. */
+  ownPageId: string | null;
   inMenu: boolean;
 }
 
@@ -274,16 +311,87 @@ export interface WebsiteGalleryView {
   max: number;
 }
 
-/** The snapshot's shape: the public part (phase 3) will read the same. */
-export const WEBSITE_SNAPSHOT_VERSION = 1;
+/** A person as the people page's editor sees them (phase 2a). Never a phone or an e-mail. */
+export interface WebsitePersonView {
+  id: string;
+  group: WebsitePersonGroup;
+  name: BiText;
+  /** Empty texts: no designation. */
+  designation: BiText;
+  /** A gallery picture (P2-8c.23), or null. */
+  photoItemId: string | null;
+  /** Added from this staff profile (once, P2-8c.22), or null. */
+  staffProfileId: string | null;
+  sortOrder: number;
+  updatedAt: string;
+}
 
-/** A page in the snapshot. */
+/** GET /website/people. */
+export interface WebsitePeopleView {
+  people: WebsitePersonView[];
+  /** P2-8c.24. */
+  max: number;
+}
+
+/** GET /website/people/staff: an active staff member to add (names and designation only). */
+export interface WebsiteStaffOption {
+  staffProfileId: string;
+  name: BiText;
+  /** The payroll designation, or empty texts. */
+  designation: BiText;
+  /** Already on the website (the person's id), or null. */
+  personId: string | null;
+}
+
+/** An own page without its blocks (phase 2a). */
+export interface WebsiteOwnPageSummary {
+  id: string;
+  /** Opens at /p/<path> (P2-8c.26). */
+  path: string;
+  title: BiText;
+  inMenu: boolean;
+  sortOrder: number;
+  updatedAt: string;
+}
+
+/** GET /website/own-pages/:id. */
+export interface WebsiteOwnPageView extends WebsiteOwnPageSummary {
+  blocks: WebsiteBlock[];
+}
+
+/** GET /website/own-pages. */
+export interface WebsiteOwnPagesView {
+  pages: WebsiteOwnPageSummary[];
+  /** P2-8c.24. */
+  max: number;
+}
+
+/**
+ * The snapshot's shape: the public part (phase 3) will read the same. Version 2 (phase 2a,
+ * P2-8c.27): the people, the own pages among the pages, the menu as paths.
+ */
+export const WEBSITE_SNAPSHOT_VERSION = 2;
+
+/** A page in the snapshot: a fixed page, or one of the institute's own (kind OWN). */
 export interface WebsiteSnapshotPage {
-  kind: WebsitePageKind;
+  kind: WebsitePageKind | 'OWN';
+  /** An own page's id (the editor's link); null for a fixed page. */
+  id: string | null;
+  /** Its site path: '' home, 'about', 'p/<path>' for an own page. */
   path: string;
   title: BiText;
   inMenu: boolean;
   blocks: WebsiteBlock[];
+}
+
+/** A person in the snapshot: names, designation and a picture only (P2-8c.3, P2-8c.22). */
+export interface WebsiteSnapshotPerson {
+  id: string;
+  group: WebsitePersonGroup;
+  name: BiText;
+  designation: BiText;
+  /** One of `pictures` (its id), or null. */
+  pictureId: string | null;
 }
 
 /** A post in the snapshot: pinned first, then the newest. */
@@ -329,28 +437,38 @@ export interface WebsiteSnapshot {
     social: WebsiteSocialLink[];
   };
   description: BiText | null;
-  /** The menu: home first, then the pages shown in it, in order (P2-8c.14). */
-  menu: WebsitePageKind[];
-  /** Every page, in menu order (a hidden one still opens by its path). */
+  /** The menu: home first (''), then the paths of the pages shown in it, in order (P2-8c.25). */
+  menu: string[];
+  /** Every page, fixed and own, in menu order (a hidden one still opens by its path). */
   pages: WebsiteSnapshotPage[];
   posts: WebsiteSnapshotPost[];
   pictures: WebsiteSnapshotPicture[];
+  /** The people, by group (WEBSITE_PERSON_GROUPS), each group in its order. */
+  people: WebsiteSnapshotPerson[];
   /** The admission button's target (P2-8c.8). */
   admissionPath: string;
 }
 
-/** Which page a site path opens: `[]` home, `['notices', id]` one notice; else null (not found). */
+/**
+ * Which page a site path opens, as the page's own site path: `[]` home (''), `['about']`,
+ * `['p', 'fees']` an own page ('p/fees'), `['notices', id]` one notice; else null (not found).
+ */
 export function websitePageForPath(
   path: readonly string[],
-): { kind: WebsitePageKind; postId: string | null } | null {
-  if (path.length === 0) return { kind: 'HOME', postId: null };
+): { path: string; postId: string | null } | null {
+  if (path.length === 0) return { path: '', postId: null };
   const [first, second, ...rest] = path;
   if (rest.length) return null;
+  if (first === 'p') {
+    return second !== undefined && isWebsiteOwnPagePath(second)
+      ? { path: websiteOwnPageSitePath(second), postId: null }
+      : null;
+  }
   const kind = WEBSITE_PAGE_KINDS.find((k) => k !== 'HOME' && WEBSITE_PAGE_PATHS[k] === first);
   if (!kind) return null;
-  if (second === undefined) return { kind, postId: null };
+  if (second === undefined) return { path: WEBSITE_PAGE_PATHS[kind], postId: null };
   if (kind !== 'NOTICES' || !/^[0-9a-f-]{36}$/i.test(second)) return null;
-  return { kind, postId: second.toLowerCase() };
+  return { path: WEBSITE_PAGE_PATHS[kind], postId: second.toLowerCase() };
 }
 
 /** The site's own words (the menu button, "read more"…), in its two languages. */
@@ -373,6 +491,12 @@ export const WEBSITE_WORDS = {
     back: 'সব নোটিশ',
     notFound: 'পাতাটি পাওয়া যায়নি।',
     home: 'প্রচ্ছদ',
+    noPeople: 'এখনো কারও নাম যোগ করা হয়নি।',
+    groups: {
+      TEACHER: 'শিক্ষকবৃন্দ',
+      STAFF: 'কর্মকর্তা ও কর্মচারী',
+      COMMITTEE: 'পরিচালনা কমিটি',
+    },
     social: {
       FACEBOOK: 'ফেসবুক',
       YOUTUBE: 'ইউটিউব',
@@ -399,6 +523,12 @@ export const WEBSITE_WORDS = {
     back: 'All notices',
     notFound: 'This page was not found.',
     home: 'Home',
+    noPeople: 'No one has been added yet.',
+    groups: {
+      TEACHER: 'Teachers',
+      STAFF: 'Officers and staff',
+      COMMITTEE: 'Managing committee',
+    },
     social: {
       FACEBOOK: 'Facebook',
       YOUTUBE: 'YouTube',

@@ -186,13 +186,34 @@ export class WebsiteGalleryService {
 
   /**
    * DELETE /website/gallery/:id: the picture and its file (given back to the institute's total).
-   * An image block that named it shows nothing (P2-8c.13).
+   * An image block that named it shows nothing (P2-8c.13); a person whose photo it was keeps
+   * their place without a photo: cleared first, in this transaction, each change audited
+   * (P2-8c.23).
    */
   async remove(id: string): Promise<void> {
     const tx = this.db.tx;
     await this.files.lock();
     const before = await tx.websiteGalleryItem.findUnique({ where: { id } });
     if (!before) throw new NotFoundException('Picture not found');
+    const people = await tx.websitePerson.findMany({
+      where: { photoItemId: id },
+      select: { id: true },
+    });
+    if (people.length > 0) {
+      await tx.websitePerson.updateMany({
+        where: { photoItemId: id },
+        data: { photoItemId: null, updatedById: this.userId },
+      });
+      for (const p of people) {
+        await this.audit.record({
+          entity: 'website_person',
+          entityId: p.id,
+          action: 'UPDATE',
+          oldValues: { photoItemId: id },
+          newValues: { photoItemId: null },
+        });
+      }
+    }
     await tx.websiteGalleryItem.delete({ where: { id } });
     await this.files.delete(before.imageFileId);
     await this.audit.record({

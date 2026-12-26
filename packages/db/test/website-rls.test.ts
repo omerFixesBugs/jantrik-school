@@ -428,3 +428,305 @@ describe('website RLS', () => {
     await expect(settings(d, { contactEmail: 'অফিস@বিদ্যালয়.বাংলা' })).resolves.toBeTruthy();
   });
 });
+
+// Item 8c phase 2a (docs/plans/website-builder.md, P2-8c.21 to .27): the people and the own pages.
+// Forced RLS in two institutes; a person's photo and staff link stay inside the institute
+// (composite keys); a person keeps its staff link and writer, an own page its writer (grants);
+// the CHECKs; one person per staff profile, one own page per path; the PEOPLE page kind.
+describe('website RLS, phase 2a: people and own pages', () => {
+  let app: PrismaClient;
+
+  interface Side2 {
+    tenantId: string;
+    userId: string;
+    staffProfileId: string;
+    pictureId: string;
+    personId: string;
+    ownPageId: string;
+  }
+  let a: Side2;
+  let b: Side2;
+
+  const side = async (): Promise<Side2> => {
+    const tenantId = (await createTenant(app)).id;
+    return withTenant(app, tenantId, async (tx) => {
+      const userId = await findOrCreateUser(tx, randomPhone(), 'Office');
+      await tx.membership.create({ data: { tenantId, userId, role: 'ADMIN' } });
+      const profile = await tx.staffProfile.create({
+        data: { tenantId, userId, name: 'Rahim', nameBn: 'রহিম', phone: randomPhone() },
+      });
+      const stored = await tx.storedFile.create({
+        data: file(tenantId, 'WEBSITE_IMAGE', 'image/webp'),
+      });
+      const picture = await tx.websiteGalleryItem.create({
+        data: {
+          tenantId,
+          albumBn: 'শিক্ষক',
+          imageFileId: stored.id,
+          createdById: userId,
+          updatedById: userId,
+        },
+      });
+      const person = await tx.websitePerson.create({
+        data: {
+          tenantId,
+          group: 'TEACHER',
+          nameBn: 'রহিম',
+          designationBn: 'সহকারী শিক্ষক',
+          photoItemId: picture.id,
+          staffProfileId: profile.id,
+          createdById: userId,
+          updatedById: userId,
+        },
+      });
+      const own = await tx.websiteOwnPage.create({
+        data: {
+          tenantId,
+          path: 'fees',
+          titleBn: 'বেতন',
+          sortOrder: 7,
+          createdById: userId,
+          updatedById: userId,
+        },
+      });
+      return {
+        tenantId,
+        userId,
+        staffProfileId: profile.id,
+        pictureId: picture.id,
+        personId: person.id,
+        ownPageId: own.id,
+      };
+    });
+  };
+
+  const person = (s: Side2, over: Record<string, unknown> = {}) =>
+    withTenant(app, s.tenantId, (tx) =>
+      tx.websitePerson.create({
+        data: {
+          tenantId: s.tenantId,
+          group: 'STAFF',
+          nameBn: 'করিম',
+          createdById: s.userId,
+          updatedById: s.userId,
+          ...over,
+        } as never,
+      }),
+    );
+  const own = (s: Side2, over: Record<string, unknown> = {}) =>
+    withTenant(app, s.tenantId, (tx) =>
+      tx.websiteOwnPage.create({
+        data: {
+          tenantId: s.tenantId,
+          path: `p${Math.floor(Math.random() * 1e9)}`,
+          titleBn: 'পাতা',
+          createdById: s.userId,
+          updatedById: s.userId,
+          ...over,
+        } as never,
+      }),
+    );
+
+  beforeAll(async () => {
+    app = appClient();
+    a = await side();
+    b = await side();
+  });
+
+  afterAll(async () => {
+    await app.$disconnect();
+  });
+
+  it("no context sees nothing; B sees, changes and deletes none of A's people or own pages", async () => {
+    expect(await app.websitePerson.findMany()).toEqual([]);
+    expect(await app.websiteOwnPage.findMany()).toEqual([]);
+    await withTenant(app, b.tenantId, async (tx) => {
+      expect(await tx.websitePerson.findMany({ where: { id: a.personId } })).toEqual([]);
+      expect(await tx.websiteOwnPage.findMany({ where: { id: a.ownPageId } })).toEqual([]);
+      expect(
+        (await tx.websitePerson.updateMany({ where: { id: a.personId }, data: { nameBn: 'x' } }))
+          .count,
+      ).toBe(0);
+      expect(
+        (
+          await tx.websiteOwnPage.updateMany({
+            where: { id: a.ownPageId },
+            data: { inMenu: true },
+          })
+        ).count,
+      ).toBe(0);
+      expect((await tx.websitePerson.deleteMany({ where: { id: a.personId } })).count).toBe(0);
+      expect((await tx.websiteOwnPage.deleteMany({ where: { id: a.ownPageId } })).count).toBe(0);
+    });
+    const still = await withTenant(app, a.tenantId, (tx) =>
+      tx.websitePerson.findUniqueOrThrow({ where: { id: a.personId } }),
+    );
+    expect(still.nameBn).toBe('রহিম');
+    // B cannot write a row into A.
+    await expect(
+      withTenant(app, b.tenantId, (tx) =>
+        tx.websitePerson.create({
+          data: {
+            tenantId: a.tenantId,
+            group: 'TEACHER',
+            nameBn: 'x',
+            createdById: b.userId,
+            updatedById: b.userId,
+          },
+        }),
+      ),
+    ).rejects.toThrow(RLS);
+    await expect(
+      withTenant(app, b.tenantId, (tx) =>
+        tx.websiteOwnPage.create({
+          data: {
+            tenantId: a.tenantId,
+            path: 'x',
+            titleBn: 'x',
+            createdById: b.userId,
+            updatedById: b.userId,
+          },
+        }),
+      ),
+    ).rejects.toThrow(RLS);
+  });
+
+  it("B's people cannot point at A's gallery picture or A's staff profile", async () => {
+    await expect(person(b, { photoItemId: a.pictureId })).rejects.toThrow(FK);
+    await expect(person(b, { staffProfileId: a.staffProfileId })).rejects.toThrow(FK);
+    // Nor be moved onto one afterwards.
+    await expect(
+      withTenant(app, b.tenantId, (tx) =>
+        tx.websitePerson.update({ where: { id: b.personId }, data: { photoItemId: a.pictureId } }),
+      ),
+    ).rejects.toThrow(FK);
+    // A picture someone shows cannot be deleted until it is cleared from them (P2-8c.23).
+    await expect(
+      withTenant(app, b.tenantId, (tx) =>
+        tx.websiteGalleryItem.delete({ where: { id: b.pictureId } }),
+      ),
+    ).rejects.toThrow(FK);
+  });
+
+  it('one person per staff profile, one own page per path; the PEOPLE page kind', async () => {
+    await expect(person(a, { staffProfileId: a.staffProfileId })).rejects.toThrow(UNIQUE);
+    await expect(own(a, { path: 'fees' })).rejects.toThrow(UNIQUE);
+    // Many people without a staff link; the same path in another institute.
+    await person(a);
+    await person(a);
+    await expect(own(b, { path: 'admission-2027' })).resolves.toBeTruthy();
+    await expect(own(a, { path: 'admission-2027' })).resolves.toBeTruthy();
+    await expect(
+      withTenant(app, a.tenantId, (tx) =>
+        tx.websitePage.create({
+          data: {
+            tenantId: a.tenantId,
+            kind: 'PEOPLE',
+            titleBn: 'শিক্ষক ও কর্মচারী',
+            sortOrder: 2,
+          },
+        }),
+      ),
+    ).resolves.toMatchObject({ kind: 'PEOPLE' });
+  });
+
+  it('the grants: a person keeps its staff link and writer, an own page its writer; both deleted', async () => {
+    const t = a.tenantId;
+    const raw = (sql: string) => withTenant(app, t, (tx) => tx.$executeRawUnsafe(sql));
+    await expect(raw('UPDATE website_people SET staff_profile_id = NULL')).rejects.toThrow(DENIED);
+    await expect(raw(`UPDATE website_people SET created_by_id = '${a.userId}'`)).rejects.toThrow(
+      DENIED,
+    );
+    await expect(raw('UPDATE website_people SET tenant_id = tenant_id')).rejects.toThrow(DENIED);
+    await expect(raw(`UPDATE website_own_pages SET created_by_id = '${a.userId}'`)).rejects.toThrow(
+      DENIED,
+    );
+    await expect(raw('UPDATE website_own_pages SET tenant_id = tenant_id')).rejects.toThrow(DENIED);
+    // What may change does.
+    await expect(
+      raw(
+        `UPDATE website_people SET "group" = 'COMMITTEE', name_en = 'Rahim', designation_en = 'Teacher', photo_item_id = NULL, sort_order = 3 WHERE id = '${a.personId}'`,
+      ),
+    ).resolves.toBe(1);
+    await expect(
+      raw(
+        `UPDATE website_own_pages SET path = 'fees-2027', title_en = 'Fees', in_menu = true, sort_order = 8, blocks = '[{"type":"contact"}]' WHERE id = '${a.ownPageId}'`,
+      ),
+    ).resolves.toBe(1);
+    // Both are deleted when the institute wants; the picture goes once nobody shows it.
+    const extra = await person(a, { photoItemId: a.pictureId });
+    await expect(raw(`DELETE FROM website_people WHERE id = '${extra.id}'`)).resolves.toBe(1);
+    await expect(
+      raw(`DELETE FROM website_gallery_items WHERE id = '${a.pictureId}'`),
+    ).resolves.toBe(1);
+    const page = await own(a);
+    await expect(raw(`DELETE FROM website_own_pages WHERE id = '${page.id}'`)).resolves.toBe(1);
+  });
+
+  it('the CHECKs', async () => {
+    const c = await side();
+    const bad: [string, () => Promise<unknown>, RegExp][] = [
+      ['an empty name', () => person(c, { nameBn: ' ' }), /website_people_name/],
+      ['a name with a line break', () => person(c, { nameBn: 'এক\nদুই' }), /website_people_name/],
+      ['a name too long', () => person(c, { nameBn: 'ক'.repeat(101) }), /website_people_name/],
+      ['an empty English name', () => person(c, { nameEn: '' }), /website_people_name/],
+      [
+        'a designation with a direction override',
+        () => person(c, { designationBn: 'ক\u202eখ' }),
+        /website_people_designation/,
+      ],
+      [
+        'a designation too long',
+        () => person(c, { designationEn: 'a'.repeat(101) }),
+        /website_people_designation/,
+      ],
+      ['a negative order', () => person(c, { sortOrder: -1 }), /website_people_sort_order/],
+      ['a path in capitals', () => own(c, { path: 'Fees' }), /website_own_pages_path/],
+      ['a path with a slash', () => own(c, { path: 'a/b' }), /website_own_pages_path/],
+      ['a path starting with a hyphen', () => own(c, { path: '-fees' }), /website_own_pages_path/],
+      ['a path ending with a hyphen', () => own(c, { path: 'fees-' }), /website_own_pages_path/],
+      ['two hyphens in a row', () => own(c, { path: 'a--b' }), /website_own_pages_path/],
+      ['a Bangla path', () => own(c, { path: 'বেতন' }), /website_own_pages_path/],
+      ['an empty path', () => own(c, { path: '' }), /website_own_pages_path/],
+      ['a path past 40', () => own(c, { path: 'a'.repeat(41) }), /website_own_pages_path/],
+      ['an empty title', () => own(c, { titleBn: '' }), /website_own_pages_title/],
+      ['a title past 60', () => own(c, { titleEn: 'a'.repeat(61) }), /website_own_pages_title/],
+      ['blocks not a list', () => own(c, { blocks: {} }), /website_own_pages_blocks/],
+      [
+        'more than 30 blocks',
+        () => own(c, { blocks: Array(31).fill({ type: 'contact' }) }),
+        /website_own_pages_blocks/,
+      ],
+      [
+        'blocks over 100 000 bytes',
+        () =>
+          own(c, {
+            blocks: Array(12).fill({ type: 'text', text: { bn: 'ক'.repeat(3000), en: '' } }),
+          }),
+        /website_own_pages_blocks/,
+      ],
+      ['the place of home', () => own(c, { sortOrder: 0 }), /website_own_pages_sort_order/],
+      ['a place past 100', () => own(c, { sortOrder: 101 }), /website_own_pages_sort_order/],
+    ];
+    for (const [name, write, rule] of bad) {
+      await expect(write(), name).rejects.toThrow(rule);
+    }
+    // What the API writes is taken: a 40-character path, the longest names, a people block.
+    await expect(
+      own(c, {
+        path: `a-${'b'.repeat(36)}-c`,
+        titleBn: 'ক'.repeat(60),
+        blocks: [{ type: 'people', group: null }],
+      }),
+    ).resolves.toBeTruthy();
+    await expect(own(c, { path: '2027' })).resolves.toBeTruthy();
+    await expect(
+      person(c, {
+        nameBn: 'ক'.repeat(100),
+        nameEn: 'a'.repeat(100),
+        designationBn: 'প্রধান শিক্ষক',
+        sortOrder: 10_000,
+      }),
+    ).resolves.toBeTruthy();
+  });
+});

@@ -1,5 +1,6 @@
 import {
   WEBSITE_LIMITS as L,
+  WEBSITE_PERSON_GROUPS,
   isPlainText,
   safeHref,
   websitePageBytes,
@@ -49,6 +50,8 @@ export function newBlock(type: WebsiteBlockType, firstPicture: string | null): D
         return { type, count: 5 };
       case 'gallery':
         return { type, album: null, count: 6 };
+      case 'people':
+        return { type, group: null };
     }
   })();
   return { key: nextKey(), block };
@@ -102,6 +105,8 @@ export function blockOk(b: WebsiteBlock): boolean {
       return countOk(b.count, L.postsInBlock);
     case 'gallery':
       return (b.album === null || textOk(b.album, L.album, false)) && countOk(b.count, L.pictures);
+    case 'people':
+      return b.group === null || (WEBSITE_PERSON_GROUPS as readonly string[]).includes(b.group);
     default:
       return false;
   }

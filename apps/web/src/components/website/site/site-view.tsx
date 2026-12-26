@@ -1,5 +1,6 @@
 import {
   WEBSITE_PAGE_PATHS,
+  WEBSITE_PERSON_GROUPS,
   WEBSITE_WORDS,
   formatDate,
   pickText,
@@ -8,8 +9,10 @@ import {
   type BiText,
   type WebsiteBlock,
   type WebsitePageKind,
+  type WebsitePersonGroup,
   type WebsiteSnapshot,
   type WebsiteSnapshotPage,
+  type WebsiteSnapshotPerson,
   type WebsiteSnapshotPicture,
   type WebsiteSnapshotPost,
   type WebsiteWords,
@@ -28,7 +31,7 @@ import { cn } from '@/lib/utils';
 export type SiteLang = 'bn' | 'en';
 
 export interface SiteParts {
-  /** The address of a site path ('' home, 'about', 'notices/<id>') in this language. */
+  /** The address of a site path ('' home, 'about', 'p/<path>', 'notices/<id>') in this language. */
   href: (path: string) => string;
   /** The same page in the other language. */
   otherLanguageHref: string;
@@ -52,7 +55,7 @@ interface Ctx {
   lang: SiteLang;
   words: WebsiteWords;
   parts: SiteParts;
-  kind: WebsitePageKind;
+  kind: WebsitePageKind | 'OWN';
   pictures: Map<string, WebsiteSnapshotPicture>;
 }
 
@@ -91,7 +94,7 @@ export function SiteView({
   parts: SiteParts;
 }) {
   const at = websitePageForPath(path);
-  const page = at ? site.pages.find((p) => p.kind === at.kind) : undefined;
+  const page = at ? site.pages.find((p) => p.path === at.path) : undefined;
   const ctx: Ctx = {
     site,
     lang,
@@ -112,7 +115,7 @@ export function SiteView({
       data-testid="website-site"
       data-template={site.template}
     >
-      <Header ctx={ctx} current={at && !at.postId ? at.kind : at ? 'NOTICES' : null} />
+      <Header ctx={ctx} current={at ? at.path : null} />
       <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-8 @3xl:px-8">
         {main}
       </main>
@@ -121,13 +124,15 @@ export function SiteView({
   );
 }
 
+/** The menu's pages by their paths (home first), each once (P2-8c.25). */
 function menuEntries(ctx: Ctx): WebsiteSnapshotPage[] {
-  return ctx.site.menu
-    .map((kind) => ctx.site.pages.find((p) => p.kind === kind))
+  return [...new Set(ctx.site.menu)]
+    .map((path) => ctx.site.pages.find((p) => p.path === path))
     .filter((p): p is WebsiteSnapshotPage => p !== undefined);
 }
 
-function Header({ ctx, current }: { ctx: Ctx; current: WebsitePageKind | null }) {
+/** `current`: the site path of the page shown (a notice's is the notices page's). */
+function Header({ ctx, current }: { ctx: Ctx; current: string | null }) {
   const { site, parts, words } = ctx;
   const { Link, Logo } = parts;
   const entries = menuEntries(ctx);
@@ -159,8 +164,8 @@ function Header({ ctx, current }: { ctx: Ctx; current: WebsitePageKind | null })
   );
   const link = (p: WebsiteSnapshotPage, className: string) => (
     <Link
-      href={parts.href(WEBSITE_PAGE_PATHS[p.kind])}
-      aria-current={p.kind === current ? 'page' : undefined}
+      href={parts.href(p.path)}
+      aria-current={p.path === current ? 'page' : undefined}
       className={className}
     >
       <Bi text={p.title} ctx={ctx} />
@@ -169,7 +174,7 @@ function Header({ ctx, current }: { ctx: Ctx; current: WebsitePageKind | null })
   const wide = (
     <ul className="hidden flex-wrap items-center gap-1 @3xl:flex">
       {entries.map((p) => (
-        <li key={p.kind}>
+        <li key={p.path}>
           {link(
             p,
             cn(
@@ -193,7 +198,7 @@ function Header({ ctx, current }: { ctx: Ctx; current: WebsitePageKind | null })
       </summary>
       <ul className="flex flex-col pb-2">
         {entries.map((p) => (
-          <li key={p.kind}>
+          <li key={p.path}>
             {link(
               p,
               cn(
@@ -317,6 +322,8 @@ function Block({ block, ctx }: { block: WebsiteBlock; ctx: Ctx }) {
       return <PostList ctx={ctx} posts={ctx.site.posts.slice(0, block.count)} />;
     case 'gallery':
       return <Gallery ctx={ctx} album={block.album} count={block.count} />;
+    case 'people':
+      return <People ctx={ctx} group={block.group} />;
     default:
       // A block this renderer does not know (a newer snapshot): nothing, never its raw data.
       return null;
@@ -399,6 +406,65 @@ function Gallery({ ctx, album, count }: { ctx: Ctx; album: string | null; count:
         );
       })}
     </div>
+  );
+}
+
+/**
+ * The people (phase 2a): one group, or every group that has someone under its name. Names,
+ * designations and a gallery picture only (P2-8c.3); a person without one shows the text alone.
+ */
+function People({ ctx, group }: { ctx: Ctx; group: WebsitePersonGroup | null }) {
+  const groups = group ? [group] : WEBSITE_PERSON_GROUPS;
+  const lists = groups
+    .map((g) => ({ group: g, people: ctx.site.people.filter((p) => p.group === g) }))
+    .filter((l) => l.people.length > 0);
+  if (lists.length === 0) return <p className="text-muted-foreground">{ctx.words.noPeople}</p>;
+  const grid = (people: WebsiteSnapshotPerson[]) => (
+    <ul className="grid gap-3 @2xl:grid-cols-2 @4xl:grid-cols-3" data-testid="website-people">
+      {people.map((p) => (
+        <PersonCard key={p.id} person={p} ctx={ctx} />
+      ))}
+    </ul>
+  );
+  if (group) return grid(lists[0]!.people);
+  return (
+    <div className="flex flex-col gap-6">
+      {lists.map((l) => (
+        <section key={l.group} className="flex flex-col gap-3">
+          <h2 className="text-xl font-semibold">{ctx.words.groups[l.group]}</h2>
+          {grid(l.people)}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function PersonCard({ person, ctx }: { person: WebsiteSnapshotPerson; ctx: Ctx }) {
+  const { Picture } = ctx.parts;
+  const picture = person.pictureId ? ctx.pictures.get(person.pictureId) : undefined;
+  const designation =
+    person.designation.bn.trim() || person.designation.en.trim() ? person.designation : null;
+  return (
+    <li className="bg-card flex min-h-20 items-center gap-3 rounded-lg border p-3">
+      {picture && (
+        <Picture
+          picture={picture}
+          alt={plain(person.name, ctx.lang)}
+          className="bg-muted size-16 shrink-0 rounded-full object-cover"
+        />
+      )}
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <Bi as="h3" text={person.name} ctx={ctx} className="font-semibold break-words" />
+        {designation && (
+          <Bi
+            as="p"
+            text={designation}
+            ctx={ctx}
+            className="text-muted-foreground text-sm break-words"
+          />
+        )}
+      </div>
+    </li>
   );
 }
 

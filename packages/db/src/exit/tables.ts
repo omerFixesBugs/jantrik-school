@@ -440,6 +440,10 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   website_pages: institute,
   website_posts: institute,
   website_gallery_items: institute,
+  // Phase 2a: the people page's people (names, designations, an optional gallery picture; no
+  // phone or e-mail column) and the institute's own pages.
+  website_people: institute,
+  website_own_pages: institute,
 
   // ── Documents (P8) ──
   document_templates: {

@@ -1,12 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { Prisma, WebsitePage, WebsitePageKind } from '@jantrik/db';
+import type { Prisma, WebsiteOwnPage, WebsitePage, WebsitePageKind } from '@jantrik/db';
 import {
   WEBSITE_PAGE_KINDS,
   WEBSITE_PAGE_PATHS,
+  WEBSITE_PERSON_GROUPS,
   WEBSITE_SNAPSHOT_VERSION,
   WEBSITE_TEMPLATE_TOKENS,
   canonicalJson,
   websiteBlockSchema,
+  websiteOwnPageSitePath,
   websiteStarterPages,
   type BiText,
   type LabelKey,
@@ -18,6 +20,7 @@ import {
   type WebsiteSettingsSave,
   type WebsiteSettingsView,
   type WebsiteSnapshot,
+  type WebsiteSnapshotPage,
   type WebsiteSocialLink,
   type WebsiteTemplate,
 } from '@jantrik/shared';
@@ -30,7 +33,66 @@ import { InstituteProfileService } from '../institute/institute-profile.module.j
 import { Db } from '../tenancy/db.service.js';
 import { fileRef, websiteSocialLinks } from './website-views.js';
 
-type MenuKind = WebsiteMenuEntry['kind'];
+type FixedMenuKind = Exclude<WebsitePageKind, 'HOME'>;
+
+/**
+ * A page after home in the menu's order (P2-8c.25): a fixed page or an own page, by place; on the
+ * same place a fixed page first (in the kinds' order), then own pages by age.
+ */
+type MenuItem<O extends OwnMenuRow = OwnMenuRow> =
+  | { kind: FixedMenuKind; own: null; page: WebsitePage; sortOrder: number; inMenu: boolean }
+  | { kind: 'OWN'; own: O; page: null; sortOrder: number; inMenu: boolean };
+
+/** What the menu needs of an own page (the settings never load the blocks). */
+type OwnMenuRow = Pick<WebsiteOwnPage, 'id' | 'path' | 'sortOrder' | 'inMenu' | 'createdAt'>;
+const OWN_MENU_SELECT = {
+  id: true,
+  path: true,
+  sortOrder: true,
+  inMenu: true,
+  createdAt: true,
+} as const;
+
+function menuItems<O extends OwnMenuRow>(
+  pages: readonly WebsitePage[],
+  own: readonly O[],
+): MenuItem<O>[] {
+  const items: MenuItem<O>[] = [
+    ...pages
+      .filter((p) => p.kind !== 'HOME')
+      .map((p) => ({
+        kind: p.kind as FixedMenuKind,
+        own: null,
+        page: p,
+        sortOrder: p.sortOrder,
+        inMenu: p.inMenu,
+      })),
+    ...own.map((o) => ({
+      kind: 'OWN' as const,
+      own: o,
+      page: null,
+      sortOrder: o.sortOrder,
+      inMenu: o.inMenu,
+    })),
+  ];
+  const rank = (i: MenuItem) =>
+    i.own ? WEBSITE_PAGE_KINDS.length : WEBSITE_PAGE_KINDS.indexOf(i.kind);
+  return items.sort(
+    (a, b) =>
+      a.sortOrder - b.sortOrder ||
+      rank(a) - rank(b) ||
+      (a.own && b.own ? a.own.createdAt.getTime() - b.own.createdAt.getTime() : 0),
+  );
+}
+
+/** A menu item as the settings show it, and as the audit names it (an own page by its path). */
+const menuEntry = (i: MenuItem): WebsiteMenuEntry => ({
+  kind: i.kind,
+  ownPageId: i.own?.id ?? null,
+  inMenu: i.inMenu,
+});
+const menuLabel = (i: { kind: string; path: string | null; inMenu: boolean }) =>
+  `${i.path ? websiteOwnPageSitePath(i.path) : i.kind}${i.inMenu ? '' : ':hidden'}`;
 
 /** A stored page's blocks: each one the schema still takes (a stored value is never trusted). */
 export function storedBlocks(value: Prisma.JsonValue): WebsiteBlock[] {
@@ -60,7 +122,7 @@ const pageView = (r: WebsitePage): WebsitePageView => ({
 });
 
 /** What an audit entry says of a page's blocks: how many of each type (never their text). */
-const blockCounts = (blocks: readonly { type: string }[]) =>
+export const blockCounts = (blocks: readonly { type: string }[]) =>
   blocks.reduce<Record<string, number>>(
     (acc, b) => ({ ...acc, [b.type]: (acc[b.type] ?? 0) + 1 }),
     {},
@@ -123,8 +185,19 @@ export class WebsiteService {
     return row?.template ?? 'CLASSIC';
   }
 
+  /** The place after the menu's last page, fixed or own (P2-8c.25). */
+  async menuEnd(): Promise<number> {
+    const tx = this.db.tx;
+    const [fixed, own] = await Promise.all([
+      tx.websitePage.aggregate({ _max: { sortOrder: true } }),
+      tx.websiteOwnPage.aggregate({ _max: { sortOrder: true } }),
+    ]);
+    return Math.max(fixed._max.sortOrder ?? 0, own._max.sortOrder ?? 0) + 1;
+  }
+
   /**
-   * Every fixed page, in menu order, made from the template the first time (P2-8c.16). A
+   * Every fixed page, in menu order, made from the template the first time (P2-8c.16). A page
+   * kind added later (PEOPLE, phase 2a) joins the end of an existing site's menu (P2-8c.25). A
    * read-only (archived) institute writes nothing: its missing pages are the template's, unsaved.
    */
   async ensurePages(): Promise<WebsitePage[]> {
@@ -136,13 +209,15 @@ export class WebsiteService {
     const missing = websiteStarterPages(await this.template(), await this.labels()).filter(
       (p) => !have.has(p.kind),
     );
+    // website_pages_sort_order allows 0–20: the menu after home has at most 16 places.
+    let next = rows.length === 0 ? null : await this.menuEnd();
     const data = missing.map((p) => ({
       tenantId: this.tenantId,
       kind: p.kind,
       titleBn: p.title.bn,
       titleEn: p.title.en || null,
       blocks: p.blocks as unknown as Prisma.InputJsonValue,
-      sortOrder: p.sortOrder,
+      sortOrder: next === null ? p.sortOrder : Math.min(next++, 20),
       inMenu: p.inMenu,
     }));
     const tenant = await tx.tenant.findFirstOrThrow({ select: { status: true } });
@@ -219,7 +294,7 @@ export class WebsiteService {
   }
 
   /** An image block names one of the institute's gallery pictures (P2-8c.13). */
-  private async checkPictures(blocks: readonly WebsiteBlock[]): Promise<void> {
+  async checkPictures(blocks: readonly WebsiteBlock[]): Promise<void> {
     const ids = [...new Set(blocks.flatMap((b) => (b.type === 'image' ? [b.itemId] : [])))];
     if (ids.length === 0) return;
     const found = await this.db.tx.websiteGalleryItem.findMany({
@@ -237,12 +312,18 @@ export class WebsiteService {
 
   // ─────────────────────────── Settings ───────────────────────────
 
+  /** The institute's own pages for the menu (phase 2a), any order (menuItems orders them). */
+  private ownPages(): Promise<OwnMenuRow[]> {
+    return this.db.tx.websiteOwnPage.findMany({ select: OWN_MENU_SELECT });
+  }
+
   /** GET /website/settings: the defaults until the first save. */
   async settings(): Promise<WebsiteSettingsView> {
     const tx = this.db.tx;
-    const [row, pages, profile, tenant] = await Promise.all([
+    const [row, pages, own, profile, tenant] = await Promise.all([
       tx.websiteSettings.findFirst(),
       this.ensurePages(),
+      this.ownPages(),
       this.profile.get(),
       tx.tenant.findFirstOrThrow({ select: { slug: true } }),
     ]);
@@ -257,9 +338,7 @@ export class WebsiteService {
       social: websiteSocialLinks(row?.socialLinks),
       searchDescriptionBn: row?.searchDescriptionBn ?? null,
       searchDescriptionEn: row?.searchDescriptionEn ?? null,
-      menu: pages
-        .filter((p) => p.kind !== 'HOME')
-        .map((p) => ({ kind: p.kind as MenuKind, inMenu: p.inMenu })),
+      menu: menuItems(pages, own).map(menuEntry),
       profile: {
         nameBn: profile.nameBn ?? profile.registeredName,
         nameEn: profile.nameEn,
@@ -275,8 +354,10 @@ export class WebsiteService {
 
   /**
    * PUT /website/settings: the whole form from the copy it opened on (null: never saved). The
-   * menu's order and visibility are the pages' (P2-8c.14); a new template re-makes the pages
-   * nobody has edited yet (P2-8c.16).
+   * menu's order and visibility are the pages', fixed and own, written to both tables in this one
+   * call (P2-8c.14, P2-8c.25); a menu that does not name every own page once is 409 STALE (one was
+   * added or deleted meanwhile). A new template re-makes the pages nobody has edited yet
+   * (P2-8c.16).
    */
   async saveSettings(input: WebsiteSettingsSave): Promise<WebsiteSettingsView> {
     await this.lockSite();
@@ -312,10 +393,22 @@ export class WebsiteService {
     }
 
     const pages = await this.ensurePages();
-    const menuBefore = pages
-      .filter((p) => p.kind !== 'HOME')
-      .map((p) => `${p.kind}${p.inMenu ? '' : ':hidden'}`);
-    const menuAfter = input.menu.map((m) => `${m.kind}${m.inMenu ? '' : ':hidden'}`);
+    const own = await this.ownPages();
+    const asked = input.menu.flatMap((m) => (m.ownPageId ? [m.ownPageId] : []));
+    if (asked.length !== own.length || !own.every((o) => asked.includes(o.id))) {
+      throw apiError(409, 'STALE', 'The website’s pages changed meanwhile: reload and try again');
+    }
+    const items = menuItems(pages, own);
+    const menuBefore = items.map((i) =>
+      menuLabel({ kind: i.kind, path: i.own?.path ?? null, inMenu: i.inMenu }),
+    );
+    const menuAfter = input.menu.map((m) =>
+      menuLabel({
+        kind: m.kind,
+        path: own.find((o) => o.id === m.ownPageId)?.path ?? null,
+        inMenu: m.inMenu,
+      }),
+    );
     const menuChanged = menuBefore.join() !== menuAfter.join();
 
     // The settings row is the form's copy: any change, the menu's too, moves its `updated_at`,
@@ -348,12 +441,24 @@ export class WebsiteService {
       }
     }
     if (menuChanged) {
+      // Home is 0; the others take 1, 2, … in the order sent (at most 16 places).
       for (const [i, entry] of input.menu.entries()) {
+        const place = i + 1;
+        if (entry.ownPageId) {
+          const page = own.find((o) => o.id === entry.ownPageId)!;
+          if (page.sortOrder !== place || page.inMenu !== entry.inMenu) {
+            await tx.websiteOwnPage.update({
+              where: { id: page.id },
+              data: { sortOrder: place, inMenu: entry.inMenu },
+            });
+          }
+          continue;
+        }
         const page = pages.find((p) => p.kind === entry.kind)!;
-        if (page.sortOrder !== i + 1 || page.inMenu !== entry.inMenu) {
+        if (page.sortOrder !== place || page.inMenu !== entry.inMenu) {
           await tx.websitePage.update({
             where: { id: page.id },
-            data: { sortOrder: i + 1, inMenu: entry.inMenu },
+            data: { sortOrder: place, inMenu: entry.inMenu },
           });
         }
       }
@@ -382,7 +487,7 @@ export class WebsiteService {
   async preview(): Promise<WebsiteSnapshot> {
     const tx = this.db.tx;
     const pages = await this.ensurePages();
-    const [row, profile, appearance, tenant, posts, items] = await Promise.all([
+    const [row, profile, appearance, tenant, posts, items, own, people] = await Promise.all([
       tx.websiteSettings.findFirst(),
       this.profile.get(),
       this.appearance.get(),
@@ -410,6 +515,20 @@ export class WebsiteService {
           captionEn: true,
         },
       }),
+      tx.websiteOwnPage.findMany(),
+      // Names, designations and a picture only: there is no phone or e-mail column (P2-8c.3).
+      tx.websitePerson.findMany({
+        orderBy: [{ group: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
+        select: {
+          id: true,
+          group: true,
+          nameBn: true,
+          nameEn: true,
+          designationBn: true,
+          designationEn: true,
+          photoItemId: true,
+        },
+      }),
     ]);
     const metas = new Map(
       (await this.files.metaMany(items.map((i) => i.imageFileId))).map((m) => [m.id, m]),
@@ -425,6 +544,57 @@ export class WebsiteService {
         ? bi(row.searchDescriptionBn, row.searchDescriptionEn)
         : null;
     const social: WebsiteSocialLink[] = websiteSocialLinks(row?.socialLinks);
+    const pictures = items.flatMap((i) => {
+      const meta = metas.get(i.imageFileId);
+      if (!meta) return [];
+      const image = fileRef(meta);
+      return [
+        {
+          id: i.id,
+          fileId: image.id,
+          album: bi(i.albumBn, i.albumEn),
+          caption: bi(i.captionBn, i.captionEn),
+          width: image.width,
+          height: image.height,
+        },
+      ];
+    });
+    const shown = new Set(pictures.map((p) => p.id));
+    const home = pages.find((p) => p.kind === 'HOME');
+    const snapshotPages: WebsiteSnapshotPage[] = [
+      ...(home
+        ? [
+            {
+              kind: home.kind,
+              id: null,
+              path: WEBSITE_PAGE_PATHS.HOME,
+              title: bi(home.titleBn, home.titleEn),
+              inMenu: true,
+              blocks: storedBlocks(home.blocks),
+            },
+          ]
+        : []),
+      ...menuItems(pages, own).map((i) =>
+        i.own
+          ? {
+              kind: 'OWN' as const,
+              id: i.own.id,
+              path: websiteOwnPageSitePath(i.own.path),
+              title: bi(i.own.titleBn, i.own.titleEn),
+              inMenu: i.own.inMenu,
+              blocks: storedBlocks(i.own.blocks),
+            }
+          : {
+              kind: i.page.kind,
+              id: null,
+              path: WEBSITE_PAGE_PATHS[i.page.kind],
+              title: bi(i.page.titleBn, i.page.titleEn),
+              inMenu: i.page.inMenu,
+              blocks: storedBlocks(i.page.blocks),
+            },
+      ),
+    ];
+    const groupOrder = (g: string) => WEBSITE_PERSON_GROUPS.indexOf(g as never);
     return {
       version: WEBSITE_SNAPSHOT_VERSION,
       template: row?.template ?? 'CLASSIC',
@@ -444,14 +614,8 @@ export class WebsiteService {
         social,
       },
       description,
-      menu: ['HOME', ...pages.filter((p) => p.kind !== 'HOME' && p.inMenu).map((p) => p.kind)],
-      pages: pages.map((p) => ({
-        kind: p.kind,
-        path: WEBSITE_PAGE_PATHS[p.kind],
-        title: bi(p.titleBn, p.titleEn),
-        inMenu: p.inMenu,
-        blocks: storedBlocks(p.blocks),
-      })),
+      menu: snapshotPages.filter((p) => p.inMenu).map((p) => p.path),
+      pages: snapshotPages,
       posts: posts.map((p) => ({
         id: p.id,
         title: bi(p.titleBn, p.titleEn),
@@ -459,21 +623,17 @@ export class WebsiteService {
         postedOn: p.postedOn.toISOString().slice(0, 10),
         pinned: p.pinned,
       })),
-      pictures: items.flatMap((i) => {
-        const meta = metas.get(i.imageFileId);
-        if (!meta) return [];
-        const image = fileRef(meta);
-        return [
-          {
-            id: i.id,
-            fileId: image.id,
-            album: bi(i.albumBn, i.albumEn),
-            caption: bi(i.captionBn, i.captionEn),
-            width: image.width,
-            height: image.height,
-          },
-        ];
-      }),
+      pictures,
+      // By group (the snapshot's order: TEACHER, STAFF, COMMITTEE), each in its place.
+      people: [...people]
+        .sort((a, b) => groupOrder(a.group) - groupOrder(b.group))
+        .map((p) => ({
+          id: p.id,
+          group: p.group,
+          name: bi(p.nameBn, p.nameEn),
+          designation: bi(p.designationBn, p.designationEn),
+          pictureId: p.photoItemId && shown.has(p.photoItemId) ? p.photoItemId : null,
+        })),
       admissionPath: `/apply/${tenant.slug}`,
     };
   }

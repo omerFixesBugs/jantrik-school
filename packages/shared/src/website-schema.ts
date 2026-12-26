@@ -11,9 +11,11 @@ import { THEME_PRESETS } from './themes.js';
 import {
   WEBSITE_LIMITS as L,
   WEBSITE_PAGE_KINDS,
+  WEBSITE_PERSON_GROUPS,
   WEBSITE_POST_DATES,
   WEBSITE_SOCIAL_NETWORKS,
   WEBSITE_TEMPLATES,
+  isWebsiteOwnPagePath,
   safeHref,
   websiteEmailOk,
   websitePageBytes,
@@ -99,6 +101,13 @@ export const websiteBlockSchema = z.discriminatedUnion('type', [
       .refine((v) => v === null || within(L.album)(v), { message: `At most ${L.album}` }),
     count: int(1, L.pictures),
   }),
+  z.strictObject({
+    type: z.literal('people'),
+    group: z
+      .enum(WEBSITE_PERSON_GROUPS)
+      .nullish()
+      .transform((v) => v ?? null),
+  }),
 ]) satisfies z.ZodType<WebsiteBlock, unknown>;
 
 /** A page's blocks: at most 30, and at most WEBSITE_LIMITS.pageBytes of JSON (P8-x6). */
@@ -124,6 +133,33 @@ const menuKinds = WEBSITE_PAGE_KINDS.filter((k) => k !== 'HOME') as Exclude<
   (typeof WEBSITE_PAGE_KINDS)[number],
   'HOME'
 >[];
+
+/**
+ * The menu after home (P2-8c.14, P2-8c.25): every fixed page once (by kind) and the own pages (kind
+ * OWN, by id), in order. Whether it names exactly the site's own pages the service checks (a page
+ * added or deleted meanwhile is 409 STALE).
+ */
+const menuSchema = z
+  .array(
+    z
+      .strictObject({
+        kind: z.enum([...menuKinds, 'OWN']),
+        ownPageId: id.nullish().transform((v) => v ?? null),
+        inMenu: z.boolean(),
+      })
+      .refine((m) => (m.kind === 'OWN') === (m.ownPageId !== null), { message: 'menu_entry' }),
+  )
+  .max(menuKinds.length + L.ownPages)
+  .refine((list) => menuKinds.every((k) => list.filter((m) => m.kind === k).length === 1), {
+    message: 'menu_twice',
+  })
+  .refine(
+    (list) => {
+      const own = list.flatMap((m) => (m.ownPageId ? [m.ownPageId] : []));
+      return new Set(own).size === own.length;
+    },
+    { message: 'menu_twice' },
+  );
 
 /** A phone as typed (Bangla digits too): digits, an optional leading +, 5–15 digits. */
 const phone = z
@@ -171,13 +207,8 @@ export const websiteSettingsSchema = z.strictObject({
     .default([]),
   searchDescriptionBn: optional(L.searchDescription),
   searchDescriptionEn: optional(L.searchDescription),
-  /** The five pages after home, each once, in order (P2-8c.14). */
-  menu: z
-    .array(z.strictObject({ kind: z.enum(menuKinds), inMenu: z.boolean() }))
-    .length(menuKinds.length)
-    .refine((list) => new Set(list.map((m) => m.kind)).size === list.length, {
-      message: 'menu_twice',
-    }),
+  /** Every page after home, each once, in order: the fixed ones and the own ones (P2-8c.25). */
+  menu: menuSchema,
   updatedAt: updatedAt.nullable(),
 });
 export type WebsiteSettingsSave = z.output<typeof websiteSettingsSchema>;
@@ -234,3 +265,70 @@ export const updateWebsitePictureSchema = z.strictObject({
   updatedAt,
 });
 export type UpdateWebsitePicture = z.output<typeof updateWebsitePictureSchema>;
+
+// ─────────────────────────── Phase 2a: people and own pages ───────────────────────────
+
+/** A designation in both languages, either may be empty (no designation). */
+const designation = z
+  .object({
+    bn: optional(L.designation).transform((v) => v ?? ''),
+    en: optional(L.designation).transform((v) => v ?? ''),
+  })
+  .default({ bn: '', en: '' });
+
+/** A person's photo: one of the gallery's pictures (P2-8c.23), or none. */
+const photoItemId = id.nullish().transform((v) => v ?? null);
+
+/** POST /website/people. Never a phone or an e-mail (P2-8c.3). */
+export const createWebsitePersonSchema = z.strictObject({
+  group: z.enum(WEBSITE_PERSON_GROUPS),
+  name: bi(L.personName),
+  designation,
+  photoItemId,
+});
+export type CreateWebsitePerson = z.output<typeof createWebsitePersonSchema>;
+export type CreateWebsitePersonBody = z.input<typeof createWebsitePersonSchema>;
+
+/** PATCH /website/people/:id: only what changed, with the copy's `updatedAt`. */
+export const updateWebsitePersonSchema = z.strictObject({
+  group: z.enum(WEBSITE_PERSON_GROUPS).optional(),
+  name: bi(L.personName).optional(),
+  designation: z
+    .object({
+      bn: optional(L.designation).transform((v) => v ?? ''),
+      en: optional(L.designation).transform((v) => v ?? ''),
+    })
+    .optional(),
+  photoItemId: id.nullable().optional(),
+  sortOrder: int(0, 10_000).optional(),
+  updatedAt,
+});
+export type UpdateWebsitePerson = z.output<typeof updateWebsitePersonSchema>;
+export type UpdateWebsitePersonBody = z.input<typeof updateWebsitePersonSchema>;
+
+/**
+ * An own page's path (P2-8c.26): trimmed and lower-cased as typed, then ASCII lower-case letters,
+ * digits and single hyphens, 1–40, starting and ending with a letter or digit (the CHECK's rule).
+ */
+export const websiteOwnPagePathSchema = z
+  .string()
+  .transform((v) => v.trim().toLowerCase())
+  .refine(isWebsiteOwnPagePath, { message: 'path_invalid' });
+
+/** POST /website/own-pages: the path and the name; the blocks come with the first edit. */
+export const createWebsiteOwnPageSchema = z.strictObject({
+  path: websiteOwnPagePathSchema,
+  title: bi(L.pageTitle),
+});
+export type CreateWebsiteOwnPage = z.output<typeof createWebsiteOwnPageSchema>;
+export type CreateWebsiteOwnPageBody = z.input<typeof createWebsiteOwnPageSchema>;
+
+/** PATCH /website/own-pages/:id: only what changed, with the copy's `updatedAt`. */
+export const updateWebsiteOwnPageSchema = z.strictObject({
+  path: websiteOwnPagePathSchema.optional(),
+  title: bi(L.pageTitle).optional(),
+  blocks: websiteBlocksSchema.optional(),
+  updatedAt,
+});
+export type UpdateWebsiteOwnPage = z.output<typeof updateWebsiteOwnPageSchema>;
+export type UpdateWebsiteOwnPageBody = z.input<typeof updateWebsiteOwnPageSchema>;

@@ -20,20 +20,50 @@ const parts: SiteParts = {
 
 const POST = '0194d1a8-0000-7000-8000-000000000001';
 const PIC = '0194d1a8-0000-7000-8000-000000000002';
+const OWN = '0194d1a8-0000-7000-8000-000000000003';
+const EVIL = '<script>alert(1)</script><img src=x onerror=alert(2)>';
+const SHOWN_EVIL = '&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=alert(2)&gt;';
+
+const picture = {
+  id: PIC,
+  fileId: PIC,
+  album: { bn: 'শিক্ষক', en: '' },
+  caption: { bn: '', en: '' },
+  width: 800,
+  height: 800,
+};
+
+/** One of the institute's own pages (phase 2a, P2-8c.26), at /p/<path>. */
+const ownPage = (blocks: WebsiteBlock[], inMenu = true) => ({
+  kind: 'OWN' as const,
+  id: OWN,
+  path: 'p/fees-2027',
+  title: { bn: 'বেতন', en: 'Fees' },
+  inMenu,
+  blocks,
+});
 
 function site(blocks: WebsiteBlock[], extra: Partial<WebsiteSnapshot> = {}): WebsiteSnapshot {
   return {
-    version: 1,
+    version: 2,
     template: 'CLASSIC',
     theme: { preset: 'SCHOOL', accent: null },
     institute: { slug: 'shapla', name: { bn: 'শাপলা বিদ্যালয়', en: '' }, logo: null },
     contact: { address: null, phone: null, email: null, mapUrl: null, social: [] },
     description: null,
-    menu: ['HOME', 'ABOUT'],
+    menu: ['', 'about'],
     pages: [
-      { kind: 'HOME', path: '', title: { bn: 'প্রচ্ছদ', en: 'Home' }, inMenu: true, blocks: [] },
+      {
+        kind: 'HOME',
+        id: null,
+        path: '',
+        title: { bn: 'প্রচ্ছদ', en: 'Home' },
+        inMenu: true,
+        blocks: [],
+      },
       {
         kind: 'ABOUT',
+        id: null,
         path: 'about',
         title: { bn: 'আমাদের কথা', en: 'About us' },
         inMenu: true,
@@ -42,6 +72,7 @@ function site(blocks: WebsiteBlock[], extra: Partial<WebsiteSnapshot> = {}): Web
     ],
     posts: [],
     pictures: [],
+    people: [],
     admissionPath: '/apply/shapla',
     ...extra,
   };
@@ -156,6 +187,7 @@ describe('the site renderer', () => {
         ...site([]).pages,
         {
           kind: 'NOTICES',
+          id: null,
           path: 'notices',
           title: { bn: 'নোটিশ', en: '' },
           inMenu: false,
@@ -191,6 +223,7 @@ describe('the site renderer', () => {
         ...site([]).pages,
         {
           kind: 'ADMISSION',
+          id: null,
           path: 'admission',
           title: { bn: 'ভর্তি', en: '' },
           inMenu: true,
@@ -202,5 +235,117 @@ describe('the site renderer', () => {
     expect(
       render({ ...admission, admissionPath: 'javascript:alert(1)' }, ['admission']),
     ).not.toContain('javascript:');
+  });
+});
+
+describe('the people and own pages keep content inert (phase 2a)', () => {
+  it('a person’s name and designation are text, never markup, and no phone is drawn', () => {
+    const html = render(
+      site([{ type: 'people', group: null }], {
+        people: [
+          {
+            id: POST,
+            group: 'TEACHER',
+            name: { bn: EVIL, en: '' },
+            designation: { bn: EVIL, en: '' },
+            pictureId: null,
+          },
+        ],
+      }),
+      ['about'],
+    );
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('<img src=x');
+    expect(html).toContain(SHOWN_EVIL);
+    expect(html).not.toMatch(/<[a-z]+[^>]*\sonerror=/i);
+    expect(html).not.toContain('tel:');
+  });
+
+  it('an own page’s javascript: link is text and its <script> is shown as text', () => {
+    const s = site([], {
+      menu: ['', 'about', 'p/fees-2027'],
+      pages: [
+        ...site([]).pages,
+        ownPage([
+          { type: 'text', text: { bn: EVIL, en: '' } },
+          link('javascript:alert(1)'),
+          link('java\nscript:alert(1)'),
+        ]),
+      ],
+    });
+    const html = render(s, ['p', 'fees-2027']);
+    expect(html).toContain('বেতন');
+    expect(html).toContain('এখানে দেখুন');
+    expect(html).not.toMatch(/javascript:/i);
+    expect(html).not.toContain('<script');
+    expect(html).toContain(SHOWN_EVIL);
+  });
+
+  it('an own page’s address is only /p/ and a safe path: anything else is "not found"', () => {
+    const s = site([], { pages: [...site([]).pages, ownPage([])] });
+    for (const path of [['p'], ['p', 'Fees-2027'], ['p', '..'], ['p', 'javascript:alert(1)']]) {
+      expect(render(s, path)).toContain('পাতাটি পাওয়া যায়নি।');
+    }
+    expect(render(s, ['fees-2027'])).toContain('পাতাটি পাওয়া যায়নি।');
+  });
+});
+
+describe('the site renderer, phase 2a', () => {
+  const people = [
+    {
+      id: '0194d1a8-0000-7000-8000-000000000011',
+      group: 'TEACHER' as const,
+      name: { bn: 'রহিমা খাতুন', en: 'Rahima Khatun' },
+      designation: { bn: 'প্রধান শিক্ষক', en: 'Head teacher' },
+      pictureId: PIC,
+    },
+    {
+      id: '0194d1a8-0000-7000-8000-000000000012',
+      group: 'COMMITTEE' as const,
+      name: { bn: 'আবদুল করিম', en: '' },
+      designation: { bn: '', en: '' },
+      pictureId: null,
+    },
+  ];
+
+  it('shows every group under its name, each person with their photo if it is in the gallery', () => {
+    const s = site([{ type: 'people', group: null }], { people, pictures: [picture] });
+    const html = render(s, ['about']);
+    expect(html).toContain('শিক্ষকবৃন্দ');
+    expect(html).toContain('পরিচালনা কমিটি');
+    // A group with no one in it is left out.
+    expect(html).not.toContain('কর্মকর্তা ও কর্মচারী');
+    expect(html).toContain('রহিমা খাতুন');
+    expect(html).toContain('প্রধান শিক্ষক');
+    expect(html).toContain(`src="/pic/${PIC}"`);
+    expect(html).toContain('alt="রহিমা খাতুন"');
+    // The photo's picture left the gallery: the name and designation show alone (P2-8c.23).
+    expect(render({ ...s, pictures: [] }, ['about'])).not.toContain('/pic/');
+    expect(render(s, ['about'], 'en')).toContain('Head teacher');
+  });
+
+  it('shows one group alone, or says there is no one', () => {
+    const s = site([{ type: 'people', group: 'COMMITTEE' }], { people });
+    const html = render(s, ['about']);
+    expect(html).toContain('আবদুল করিম');
+    expect(html).not.toContain('রহিমা খাতুন');
+    expect(html).not.toContain('<h2');
+    expect(render({ ...s, people: [] }, ['about'])).toContain('এখনো কারও নাম যোগ করা হয়নি');
+  });
+
+  it('puts an own page in the menu by its path and opens it there', () => {
+    const s = site([], {
+      menu: ['', 'about', 'p/fees-2027'],
+      pages: [...site([]).pages, ownPage([{ type: 'text', text: { bn: 'মাসিক বেতন', en: '' } }])],
+    });
+    const home = render(s, []);
+    expect(home).toContain('href="/site/p/fees-2027"');
+    const html = render(s, ['p', 'fees-2027']);
+    expect(html).toContain('মাসিক বেতন');
+    expect(html).toContain('aria-current="page"');
+    // Out of the menu, the page still opens at its address.
+    const hidden = { ...s, menu: ['', 'about'], pages: [...site([]).pages, ownPage([], false)] };
+    expect(render(hidden, [])).not.toContain('/site/p/fees-2027');
+    expect(render(hidden, ['p', 'fees-2027'])).toContain('বেতন');
   });
 });
