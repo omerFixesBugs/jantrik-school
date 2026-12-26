@@ -279,9 +279,12 @@ export class WebsitePeopleService {
       data.photoItemId = input.photoItemId;
       set('photoItemId', before.photoItemId, input.photoItemId);
     }
-    if (input.sortOrder !== undefined && input.sortOrder !== before.sortOrder) {
-      data.sortOrder = input.sortOrder;
-      set('sortOrder', before.sortOrder, input.sortOrder);
+    // A new group without a place: the end of that group (as a new person), not the old number.
+    const sortOrder =
+      input.sortOrder ?? (data.group ? await this.nextPlace(input.group!) : undefined);
+    if (sortOrder !== undefined && sortOrder !== before.sortOrder) {
+      data.sortOrder = sortOrder;
+      set('sortOrder', before.sortOrder, sortOrder);
     }
     if (Object.keys(data).length === 0) return personView(before);
     const after = await tx.websitePerson.update({

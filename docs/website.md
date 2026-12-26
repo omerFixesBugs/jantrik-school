@@ -65,7 +65,7 @@ public). See the plan for the lists.
 - **Teachers and staff** (`/website/people`, P2-8c.21 to P2-8c.24): three groups (teachers,
   officers and staff, the managing committee), each person a name and a designation (bn, en,
   plain text, 100 characters) and perhaps a photo, which is one of the gallery's pictures; at most
-  200 people. Ordered by hand within the group (up and down). The page says first to ask a person
+  200 people. Ordered by hand within the group (up and down); moved to another group, a person goes to its end. The page says first to ask a person
   before their photo is shown, and that no phone or address goes on the website; the table has no
   phone or e-mail column. Deleting a gallery picture clears it from every person first (audited),
   and their name and designation show alone.

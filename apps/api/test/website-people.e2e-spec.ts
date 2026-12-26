@@ -216,6 +216,19 @@ describe('website builder, phase 2a: people and own pages', () => {
       newValues: { sortOrder: 0, designation: { bn: 'সহকারী শিক্ষক', en: null } },
     });
     expect((await audits(c.id)).map((x) => x.action)).toEqual(['CREATE', 'DELETE']);
+    // Another group without a place: the end of that group.
+    const d = await newPerson({ group: 'COMMITTEE', name: { bn: 'নাসরিন আক্তার' } });
+    const fresh = (await people()).find((x) => x.id === a.id)!;
+    const regrouped = (
+      await admin()
+        .patch(`/website/people/${a.id}`, { group: 'COMMITTEE', updatedAt: fresh.updatedAt })
+        .expect(200)
+    ).body as WebsitePersonView;
+    expect(regrouped).toMatchObject({ group: 'COMMITTEE', sortOrder: d.sortOrder + 1 });
+    expect((await people()).filter((x) => x.group === 'COMMITTEE').map((x) => x.id)).toEqual([
+      d.id,
+      a.id,
+    ]);
   });
 
   it("a photo is one of the institute's gallery pictures; deleting the picture clears it", async () => {
