@@ -8,7 +8,6 @@ import {
   isPlainText,
   pickText,
   type BiText,
-  type CreateWebsitePersonBody,
   type UpdateWebsitePersonBody,
   type WebsiteGalleryView,
   type WebsitePeopleView,
@@ -55,6 +54,7 @@ import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { idPart } from '@/lib/documents/ids';
 import { pictureNumbers } from '@/lib/website/blocks';
+import { newPersonBody, personPatchBody, type PersonForm } from '@/lib/website/people';
 
 /**
  * The website's people (phase 2a, P2-8c.21–24): teachers, officers and staff, and the managing
@@ -69,8 +69,6 @@ export default function WebsitePeoplePage() {
     </PageGate>
   );
 }
-
-const bi = (v: BiText) => ({ bn: v.bn.trim(), en: v.en.trim() });
 
 function People() {
   const t = useTranslations('website.people');
@@ -257,7 +255,7 @@ function People() {
         <PersonDialog
           key={editing === 'new' ? 'new' : editing.updatedAt}
           person={editing === 'new' ? null : editing}
-          pictures={pictures}
+          pictures={gallery.data ? gallery.data.pictures : null}
           onClose={() => setEditing(null)}
         />
       )}
@@ -284,7 +282,8 @@ function PersonDialog({
   onClose,
 }: {
   person: WebsitePersonView | null;
-  pictures: WebsitePictureView[];
+  /** The gallery's pictures, or null until they load (the photo is then left as it is). */
+  pictures: WebsitePictureView[] | null;
   onClose: () => void;
 }) {
   const t = useTranslations('website.people');
@@ -296,10 +295,12 @@ function PersonDialog({
   const [group, setGroup] = useState<WebsitePersonGroup>(person?.group ?? 'TEACHER');
   const [name, setName] = useState<BiText>(person?.name ?? { bn: '', en: '' });
   const [designation, setDesignation] = useState<BiText>(person?.designation ?? { bn: '', en: '' });
-  const [photo, setPhoto] = useState(person?.photoItemId ?? '');
+  // undefined until the photo is changed here: only then does a save send it.
+  const [photo, setPhoto] = useState<string | undefined>(undefined);
   const [tried, setTried] = useState(false);
-  const numbers = pictureNumbers(pictures);
-  const chosen = pictures.find((p) => p.id === photo) ?? null;
+  const numbers = pictureNumbers(pictures ?? []);
+  const shownPhoto = photo ?? person?.photoItemId ?? '';
+  const chosen = pictures?.find((p) => p.id === shownPhoto) ?? null;
   const pictureName = (p: WebsitePictureView) =>
     pickText(p.caption, locale).text.trim() ||
     t('pictureName', { album: pickText(p.album, locale).text, n: numbers.get(p.id) ?? 1 });
@@ -312,20 +313,16 @@ function PersonDialog({
     fits(designation.en, WEBSITE_LIMITS.designation);
   const save = useMutation({
     mutationFn: () => {
-      const fields = {
-        group,
-        name: bi(name),
-        designation: bi(designation),
-        photoItemId: chosen ? chosen.id : null,
-      };
+      const form: PersonForm = { group, name, designation, photo };
       if (!person) {
-        const body: CreateWebsitePersonBody = fields;
-        return client.api<WebsitePersonView>('/website/people', { method: 'POST', json: body });
+        return client.api<WebsitePersonView>('/website/people', {
+          method: 'POST',
+          json: newPersonBody(form),
+        });
       }
-      const body: UpdateWebsitePersonBody = { ...fields, updatedAt: person.updatedAt };
       return client.api<WebsitePersonView>(`/website/people/${idPart(person.id)}`, {
         method: 'PATCH',
-        json: body,
+        json: personPatchBody(person, form),
       });
     },
     onSuccess: () => {
@@ -379,7 +376,7 @@ function PersonDialog({
         error={tried && !designationOk ? t('textProblem') : null}
       />
       <p className="text-muted-foreground -mt-2 text-sm">{t('designationHint')}</p>
-      {pictures.length === 0 ? (
+      {pictures === null ? null : pictures.length === 0 ? (
         <p className="text-muted-foreground text-sm">{t('noPictures')}</p>
       ) : (
         <div className="flex flex-wrap items-end gap-3">
@@ -387,7 +384,7 @@ function PersonDialog({
             id="website-person-photo"
             label={t('photo')}
             hint={t('photoHint')}
-            value={chosen ? photo : ''}
+            value={chosen ? shownPhoto : ''}
             onChange={setPhoto}
             options={[
               { value: '', label: t('noPhoto') },
