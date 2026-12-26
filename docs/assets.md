@@ -1,7 +1,8 @@
 # The asset register (phase 2 item 6)
 
-Module `CORE` (no new module key: that would be Tier C, P2-6.1). Plan and decisions P2-6.1 to
-P2-6.8: [plans/phase2.md](plans/phase2.md) → "Item 6. Asset register". API:
+Module `ASSETS` (its own key since the owner's decision of 20 Dec 2026, which replaced P2-6.1's
+CORE: [plans/phase2.md](plans/phase2.md) → Module keys; switched on by the platform, free for now).
+Plan and decisions P2-6.1 to P2-6.8: [plans/phase2.md](plans/phase2.md) → "Item 6. Asset register". API:
 [`apps/api/src/assets`](../apps/api/src/assets). Web:
 [`apps/web/src/app/(app)/assets`](<../apps/web/src/app/(app)/assets>),
 [`apps/web/src/components/assets`](../apps/web/src/components/assets) and
@@ -72,6 +73,10 @@ are seeded only for OWNER/ADMIN. `GET /assets/access` says `manage` and the inst
 
 ## Screens
 
+One sidebar item, **সম্পদ / Assets** (group admin, module ASSETS, every staff role). While the module
+is off the sidebar has no item, and every page (a scanned label's `/assets/tag/<tag>` included)
+shows the locked-module page to a staff role (phase 2 item 1).
+
 - `/assets`: the register. Search by tag, name or serial (Bangla digits too; a scanner's typing
   of a label's tag finds it), filters by category, location, condition, status and custodian, all
   in the page's address. At most 500 rows, saying when cut. OWNER/ADMIN: "Add assets", labels for
@@ -103,7 +108,8 @@ character address is a version 3 or 4 symbol, about 0.8 mm a module on a 27 mm l
 
 ## API
 
-All under `@RequireModule('CORE')` and every staff role; the services narrow (above).
+All under `@RequireModule('ASSETS')` (403 "Module not enabled" while it is off) and every staff
+role; the services narrow (above).
 
 `GET /assets/access`, `GET|POST /assets`, `GET /assets/summary`, `GET /assets/service-due`,
 `GET /assets/problems`, `POST /assets/problems/:entryId/close`, `GET /assets/labels?ids=|filters`,
@@ -150,5 +156,4 @@ printer's service due within the week.
 ## Left for later
 
 - **Purchase price, depreciation, costs** (money): Tier C, the owner's.
-- **An ASSETS module key** and the platform's switch: Tier C (P2-6.1).
 - **CSV import**, **lending assets out**, **photos**, **stock of consumables** (P2-6.8).

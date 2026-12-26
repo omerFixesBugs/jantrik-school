@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   accountEdit,
+  cashFlowChoice,
   closedRename,
   rebaseNames,
   renameReducer,
@@ -222,5 +223,40 @@ describe('the rename form (renameReducer)', () => {
     const s = typedOn(v1, 'E2');
     expect(step(s, { type: 'removed', id: '0190a3b2-1c2d-7e3f-8a4b-5c6d7e8f9a0c' })).toBe(s);
     expect(step(s, { type: 'removed', id }).form).toBeNull();
+  });
+});
+
+describe('the chart’s “Cash flow” choice (phase 2 item 7c, through #175’s version check)', () => {
+  const updatedAt = '2026-12-20T04:05:06.789Z';
+  const base = {
+    nameBn: 'কর্মীদের অগ্রিম',
+    nameEn: 'Staff advances',
+    isActive: true,
+    allowOverdraft: false,
+    cashFlowClass: null,
+    updatedAt,
+  };
+
+  it('sends only the class with the copy’s updatedAt; the class it has already is nothing', () => {
+    expect(accountEdit(base, { cashFlowClass: 'INVESTING' })).toEqual({
+      cashFlowClass: 'INVESTING',
+      updatedAt,
+    });
+    expect(accountEdit({ ...base, cashFlowClass: 'INVESTING' }, { cashFlowClass: null })).toEqual({
+      cashFlowClass: null,
+      updatedAt,
+    });
+    expect(accountEdit(base, { cashFlowClass: null })).toBeNull();
+    expect(
+      accountEdit({ ...base, cashFlowClass: 'FINANCING' }, { cashFlowClass: 'FINANCING' }),
+    ).toBeNull();
+  });
+
+  it('the select’s value: empty is the default rule (null), a class is itself', () => {
+    expect(cashFlowChoice('')).toBeNull();
+    expect(cashFlowChoice('OPERATING')).toBe('OPERATING');
+    expect(cashFlowChoice('INVESTING')).toBe('INVESTING');
+    expect(cashFlowChoice('FINANCING')).toBe('FINANCING');
+    expect(cashFlowChoice('OTHER')).toBeNull();
   });
 });

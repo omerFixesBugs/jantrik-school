@@ -124,8 +124,9 @@ export class RequestTransaction {
  *
  * A read-only institute (ARCHIVED: its exit's access has ended, docs/exit.md → Read-only) is open
  * to its owners only, and only to read: a write answers 403 INSTITUTE_READ_ONLY unless its route
- * is `@AllowedWhenReadOnly()` (the export, the person's own password). This is the one place every
- * institute request passes, the upload routes included (RequestTransaction.run).
+ * is `@AllowedWhenReadOnly()` (the export, the person's own password, and opening a support ticket
+ * or replying to one, P2-7b.7). This is the one place every institute request passes, the upload
+ * routes included (RequestTransaction.run).
  */
 async function assertTenantAccess(tx: TenantTx, access: RequestAccess): Promise<void> {
   const [row] = await tx.$queryRaw<{ status: string; member: boolean; owner: boolean }[]>`

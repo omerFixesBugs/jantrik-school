@@ -10,7 +10,7 @@ import { errorCode, useAdmissionOptions, useCycles } from '@/components/admissio
 import { useCounselors, useLeadSources } from '@/components/admission/lead-kit';
 import { SectionCard, SelectField, TextField } from '@/components/form-kit';
 import { ActionBar, FormGrid } from '@/components/form-layout';
-import { PageGate } from '@/components/page-gate';
+import { ManagerPageGate } from '@/components/page-gate';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
@@ -24,9 +24,9 @@ import { displayName, displayUserName } from '@/lib/names';
 /** A new enquiry (OWNER/ADMIN, P2-3.1): quick and phone-first. */
 export default function NewLeadPage() {
   return (
-    <PageGate page="admission">
+    <ManagerPageGate page="admissionFollowUps">
       <NewLead />
-    </PageGate>
+    </ManagerPageGate>
   );
 }
 

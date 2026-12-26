@@ -1,5 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { withContext, withTenant, type TenantTx } from '@jantrik/db';
+import {
+  createPrismaClient,
+  withContext,
+  withTenant,
+  type PrismaClient,
+  type TenantTx,
+} from '@jantrik/db';
 import {
   formatKioskPairCode,
   KIOSK_LOGIN_IDLE_DAYS,
@@ -70,11 +76,15 @@ const cookieOf = (res: { headers: Record<string, unknown> }) =>
 describe('kiosk login API (9c)', () => {
   const clock = new FakeClock(at('07:00:00'));
   let h: Harness;
+  /** The schema owner, to move a login's created_at (the app role may not). */
+  let owner: PrismaClient;
 
   beforeAll(async () => {
     h = await createHarness({ clock });
+    owner = createPrismaClient(process.env['DATABASE_MIGRATION_URL_TEST']!);
   });
   afterAll(async () => {
+    await owner.$disconnect();
     await h.close();
   });
   beforeEach(() => {
@@ -1003,6 +1013,18 @@ describe('kiosk login API (9c)', () => {
                                    - interval '1 second'
           WHERE id = ${t.loginId}::uuid`,
       );
+      // Both tablets were paired before it expired, the other a day ago (as the schema owner: the
+      // app may not move created_at): no pairing again, so it stays listed (the owner's answer of
+      // 24 Dec 2026).
+      await withTenant(
+        owner,
+        s.tenantId,
+        (tx) => tx.$executeRaw`
+          UPDATE kiosk_credentials
+          SET created_at = CASE id WHEN ${t.loginId}::uuid THEN now() - interval '40 days'
+                                   ELSE now() - interval '1 day' END
+          WHERE id IN (${t.loginId}::uuid, ${kept.loginId}::uuid)`,
+      );
       clock.set(at('07:50:00'));
       await as(t).get('/kiosk/config').expect(401);
       await tap(t, [CARDS[0]!]).expect(401);
@@ -1025,6 +1047,53 @@ describe('kiosk login API (9c)', () => {
       expect(revoked).toMatchObject({ action: 'UPDATE', actorUserId: s.office.userId });
       expect(revoked!.newValues).toMatchObject({ reason: 'REVOKED' });
       await as(t).get('/kiosk/config').expect(401);
+    });
+
+    /** Last used `days` days ago by the database's clock (written as a job may write a use). */
+    const lastUsedDaysAgo = (s: Setup, loginId: string, days: number) =>
+      inTenant(
+        s.tenantId,
+        (tx) => tx.$executeRaw`
+          UPDATE kiosk_credentials SET last_used_at = now() - make_interval(days => ${days}::int)
+          WHERE id = ${loginId}::uuid`,
+      );
+
+    it('an expired login is listed until the tablet is paired again; then the list holds the new login only, and nothing is revoked or audited (the owner’s answer of 24 Dec)', async () => {
+      const s = await setup();
+      const old = await pair(s);
+      await lastUsedDaysAgo(s, old.loginId, KIOSK_LOGIN_IDLE_DAYS + 1);
+      // Expired, nothing paired since: listed as expired (it tells the admin to pair again).
+      expect((await logins(s)).logins.map((l) => [l.id, l.revokedAt, l.expired])).toEqual([
+        [old.loginId, null, true],
+      ]);
+      // The tablet pairs again, with its old cookie (expired, that login cannot give itself up).
+      const { code } = await makeCode(s, 'Gate tablet again');
+      const res = await pairReq(code).set('Cookie', old.cookie).expect(200);
+      const fresh = (res.body as KioskPairResult).login.id;
+      const list = await logins(s);
+      expect(list.truncated).toBe(false);
+      expect(list.logins.map((l) => [l.id, l.name, l.revokedAt, l.expired])).toEqual([
+        [fresh, 'Gate tablet again', null, false],
+      ]);
+      // Only the list leaves it out: still unrevoked and expired, its one audit row its pairing.
+      const row = await inTenant(s.tenantId, (tx) =>
+        tx.kioskCredential.findUniqueOrThrow({ where: { id: old.loginId } }),
+      );
+      expect(row).toMatchObject({ revokedAt: null, revokedById: null });
+      expect((await audits(s.tenantId, old.loginId)).map((a) => a.action)).toEqual(['CREATE']);
+      await as(old).get('/kiosk/config').expect(401);
+    });
+
+    it('a revoked old login stays listed after the tablet is paired again (the owner’s answer of 24 Dec)', async () => {
+      const s = await setup();
+      const old = await pair(s);
+      await lastUsedDaysAgo(s, old.loginId, KIOSK_LOGIN_IDLE_DAYS + 1);
+      await revoke(s, old.loginId).expect(200);
+      const fresh = await pair(s, 'Gate tablet again');
+      expect((await logins(s)).logins.map((l) => [l.id, l.revokedBy?.id ?? null])).toEqual([
+        [fresh.loginId, null],
+        [old.loginId, s.office.userId],
+      ]);
     });
 
     it('a suspended institute or ATTENDANCE switched off: 403', async () => {

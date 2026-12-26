@@ -257,6 +257,9 @@ bank (no paper), which `apps/web/e2e/question-papers.spec.ts` builds, locks and 
 
 ## Item 3. Admission CRM: leads, sources, stages, follow-ups, convert
 
+> Superseded by [P2-MK](#module-keys-admission-crm-library-transport-assets) (20 Dec 2026):
+> where this section says module CORE, read module `ADMISSION_CRM`.
+
 **Tier B, size M.** An enquiry before an application ("lead"): who asked, for which class, from
 where, who follows it up and when, until it becomes an application through the existing walk-in
 form (docs/admission.md). Module CORE, like admission; no SMS, no money, no queue; no table,
@@ -340,6 +343,9 @@ counselor), `POST …/:id/convert` (the walk-in body), `GET /admission/leads/exp
 
 ## Item 4. Library: books with barcodes, members, issue and return, overdue list
 
+> Superseded by [P2-MK](#module-keys-admission-crm-library-transport-assets) (20 Dec 2026):
+> where this section says module CORE, read module `LIBRARY`.
+
 **Tier B, size M–L.** A school library's catalogue (titles and their physical copies, each with an
 accession number that is its barcode), lending to students and staff, returns, renewals, the
 overdue list, labels to print and a home with counts. Module CORE; no fines (money), no SMS, no
@@ -396,7 +402,8 @@ closed_at IS NULL`. Grants `SELECT, INSERT`, UPDATE of the due date, the renewal
 
 - **P2-4.1 Module.** Default: the routes and pages are under module CORE. A LIBRARY module key
   would be a `module_key` value and the platform's switch: Tier C (as DIARY was added, 0f59b353),
-  so moving the library to its own module later is the owner's.
+  so moving the library to its own module later is the owner's. Superseded by P2-MK: module
+  `LIBRARY`.
 - **P2-4.2 Who.** Default: OWNER/ADMIN manage everything (catalogue, settings, keepers,
   circulation). They name keepers: any ACTIVE staff member with a staff profile (422
   `KEEPER_NOT_STAFF`, the counselor check of the leads). Keepers issue, return and renew, see the
@@ -452,6 +459,9 @@ closed_at IS NULL`. Grants `SELECT, INSERT`, UPDATE of the due date, the renewal
 
 ## Item 5. Transport: vehicles, routes, stops, students per route, driver contact
 
+> Superseded by [P2-MK](#module-keys-admission-crm-library-transport-assets) (20 Dec 2026):
+> where this section says module CORE, read module `TRANSPORT`.
+
 **In scope:** the owner approved transport on 20 Dec 2026 (CLAUDE.md, #172).
 
 **Tier B, size M.** The institute's vehicles with their drivers' contacts, routes of ordered stops
@@ -499,7 +509,7 @@ stop_id, route_id)`), from date, who; the closing columns (to date, when, who, M
 
 - **P2-5.1 Module.** Default: CORE. A TRANSPORT module key (CLAUDE.md lists transport as a
   separately billed module) is a `module_key` value and the platform's switch: Tier C, the
-  owner's decision.
+  owner's decision. Superseded by P2-MK: module `TRANSPORT`.
 - **P2-5.2 Who.** Default: OWNER/ADMIN manage everything; every staff role reads routes, stops,
   rosters and vehicles (a teacher needs to know which bus a child takes); a guardian sees their
   own child's route, stop, times, vehicle number and the driver's and helper's name and phone
@@ -544,6 +554,9 @@ stop_id, route_id)`), from date, who; the closing columns (to date, when, who, M
   attendance, trips with dates, fuel and maintenance (money), driver accounts.
 
 ## Item 6. Asset register: QR labels, location, condition, maintenance notes
+
+> Superseded by [P2-MK](#module-keys-admission-crm-library-transport-assets) (20 Dec 2026):
+> where this section says module CORE, read module `ASSETS`.
 
 **Tier B, size M.** The institute's furniture, equipment and other things it owns: each asset with
 a tag code printed as a QR label, where it is, its condition and status, who looks after it, and
@@ -592,6 +605,7 @@ name_bn)`. Grants `SELECT, INSERT`, UPDATE (names, order, on, `updated_at`).
 
 - **P2-6.1 Module.** Default: CORE. An ASSETS module key would be a `module_key` value and the
   platform's switch: Tier C, so moving the register to its own module later is the owner's.
+  Superseded by P2-MK: module `ASSETS`.
 - **P2-6.2 Who.** Default: OWNER/ADMIN manage everything. Every other staff role finds and views
   assets (search, the list, the summary, a location's page, the asset page a scanned QR opens)
   and adds a NOTE or a PROBLEM to an asset's log (a teacher scanning a broken projector); not
@@ -1949,6 +1963,72 @@ the drafts and later builds follow it.
   gives the roll and the date of birth or the registration number (P2-8c.3).
 - **Flaky tests:** fix the three: the admission bulk-approve count, the exam-routine 2.5 s limit
   and the admission-leads 10 000-row cap.
+
+## Module keys: admission CRM, library, transport, assets
+
+**Tier C draft (the owner merges), size S–M.** The owner's decision of 20 Dec 2026 (above): the
+admission CRM (item 3), the library (item 4), transport (item 5) and the asset register (item 6)
+each get their own module key in place of CORE. DIARY's pattern (0f59b353): a key, the
+platform's switch, free until the S3 billing change. Tier C because it changes the `module_key`
+enum, the `platform_set_module` definer function and the module gating of existing features. No
+table, policy, grant, role, `.env`, auth, money or exit change.
+
+**What changes:**
+
+- **Database:** one migration adds `ADMISSION_CRM`, `LIBRARY`, `TRANSPORT` and `ASSETS` to
+  `module_key` and nothing else (a new value cannot be used in the transaction that adds it);
+  a second redefines `platform_set_module` from its latest definition (DIARY's,
+  `20261207900200`) with the four added to its list, its body otherwise word for word
+  (`CREATE OR REPLACE` as `jantrik_platform`, which keeps its owner and grants).
+- **API:** the leads and lead sources (`/admission/leads*`, `/admission/lead-sources*`) move to
+  `@RequireModule('ADMISSION_CRM')`, `/library/*` to `LIBRARY`, `/assets/*` to `ASSETS`. The usual
+  refusal when off: 403 "Module not enabled".
+- **Web:** the follow-ups (`admissionFollowUps`), library and assets nav items move to their
+  modules, so the sidebar hides them when off and their pages show the locked-module page
+  (item 1); the CRM's OWNER/ADMIN pages (new, report, sources) too. The admission page hides its
+  Enquiries link, and the walk-in form's `?lead=` shows the locked page, when the CRM is off.
+  `/plan` lists the three and an owner may ask for a trial of each.
+- **Platform:** four more switches on the institute page and the new-institute form, "free for
+  now" (`UNPRICED_MODULES`); the platform's words for them in bn and en.
+- **Seeds:** the demo institutes (and so the e2e seed) get all four on, so the demo and the
+  Playwright specs see what they saw under CORE.
+
+**Tables:** none. The RLS checklist does not apply (an enum value and a function redefinition).
+
+**Decisions** (pre-approved defaults):
+
+- **P2-MK.1 Keys.** Default: `ADMISSION_CRM`, `LIBRARY`, `TRANSPORT`, `ASSETS`. Admission itself
+  (cycles, applications, approval, the public form) stays CORE: the S3 backlog's ADMISSION key is
+  a separate change.
+- **P2-MK.2 Price.** Default: free until the S3 billing change (`UNPRICED_MODULES`; never on an
+  invoice, `platform_generate_invoices` unchanged).
+- **P2-MK.3 Who has them.** Default (superseded for existing institutes by the owner's answer
+  below): a new institute has them off unless the platform ticks them when it creates the
+  institute (as DIARY). No backfill for institutes that exist when this merges: the platform
+  switches a module on, and `platform_set_module` upserts the row. Open question for the owner:
+  backfill them ON instead?
+  - Owner, 22 Dec 2026: new institutes start with the four off (built: the new-institute form
+    starts with `['ATTENDANCE']`; `provisionTenant()` writes an off row for each key not chosen).
+  - Owner, 22 Dec 2026: existing institutes (all demo or pilot today) get them on, so demos keep
+    working. Built: `20261222064700_module_keys_on_for_existing` runs once at deploy, as
+    `jantrik_platform`: every institute not DELETED gets a row ON for each of the four it has no
+    row for (a row already there, on or off, is kept), audited in `platform_audit_logs` (actor CLI)
+    and the institute's `audit_logs`.
+- **P2-MK.4 Off is not deleted.** Default: switching a module off hides it and refuses its routes;
+  its data stays and returns when it is on again. What keeps working when off: a class level's
+  usage count of its leads (setup: a class level that leads name cannot be deleted), the
+  applications made from leads (CORE), the institute's full export (every table).
+- **P2-MK.5 Transport.** Default: the key and its switch now; its routes and pages are in #165
+  (not merged), so the swap to `@RequireModule('TRANSPORT')` comes with whichever of the two
+  merges second. Until its pages exist, TRANSPORT is not on `/plan`, has no locked page and takes
+  no trial request (400), so nobody asks for a module they cannot open. Resolved 21 Dec 2026:
+  #165 merged first, so this PR carries the swap. Both transport controllers (the guardian's card
+  too) require TRANSPORT; the nav item is TRANSPORT's, so its pages show the locked-module page
+  while it is off; TRANSPORT is in `LOCKABLE_MODULES` (on `/plan`, an owner may ask for a trial);
+  a student's page shows its transport card, and a guardian's child card its line, only while it
+  is on.
+- **P2-MK.6 Nav.** Default: as every switchable module: off hides the sidebar item; a page
+  opened by a link shows the locked-module page to a role that could open it.
 
 ## The owner's decisions of 22 Dec 2026
 

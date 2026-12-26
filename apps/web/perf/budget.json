@@ -3,9 +3,9 @@
   "default": 326,
   "routes": {
     "/dashboard": 303,
-    "/students": 310,
+    "/students": 311,
     "/attendance": 294,
-    "/fees": 291,
+    "/fees": 293,
     "/exams/[id]/sheet": 303,
     "/login": 246,
     "/v": 246,

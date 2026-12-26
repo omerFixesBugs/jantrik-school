@@ -139,7 +139,11 @@ export interface KioskLoginView {
   expired: boolean;
 }
 
-/** GET /attendance/devices/:id/kiosk-logins: newest first, at most KIOSK_LOGIN_LIST_MAX. */
+/**
+ * GET /attendance/devices/:id/kiosk-logins: newest first, at most KIOSK_LOGIN_LIST_MAX. An expired,
+ * unrevoked login is left out once the kiosk has a login paired after it expired (the tablet was
+ * paired again; the owner's answer of 24 Dec 2026): nothing is revoked, only the list.
+ */
 export interface KioskLoginList {
   logins: KioskLoginView[];
   /** More than KIOSK_LOGIN_LIST_MAX: the oldest are left out. */

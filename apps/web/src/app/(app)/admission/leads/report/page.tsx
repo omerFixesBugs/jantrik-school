@@ -13,7 +13,7 @@ import {
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { TextField } from '@/components/form-kit';
-import { PageGate } from '@/components/page-gate';
+import { ManagerPageGate } from '@/components/page-gate';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
@@ -31,9 +31,9 @@ const TD_END = 'px-3 py-2 text-end tabular-nums';
  */
 export default function LeadReportPage() {
   return (
-    <PageGate page="admission">
+    <ManagerPageGate page="admissionFollowUps">
       <ReportLoader />
-    </PageGate>
+    </ManagerPageGate>
   );
 }
 
