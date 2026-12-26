@@ -851,6 +851,10 @@ model User {
   personCardsCreated PersonCard[] @relation("PersonCardCreatedBy")
   personCardsEnded   PersonCard[] @relation("PersonCardEndedBy")
 
+  // Kiosk logins (phase 2 item 9c).
+  kioskCredentialsCreated KioskCredential[] @relation("KioskCredentialCreatedBy")
+  kioskCredentialsRevoked KioskCredential[] @relation("KioskCredentialRevokedBy")
+
   @@map("users")
 }
 
@@ -1132,6 +1136,9 @@ model Tenant {
 
   // RFID cards (phase 2 item 9b-1).
   personCards PersonCard[]
+
+  // Kiosk logins (phase 2 item 9c).
+  kioskCredentials KioskCredential[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -4056,13 +4063,15 @@ model AttendanceDevice {
   createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant    Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  createdBy User?             @relation("AttendanceDeviceCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  updatedBy User?             @relation("AttendanceDeviceUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  commands  DeviceCommand[]
-  punches   DevicePunch[]
-  sourceIps DeviceSourceIp[]
-  imports   DeviceLogImport[]
+  tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy   User?             @relation("AttendanceDeviceCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy   User?             @relation("AttendanceDeviceUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  commands    DeviceCommand[]
+  punches     DevicePunch[]
+  sourceIps   DeviceSourceIp[]
+  imports     DeviceLogImport[]
+  /// A KIOSK's logins (phase 2 item 9c).
+  credentials KioskCredential[]
 
   @@unique([tenantId, id])
   /// Across institutes: an active serial number belongs to one institute.
@@ -4157,6 +4166,39 @@ model PersonCard {
   @@index([createdById])
   @@index([endedById])
   @@map("person_cards")
+}
+
+/// A kiosk login without a person (phase 2 item 9c, P2-9.12): a tablet paired with one card kiosk
+/// (a device of kind KIOSK). The tablet's cookie holds the token; only its SHA-256 is kept here.
+/// A revoked login keeps its row (who paired which tablet, and when, stays answerable).
+model KioskCredential {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  deviceId    String    @map("device_id") @db.Uuid
+  /// SHA-256 of the token, 64 lower-case hex digits (CHECK). Never exported.
+  tokenHash   String    @unique @map("token_hash")
+  /// What the admin called the tablet: one plain line, 1–60 characters (CHECK).
+  name        String
+  createdById String    @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Written at most once every 5 minutes, with the address the tablet called from.
+  lastUsedAt  DateTime? @map("last_used_at") @db.Timestamptz(3)
+  lastIp      String?   @map("last_ip") @db.Inet
+  /// Revoked: both or neither (CHECK).
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
+  revokedById String?   @map("revoked_by_id") @db.Uuid
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  device    AttendanceDevice @relation(fields: [tenantId, deviceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User             @relation("KioskCredentialCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  revokedBy User?            @relation("KioskCredentialRevokedBy", fields: [revokedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, deviceId])
+  @@index([createdById])
+  @@index([revokedById])
+  @@map("kiosk_credentials")
 }
 
 /// A command waiting for, or sent to, one device: add or remove a person (PIN and name only).

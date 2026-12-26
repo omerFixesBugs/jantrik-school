@@ -14,6 +14,7 @@ import {
 import { AlertsStrip } from '@/components/devices/alerts-strip';
 import { DeviceFormDialog } from '@/components/devices/device-form';
 import { DeviceListView } from '@/components/devices/device-list';
+import { KioskLoginsDialog } from '@/components/devices/kiosk-logins';
 import { LiveFeed, usePunchFeed } from '@/components/devices/punch-feed';
 import { SetupGuide } from '@/components/devices/setup-guide';
 import { EmptyState, LoadError } from '@/components/fees/reports/kit';
@@ -58,6 +59,7 @@ function DevicesScreen() {
   // Dialogs keep the device they opened with; the live row (refetched) is shown when there is one.
   const [guide, setGuide] = useState<DeviceView | null>(null);
   const [addresses, setAddresses] = useState<DeviceView | null>(null);
+  const [kioskLogins, setKioskLogins] = useState<DeviceView | null>(null);
   const [editing, setEditing] = useState<DeviceView | 'new' | null>(null);
   const [flagged, setFlagged] = useState(false);
   const feedRef = useRef<HTMLDivElement>(null);
@@ -155,6 +157,7 @@ function DevicesScreen() {
               onEdit={setEditing}
               onGuide={setGuide}
               onAddresses={setAddresses}
+              onKioskLogins={setKioskLogins}
             />
             <LiveFeed ref={feedRef} feed={feed} flagged={flagged} onFlaggedChange={setFlagged} />
           </>
@@ -171,6 +174,12 @@ function DevicesScreen() {
           device={live(addresses)}
           onOpenChange={(open) => !open && setAddresses(null)}
         />
+        {kioskLogins !== null && (
+          <KioskLoginsDialog
+            device={live(kioskLogins)!}
+            onOpenChange={(open) => !open && setKioskLogins(null)}
+          />
+        )}
         {editing !== null && (
           <DeviceFormDialog
             device={editing === 'new' ? 'new' : (live(editing) ?? editing)}

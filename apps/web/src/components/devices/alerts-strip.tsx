@@ -24,7 +24,11 @@ const ICON_TONE = {
 } as const;
 
 const alertKey = (a: DeviceAlert): string =>
-  a.kind === 'NEW_IP' ? `${a.kind}:${a.ipId}` : `${a.kind}:${a.deviceId}`;
+  a.kind === 'NEW_IP'
+    ? `${a.kind}:${a.ipId}`
+    : a.kind === 'KIOSK_LOCKED'
+      ? `${a.kind}:${a.loginId}`
+      : `${a.kind}:${a.deviceId}`;
 
 /** The device alerts, polled while the screen is visible. */
 export function useDeviceAlerts(enabled = true, poll = true) {

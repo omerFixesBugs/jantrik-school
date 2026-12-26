@@ -362,7 +362,12 @@ export type DeviceAlert =
     })
   | (AlertDevice & { kind: 'FLOOD'; at: string; dropped: number })
   | (AlertDevice & { kind: 'HELD'; count: number })
-  | (AlertDevice & { kind: 'CLOCK'; minutes: number; ahead: boolean });
+  | (AlertDevice & { kind: 'CLOCK'; minutes: number; ahead: boolean })
+  /**
+   * A kiosk login (9c) sent KIOSK_UNKNOWN_LIMIT unknown cards in KIOSK_UNKNOWN_WINDOW_SEC: locked
+   * for KIOSK_LOGIN_LOCK_SEC from `at`. Shown for a day (revoke the login if the tablet is lost).
+   */
+  | (AlertDevice & { kind: 'KIOSK_LOCKED'; loginId: string; loginName: string; at: string });
 
 /** Who holds, wants or asks for a device ID. Names from students and staff_profiles only. */
 export interface DevicePersonRef {

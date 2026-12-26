@@ -8,7 +8,7 @@ import {
   type PrismaClient,
   type TenantTx,
 } from '../src/index.js';
-import { appClient, createTenant, ownerClient, randomPhone } from './helpers.js';
+import { appClient, asKiosk, createTenant, ownerClient, randomPhone } from './helpers.js';
 
 // Online payments, part 3 (sprint 1 P7b, docs/payments.md → The review queue): a person's
 // decision on an online payment in review (applied to dues, refunded outside the app, or
@@ -797,6 +797,34 @@ describe('review decisions on online payments (P7b)', () => {
     await expect(review(a.payer)).rejects.toThrow(signed);
     await review(a.admin);
     // A context with no person (a job, server code) is not checked: the tests above decide so.
+  });
+
+  it('a kiosk login’s context (no person, not a job) decides nothing; a job still may (9c, review of #185)', async () => {
+    const signed = /decided by the signed-in person only/i;
+    const intent = await inReview(a);
+    const refund = `UPDATE payment_intents SET status = 'REFUNDED_OUTSIDE',
+         resolved_by_id = '${a.admin}', resolved_at = now(), resolution_note = 'given back by bKash',
+         refunded_outside_paisa = 100000 WHERE id = '${intent.id}'`;
+    await expect(asKiosk(app, a.tenantId, (tx) => tx.$executeRawUnsafe(refund))).rejects.toThrow(
+      signed,
+    );
+    const event = await validateEvent(a, {});
+    const review = (tx: TenantTx) =>
+      tx.paymentSignalReview.create({
+        data: {
+          tenantId: a.tenantId,
+          eventId: event.id,
+          outcome: 'REFUNDED_OUTSIDE',
+          amountPaisa: 100000,
+          note: 'given back by bKash',
+          resolvedById: a.admin,
+          resolvedAt: new Date(),
+        },
+      });
+    await expect(asKiosk(app, a.tenantId, review)).rejects.toThrow(signed);
+    // The same two in a job's context: not checked, as before.
+    await withTenant(app, a.tenantId, (tx) => tx.$executeRawUnsafe(refund));
+    await withTenant(app, a.tenantId, review);
   });
 
   it("a refunded item's amount is its event's validated amount (review round 1, hardening b)", async () => {

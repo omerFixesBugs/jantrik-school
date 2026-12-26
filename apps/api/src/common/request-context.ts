@@ -19,9 +19,23 @@ export interface PlatformPrincipal {
   name: string;
 }
 
+/**
+ * A kiosk's own login (phase 2 item 9c, docs/devices.md → Kiosk login): a tablet at the gate, no
+ * person. Set by the kiosk login's transaction once the cookie's token is found active; reaches
+ * only the kiosk's own routes under /kiosk.
+ */
+export interface KioskPrincipal {
+  tenantId: string;
+  credentialId: string;
+  /** The kiosk (an active KIOSK device) the login belongs to. */
+  deviceId: string;
+  name: string;
+}
+
 export interface JantrikClsStore extends ClsStore {
   principal?: Principal;
   platform?: PlatformPrincipal;
+  kiosk?: KioskPrincipal;
   /** The request's RLS-scoped transaction (set by TenantContextInterceptor). */
   tx?: TenantTx;
   /** Side effects to run once the request transaction has committed. */
@@ -71,6 +85,20 @@ export class RequestContext {
     this.cls.set('platform', platform);
   }
 
+  get kiosk(): KioskPrincipal | undefined {
+    return this.cls.isActive() ? this.cls.get('kiosk') : undefined;
+  }
+
+  setKiosk(kiosk: KioskPrincipal): void {
+    this.cls.set('kiosk', kiosk);
+  }
+
+  requireKiosk(): KioskPrincipal {
+    const kiosk = this.kiosk;
+    if (!kiosk) throw new InternalServerErrorException('No kiosk login');
+    return kiosk;
+  }
+
   /** What the request does (TenantContextInterceptor); unset counts as a write. */
   get access(): RequestAccess {
     const access = this.cls.isActive() ? this.cls.get('access') : undefined;
@@ -94,12 +122,14 @@ export class RequestContext {
   }
 
   /**
-   * The tenant this work belongs to: the caller's selected tenant, or the tenant of a background
-   * job (which may run with no person, e.g. the nightly fee dues run).
+   * The tenant this work belongs to: the caller's selected tenant, the tenant of a background job
+   * (which may run with no person, e.g. the nightly fee dues run), or a kiosk login's (9c).
    */
   requireTenantId(): string {
     const tenantId =
-      this.principal?.tenantId ?? (this.cls.isActive() ? this.cls.get('jobTenantId') : undefined);
+      this.principal?.tenantId ??
+      (this.cls.isActive() ? this.cls.get('jobTenantId') : undefined) ??
+      this.kiosk?.tenantId;
     if (!tenantId) throw new InternalServerErrorException('No tenant selected');
     return tenantId;
   }

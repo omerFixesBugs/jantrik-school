@@ -57,16 +57,26 @@ export interface KioskState {
   pausedUntil: number | null;
   /**
    * Taps stop: the kiosk was switched off (404), this person may not run it (403), or the session
-   * ended or now belongs to another institute (HALTED: the app takes over). Queued taps stay.
+   * ended or now belongs to another institute (HALTED: the app takes over; for a kiosk login, the
+   * login ended: revoked or never paired, so the tablet is paired again). Queued taps stay.
    */
   stopped: 'NOT_FOUND' | 'FORBIDDEN' | 'HALTED' | null;
 }
 
 export interface KioskOptions {
   api: <T>(path: string, init?: RequestInit & { json?: unknown }) => Promise<T>;
+  /**
+   * Whose queue this is: the signed-in person's id, or `login-<id>` for a kiosk login (9c). Taps
+   * queued here go only under the same one.
+   */
   userId: string;
   tenantId: string;
   deviceId: string;
+  /**
+   * Where the kiosk's taps and heartbeat go: `/attendance/kiosk/<deviceId>` for a person (the
+   * default), `/kiosk` for a kiosk login (9c: its own kiosk, no id in the path).
+   */
+  base?: string;
   /** The institute's card format when the kiosk opened (the heartbeat answers it again). */
   cardFormat: KioskCardFormat;
   /** The heartbeat answered another card format: the page reads its config again. */
@@ -143,8 +153,10 @@ export class KioskController {
   private format: KioskCardFormat;
   private readonly now: () => number;
   private readonly mono: () => number;
+  private readonly base: string;
 
   constructor(private readonly o: KioskOptions) {
+    this.base = o.base ?? `/attendance/kiosk/${o.deviceId}`;
     this.now = o.now ?? Date.now;
     this.mono = o.mono ?? monotonicNow;
     this.offset = clockOffset(o.serverTime, o.sentAt, o.receivedAt);
@@ -391,7 +403,7 @@ export class KioskController {
     }));
     const sentAt = this.mono();
     try {
-      const res = await this.request<KioskTapsResult>(`/attendance/kiosk/${this.o.deviceId}/taps`, {
+      const res = await this.request<KioskTapsResult>(`${this.base}/taps`, {
         method: 'POST',
         json: { taps },
       });
@@ -459,7 +471,7 @@ export class KioskController {
     if (this.disposed || this.state.stopped) return;
     const sentAt = this.mono();
     try {
-      const res = await this.request<KioskSeenResult>(`/attendance/kiosk/${this.o.deviceId}/seen`, {
+      const res = await this.request<KioskSeenResult>(`${this.base}/seen`, {
         method: 'POST',
       });
       this.offset = clockOffset(res.serverTime, sentAt, this.mono());

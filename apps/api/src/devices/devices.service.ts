@@ -27,6 +27,7 @@ import { Db } from '../tenancy/db.service.js';
 import { DeviceAttendanceService } from './device-attendance.service.js';
 import { deviceUsers, queueUpserts } from './device-users.js';
 import { listDevicesTenant } from './devices.constants.js';
+import { KioskLoginService } from './kiosk-login.service.js';
 
 interface DeviceCounts {
   pending: number;
@@ -61,6 +62,7 @@ export class DevicesService {
     private readonly config: ConfigService<Env, true>,
     @Inject(REDIS) private readonly redis: Redis,
     private readonly deviceAttendance: DeviceAttendanceService,
+    private readonly kioskLogins: KioskLoginService,
   ) {}
 
   async list(): Promise<DeviceList> {
@@ -186,6 +188,12 @@ export class DevicesService {
       if (isSerialTaken(error)) throw serialTaken();
       throw error;
     }
+    // A kiosk switched off: its tablet logins are revoked at once (9c); switching it on again
+    // restores none (pair the tablets again).
+    const revokedLogins =
+      before.kind === 'KIOSK' && before.isActive && !next.isActive
+        ? await this.kioskLogins.revokeAllOf(id)
+        : 0;
     // Now a file-import device: nothing will ever take its waiting commands (they would hold
     // everyone's sync state at "waiting").
     let cancelledCommands = 0;
@@ -203,6 +211,7 @@ export class DevicesService {
       newValues: {
         ...Object.fromEntries(changed.map((k) => [k, next[k]])),
         ...(cancelledCommands > 0 ? { cancelledCommands } : {}),
+        ...(revokedLogins > 0 ? { revokedLogins } : {}),
       },
     });
     return this.view(row);

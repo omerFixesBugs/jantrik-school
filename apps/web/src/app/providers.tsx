@@ -18,12 +18,15 @@ export function Providers({ children }: { children: ReactNode }) {
   // The platform area (Jantrik's own admins) has its own login, and the public admission form
   // (/apply) needs none: no institute session is restored there (no /auth/refresh call).
   const path = usePathname() ?? '';
-  // Nor on the public document verification page (/v, sprint 1 P9a).
+  // Nor on the public document verification page (/v, sprint 1 P9a), nor on a tablet paired as
+  // a kiosk (/kiosk, phase 2 item 9c: its own login, never a person's session).
   const platform =
     path.startsWith('/platform') ||
     path.startsWith('/apply') ||
     path === '/v' ||
-    path.startsWith('/v/');
+    path.startsWith('/v/') ||
+    path === '/kiosk' ||
+    path.startsWith('/kiosk/');
   // The page is alive: tell the boot watchdog, and take down its banner if a slow start showed it.
   useEffect(() => {
     window.__jantrikHydrated = true;

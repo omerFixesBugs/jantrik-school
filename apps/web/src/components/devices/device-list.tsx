@@ -20,6 +20,7 @@ import {
   PowerOffIcon,
   ScanLineIcon,
   SendIcon,
+  TabletSmartphoneIcon,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -45,6 +46,8 @@ export interface DeviceActions {
   onEdit: (device: DeviceView) => void;
   onGuide: (device: DeviceView) => void;
   onAddresses: (device: DeviceView) => void;
+  /** A card kiosk's tablet logins (9c). */
+  onKioskLogins: (device: DeviceView) => void;
 }
 
 /** Queue every active person's ID and name for one device; the toast says how many. */
@@ -80,7 +83,8 @@ export function useSyncDevice() {
  * was last heard from, the people on it, its waiting and failed commands and a clock warning, and
  * a menu: setup guide, send people, addresses, import a log file, edit, switch off or on. A device
  * without ADMS (no serial number) has only the file import: no guide, sync or addresses. A card
- * kiosk has none of them: only its state (from the kiosk page's heartbeat), edit and on or off.
+ * kiosk has none of them: only its state (from the kiosk page's heartbeat), its page, its cards,
+ * its tablet logins, edit and on or off.
  */
 export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] } & DeviceActions) {
   const t = useTranslations('devices.devices.list');
@@ -177,6 +181,13 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
             >
               <IdCardIcon aria-hidden />
               {t('assignCards')}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => actions.onKioskLogins(d)}
+              data-testid="device-kiosk-logins"
+            >
+              <TabletSmartphoneIcon aria-hidden />
+              {t('kioskLogins')}
             </DropdownMenuItem>
           </>
         )}
@@ -363,7 +374,7 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
         open={switchingOff !== null}
         onOpenChange={(open) => !open && setSwitchingOff(null)}
         title={t('switchOffTitle', { name: switchingOff?.name ?? '' })}
-        body={t('switchOffBody')}
+        body={t(switchingOff?.kind === 'KIOSK' ? 'switchOffKioskBody' : 'switchOffBody')}
         confirmLabel={t('switchOffConfirm')}
         pending={toggle.isPending}
         onConfirm={() => switchingOff && toggle.mutate(switchingOff)}

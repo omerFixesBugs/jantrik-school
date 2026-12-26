@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   DEVICE_CLOCK_WARNING_SEC,
   deviceState,
@@ -9,9 +9,13 @@ import {
   AttendanceSettingsService,
   timeFromDb,
 } from '../attendance/attendance-settings.service.js';
+import type { Redis } from 'ioredis';
 import { Clock } from '../common/clock.js';
+import { RequestContext } from '../common/request-context.js';
+import { REDIS } from '../redis/redis.constants.js';
 import { Db } from '../tenancy/db.service.js';
 import { ADMS_DEVICES, REVIEW_WINDOW_MS } from './devices.constants.js';
+import { recentKioskLocks } from './kiosk-locks.js';
 
 const MINUTE = 60_000;
 /** A device offline (or never connected) this long is an alert. */
@@ -25,10 +29,11 @@ const seconds = (hhmm: string): number => {
 
 /**
  * What needs an admin's eye on the devices screen and the dashboard, for active devices:
- * OFFLINE, NEW_IP, FLOOD, HELD and CLOCK, in that order. ADMS terminals get every alert; a card
- * kiosk only FLOOD and HELD (its taps go through the same per-minute cap), never OFFLINE: it is
- * closed after the gate hours (the owner's answer of 22 Dec), and it has no addresses or clock. A
- * file-import terminal gets none.
+ * OFFLINE, NEW_IP, FLOOD, HELD, CLOCK and KIOSK_LOCKED, in that order. ADMS terminals get every
+ * alert but the last; a card kiosk only FLOOD, HELD (its taps go through the same per-minute cap)
+ * and KIOSK_LOCKED (a kiosk login of it locked for unknown cards within the last day, 9c), never
+ * OFFLINE: it is closed after the gate hours (the owner's answer of 22 Dec), and it has no
+ * addresses or clock. A file-import terminal gets none.
  */
 @Injectable()
 export class DeviceAlertsService {
@@ -36,6 +41,8 @@ export class DeviceAlertsService {
     private readonly db: Db,
     private readonly clock: Clock,
     private readonly settings: AttendanceSettingsService,
+    private readonly context: RequestContext,
+    @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
   async alerts(): Promise<DeviceAlert[]> {
@@ -133,6 +140,28 @@ export class DeviceAlertsService {
         minutes: Math.round(Math.abs(offset) / 60),
         ahead: offset > 0,
       });
+    }
+
+    // Kiosk logins of these kiosks locked within the last day, newest first; a revoked one is
+    // dealt with already.
+    const locks = await recentKioskLocks(this.redis, this.context.requireTenantId(), now);
+    if (locks.length > 0) {
+      const logins = await tx.kioskCredential.findMany({
+        where: { id: { in: locks.map((l) => l.credentialId) }, revokedAt: null },
+        select: { id: true, name: true, deviceId: true },
+      });
+      for (const lock of locks) {
+        const login = logins.find((l) => l.id === lock.credentialId);
+        const d = login && devices.find((x) => x.id === login.deviceId);
+        if (!login || !d) continue;
+        alerts.push({
+          kind: 'KIOSK_LOCKED',
+          ...named(d),
+          loginId: login.id,
+          loginName: login.name,
+          at: lock.at.toISOString(),
+        });
+      }
     }
     return alerts;
   }
