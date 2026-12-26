@@ -174,7 +174,8 @@ Results by roll stay off (asked in phase2.md).
   institute's profile does not exist here (404). The person's row keeps `staff_profile_id` only so
   the same person is not added twice; later edits on either side never reach the other. The
   designation is read through payroll's own read-only reader (`PayrollDesignations`), never its
-  tables.
+  tables. The group: teachers when they hold an active TEACHER role here, else officers and
+  staff; it can be changed like any person's.
 - **P2-8c.23 A person's photo.** Default: optional, one of the gallery's pictures (P2-8c.13: every
   website picture lives in the gallery), never the staff or student photo. The people page says
   to ask the person before showing their photo. Deleting the picture from the gallery clears it
