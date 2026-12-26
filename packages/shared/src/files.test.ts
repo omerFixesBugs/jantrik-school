@@ -49,6 +49,15 @@ describe('file limits (docs/files.md, the stored_files CHECKs)', () => {
       mimes: ['image/png', 'image/jpeg'],
     });
   });
+
+  it('a support screenshot (7b, the owner of 20 Dec 2026): PNG first, else JPEG, 2400 px, 1 MB', () => {
+    expect(STORED_FILE_KINDS).toContain('SUPPORT_SCREENSHOT');
+    expect(FILE_LIMITS.SUPPORT_SCREENSHOT).toEqual({
+      maxBytes: 1_048_576,
+      box: { width: 2400, height: 2400 },
+      mimes: ['image/png', 'image/jpeg'],
+    });
+  });
 });
 
 describe('instituteProfileSchema', () => {

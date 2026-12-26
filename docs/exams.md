@@ -791,7 +791,8 @@ are in the plan.
 …/questions/:id/picture`, through the file store as the `QUESTION_IMAGE` kind (docs/files.md):
   PNG or JPEG, at most 1600 px and 250 KB after the server's checks (a diagram stays PNG on white,
   a photo becomes JPEG). Replaced and removed pictures are deleted with their file.
-- **Delete or archive (P2-2.8):** an unused question may be deleted (its picture with it); a
+- **Delete or archive (P2-2.8):** an unused question may be deleted (kept 30 days in the recycle
+  bin with its picture's file: [recycle-bin.md](recycle-bin.md)); a
   question on a paper (2b) is held by a RESTRICT key, so deleting it is 409 `REFERENCE_CONFLICT`
   and it can only be archived. Archived questions leave the counts and the default list and come
   back with unarchive. While a locked paper of an exam not yet over holds a question, its picture
@@ -825,7 +826,8 @@ by the head and printed in up to four MCQ sets. The rules and the shuffle are
   (P2-2.14, every MCQ, CQ and WRITTEN part by default; 422 `UNKNOWN_PART` for another; 422
   `NO_PAPER_PARTS` when the subject has none), the MCQ and CQ minutes, "answer any K" of the CQs
   (none: all), the set count (1–4, four by default) and the instructions. `PATCH …/:paperId` edits
-  the details from its `version` (409 `STALE`); `DELETE` removes a draft (P2-2.21). An exam
+  the details from its `version` (409 `STALE`); `DELETE` removes a draft (P2-2.21; kept 30 days in
+  the recycle bin: [recycle-bin.md](recycle-bin.md)). An exam
   subject with papers cannot be dropped from its exam (409 `REFERENCE_CONFLICT`).
 - **The list (`PUT …/:paperId/items`):** the whole list with the `version` it started from (409
   `STALE`), each question once with its marks (1–100; the builder starts from the question's: MCQ

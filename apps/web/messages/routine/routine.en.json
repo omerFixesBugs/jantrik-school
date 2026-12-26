@@ -140,7 +140,7 @@
     "editCells": "Place classes",
     "delete": "Delete",
     "deleteTitle": "Delete this routine version?",
-    "deleteText": "{validity}: its bell and all its classes will be deleted.",
+    "deleteText": "{validity}: its bell and all its classes will be deleted. It stays in the recycle bin for 30 days; an owner or admin can restore it before it starts.",
     "deleteConfirm": "Delete it",
     "keep": "Keep it",
     "deleted": "The version is deleted.",

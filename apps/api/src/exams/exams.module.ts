@@ -113,6 +113,9 @@ import { EXAMS_QUEUE, ResultSmsService } from './results/result-sms.service.js';
 import { ExamInvigilationService } from './invigilation/exam-invigilation.service.js';
 import { QuestionBankController } from './question-bank/question-bank.controller.js';
 import { QuestionBankService } from './question-bank/question-bank.service.js';
+import { QuestionBinAdapter } from './question-bank/question-bin.adapter.js';
+import { PaperBinAdapter } from './question-papers/paper-bin.adapter.js';
+import { RecycleBinModule } from '../recycle-bin/recycle-bin.module.js';
 import { QuestionPapersController } from './question-papers/question-papers.controller.js';
 import { QuestionPapersService } from './question-papers/question-papers.service.js';
 import { OmrController } from './omr/omr.controller.js';
@@ -751,6 +754,8 @@ export class ChildResultsController {
     AssessmentModule,
     // Workload item 9: teachers on approved leave are not given an invigilation duty.
     StaffLeaveModule,
+    // Phase 2 item 7a: a deleted question or draft paper is kept in the recycle bin.
+    RecycleBinModule,
   ],
   // Static routes (exams/setup/…, rooms, grading, staff, my-sheets, sheets) are declared before
   // exams/:id so they are never taken for an exam id.
@@ -787,6 +792,9 @@ export class ChildResultsController {
     QuestionBankService,
     QuestionPapersService,
     OmrService,
+    // Phase 2 item 7a: the recycle bin's kinds for questions and draft papers.
+    QuestionBinAdapter,
+    PaperBinAdapter,
     RemarkBankService,
     ExamRosterService,
     MarkSheetService,

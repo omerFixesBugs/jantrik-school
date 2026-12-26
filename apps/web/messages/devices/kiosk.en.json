@@ -113,6 +113,21 @@
       "pick": "Choose",
       "now": "Now",
       "back": "Back to the kiosks"
+    },
+    "login": {
+      "title": "Pair this tablet",
+      "text": "Type the 12-character code the office made on the devices screen (Tablet logins → Pair a tablet), or open its link. The tablet then runs the kiosk on its own, without anyone’s account.",
+      "code": "Pairing code",
+      "wrongCode": "Wrong or expired code. Check it, or ask the office for a new one.",
+      "refused": "This code can no longer pair a tablet (the kiosk was changed or switched off, or the code’s maker can no longer do this). Ask the office for a new code.",
+      "wait": "Too many wrong codes from this network. Try again in {minutes} min.",
+      "pairButton": "Pair",
+      "notPaired": "This tablet is not paired, or its login was revoked. Pair it with a new code from the office.",
+      "forbidden": "The kiosk cannot run now: the institute is closed or attendance is switched off. Ask the office.",
+      "tablet": "This tablet: {name}",
+      "pair": "Pair this tablet",
+      "stopped": "This tablet’s login was revoked, or its kiosk switched off. New taps are not read, and taps still waiting here are not sent. Ask the office to pair it again.",
+      "fromLink": "Filled in from the link. Check it, then pair."
     }
   }
 }

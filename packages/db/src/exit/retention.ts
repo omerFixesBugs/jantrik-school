@@ -243,10 +243,23 @@ export const AUDIT_ENTITIES = {
   asset_settings: 'NOT_YET_LISTED',
   asset_category: 'NOT_YET_LISTED',
   asset_location: 'NOT_YET_LISTED',
+  // Phase 2 item 7b: support tickets (opened, closed, a status set by Jantrik) and their messages
+  // (each written by the institute or Jantrik; 2 years once listed: no money and no marks).
+  support_ticket: 'NOT_YET_LISTED',
+  support_message: 'NOT_YET_LISTED',
+  // Phase 2 item 7a: the recycle bin's items (restored, or purged after their 30 days; the
+  // deletes themselves are their modules' entries). No money and no marks: 2 years once listed.
+  recycle_bin_item: 'NOT_YET_LISTED',
   // Phase 2 item 9b-1: RFID cards (one added or ended, and a CSV upload's batch; 2 years once
   // listed, like the device IDs' own entries would be: no money and no marks).
   person_card: 'NOT_YET_LISTED',
   person_cards_batch: 'NOT_YET_LISTED',
+  // Phase 2 item 9c: a tablet paired as a kiosk login, or its login revoked (one by one, every
+  // login of a kiosk switched off, or given up by a tablet paired again), and a pairing code made
+  // (who, which kiosk, never the code); 2 years once listed: no money and no marks. A login's
+  // CREATE entry holds the tablet's address (pairedFrom): docs/exit.md.
+  kiosk_credential: 'NOT_YET_LISTED',
+  kiosk_pairing: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

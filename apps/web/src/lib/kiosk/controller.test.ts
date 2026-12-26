@@ -5,7 +5,7 @@ import {
   type KioskTapsResult,
 } from '@jantrik/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, NetworkError, TenantChangedError } from '@/lib/api/errors';
+import { ApiError, NetworkError, SignedOutError, TenantChangedError } from '@/lib/api/errors';
 import { KioskController, LIVE_MS, RECENT_MS, SEEN_EVERY_MS } from './controller';
 import { monotonicNow, queueKey, readQueue, writeQueue, type QueuedTap } from './queue';
 
@@ -647,5 +647,49 @@ describe('the kiosk at work', () => {
     held.answerNext();
     await settleAll();
     expect(readQueue(KEY).taps).toEqual([waiting]);
+  });
+
+  it('a kiosk login (9c): taps and heartbeat go to /kiosk; its queue is the login’s; 401 stops it', async () => {
+    const paths: string[] = [];
+    let signedOut = false;
+    const serverTime = () => new Date(T0 + performance.now()).toISOString();
+    const api = vi.fn(async (path: string, init?: { json?: unknown }) => {
+      paths.push(path);
+      if (signedOut) throw new SignedOutError();
+      if (path.endsWith('/seen')) return { serverTime: serverTime(), cardFormat: 'DECIMAL' };
+      const body = init!.json as Sent;
+      return {
+        taps: body.taps.map((t): KioskTapAnswer => ({ id: t.id, outcome: 'IN', at: serverTime() })),
+        serverTime: serverTime(),
+      };
+    });
+    const kiosk = new KioskController({
+      api: api as never,
+      userId: 'login-c1',
+      tenantId: 'ten1',
+      deviceId: 'dev1',
+      base: '/kiosk',
+      cardFormat: 'DECIMAL',
+      serverTime: serverTime(),
+      sentAt: monotonicNow(),
+      receivedAt: monotonicNow(),
+      play: vi.fn(),
+    });
+    kiosk.start();
+    await settleAll();
+    kiosk.read('3510000101');
+    await settleAll();
+    expect(paths).toEqual(['/kiosk/seen', '/kiosk/taps']);
+    expect(kiosk.getSnapshot().panel?.view.kind).toBe('IN');
+    // Revoked: the next tap stays queued under the login's own key, and the kiosk stops.
+    signedOut = true;
+    kiosk.read('3510000102');
+    await settleAll();
+    expect(kiosk.getSnapshot().stopped).toBe('HALTED');
+    expect(readQueue(queueKey('login-c1', 'ten1', 'dev1')).taps.map((t) => t.cardNo)).toEqual([
+      '3510000102',
+    ]);
+    expect(readQueue(KEY).taps).toEqual([]);
+    kiosk.dispose();
   });
 });

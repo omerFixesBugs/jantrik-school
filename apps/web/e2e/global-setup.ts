@@ -1,5 +1,6 @@
 import { execSync } from 'node:child_process';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Redis } from 'ioredis';
 import { E2E_REDIS_URL } from '../playwright.config';
 
@@ -14,6 +15,35 @@ const isE2eDatabase = (url: string | undefined): boolean => {
     return false;
   }
 };
+
+/**
+ * `prisma migrate reset`, tried up to three times. Prisma first drops the whole schema; if that
+ * fails, it falls back to dropping table by table, which stops at a table that another table's
+ * policy reads (P3016: "policy users_visible on table users depends on table memberships"). CI
+ * saw that once (24 Dec 2026), at the proxy run's start right after the main run had passed. A
+ * failed attempt is printed and tried again from the start.
+ */
+async function resetDatabase(root: string, env: NodeJS.ProcessEnv): Promise<void> {
+  const tries = 3;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      // Prisma 7's reset applies every migration but does not seed; the seed is the next step.
+      execSync('pnpm --filter @jantrik/db exec prisma migrate reset --force', {
+        cwd: root,
+        env,
+        stdio: 'pipe',
+      });
+      return;
+    } catch (error) {
+      if (attempt === tries) throw error;
+      const why = error instanceof Error ? error.message : String(error);
+      console.warn(
+        `global-setup: reset attempt ${attempt} of ${tries} failed; again in 5 s.\n${why}`,
+      );
+      await sleep(5000);
+    }
+  }
+}
 
 /**
  * Every run starts from the same data: drop and re-migrate jantrik_e2e, seed it, and flush the
@@ -31,12 +61,7 @@ export default async function globalSetup(): Promise<void> {
   }
 
   const env = { ...process.env, DATABASE_MIGRATION_URL: ownerUrl, DATABASE_URL: appUrl };
-  // Prisma 7's reset applies every migration but does not seed; the seed is the next step.
-  execSync('pnpm --filter @jantrik/db exec prisma migrate reset --force', {
-    cwd: root,
-    env,
-    stdio: 'pipe',
-  });
+  await resetDatabase(root, env);
   execSync('pnpm --filter @jantrik/db db:seed', { cwd: root, env, stdio: 'pipe' });
 
   const redis = new Redis(E2E_REDIS_URL);

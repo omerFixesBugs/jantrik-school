@@ -57,6 +57,31 @@ describe('UploadLimits', () => {
     expect(code(() => limits.enter('one-more', x.asReq, x.asRes))).toBe('503 IMAGE_BUSY');
   });
 
+  // Support screenshots (the owner's decision of 20 Dec 2026): one request carries up to 3 bodies
+  // of 5 MB, so it weighs 3 against the process's cap and 1 against the person's.
+  it('a request of several files weighs them against the process, one against the person', () => {
+    const limits = new UploadLimits();
+    const a = exchange();
+    limits.enter('u1', a.asReq, a.asRes, 3);
+    expect(limits.inFlight).toBe(3);
+    limits.enter('u1', exchange().asReq, exchange().asRes);
+    expect(limits.inFlight).toBe(4);
+    expect(code(() => limits.enter('u1', exchange().asReq, exchange().asRes))).toBe(
+      '503 IMAGE_BUSY',
+    );
+    for (let i = 0; i < UPLOADS_IN_FLIGHT - 6; i++) {
+      limits.enter(`other-${i}`, exchange().asReq, exchange().asRes);
+    }
+    // 14 of 16 taken: a 3-file request does not fit, a 2-file one does.
+    expect(code(() => limits.enter('u2', exchange().asReq, exchange().asRes, 3))).toBe(
+      '503 IMAGE_BUSY',
+    );
+    limits.enter('u2', exchange().asReq, exchange().asRes, 2);
+    expect(limits.inFlight).toBe(UPLOADS_IN_FLIGHT);
+    a.res.emit('close');
+    expect(limits.inFlight).toBe(UPLOADS_IN_FLIGHT - 3);
+  });
+
   it('gives the slot back when the response closes, once, whatever ended it', () => {
     const limits = new UploadLimits();
     const a = exchange();

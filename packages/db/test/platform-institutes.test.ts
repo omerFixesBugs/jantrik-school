@@ -205,6 +205,63 @@ describe('platform institute functions', () => {
     expect(row!.denied).toEqual([]);
   });
 
+  // Phase 2 item 7b (P2-7b.3): the platform now also reads a ticket's metadata, subject and messages,
+  // which the institute wrote to Jantrik on purpose, and the trial requests. Nothing else widens:
+  // these are the only institute tables it has any right on.
+  it('support (7b): reads tickets, their messages and trial requests; no other institute table gains a right', async () => {
+    const [row] = await owner.$queryRaw<{ tables: string[]; support: string[] }[]>`
+      SELECT
+        ARRAY(SELECT c.relname::text FROM pg_class c
+              WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+                AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid
+                            AND a.attname = 'tenant_id' AND NOT a.attisdropped)
+                AND (has_any_column_privilege('jantrik_platform', c.oid, 'SELECT')
+                     OR has_any_column_privilege('jantrik_platform', c.oid, 'INSERT')
+                     OR has_any_column_privilege('jantrik_platform', c.oid, 'UPDATE'))
+              ORDER BY 1) AS tables,
+        ARRAY(SELECT tbl || '.' || col FROM (VALUES
+                ('support_tickets', 'subject'), ('support_tickets', 'status'),
+                ('support_ticket_messages', 'body'), ('support_ticket_messages', 'author'),
+                ('module_trial_requests', 'module_key'), ('module_trial_requests', 'requested_by_id'))
+                AS c(tbl, col)
+              WHERE has_column_privilege('jantrik_platform', tbl, col, 'SELECT')) AS support`;
+    expect(row!.tables).toEqual([
+      'attendance_sessions',
+      'audit_logs',
+      'institute_exports',
+      'memberships',
+      'module_trial_requests',
+      'platform_invoice_lines',
+      'platform_invoices',
+      'platform_payments',
+      'sms_logs',
+      'staff_profiles',
+      // The owner's decision of 20 Dec 2026 (7b screenshots): platform_get_support_screenshot reads
+      // a screenshot attached to a ticket (one policy on stored_files, SUPPORT_SCREENSHOT files
+      // with a support_ticket_screenshots row only: support-screenshots-rls.test.ts).
+      'stored_files',
+      'student_imports',
+      'students',
+      'support_ticket_messages',
+      'support_ticket_screenshots',
+      'support_tickets',
+      'tenant_modules',
+      'tenant_subscriptions',
+    ]);
+    expect(row!.support).toHaveLength(6);
+    // It closes a request (status) and changes a ticket's status and last message: never what the
+    // institute wrote, never a message.
+    const [writes] = await owner.$queryRaw<{ granted: string[] }[]>`
+      SELECT ARRAY(SELECT tbl || '.' || col FROM (VALUES
+          ('support_tickets', 'subject'), ('support_tickets', 'number'),
+          ('support_tickets', 'institute_seen_at'), ('support_tickets', 'opened_by_id'),
+          ('support_ticket_messages', 'body'), ('module_trial_requests', 'module_key'),
+          ('module_trial_requests', 'requested_by_id'), ('module_trial_requests', 'module_off_since'))
+          AS c(tbl, col)
+        WHERE has_column_privilege('jantrik_platform', tbl, col, 'UPDATE')) AS granted`;
+    expect(writes!.granted).toEqual([]);
+  });
+
   it('lists with search (wildcards are literal), filters, the owner and counts', async () => {
     const token = randomUUID().slice(0, 8);
     const plain = await createTenant(app, { name: `AxB ${token}` });
@@ -583,6 +640,86 @@ describe('platform institute functions', () => {
       ['INSTITUTE_MODULE_OFF', 'DIARY'],
       ['INSTITUTE_MODULE_ON', 'PAYROLL'],
       ['INSTITUTE_MODULE_ON', 'LESSON_EVAL'],
+    ]);
+  });
+
+  it('ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS (the owner, 20 Dec 2026): each on and off for an institute made before them, audited on both sides; CORE refused, DIARY kept', async () => {
+    const KEYS = ['ADMISSION_CRM', 'LIBRARY', 'TRANSPORT', 'ASSETS'] as const;
+    expect(await setModuleAllowList()).toEqual(expect.arrayContaining([...KEYS]));
+    const t = await createTenant(app);
+    // An institute made before the keys has no row for them (no backfill): "off".
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantModule.deleteMany({ where: { moduleKey: { in: [...KEYS] } } }),
+    );
+    const setModule = (module: string, enabled: boolean) =>
+      asPlatform(async (tx) => {
+        const [row] = await tx.$queryRaw<{ changed: boolean }[]>`
+          SELECT platform_set_module(${t.id}::uuid, ${module}, ${enabled}, '127.0.0.1') AS changed`;
+        return row!.changed;
+      });
+    for (const key of KEYS) {
+      expect(await setModule(key, false)).toBe(false);
+      expect(await setModule(key, true)).toBe(true);
+      expect(await setModule(key, true)).toBe(false);
+      const rows = await withTenant(app, t.id, (tx) =>
+        tx.tenantModule.findMany({ where: { moduleKey: key } }),
+      );
+      expect(rows).toEqual([
+        expect.objectContaining({ enabled: true, enabledAt: expect.any(Date) }),
+      ]);
+      expect(await setModule(key, false)).toBe(true);
+      const off = await withTenant(app, t.id, (tx) =>
+        tx.tenantModule.findMany({ where: { moduleKey: key } }),
+      );
+      expect(off).toEqual([expect.objectContaining({ enabled: false, enabledAt: null })]);
+    }
+    await expect(setModule('CORE', false)).rejects.toThrow(/PLATFORM_CORE_REQUIRED/);
+    // DIARY (the definition this one replaces) still switches: every name was kept.
+    expect(await setModule('DIARY', true)).toBe(true);
+
+    const platformLogs = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: t.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    const switched = KEYS.flatMap((k) => [
+      ['INSTITUTE_MODULE_ON', k],
+      ['INSTITUTE_MODULE_OFF', k],
+    ]);
+    expect(platformLogs.map((l) => [l.action, l.entityId])).toEqual([
+      ...switched,
+      ['INSTITUTE_MODULE_ON', 'DIARY'],
+    ]);
+    expect(platformLogs.every((l) => l.adminId === session.adminId && l.ip === '127.0.0.1')).toBe(
+      true,
+    );
+    // The institute's own log: the same changes, no actor, naming the platform admin.
+    const instituteLogs = await withTenant(owner, t.id, (tx) =>
+      tx.auditLog.findMany({ where: { entity: 'tenant_module' }, orderBy: { createdAt: 'asc' } }),
+    );
+    expect(
+      instituteLogs.map((l) => [
+        l.actorUserId,
+        (l.oldValues as { module: string; enabled: boolean }).enabled,
+        l.newValues,
+      ]),
+    ).toEqual([
+      ...KEYS.flatMap((k) => [
+        [
+          null,
+          false,
+          { module: k, enabled: true, via: 'platform', platformAdminId: session.adminId },
+        ],
+        [
+          null,
+          true,
+          { module: k, enabled: false, via: 'platform', platformAdminId: session.adminId },
+        ],
+      ]),
+      [
+        null,
+        false,
+        { module: 'DIARY', enabled: true, via: 'platform', platformAdminId: session.adminId },
+      ],
     ]);
   });
 });

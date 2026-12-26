@@ -31,7 +31,7 @@ the template.
 | `jantrik_app`          | API runtime, demo seed (`DATABASE_URL`)                          | `NOSUPERUSER NOBYPASSRLS`, owns nothing. Gets only the grants written in migrations.                                                                                                                                                                                                                                                                                                                                                                                               |
 | `jantrik_auth`         | Owner of the auth `SECURITY DEFINER` functions                   | `NOLOGIN`, **not** BYPASSRLS: sees rows only through explicit `TO jantrik_auth` policies on users, memberships, tenants, sessions, refresh_tokens. In an institute's signed context it also deletes or clears that institute's SMS and audit rows past their retention period, nothing else (restrictive policies, Institute exit X3). `jantrik_owner` may `SET ROLE` to it but does **not inherit** it (otherwise those policies would let the owner see everything).             |
 | `jantrik_search`       | Owner of `search_student_ids()`                                  | Same rules as `jantrik_auth`, with SELECT-only `TO jantrik_search` policies on students, guardians, student_guardians. See "Student search" below.                                                                                                                                                                                                                                                                                                                                 |
-| `jantrik_platform`     | Owner of the `platform_*` functions (Jantrik's own admins)       | Same rules as `jantrik_auth`. Grants on the platform tables and explicit `TO jantrik_platform` policies for institute metadata only, never student/guardian/attendance rows. See [platform.md](platform.md).                                                                                                                                                                                                                                                                       |
+| `jantrik_platform`     | Owner of the `platform_*` functions (Jantrik's own admins)       | Same rules as `jantrik_auth`. Grants on the platform tables and explicit `TO jantrik_platform` policies for institute metadata only (and support tickets, which the institute writes to Jantrik), never student/guardian/attendance rows. See [platform.md](platform.md).                                                                                                                                                                                                          |
 | `jantrik_platform_app` | The API's platform module (`DATABASE_PLATFORM_URL`)              | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the `platform_*` functions (`jantrik_app` has none), and that is all it has: not a member of `jantrik_app`, no table grants, so it never reads an institute's rows.                                                                                                                                                                                                                               |
 | `jantrik_ingest`       | Owner of the `ingest_*` functions (the ZKTeco device receiver)   | Same rules as `jantrik_auth`, with `TO jantrik_ingest` policies on the device tables and by column on tenants, modules and attendance settings. See "Devices (step 11)" below.                                                                                                                                                                                                                                                                                                     |
 | `jantrik_ingest_app`   | The device receiver (`DATABASE_INGEST_URL`)                      | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the four `ingest_*` functions (`jantrik_app` has none), and that is all it has: a member of no role, no table, column or sequence grants. Its statements stop after 5 s (`statement_timeout`, decision #79): set on the role and sent by the receiver's pool.                                                                                                                                     |
@@ -141,7 +141,8 @@ transaction sets `app.platform_session` (the session token's hash);
   the six step names and whose values are `'done'` or `'skipped'` (CHECK
   `onboarding_progress_steps`).
 - **`jantrik_platform` reads institute tables by column** (counts, owner names and phones), never
-  a student's, guardian's or SMS's content; see [platform.md](platform.md).
+  a student's, guardian's or SMS's content, but for what the institute wrote in a support ticket
+  (phase 2 item 7b); see [platform.md](platform.md).
 - Tests that suspend an institute or switch a module go through the platform API
   (`platformAdminCookie` in `apps/api/test/support/platform.ts`).
 
@@ -182,10 +183,41 @@ for that very transaction**. Before P1-J8 it was two plain settings, `app.tenant
 injection could become any person (write their password hash, insert a session for them) or
 enter any institute. Those two settings mean nothing now.
 
-- **The value:** `v1:<tenant uuid or empty>:<user uuid or empty>:<backend pid>:<transaction start in
-µs>:<HMAC-SHA256, hex>`, set with `set_config('app.context', $1, true)` by `withContext` only
-  (next to last section). The pid and the start bind it to one transaction: a copied value is
-  refused anywhere else.
+- **The value:** `v2:<kind>:<tenant uuid or empty>:<user uuid or empty>:<kiosk login uuid or
+empty>:<backend pid>:<transaction start in µs>:<HMAC-SHA256, hex>`, set with
+  `set_config('app.context', $1, true)` by `withContext` only (next to last section). The pid and
+  the start bind it to one transaction: a copied value is refused anywhere else.
+- **The kind** (phase 2 item 9c, review of #185) says who the transaction is for, and names
+  exactly its fields: `person` (a person, maybe an institute), `job` (an institute and no one:
+  our own work) or `kiosk` (an institute and a kiosk login, no person: a paired tablet,
+  [auth.md](auth.md) → Kiosk logins). `withContext` derives it (`contextKind`: a
+  `kioskCredentialId` makes a kiosk context, which may name no person) and refuses a mixed one
+  (TypeError). Before, a kiosk login's request was signed as the institute alone, as our jobs are,
+  so every check that lets "no person" through as our own job let an internet-facing request
+  through too. Those checks now ask for the job kind (below).
+- **The accessors**, all called wrapped `(SELECT …)` (`schema-safety.test.ts`):
+  `app_current_tenant_id()`, `app_current_user_id()`, `app_current_is_job()` (true for a job's
+  context only, false for none) and `app_current_kiosk_credential_id()` (a kiosk context's login,
+  NULL for any other).
+- **"No person" passes as a job only.** The checks that skip a context without a person as our
+  own job ask `app_current_is_job()`; a kiosk login's context (or none) fails closed with the
+  check's own message: `app_student_import_creator`, `app_sms_broadcast_scheduler`,
+  `app_sms_broadcast_target_scheduler`, `app_payment_signal_review_decider`,
+  `payment_intents_resolution_guard`, `payroll_own_pay_check` (every payroll guard calls it),
+  `payroll_runs_guard`, `payroll_settings_guard` (migration `20261223120000_kiosk_context_kind`).
+  Checked and unchanged, as they already refuse it: `payroll_advances_guard` (an opening balance
+  needs a person), `import_store_punches`, `retention_institutes`, `institute_exports_guard` (a
+  download names its person, `institute_exports_downloads`). **A new check that lets our own
+  jobs through without a person tests `(SELECT app_current_is_job())`, never only
+  `app_current_user_id() IS NULL`.** Tests: next to each table, `kiosk-context.test.ts`.
+- **What a check costs** (review round 2 of #185, `20261223210000_kiosk_context_reads`): each
+  accessor call checks the signature again, about 55 µs, so a check that runs for every row asks
+  as few questions as it can. Those above read the person first, as before 9c, and ask
+  `app_current_is_job()` only when there is no person (a person's context is never a job's).
+  Measured on the scratch database (medians of 7): 5,000 broadcast targets inserted by a person
+  take 995 ms, as before 9c (1026 ms; 1266 ms in round 1); by a job 957 ms (680 ms before 9c; no
+  job writes targets today). An accessor returning the whole context in one call was slower (a
+  SQL function returning a record is not inlined, 1443 ms) and was dropped.
 - **The key** (`app_context_key`, one row) is made by its migration from `pg_strong_random`; every
   database has its own, and the migration file holds no secret. Only the owner and `jantrik_auth`
   may read the table. `auth_context_key()` returns it to **`jantrik_login_app` only** (the
@@ -202,7 +234,8 @@ enter any institute. Those two settings mean nothing now.
   is the only reader of `app.context`. Unset or empty → no context. Otherwise the MAC must match
   (checked first, over the raw text, compared through sha256), and the pid and transaction start
   must be this transaction's; anything else raises **42501 "invalid request context"**, one message
-  for every reason. `app_current_tenant_id()` / `app_current_user_id()` return its two fields.
+  for every reason, as for a kind that does not name exactly its fields, or a `v1` value. The
+  accessors return its fields.
   About 40 µs a check, once per statement and function call site.
 - **What an injection can do now:** only what its own signed-in person could already do through
   RLS, in its own institute. Inside one's own institute RLS does not separate roles (P1-J10 in
@@ -344,7 +377,8 @@ references such as `sections.shift_id`. A row can only point at rows of its own 
   `import_store_punches` (device log import) takes a device id, but only inside the signed
   context: it finds the device by that id within `app_current_tenant_id()` (the uuid-argument
   exception list names it). So do the card kiosk's `kiosk_store_punches` and `kiosk_seen`
-  (phase 2 item 9a; `KIOSK_UUID_ARGS`). `test/schema-safety.test.ts` fails on any other definer function that takes a tenant/uuid
+  (phase 2 item 9a; `KIOSK_UUID_ARGS`; a kiosk login's id comes from the signed context, 9c).
+  `test/schema-safety.test.ts` fails on any other definer function that takes a tenant/uuid
   argument or isn't scoped by context.
 - **Every definer function** pins exactly `search_path = pg_catalog, public, pg_temp`, and PUBLIC
   may not run it (`schema-safety.test.ts` checks every one).
@@ -748,9 +782,52 @@ composite keys, every foreign key `ON UPDATE RESTRICT`), migration `202610290000
     `last_flood_at`/`last_flood_dropped`. `stored` is true for the rows this call stored;
     `flags` is the stored punch's (this call's or an earlier one's), NULL for a dropped row.
   - **`kiosk_seen(device_id, now)`**: the kiosk page's heartbeat; sets `last_seen_at` only.
+- **Kiosk logins, 9c** (phase 2 item 9, Tier C, [devices.md](devices.md) → Kiosk login,
+  [auth.md](auth.md) → Kiosk logins; migration `20261222213030_kiosk_credentials`).
+  - **`kiosk_credentials`**: a tablet's login of a kiosk (`(tenant_id, device_id)` →
+    `attendance_devices`): `token_hash` (the SHA-256 of its token, `^[0-9a-f]{64}$`, unique), a
+    `name` (one plain line of 1 to 60, no control or direction marks), `created_by_id`,
+    `last_used_at`, `last_ip` (inet), and `revoked_at` with `revoked_by_id` (a revoker only with a
+    revocation, `kiosk_credentials_revoked`; a revocation may name no one). Forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE
+(tenant_id, id)`, every key `ON DELETE RESTRICT ON UPDATE RESTRICT`. Grants: `jantrik_app`
+    `SELECT, INSERT` and `UPDATE (last_used_at, last_ip, revoked_at, revoked_by_id,
+updated_at)` only, **no DELETE** (a revoked login keeps its row); `jantrik_ingest` (the kiosk
+    functions' owner) `SELECT (id, tenant_id, device_id, revoked_at, last_used_at, created_at)`
+    only, never the hash. `jantrik_app` reads
+    `token_hash` (the login is found through RLS in the institute the cookie names, so no new
+    definer function reads a hash before any context exists): a hash of 256 random bits opens
+    nothing. Exit: `WORKING` with `token_hash` left out (`src/exit/tables.ts`); audit entity
+    `kiosk_credential` and `kiosk_pairing` (a code made: who, which kiosk; never the code),
+    NOT_YET_LISTED in the retention list.
+  - **`kiosk_credentials_guard`** (review of #185, in the style of P1-J8k): a login is paired
+    (INSERT) only in a person's context, by an active OWNER or ADMIN of the institute who is its
+    `created_by_id`, active and unused (`KIOSK_LOGIN_MAKER`, `KIOSK_LOGIN_FRESH`); revoked once,
+    never back nor changed (`KIOSK_LOGIN_STAYS_REVOKED`), by the signed person naming themself
+    as an active OWNER or ADMIN (review round 2), a job naming no one, or the login itself naming
+    no one (`KIOSK_LOGIN_REVOKER`); a use
+    (`last_used_at`, `last_ip`) recorded by the login itself or a job (`KIOSK_LOGIN_USE`), and
+    never on an ended login, revoked or expired (`KIOSK_LOGIN_ENDED`). So an injection anywhere
+    in the institute plants no login and brings none back.
+  - **`kiosk_credential_active(revoked_at, last_used_at, created_at)`** (the owner's answer of
+    23 Dec 2026, migration `20261224090000_kiosk_login_idle`): the one rule for an active login,
+    not revoked and last used (or, never used, paired) within 30 days of `now()`, to the instant.
+    `KIOSK_LOGIN_IDLE_DAYS` in `@jantrik/shared` is the same number (`kiosk-login-idle.test.ts`
+    ties them). Plain SQL, `STABLE`, inlined where it is called; EXECUTE for `jantrik_app` and
+    `jantrik_ingest` only. Used by the two kiosk functions, the guard and the API. The state is
+    computed, never written: no job marks a login expired.
+  - **`kiosk_store_punches` and `kiosk_seen` read the login from the context**
+    (`app_current_kiosk_credential_id()`), never an argument: 9a's arguments, 9c's draft
+    overloads with `p_credential_id` dropped (as `jantrik_ingest`; EXECUTE for `jantrik_app`
+    only, pinned). A person's request: as in 9b-2. A kiosk login's request: its login must be an
+    active one (`kiosk_credential_active`: not revoked, used within 30 days) of that kiosk in the
+    context's institute, read under the kiosk's lock
+    (which switching the kiosk off and revoking a login take too): otherwise 42501
+    `KIOSK_LOGIN_REFUSED`. A job's context, or none: 42501 `KIOSK_NO_CONTEXT`. The rest of 9a's
+    bodies is unchanged.
 - Tests: `packages/db/test/devices-rls.test.ts`, `ingest-functions.test.ts`,
-  `device-log-import.test.ts`, `kiosk-punches.test.ts`; the table list and the ingest checks in
-  `schema-safety.test.ts`.
+  `device-log-import.test.ts`, `kiosk-punches.test.ts`, `kiosk-credentials-rls.test.ts`,
+  `kiosk-context.test.ts`, `kiosk-login-idle.test.ts`; the
+  table list and the ingest checks in `schema-safety.test.ts`.
 
 ### Staff attendance (step 11)
 
@@ -1625,7 +1702,8 @@ rounds 1 and 2 of #78 (not on main yet): a database that applied an earlier vers
   - **`accounts_settings`** (one per institute): `books_start_date`, `lock_date` (NULL or from the
     start), `updated_by_id`. Grants `SELECT, INSERT`, `UPDATE (books_start_date, lock_date,
 updated_by_id, updated_at)`. The start moves only while no voucher is live
-    (`ACCOUNTS_START_FIXED`).
+    (`ACCOUNTS_START_FIXED`). (Phase 2 item 7c adds `financial_year_start_month` and its column
+    grant: [below](#balance-sheet-and-cash-flow-phase-2-item-7c-docsaccountsmd).)
   - **`account_groups`**: names, kind, order, `system_key` (the default chart's). `UNIQUE
 (tenant_id, id, kind)` for the accounts' key. DELETE granted (an unused one).
   - **`accounts`**: `code` (`^[0-9A-Z][0-9A-Z.-]{0,11}$`, unique), names, `kind`, `group_id` →
@@ -1637,7 +1715,8 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
     key never change (`ACCOUNT_FIXED`); an asset, liability or equity account closes only at a
     balance of 0 (`ACCOUNT_NOT_EMPTY`; review round 2); an overdraft is taken back only while the
     account is at zero or more on every day (`ACCOUNT_OVERDRAWN`). `UPDATE` granted on `code`,
-    the names, `group_id`, `is_active`, `allow_overdraft` and `updated_at`.
+    the names, `group_id`, `is_active`, `allow_overdraft` and `updated_at` (phase 2 item 7c adds
+    `cash_flow_class`: [below](#balance-sheet-and-cash-flow-phase-2-item-7c-docsaccountsmd)).
   - **`account_funds`**: names, `is_general` (one per institute, never closed or restricted),
     `restricted` (never lifted: `ACCOUNT_FUND_RESTRICTION_PERMANENT`), `is_active` (closes only
     when its money is 0: `ACCOUNT_FUND_NOT_EMPTY`), order. Partial uniques: one General fund, one
@@ -2313,8 +2392,10 @@ they have). Forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE (tena
   partial unique `module_trial_requests_one_open` on `(tenant_id, module_key, module_off_since)`
   keeps one OPEN request per module and off-period. A request from before the module was switched
   on and off again does not block a new one, and the API no longer counts it. Grants: `SELECT, INSERT`
-  only: the institute cannot change or withdraw a request (closing one is the platform's, not
-  built). Export class `institute` (`module_key` reviewed); audit entity `module_trial_request` is
+  only: the institute cannot change or withdraw a request (closing one is the platform's: phase 2
+  item 7b gives `jantrik_platform` column SELECT, `UPDATE (status, updated_at)` and the policies
+  `platform_read` and `platform_update`, whose check allows only CLOSED; see Support tickets).
+  Export class `institute` (`module_key` reviewed); audit entity `module_trial_request` is
   NOT_YET_LISTED.
 - Tests: `self-serve-rls.test.ts`.
 
@@ -2595,6 +2676,201 @@ kind = 'PROBLEM' AND closed_at IS NULL` (the problems list). Grants `SELECT, INS
   Tests: `assets-rls.test.ts` (isolation, composite keys, grants, the one-resolution index, every
   CHECK); `schema-safety.test.ts` lists the five tables.
 
+### Support tickets (phase 2 item 7b, docs/platform.md → Support tickets)
+
+One migration, `20261219211115_support_tickets` (Tier C): the enums `support_ticket_category`
+(QUESTION, PROBLEM, DATA_FIX, BILLING, IDEA, OTHER), `support_ticket_status` (OPEN, WAITING,
+RESOLVED, CLOSED) and `support_message_author` (INSTITUTE, PLATFORM), two tenant tables, seven
+`platform_*` functions, and grants and policies for `jantrik_platform` on the two tables and on
+`module_trial_requests`. No other existing table gains a grant or policy
+(`platform-institutes.test.ts` pins the list). Forced RLS with the wrapped `tenant_isolation`
+policy and `UNIQUE (tenant_id, id)` on both; no DELETE grant anywhere.
+
+- **`support_tickets`**: `number` (≥ 1, `UNIQUE (tenant_id, number)`: the institute's next under
+  its advisory lock), `subject` (3–150, one line, trimmed, no control or direction character),
+  `category`, `status` (default OPEN), `opened_by_id` (global `users`), `last_message_at`,
+  `last_message_by`, `institute_seen_at`, `closed_at` (CHECK: set exactly when CLOSED). Indexes
+  `(tenant_id, status, last_message_at)` and `(status, last_message_at, id)` (the platform's
+  inbox). `jantrik_app`: `SELECT, INSERT` and `UPDATE (status, last_message_at, last_message_by,
+institute_seen_at, closed_at, updated_at)`; restrictive `institute_opener` (INSERT: the opener
+  is the signed-in person). `jantrik_platform`: column SELECT, `UPDATE (status, last_message_at,
+last_message_by, closed_at, updated_at)`, `platform_read` and `platform_update`. Trigger
+  `support_tickets_closed_final` (BEFORE UPDATE, every role; plain plpgsql, `search_path` pinned,
+  EXECUTE revoked from PUBLIC): a CLOSED ticket may change only `institute_seen_at` and
+  `updated_at` (`SUPPORT_TICKET_CLOSED`, check_violation).
+- **`support_ticket_messages`** (append-only: `created_at` only, no UPDATE grant for anyone):
+  `(tenant_id, ticket_id)` → `support_tickets`, `author`, `author_user_id` (INSTITUTE) or
+  `platform_admin_id` (PLATFORM): CHECK `support_ticket_messages_author`, exactly the one the
+  author names; `body` (1–5000, line breaks and tabs allowed, no other control character).
+  `jantrik_app`: column SELECT of every column but `platform_admin_id` (which admin wrote is
+  Jantrik's), INSERT, restrictive `institute_author` (INSTITUTE, no admin, the signed-in person). `jantrik_platform`: column SELECT and INSERT, `platform_read`,
+  `platform_insert` and restrictive `platform_author` (PLATFORM, an admin, no user).
+- **`module_trial_requests`** (phase 2 item 1): `jantrik_platform` gains column SELECT,
+  `UPDATE (status, updated_at)`, `platform_read`, and `platform_update` (`WITH CHECK (status =
+'CLOSED')`).
+- **Functions** (owned by `jantrik_platform`, EXECUTE for `jantrik_platform_app` only, each
+  calling `(SELECT app_current_platform_admin_id())` first, `search_path` pinned, keyset paging):
+  `platform_list_support_tickets`, `platform_support_open_count`, `platform_get_support_ticket`,
+  `platform_reply_support_ticket`, `platform_set_support_ticket_status`,
+  `platform_list_trial_requests`, `platform_close_trial_request`. Each write audits in both logs
+  in its transaction. The reply and the status change take the `updated_at` the admin's page
+  showed and raise `PLATFORM_STALE` when it differs under the row lock (every status change and
+  every reply); the reply checks its body as the CHECK does.
+- Exit: both INSTITUTE (`src/exit/tables.ts`; `platform_admin_id` excluded: which Jantrik staff
+  member wrote is Jantrik's). Audit entities `support_ticket`, `support_message` NOT_YET_LISTED.
+  Tests: `support-rls.test.ts` (isolation, grants, append-only, the author policies, every CHECK,
+  `jantrik_platform_app` reads no table, the functions); `schema-safety.test.ts` lists the two
+  tables and checks the seven functions.
+
+**Screenshots** (the owner's decision of 20 Dec 2026: up to 3 a ticket, images only, 5 MB each,
+private; Tier C). Two migrations: `20261220225322_stored_file_kind_support_screenshot` adds
+`SUPPORT_SCREENSHOT` to `stored_file_kind` alone (a new enum value cannot be used in the
+transaction that adds it); `20261220230000_support_screenshots` does the rest.
+
+- **`support_ticket_screenshots`** (tenant table, append-only: `SELECT, INSERT` for `jantrik_app`,
+  no UPDATE or DELETE for anyone): `(tenant_id, ticket_id)` → `support_tickets`,
+  `(tenant_id, ticket_id, message_id)` → `support_ticket_messages (tenant_id, ticket_id, id)` (a
+  new unique key there: the message is one of that ticket's), the kind-bound file
+  (`file_id`, `file_kind` always `SUPPORT_SCREENSHOT`, CHECK `support_ticket_screenshots_file_kind`
+  → `stored_files (tenant_id, id, kind)`; `UNIQUE (tenant_id, file_id, file_kind)`: a file is
+  attached once), `position` 1–3 (CHECK `support_ticket_screenshots_position`,
+  `UNIQUE (tenant_id, ticket_id, position)`: the ticket's limit across its messages). Forced RLS,
+  the wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)`; restrictive `institute_attacher`
+  (INSERT: only on an INSTITUTE message of that ticket written by the signed-in person, never
+  Jantrik's or a colleague's). `jantrik_platform`: SELECT and `platform_read`.
+- **`stored_files`** gains, for `jantrik_platform` only, `SELECT (id, tenant_id, kind, mime,
+bytes)` and the policy `platform_support_screenshot` (FOR SELECT: `kind = 'SUPPORT_SCREENSHOT'`
+  and a `support_ticket_screenshots` row attaches it). No other file of any institute, no hash,
+  size or creator, and no write. Its kind CHECKs gain `SUPPORT_SCREENSHOT` (a PNG or a JPEG of at
+  most 1 048 576 bytes), every other kind's rule word for word (NOT VALID, then validated).
+- **Functions:** `platform_get_support_screenshot(ticket_id, file_id, ip)` returns
+  `(mime, bytes)` only for a file attached to a message of that ticket (`PLATFORM_NOT_FOUND`
+  otherwise, writing nothing) and writes `SUPPORT_SCREENSHOT_VIEW` to `platform_audit_logs`
+  (the file, the ticket's id and number). It reads the ticket by its id first, then the file by
+  that institute's `(tenant_id, …)` keys, so a view never scans all institutes' screenshots
+  (review round 3); as every platform function: owned by
+  `jantrik_platform`, `(SELECT app_current_platform_admin_id())` first, `search_path` pinned,
+  REVOKE/GRANT (EXECUTE for `jantrik_platform_app` only) before OWNER TO.
+  `platform_get_support_ticket` is redefined as its owner (grants kept) to give each message its
+  `screenshots` (file ids in position order); nothing else of it changes.
+- Exit: `support_ticket_screenshots` INSTITUTE; the images are exported with the institute's other
+  stored files (`files/support-screenshot/`). Nothing deletes a ticket today; if tickets are ever
+  removed, their screenshots and the stored files go with them. Tests:
+  `support-screenshots-rls.test.ts` (isolation both ways, append-only grants, positions, the
+  kind-bound key, the attacher policy, what `jantrik_platform` sees of `stored_files`, the
+  function: the right ticket's file, another ticket's, another institute's, another kind, an
+  unattached screenshot, unknown ids, the session, the audit entry); `files-rls.test.ts` (the
+  kind's caps); `platform-institutes.test.ts` (the tables it may read: `stored_files` and
+  `support_ticket_screenshots` added); `schema-safety.test.ts` (the table and the function).
+
+### The recycle bin (phase 2 item 7a, docs/recycle-bin.md)
+
+Two migrations. `20261219112744_recycle_bin`: the enum `recycle_bin_kind` (QUESTION,
+QUESTION_PAPER, ROUTINE_VERSION) and one tenant table. No policy, grant, column or function of an
+existing table changes (the three deletes it keeps are ordinary module code).
+`20261220191100_recycle_bin_students` (the owner's decision of 20 Dec 2026): the enum value
+`STUDENT` only (`ALTER TYPE … ADD VALUE`, alone in its migration). A STUDENT item's `entity_id` is
+the deactivated student, its `snapshot.tables` is empty and `snapshot.undo` holds what the
+deactivation changed (the status before, its `deleted_at`, the released rolls): the `students` row
+is never copied and never deleted, so its purge removes the item only (`RECYCLE_BIN_TABLES.STUDENT`
+is empty).
+
+- **`recycle_bin_items`**: one deleted piece of work, kept 30 days. `kind`, `entity_id` (the
+  deleted root row: it comes back under its own id), `label` (1–200, trimmed, one line, no control
+  or direction-override characters), `summary` (a JSON object: the list's names and counts),
+  `snapshot` (a JSON object whose `tables` is an array: each table's rows as `to_jsonb`, parents
+  first, with the table's columns and their types at the delete), `held_file_ids` (uuid[], at most
+  10, no NULL: a question's picture), `deleted_by_id`, `deleted_at` (default
+  `transaction_timestamp()`), `purge_after` (default `now() + 30 days`; CHECK exactly
+  `deleted_at + 30 days`), `restored_at` and `restored_by_id` (both or neither, CHECK; never before
+  the delete). Forced RLS with the wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)` (also the
+  list's index: keyset by UUIDv7 id, newest first); partial unique `recycle_bin_items_one_live
+(tenant_id, kind, entity_id) WHERE restored_at IS NULL` (one live item per deleted row); indexes
+  `(tenant_id, purge_after)` (the purge) and on both user keys. Keys `ON DELETE RESTRICT`.
+- **Grants:** `SELECT, DELETE`; INSERT of every column **but** `deleted_at`, `purge_after`,
+  `restored_at` and `restored_by_id`, so the app cannot write an item's times (they are the
+  database's) nor insert one already restored; `UPDATE (restored_at, restored_by_id, updated_at)`
+  only.
+- **The restrictive policy `recycle_bin_purge_only`** (`AS RESTRICTIVE FOR DELETE`, every role):
+  a row may go only once `purge_after <= now()`, or when its institute is `DELETED` (X2b's purge).
+  So no request, job or bug removes an item before its 30 days: there is no "delete forever".
+- **The trigger `recycle_bin_items_update_guard`** (BEFORE UPDATE; plain plpgsql, not a definer,
+  `search_path` pinned, no EXECUTE for PUBLIC): an item's one update is its restore. A restored
+  item never changes again (`RECYCLE_BIN_RESTORED`); an update of one not restored must restore
+  it and change nothing but `restored_at`, `restored_by_id` and `updated_at`
+  (`RECYCLE_BIN_RESTORE_ONLY`). So no request or bug clears a restore or rewrites who restored it
+  and when. A trigger, not a restrictive UPDATE policy: a row lock (`SELECT … FOR UPDATE`, the
+  purge's and the restore's) is checked against UPDATE policies too, and the purge must still lock
+  a restored item. The table's owner (migrations; tests that age an item) is not bound (review
+  round 1 of #168). The restore's own check (`ALREADY_RESTORED`, under the row lock) comes first,
+  so a request never reaches the trigger's error.
+- Exit: INSTITUTE (`src/exit/tables.ts`); every snapshot table is INSTITUTE with no excluded or file
+  column (tested), so the export holds nothing a snapshot would not. Audit entity
+  `recycle_bin_item`, NOT_YET_LISTED in the retention list. The tables each kind keeps are
+  `RECYCLE_BIN_TABLES` (`src/recycle-bin/tables.ts`).
+- Tests: `recycle-bin-rls.test.ts` (isolation, the database's times, the exact grants, the policy
+  at 30 days ± 1 ms in one transaction and at 29 and 31 days as the app, a restored item kept to
+  its day, the update guard (a restore the app can neither skip, clear nor rewrite; a restored
+  item still lockable; the owner not bound; not a definer, its search_path pinned), the exact
+  policies, a DELETED institute's items deletable at once and an ARCHIVED one's not, the
+  one-live index, every CHECK; P2-7a.2: every key that cascades or sets NULL from a snapshot table comes
+  from a table of that kind's list, parents first, all INSTITUTE without excluded columns);
+  `schema-safety.test.ts` lists the table.
+
+### Balance sheet and cash flow (phase 2 item 7c, docs/accounts.md)
+
+One migration, `20261220010316_accounts_cash_flow_class`: the enum `cash_flow_class` (OPERATING,
+INVESTING, FINANCING) and one nullable column on the existing **`accounts`** table,
+`cash_flow_class` (NULL: the cash flow report's default rule for the account's kind and group).
+CHECK `accounts_cash_flow_class`: NULL on a book account (cash, bank, mobile money) and on the
+`OPENING_BALANCE` and `FUND_TRANSFERS` system accounts. `GRANT UPDATE (cash_flow_class) ON accounts
+TO jantrik_app`. No policy, trigger, function or other grant changes; the reports only read.
+Exit: unchanged (`accounts` is INSTITUTE). Tests: `accounts-rls.test.ts` (the CHECK for the app
+and the owner role, an insert with a book refused, another institute's row untouched, the exact
+UPDATE columns of `accounts`).
+
+The owner's decisions of 20 Dec 2026 add one more migration,
+`20261220154834_accounts_financial_year_start_month`: one column on the existing
+**`accounts_settings`** table, `financial_year_start_month` (`SMALLINT NOT NULL DEFAULT 7`: the
+financial year starts on the 1st of this month, July by default; the balance sheet splits the
+surplus at it), CHECK `accounts_settings_financial_year_start_month` (1–12), and `GRANT UPDATE
+(financial_year_start_month) ON accounts_settings TO jantrik_app`. The DEFAULT fills every existing
+row. No policy, trigger, function or other grant changes; the settings guard is unchanged (it
+checks only the start date). Exit: unchanged (`accounts_settings` is INSTITUTE). Tests:
+`accounts-rls.test.ts` (July by default; 1 and 12 set by the app; 0, 13 and NULL refused, the
+owner role too; another institute's row untouched; the exact UPDATE columns of
+`accounts_settings`).
+
+### Module keys for the CRM, library, transport and assets (docs/plans/phase2.md → Module keys)
+
+The owner's decision of 20 Dec 2026: the admission CRM, the library, transport and the asset
+register each get their own module key in place of CORE. Three migrations, Tier C; no table,
+policy, grant, role or column changes.
+
+- `20261220124920_module_keys_phase2`: `module_key` + `ADMISSION_CRM`, `LIBRARY`, `TRANSPORT`,
+  `ASSETS`, alone (a new enum value cannot be used in the transaction that adds it). A missing
+  `tenant_modules` row is "off". Never invoiced (`UNPRICED_MODULES`, P2-MK.2).
+- `20261220124930_platform_module_keys_phase2`: `platform_set_module` from its latest definition
+  (DIARY's, `20261207900200`) with the four added to the list, its body otherwise word for word
+  (CREATE OR REPLACE as `jantrik_platform` keeps its owner and grants). The rule of the lesson
+  evaluation's switch holds: every module of the latest definition is carried; no open branch
+  redefined it when this was written. `platform-institutes.test.ts` checks the list against
+  `PLATFORM_MODULES` and switches each of the four on and off for an institute made before them,
+  audited in both logs.
+- `20261222064700_module_keys_on_for_existing` (the owner's answer of 22 Dec 2026, P2-MK.3): a
+  data backfill, run once at deploy as `jantrik_platform` (`SET ROLE`, with the grants and
+  policies `platform_set_module` writes with; nothing added). Every institute not `DELETED` gets
+  an ON row (`enabled_at` now) for each of the four it has no row for; `ON CONFLICT DO NOTHING`
+  keeps a row already there, on or off, so a second run does nothing. Each row inserted is audited
+  as the platform's switch audits one: `platform_audit_logs` (`actor` CLI, no admin,
+  `details.via` "migration") and the institute's `audit_logs` (no actor). A fresh database has no
+  institute then (the seeds turn the four on). A migration cannot bump the API's Redis modules
+  cache, so the same release reads a new cache generation (`ACCESS_CACHE_GENERATION` 3): no list
+  cached before the deploy is used. The previous release cannot read the new rows (its client does
+  not know the four values), so the API and worker stop before `migrate` (deploy.md → Upgrades).
+  Tested by
+  `module-keys-backfill.test.ts` (the file's SQL, in a rolled-back owner transaction).
+
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
 One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and
@@ -2778,11 +3054,14 @@ opens (`packages/db/src/tenancy/isolation.ts`):
   MANUAL one. The API returns a NULL updater like a staff member without a profile (no name, and
   an empty id), with `updatedByDevice: true`. A person's change to a record makes that record
   MANUAL; a DEVICE register they edit stays DEVICE and gets them as its updater.
-- **Don't backfill tenant rows in a migration.** Migrations run as `jantrik_owner`, and FORCE RLS
-  hides every tenant row from it, so an `INSERT … SELECT FROM tenants` silently inserts nothing.
-  Create per-tenant rows in `provisionTenant()`, and give existing tenants defaults in code
+- **Don't backfill tenant rows in a migration** as `jantrik_owner`: FORCE RLS hides every tenant
+  row from it, so an `INSERT … SELECT FROM tenants` silently inserts nothing. Create per-tenant
+  rows in `provisionTenant()`, and give existing tenants defaults in code
   (e.g. `AttendanceSettingsService.load()` falls back to the institute type's defaults until
-  an admin saves the settings).
+  an admin saves the settings). The one exception so far is a platform table that the platform
+  role may already write for every institute: `SET ROLE jantrik_platform` with its existing
+  policies and grants (nothing added), with a test that runs the migration's SQL and checks the
+  rows (`20261222064700_module_keys_on_for_existing`, `module-keys-backfill.test.ts`).
 - **A new CHECK on an existing tenant table is checked against every row** (RLS does not apply
   to that scan), so it fails on rows that break it. When it failed here (part 5, on the test
   database), the statements before the error had stayed applied: the old constraint was dropped
@@ -2794,6 +3073,13 @@ opens (`packages/db/src/tenancy/isolation.ts`):
 - **SMS dedupe:** `sms_logs` has a partial unique index on `(tenant_id, dedupe_key)`, so one key
   (e.g. `absent:<student_id>:<date>`) can produce at most one SMS per tenant, ever. Rows held back
   by the daily cap keep their key too.
+- **A column change on a recycle bin table** (phase 2 item 7a, docs/recycle-bin.md): adding,
+  renaming or dropping a column of any of the 7 snapshot tables (`RECYCLE_BIN_TABLES`:
+  `questions`, `question_papers`, `question_paper_items`, `question_paper_sets`,
+  `routine_versions`, `routine_periods`, `routine_entries`), or changing its type, makes the bin's
+  items of that kind unrestorable (409 `RESTORE_SCHEMA_CHANGED`) until they are purged, for up to
+  30 days. Plan such a change (when the bin holds few of them, and say so to the institutes), or
+  add a snapshot upgrader for the kind in the same change.
 - CHECK constraints, RLS, grants and functions live in hand-written SQL migrations. Partial unique
   indexes are declared in the Prisma schema (`partialIndexes` preview feature), so Prisma knows
   about them and won't try to drop them.

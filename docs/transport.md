@@ -2,8 +2,10 @@
 
 **In scope:** the owner approved transport on 20 Dec 2026 (CLAUDE.md, #172).
 
-Module `CORE` (no new module key: that would be Tier C, P2-5.1). Plan and decisions P2-5.1 to
-P2-5.9: [plans/phase2.md](plans/phase2.md) → "Item 5. Transport". API:
+Module `TRANSPORT`: its own key since the owner's decision of 20 Dec 2026
+([plans/phase2.md](plans/phase2.md) → Module keys, P2-MK.5), switched on by the platform and free
+for now. Plan and decisions P2-5.1 to P2-5.9: [plans/phase2.md](plans/phase2.md) → "Item 5.
+Transport". API:
 [`apps/api/src/transport`](../apps/api/src/transport). Web:
 [`apps/web/src/app/(app)/transport`](<../apps/web/src/app/(app)/transport>) and
 [`apps/web/src/components/transport`](../apps/web/src/components/transport). Rules, views and
@@ -75,7 +77,7 @@ route, driver contact. No fees link yet."
 
 ## Screens
 
-One sidebar item, "পরিবহন" / "Transport" (group Academic, CORE, every staff role).
+One sidebar item, "পরিবহন" / "Transport" (group Academic, module TRANSPORT, every staff role).
 
 - `/transport`: the routes with their vehicle, stops, riders and seats taken (in red when over);
   OWNER/ADMIN add a route (and land on its page).
@@ -96,10 +98,15 @@ One sidebar item, "পরিবহন" / "Transport" (group Academic, CORE, ever
   times, the vehicle and driver, since when, and the earlier routes. Its own chunk.
 - The guardian's dashboard: a transport line on the child's card (route, stop, times, vehicle,
   driver and helper to call). Its own chunk; nothing for a child who does not ride.
+- **While TRANSPORT is off:** every route below answers 403 "Module not enabled" (the guardian's
+  card too); the sidebar has no "পরিবহন" item and every `/transport` page shows the locked-module
+  page to a staff role (the owner may ask Jantrik for a trial); a student's page has no transport
+  card and a guardian's child card no transport line. Nothing is deleted: on again, the vehicles,
+  routes, stops and rides are as they were. The institute's full export still has the tables.
 
 ## API
 
-All under `@RequireModule('CORE')`.
+All under `@RequireModule('TRANSPORT')`, the guardian's route too.
 
 Every staff role: `GET /transport/vehicles`, `GET /transport/routes`, `GET /transport/routes/:id`,
 `GET /transport/students/:id`. OWNER/ADMIN: `POST /transport/vehicles`,
@@ -149,7 +156,6 @@ transport: the Playwright spec assigns him.
 ## Left for later
 
 - **The fees link** (a transport fee per route or stop): money, Tier C.
-- **A TRANSPORT module key** and the platform's switch: Tier C (P2-5.1).
 - **GPS or live tracking**, **SMS to guardians**, **bus attendance**, **trips with dates**,
   **fuel and maintenance** (money), **driver accounts** (P2-5.9).
 - **Moving one student from the route page** in one step (today: add them on the other stop,

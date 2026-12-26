@@ -38,6 +38,11 @@ const NOT_DOWNLOADS: { file: string; code: string; why: string }[] = [
     why: 'stored images (StoredMime: JPEG, PNG or WebP, re-encoded on upload), behind a token',
   },
   {
+    file: 'platform/platform-support.ts',
+    code: 'res.type(shot.mime)',
+    why: "a support ticket's screenshot (re-encoded PNG or JPEG) for Jantrik, behind its session",
+  },
+  {
     file: 'admission/admission.module.ts',
     code: 'res.type(photo.mime)',
     why: "an applicant's photo (re-encoded JPEG), behind a token",

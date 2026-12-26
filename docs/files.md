@@ -30,11 +30,19 @@ Never the uploaded file. `ImageService` (`apps/api/src/files/image.service.ts`, 
 4. never copies metadata: EXIF (with GPS), ICC, XMP and comments are gone.
 
 At most two images are processed at once per API process; at most 8 more wait (more get 503
-`IMAGE_BUSY`), and a freed slot goes straight to the next one. sharp's own timer stops a decode or
-an encode after 10 s (422 `IMAGE_TIMEOUT`).
+`IMAGE_BUSY`), and a freed slot goes straight to the next one. sharp's own timer stops a decode
+after 10 s (422 `IMAGE_TIMEOUT`); it cannot stop an encode of pixels already decoded. A support
+screenshot (the largest box) also has a total deadline of 8 s (`SCREENSHOT_DEADLINE_MS`, review
+round 3 of #169): no encode starts once it is spent, nor one that the same format's last try says
+would end past it (then 422 `IMAGE_TIMEOUT`, nothing stored); its JPEG steps are 85, 65 and 45, and
+a smaller try whose bytes would still be 1.25 times the cap is skipped. A 2400 × 2400 noise JPEG
+took 15–18 s before and now gets 422 in 6–7.5 s; a photo of a screen still fits (about 4 s), a
+phone screenshot stays a PNG (0.2 s).
 
 **Uploads in flight** (`UploadGuard`, before multer reads a byte): at most 16 per API process and
-2 per person; more get 503 `IMAGE_BUSY` at once. The slot is given back when the response closes,
+2 per person; more get 503 `IMAGE_BUSY` at once. A support ticket's multipart request
+(`ScreenshotsUploadGuard`, up to 3 screenshots) weighs 3 of the process's 16 and 1 of the
+person's 2; its JSON form takes none. The slot is given back when the response closes,
 however it ends (or after 5 minutes at the latest); a client already gone when the guard runs gets
 no slot. A body not received within 60 s is dropped.
 
@@ -48,16 +56,17 @@ decoding anything. The browser also shrinks a chosen image to 1600 px on the lon
 (`apps/web/src/lib/image-shrink.ts`: JPEG 0.85 for photos, PNG otherwise; the original when the
 browser cannot decode it or the copy is not smaller), so a phone photo is about 300 KB.
 
-| Kind              | Stored as                         | Cap    | Box         | Used by                                |
-| ----------------- | --------------------------------- | ------ | ----------- | -------------------------------------- |
-| `STUDENT_PHOTO`   | JPEG (transparency on white)      | 200 KB | 600 × 800   | the student's page, report cards       |
-| `APPLICANT_PHOTO` | JPEG                              | 200 KB | 600 × 800   | P3 (online admission)                  |
-| `LOGO`, `SEAL`    | PNG, or WebP when a PNG won't fit | 100 KB | 512 × 512   | the institute profile                  |
-| `SIGNATURE`       | PNG                               | 100 KB | 600 × 240   | the institute profile (the head)       |
-| `DOCUMENT_ASSET`  | JPEG, PNG or WebP                 | 256 KB | —           | P8: a template's artwork (upload: P8b) |
-| `BAZAR_MEMO`      | JPEG (transparency on white)      | 256 KB | 1600 × 1600 | a bazar entry's memo photo (item 8)    |
-| `DIARY_IMAGE`     | JPEG (transparency on white)      | 250 KB | 1600 × 1600 | a diary entry's photo (item 11, DI-1)  |
-| `QUESTION_IMAGE`  | PNG, or JPEG when a PNG won't fit | 250 KB | 1600 × 1600 | a question's diagram (phase 2 item 2a) |
+| Kind                 | Stored as                         | Cap    | Box         | Used by                                |
+| -------------------- | --------------------------------- | ------ | ----------- | -------------------------------------- |
+| `STUDENT_PHOTO`      | JPEG (transparency on white)      | 200 KB | 600 × 800   | the student's page, report cards       |
+| `APPLICANT_PHOTO`    | JPEG                              | 200 KB | 600 × 800   | P3 (online admission)                  |
+| `LOGO`, `SEAL`       | PNG, or WebP when a PNG won't fit | 100 KB | 512 × 512   | the institute profile                  |
+| `SIGNATURE`          | PNG                               | 100 KB | 600 × 240   | the institute profile (the head)       |
+| `DOCUMENT_ASSET`     | JPEG, PNG or WebP                 | 256 KB | —           | P8: a template's artwork (upload: P8b) |
+| `BAZAR_MEMO`         | JPEG (transparency on white)      | 256 KB | 1600 × 1600 | a bazar entry's memo photo (item 8)    |
+| `DIARY_IMAGE`        | JPEG (transparency on white)      | 250 KB | 1600 × 1600 | a diary entry's photo (item 11, DI-1)  |
+| `QUESTION_IMAGE`     | PNG, or JPEG when a PNG won't fit | 250 KB | 1600 × 1600 | a question's diagram (phase 2 item 2a) |
+| `SUPPORT_SCREENSHOT` | PNG, or JPEG when a PNG won't fit | 1 MB   | 2400 × 2400 | a support ticket's screenshot (7b)     |
 
 The caps are in `packages/shared/src/files.ts` (`FILE_LIMITS`) and again in the database
 (`stored_files_size`, `stored_files_mime`), so a bug in the code cannot store more.
@@ -142,6 +151,15 @@ Entity routes only; there is no `/files/:id`.
   to 45). `PUT /question-bank/questions/:id/picture` is an `@OwnTransaction()` upload; replacing
   or removing the picture deletes the old file in the same transaction, and so does deleting the
   question.
+- **Support screenshots** (`SUPPORT_SCREENSHOT`, the owner's decision of 20 Dec 2026,
+  [platform.md](platform.md) → Support tickets): up to 3 a ticket, sent with a new ticket or a
+  reply (multipart, the field `screenshots`, each at most 5 MB; the browser sends them as chosen,
+  unshrunk, so the text in them stays readable). `support_ticket_screenshots` binds each to its
+  message (kind-bound foreign key, positions 1–3 a ticket, append-only: no UPDATE or DELETE
+  grant, so the file can never be deleted while the ticket exists). Served by
+  `GET /support/tickets/:id/screenshots/:fileId` (OWNER, ADMIN) and, for Jantrik, only through
+  `platform_get_support_screenshot` (each view audited). The one stored file kind the platform
+  can read, and only when attached to a ticket.
 
 ## Backups and size
 
