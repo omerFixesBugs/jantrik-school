@@ -245,6 +245,16 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   question_papers: institute,
   question_paper_items: institute,
   question_paper_sets: institute,
+  // Exam tools part 3a: the OMR keys (per exam subject, MCQ part and set) and the students' answers
+  // confirmed into the MCQ marks (no picture, ET-5).
+  omr_keys: {
+    class: 'INSTITUTE',
+    reviewed: { part_key: "the exam subject's MCQ part it is for (MCQ, P1_MCQ…)" },
+  },
+  omr_scans: {
+    class: 'INSTITUTE',
+    reviewed: { part_key: "the exam subject's MCQ part the answers are for (MCQ, P1_MCQ…)" },
+  },
   exams: institute,
   exam_classes: {
     class: 'INSTITUTE',

@@ -95,6 +95,9 @@ describe('schema safety net', () => {
         'question_papers',
         'question_paper_items',
         'question_paper_sets',
+        // Exam tools part 3a: OMR keys and the answers confirmed into the marks.
+        'omr_keys',
+        'omr_scans',
         'exams',
         'exam_classes',
         'exam_subjects',

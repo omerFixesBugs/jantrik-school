@@ -14,7 +14,7 @@ import {
   type QuestionPaperStatus,
   type QuestionPaperView,
 } from '@jantrik/shared';
-import { FileTextIcon, LockIcon, PencilLineIcon, PlusIcon } from 'lucide-react';
+import { FileTextIcon, LockIcon, PencilLineIcon, PlusIcon, ScanLineIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -22,7 +22,7 @@ import { useState } from 'react';
 import { EmptyState } from '@/components/fees/setup/kit';
 import { Field, SectionCard, SelectField, TextField } from '@/components/form-kit';
 import { Pill } from '@/components/kit/pill';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -132,6 +132,19 @@ export function QuestionPapers() {
                     </ul>
                   )}
                 </div>
+                {s.parts.some((p) => p.kind === 'MCQ') && (
+                  // OMR sheets (exam tools part 3a): the MCQ part's keys, results and print.
+                  <ButtonLink
+                    href={`/exams/${exam.id}/omr?subject=${s.examSubjectId}`}
+                    variant="outline"
+                    size="sm"
+                    className="self-start"
+                    data-testid="papers-omr"
+                  >
+                    <ScanLineIcon aria-hidden />
+                    {t('omr')}
+                  </ButtonLink>
+                )}
                 {s.parts.length > 0 && (
                   <Button
                     variant="outline"
