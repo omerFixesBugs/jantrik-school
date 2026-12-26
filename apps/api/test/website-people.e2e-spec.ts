@@ -2,6 +2,7 @@ import { withTenant } from '@jantrik/db';
 import type {
   WebsiteOwnPagesView,
   WebsiteOwnPageView,
+  WebsitePageSummary,
   WebsitePeopleView,
   WebsitePersonView,
   WebsitePictureView,
@@ -105,6 +106,8 @@ describe('website builder, phase 2a: people and own pages', () => {
       nameBn: string | null;
       roles: ('TEACHER' | 'ACCOUNTANT')[];
       designation?: { bn: string; en: string | null };
+      /** Left payroll on this day (YYYY-MM-DD). */
+      leftOn?: string;
     },
   ) => {
     const m = await addMember(h, school.tenantId, { roles: opts.roles, name: opts.name });
@@ -121,7 +124,9 @@ describe('website builder, phase 2a: people and own pages', () => {
             employeeCode: `E${Math.floor(Math.random() * 1e6)}`,
             designationBn: opts.designation.bn,
             designationEn: opts.designation.en,
-            joinedOn: new Date('2026-01-01'),
+            joinedOn: new Date('2020-01-01'),
+            leftOn: opts.leftOn ? new Date(opts.leftOn) : null,
+            status: opts.leftOn ? 'LEFT' : 'ACTIVE',
             createdById: school.adminUserId,
           },
         });
@@ -333,13 +338,43 @@ describe('website builder, phase 2a: people and own pages', () => {
       newValues: { group: 'TEACHER', staffProfileId: rahima.profileId },
     });
     expect(JSON.stringify(await audits(person.id))).not.toContain(rahima.phone.slice(-10));
+    // Only a current payroll row gives a designation: one who left payroll has none; one who
+    // leaves later still has it.
+    const left = await staffMember(s, {
+      name: 'Left',
+      nameBn: 'বিদায়ী',
+      roles: ['TEACHER'],
+      designation: { bn: 'সাবেক শিক্ষক', en: null },
+      leftOn: '2021-06-30',
+    });
+    const leaving = await staffMember(s, {
+      name: 'Leaving',
+      nameBn: 'শিগগির বিদায়',
+      roles: ['TEACHER'],
+      designation: { bn: 'জ্যেষ্ঠ শিক্ষক', en: null },
+      leftOn: '2099-12-31',
+    });
+    const later = (await admin().get('/website/people/staff').expect(200))
+      .body as WebsiteStaffOption[];
+    expect(later.find((o) => o.staffProfileId === left.profileId)?.designation).toEqual({
+      bn: '',
+      en: '',
+    });
+    expect(later.find((o) => o.staffProfileId === leaving.profileId)?.designation).toEqual({
+      bn: 'জ্যেষ্ঠ শিক্ষক',
+      en: '',
+    });
+    const leftPerson = (
+      await admin().post(`/website/people/from-staff/${left.profileId}`).expect(201)
+    ).body as WebsitePersonView;
+    expect(leftPerson.designation).toEqual({ bn: '', en: '' });
   });
 
   it('at most 200 people a site (P2-8c.24)', async () => {
     const full = await school();
     await withTenant(h.prisma, full.tenantId, (tx) =>
       tx.websitePerson.createMany({
-        data: Array.from({ length: 199 }, (_, i) => ({
+        data: Array.from({ length: 198 }, (_, i) => ({
           tenantId: full.tenantId,
           group: 'STAFF' as const,
           nameBn: `কর্মী ${i}`,
@@ -350,12 +385,32 @@ describe('website builder, phase 2a: people and own pages', () => {
       }),
     );
     await newPerson({ group: 'TEACHER', name: { bn: 'শেষজন' } }, api(h, full.admin));
+    const teacher = await staffMember(full, {
+      name: 'Last',
+      nameBn: 'শেষ শিক্ষক',
+      roles: ['TEACHER'],
+    });
+    const added = (
+      await api(h, full.admin).post(`/website/people/from-staff/${teacher.profileId}`).expect(201)
+    ).body as WebsitePersonView;
     const over = await api(h, full.admin).post('/website/people', {
       group: 'TEACHER',
       name: { bn: 'আরও একজন' },
     });
     expect(over.status).toBe(409);
     expect(over.body).toMatchObject({ code: 'PEOPLE_FULL', max: 200 });
+    // On a full site, one already on the website is still "already added", not "full".
+    const again = await api(h, full.admin).post(`/website/people/from-staff/${teacher.profileId}`);
+    expect(again.status).toBe(409);
+    expect(again.body).toMatchObject({ code: 'STAFF_ADDED', personId: added.id });
+    const another = await staffMember(full, {
+      name: 'Next',
+      nameBn: 'পরের জন',
+      roles: ['TEACHER'],
+    });
+    const full2 = await api(h, full.admin).post(`/website/people/from-staff/${another.profileId}`);
+    expect(full2.status).toBe(409);
+    expect(full2.body.code).toBe('PEOPLE_FULL');
   });
 
   it('own pages: path rules, one per path, at most 10, deleted; the fixed pages never', async () => {
@@ -535,6 +590,49 @@ describe('website builder, phase 2a: people and own pages', () => {
       tx.staffProfile.findMany({ select: { phone: true } }),
     );
     for (const { phone } of phones) expect(JSON.stringify(snap)).not.toContain(phone.slice(-10));
+  });
+
+  it('a site made before 2a gets the people page at the end of its menu, shown (P2-8c.25)', async () => {
+    const old = await school();
+    // Phase 1's six pages, as a site saved them: the gallery out of the menu, one title edited.
+    const phase1 = ['HOME', 'ABOUT', 'ADMISSION', 'NOTICES', 'GALLERY', 'CONTACT'] as const;
+    await withTenant(h.prisma, old.tenantId, (tx) =>
+      tx.websitePage.createMany({
+        data: phase1.map((kind, i) => ({
+          tenantId: old.tenantId,
+          kind,
+          titleBn: kind === 'ABOUT' ? 'আমাদের ইতিহাস' : `পাতা ${i}`,
+          blocks: [],
+          sortOrder: i,
+          inMenu: kind !== 'GALLERY',
+        })),
+      }),
+    );
+    const pages = (await api(h, old.admin).get('/website/pages').expect(200))
+      .body as WebsitePageSummary[];
+    expect(pages.map((p) => p.kind)).toEqual([...phase1, 'PEOPLE']);
+    expect(pages.at(-1)).toMatchObject({
+      kind: 'PEOPLE',
+      sortOrder: 6,
+      inMenu: true,
+      edited: false,
+    });
+    expect(pages.find((p) => p.kind === 'ABOUT')?.title.bn).toBe('আমাদের ইতিহাস');
+    expect(pages.find((p) => p.kind === 'GALLERY')?.inMenu).toBe(false);
+    const settings = (await api(h, old.owner).get('/website/settings').expect(200))
+      .body as WebsiteSettingsView;
+    expect(settings.menu).toEqual([
+      { kind: 'ABOUT', ownPageId: null, inMenu: true },
+      { kind: 'ADMISSION', ownPageId: null, inMenu: true },
+      { kind: 'NOTICES', ownPageId: null, inMenu: true },
+      { kind: 'GALLERY', ownPageId: null, inMenu: false },
+      { kind: 'CONTACT', ownPageId: null, inMenu: true },
+      { kind: 'PEOPLE', ownPageId: null, inMenu: true },
+    ]);
+    // Made once: a second read adds nothing.
+    const again = (await api(h, old.admin).get('/website/pages').expect(200))
+      .body as WebsitePageSummary[];
+    expect(again).toHaveLength(7);
   });
 
   it("another institute's people and own pages are invisible", async () => {
