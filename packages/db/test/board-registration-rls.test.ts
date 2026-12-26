@@ -428,6 +428,9 @@ describe('board registration RLS', () => {
     });
     await vi.waitFor(() => expect(firstXid).not.toBe(''), { timeout: 10_000 });
     const second = addCandidate(a, { studentId: a.students[1]!, serialNo: 1 });
+    // Its expected failure is watched from the start: it can reject while the test still awaits the
+    // first transaction, and a rejection with no handler yet is an unhandled error in Vitest.
+    const secondFails = expect(second).rejects.toThrow(/unique|duplicate/i);
     // The second insert waits on the first transaction.
     await vi.waitFor(
       async () => {
@@ -443,7 +446,7 @@ describe('board registration RLS', () => {
     );
     release();
     await first;
-    await expect(second).rejects.toThrow(/unique|duplicate/i);
+    await secondFails;
     const rows = await inTenant(a, (tx) => tx.boardCandidate.findMany());
     expect(rows.map((r) => [r.studentId, r.serialNo])).toEqual([[a.students[0], 1]]);
     await clearCandidates(a);
