@@ -98,3 +98,4 @@ walked through and marked `verified`.
 | [নতুন শিক্ষার্থী ভর্তি](bn/students-new.md)       | `/students/new`                                                                                         |
 | [শিক্ষার্থীর প্রোফাইল](bn/students-profile.md)    | `/students/[id]`                                                                                        |
 | [শিক্ষার্থীর তালিকা](bn/students.md)              | `/students`                                                                                             |
+| [ওয়েবসাইট](bn/website.md)                        | `/website`, `/website/pages/[kind]`, `/website/posts`, `/website/gallery`, `/website/settings`          |
