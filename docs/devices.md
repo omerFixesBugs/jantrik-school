@@ -898,7 +898,8 @@ staff member taps their RFID card ([Cards](#cards)) and the tap becomes a punch 
 device, processed like any received punch (arrival, entry SMS, the DEVICE register, staff days).
 Phase 2 item 9 ([plans/phase2.md](plans/phase2.md) → Item 9, P2-9.6 to P2-9.14): 9a stores the
 punches (below, "Kiosk punches"), 9b-2a is the API and the kiosk device, 9b-2b the page, the
-picker, tap to assign and the demo kiosk; 9c a kiosk login without a person.
+picker, tap to assign and the demo kiosk; 9c a kiosk login without a person (below, "Kiosk
+login").
 
 **The kiosk device.** The new-device form's "How it connects" offers **Card kiosk (USB reader on a
 PC or tablet)**: name, gate, direction; no brand and no serial number
@@ -1123,8 +1124,9 @@ device ID and active cards, plus this year's sections, the card format and the c
 - Add it on the devices page (Add a device, then Card kiosk), plug a USB card reader into the PC
   or tablet, open the kiosk and press Start. Check the reader first with Test reader on the Cards
   page.
-- **A dedicated STAFF account per kiosk** is advised: it can run the kiosk and nothing of the
-  attendance pages, and a kiosk's limits count per operator.
+- **A tablet login** (below, "Kiosk login") runs a kiosk without any account. Run by a person
+  instead, **a dedicated STAFF account per kiosk** is advised: it can run the kiosk and nothing of
+  the attendance pages, and a kiosk's limits count per operator.
 - **PC:** start Chrome in kiosk mode on that page, e.g.
   `chrome --kiosk https://<your Jantrik address>/attendance/kiosk/<id>`, so nothing else shows if
   someone leaves the page. **Android tablet:** use screen pinning (Settings → Security → App
@@ -1132,6 +1134,99 @@ device ID and active cards, plus this year's sections, the card format and the c
   on while it runs.
 - **Demo:** Shapla has a BOTH kiosk "Office card kiosk" (অফিসের কার্ড কিয়স্ক, gate অফিস), never
   opened ([demo-accounts.md](demo-accounts.md) → Devices).
+
+### Kiosk login
+
+9c (Tier C, a draft the owner merges; [plans/phase2.md](plans/phase2.md) → P2-9.12 and P2-9.18):
+a tablet at the gate runs the kiosk with its **own login**, not anyone's account. The kiosk's menu
+on the devices page has **Tablet logins** (OWNER and ADMIN).
+
+- **Pairing.** Pair a tablet: a name for it (one plain line, up to 60), then a code of **12
+  characters of Crockford base32** (about 60 bits: digits and upper-case letters without I, L, O
+  and U), shown large as three groups of four (`ABCD-EFGH-JKMN`) with its countdown, its link
+  `/kiosk/pair#<code>` and that link as a QR. It works **once**, for **10 minutes**; a new code
+  replaces the kiosk's last. On the tablet, open the link (or scan the QR), or open `/kiosk/pair`
+  and type the code: any case, hyphens and spaces ignored, Bangla digits read as digits, I and L
+  as 1, O as 0. The link carries the code in its fragment, which never reaches a server or its
+  logs, and the page takes it out of the address bar at once. The dialog then says when the code
+  was used and by which tablet, or that it expired unused, or that it ended (a newer code, the
+  kiosk switched off, or refused when used). At most **5 active logins** a kiosk (409
+  `KIOSK_LOGIN_LIMIT`: revoke one first); an expired login (below) takes no room. **Any change to
+  the kiosk** (switched off, renamed) voids its open codes (the owner's answer of 23 Dec).
+- **Why 12 characters, not 8 digits** (review of 9c, round 3; a deviation from P2-9.12): a code
+  typed on a tablet names no institute, so 8 digits would need either a cap on wrong codes for
+  everyone (one stranger locks every institute out) or ending a code after wrong tries (anyone can
+  aim that at one institute). 60 bits need neither: wrong codes are **only throttled per
+  address**, 10 in 10 minutes for an IPv4 address or an IPv6 /64, 30 for a /56 and 100 for a /48
+  (429 `KIOSK_PAIR_WAIT`, a right code included, which is then not spent). The limit check, the
+  code's lookup and the counts are one Redis script, so guesses sent at once count one by one. A
+  wrong code never ends or refuses a pending one.
+- **Using a code** (`POST /api/kiosk/pair {code}`, no session): the login is made in the code's
+  institute, signed as the admin who made the code, who must still be an active OWNER or ADMIN
+  there; the institute open (ACTIVE or TRIAL) with ATTENDANCE on; the kiosk active, **unchanged
+  since the code was made** (its `updated_at`: switched off and on again, or renamed, refuses the
+  code even if Redis lost the switch-off's cleanup) and with room for another login. Otherwise 403
+  `KIOSK_PAIR_REFUSED` (the code is spent: make a new one). Audited as `kiosk_credential` CREATE
+  by the code's maker, with the tablet's address. Making the code is audited too
+  (`kiosk_pairing`: who, which kiosk, until when; never the code). A tablet paired again sends
+  its old cookie: that login is given up at once (revoked by itself, shown as "revoked
+  automatically", audited `PAIRED_AGAIN`). If Redis fails after the login is made, the tablet
+  still gets its cookie (the dialog may then not show the code as used).
+- **The tablet's login** is a random 256-bit token in the cookie `jantrik_kiosk` (HttpOnly,
+  Secure, SameSite=Strict, host-only, `Path=/api/kiosk`, 400 days, set again by every config and
+  heartbeat), `<institute id>.<token>`; only the token's SHA-256 is stored. It reaches only the
+  kiosk's routes below ([auth.md](auth.md) → Kiosk logins).
+- **Its routes**, the 9b-2 service with the kiosk taken from the login, each request with
+  `X-Jantrik-Client: kiosk`: `GET /kiosk/config` (the kiosk's config and the login's id and
+  name), `POST /kiosk/taps`, `POST /kiosk/seen`, `GET /kiosk/photo/:ticket`. Limits: 300 requests
+  a minute per address (an IPv6 one by its /64) before any lookup; the kiosk's 120 requests a
+  minute; the login's 60 taps a minute and 600 an hour (each tap counts; 429
+  `KIOSK_TOO_MANY_TAPS`).
+- **Unused for 30 days, a login stops working** (the owner's answer of 23 Dec 2026): its last use
+  is `last_used_at`, or when it was paired if it was never used. To the tablet it looks exactly
+  like a revoked one (401: "pair this tablet again"). A tablet in use never expires: its use is
+  written at most every 5 minutes, and each write moves the 30 days on. The edge is inclusive:
+  exactly 30 days after its last use a login still works, one second later it does not (`>=` in
+  `kiosk_credential_active`; `kiosk-login-idle.test.ts` pins it). The database enforces it
+  on its own: `kiosk_credential_active(revoked_at, last_used_at, created_at)` is the one rule, in
+  `kiosk_store_punches`, `kiosk_seen` and the API's every read of the login, and an expired login
+  records no use, so nothing brings it back ([database.md](database.md) → kiosk_credentials).
+  `KIOSK_LOGIN_IDLE_DAYS` (shared) says the same number. The state is computed: no job marks
+  anything. The dialog shows such a login as **"Expired (not used for 30 days)"**, never active;
+  revoking it still works and is audited. Once the kiosk has a login paired after it expired (the
+  tablet paired again), the list leaves the expired one out (the owner's answer of 24 Dec 2026):
+  only the list, in the API's `KioskLoginService.list`: nothing is revoked or audited, the limit
+  is unchanged, and a revoked login is always listed.
+- **The lock**: 30 unknown cards from one login in 10 minutes pause that login for 10 minutes
+  (429 `KIOSK_SLOW_DOWN`), and the devices page and the dashboard show a `KIOSK_LOCKED` alert
+  ("tablet paused after many unknown cards") for 24 hours, while the login is active: kept in
+  Redis (the refused request rolls back), no queue, no SMS.
+- **Revoking**: on the dialog, at once (the database refuses the login from its next request, and
+  a Redis list refuses it before any database work), audited. It waits for a batch of taps in
+  flight on the kiosk (the kiosk's row lock), so none is stored after it. **Switching the kiosk off revokes
+  all its logins** and ends its pending code; switched on again, they stay revoked (pair again).
+  A revoked tablet's page stops: "pair this tablet again". Taps still waiting on it are **not
+  sent**, not even after it is paired again (its queue is the old login's): a revoked tablet may
+  be a stolen one (the owner's answer of 23 Dec). So the confirm, for revoking a tablet and for
+  switching its kiosk off, says that taps still waiting on it will not be sent, may be lost, and
+  need entering by hand. `last_used_at` and `last_ip` are written at most every 5 minutes. A tablet's
+  requests are signed in the database as that kiosk login, never as a job of ours, so no check
+  that trusts our jobs trusts a tablet ([database.md](database.md) → The request context).
+- **The pages**: `/kiosk/pair` and `/kiosk` ([`kiosk-pair-screen.tsx`](../apps/web/src/components/kiosk/kiosk-pair-screen.tsx),
+  [`kiosk-login-screen.tsx`](../apps/web/src/components/kiosk/kiosk-login-screen.tsx)): no app
+  shell, no account, no user menu; `/kiosk` is the 9b-2 screen (Start, the panel, the last taps,
+  offline taps) with its API under `/api/kiosk` and its queue
+  `jantrik.kiosk:login-<login>:login:<kiosk>`. Never indexed.
+- **Setting up a tablet**: add the kiosk, open Tablet logins, Pair a tablet, then open the link or
+  scan the QR on the tablet (or type the code at `/kiosk/pair`), press Pair, then Start. Pin the
+  browser as for any kiosk (above). No staff account is needed on the tablet.
+- **What a stolen tablet can do** until revoked: post taps for the cards its holder has and see
+  those people's panels (the name, class and photo the kiosk shows), nothing more.
+- Tests: `apps/api/test/kiosk-login.e2e-spec.ts`, `packages/db/test/kiosk-credentials-rls.test.ts`,
+  `kiosk-punches.test.ts` ("a kiosk login (9c)"), `kiosk-login-idle.test.ts` (30 days unused),
+  `packages/shared/src/kiosk-login.test.ts`,
+  `apps/web/src/components/kiosk/kiosk-pair-screen.test.ts`, `lib/kiosk/controller.test.ts`,
+  `lib/devices/kiosk-login-state.test.ts` and Playwright `kiosk-login.spec.ts`.
 
 ### Kiosk punches
 

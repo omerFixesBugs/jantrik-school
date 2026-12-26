@@ -223,6 +223,14 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // Phase 2 item 9b-1: the RFID cards students and staff hold, ended ones too (history, kept like
   // device_people).
   person_cards: institute,
+  // Phase 2 item 9c: the tablets paired as kiosk logins (which kiosk, who paired it, when, last
+  // used, revoked): working rows, exported as context. The token's hash never leaves.
+  kiosk_credentials: {
+    class: 'WORKING',
+    exclude: {
+      token_hash: 'the SHA-256 of a tablet’s kiosk login token (a credential: never exported)',
+    },
+  },
 
   // ── Exams and results ──
   exam_rooms: institute,

@@ -246,6 +246,12 @@ export const AUDIT_ENTITIES = {
   // listed, like the device IDs' own entries would be: no money and no marks).
   person_card: 'NOT_YET_LISTED',
   person_cards_batch: 'NOT_YET_LISTED',
+  // Phase 2 item 9c: a tablet paired as a kiosk login, or its login revoked (one by one, every
+  // login of a kiosk switched off, or given up by a tablet paired again), and a pairing code made
+  // (who, which kiosk, never the code); 2 years once listed: no money and no marks. A login's
+  // CREATE entry holds the tablet's address (pairedFrom): docs/exit.md.
+  kiosk_credential: 'NOT_YET_LISTED',
+  kiosk_pairing: 'NOT_YET_LISTED',
   // Item 8c: the website draft (its settings, a page's text, a public notice, a picture; 2 years
   // once listed: no money and no marks).
   website_settings: 'NOT_YET_LISTED',

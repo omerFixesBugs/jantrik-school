@@ -544,6 +544,35 @@ deploy/compose.sh up -d
 - The new API reads a new access-cache generation (3), so no modules list cached before the
   migration is used.
 
+**Upgrading to the kiosk logins (phase 2 item 9c)** needs no new setting. Its migration makes the
+signed request context name its kind (a person, a job or a kiosk login: `v2:…`) and refuses the
+older `v1:…` one, so an API or worker of the previous release fails every transaction after
+`migrate` until it is replaced. **Stop the API and the worker before `migrate`:**
+
+```bash
+cd /srv/jantrik
+deploy/compose.sh run --rm backup                 # a backup first
+git fetch && git checkout <new tag or commit>
+deploy/compose.sh build
+deploy/compose.sh stop api worker                 # the old release signs the old context
+deploy/compose.sh run --rm migrate
+deploy/compose.sh up -d
+```
+
+With both stopped, requests fail only while they are down (the web app retries). The restore
+check (`deploy/backup/restore-check.sh`) signs the new kind too.
+
+- **No way back without the backup:** once `migrate` has run, the previous release cannot run
+  against the database (it refuses that release's `v1:…` contexts), so going back means
+  restoring the backup taken first ([12. Backups](#12-backups)), not checking out the old tag.
+- **The new API does not refuse to start before `migrate`:** it has no start-up check for this.
+  Started first, it fails every institute transaction ("invalid request context") until the
+  migration has run, so keep the order above.
+- Every statement of its three migrations can run again: after a failure half-way,
+  `prisma migrate resolve --rolled-back 20261223120000_kiosk_context_kind` (or
+  `20261223210000_kiosk_context_reads` or `20261224090000_kiosk_login_idle`, whichever
+  stopped), then `migrate` again.
+
 ## 12. Backups
 
 `deploy/compose.sh run --rm backup` runs [`deploy/backup/backup.sh`](../deploy/backup/backup.sh):

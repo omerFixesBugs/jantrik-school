@@ -18,7 +18,6 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { initials } from '@/components/person-avatar';
 import type { Locale } from '@/i18n/config';
-import { useAuth } from '@/lib/auth/auth-provider';
 import type { KioskShown } from '@/lib/kiosk/controller';
 import type { KioskPanelKind, KioskPanelTone, KioskPanelView } from '@/lib/kiosk/panel';
 import { cn } from '@/lib/utils';
@@ -84,25 +83,26 @@ export function usePanelWords() {
   };
 }
 
+/** Fetches a photo by its ticket: the person's kiosk route or a kiosk login's (9c). */
+export type KioskPhotoLoader = (ticket: string) => Promise<Blob>;
+
 /** The tapped student's photo by its ticket (120 seconds), else their initials. */
 function Face({
-  deviceId,
+  photo,
   name,
   ticket,
 }: {
-  deviceId: string;
+  photo: KioskPhotoLoader;
   name: string;
   ticket: string | null;
 }) {
   const t = useTranslations('devices.kiosk.person');
-  const { client } = useAuth();
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     if (!ticket) return;
     let gone = false;
     let made: string | null = null;
-    client
-      .download(`/attendance/kiosk/${deviceId}/photo/${ticket}`)
+    photo(ticket)
       .then((blob) => {
         if (gone) return;
         made = URL.createObjectURL(blob);
@@ -114,7 +114,7 @@ function Face({
       setUrl(null);
       if (made) URL.revokeObjectURL(made);
     };
-  }, [client, deviceId, ticket]);
+  }, [photo, ticket]);
   const box =
     'size-36 shrink-0 overflow-hidden rounded-3xl border-4 border-current/20 bg-card sm:size-44 lg:size-52';
   return url ? (
@@ -181,11 +181,12 @@ function StudentFacts({
 /** The large panel: the latest tap, or "tap your card" while waiting. */
 export function KioskPanel({
   shown,
-  deviceId,
+  photo,
   labels,
 }: {
   shown: KioskShown | null;
-  deviceId: string;
+  /** Stable (one per kiosk): a new one fetches the photo shown again. */
+  photo: KioskPhotoLoader;
   labels: Labels;
 }) {
   const t = useTranslations('devices.kiosk');
@@ -236,7 +237,7 @@ export function KioskPanel({
       </div>
       {p && name && (
         <div className="flex flex-col gap-6 sm:flex-row sm:items-center">
-          <Face deviceId={deviceId} name={name} ticket={p.kind === 'STUDENT' ? p.photo : null} />
+          <Face photo={photo} name={name} ticket={p.kind === 'STUDENT' ? p.photo : null} />
           <div className="flex min-w-0 flex-col gap-3">
             <p
               className="text-foreground text-4xl leading-tight font-bold break-words lg:text-6xl"

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   findOrCreateUser,
@@ -10,6 +10,7 @@ import {
   signRequestContext,
   withContext,
   withTenant,
+  type ContextKind,
   type PrismaClient,
   type TenantTx,
 } from '../src/index.js';
@@ -76,7 +77,7 @@ describe('the verified request context', () => {
       const [raw] = await tx.$queryRaw<{ v: string }[]>`SELECT current_setting('app.context') AS v`;
       return { raw: raw!.v, me: await whoAmI(tx), students: await tx.student.count() };
     });
-    expect(seen.raw).toMatch(/^v1:[0-9a-f-]{36}:[0-9a-f-]{36}:\d+:\d+:[0-9a-f]{64}$/);
+    expect(seen.raw).toMatch(/^v2:person:[0-9a-f-]{36}:[0-9a-f-]{36}::\d+:\d+:[0-9a-f]{64}$/);
     expect(seen.me).toEqual({ tenant: tenantA, person: userA });
     expect(seen.students).toBe(1);
   });
@@ -130,24 +131,33 @@ describe('the verified request context', () => {
       [
         'another tenant, same MAC',
         (v: string) =>
-          v.replace(/^v1:[^:]+/, `v1:${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}`),
+          v.replace(/^(v2:\w+):[^:]+/, `$1:${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}`),
       ],
-      ['no tenant, same MAC', (v: string) => v.replace(/^v1:[^:]+/, 'v1:')],
+      ['no tenant, same MAC', (v: string) => v.replace(/^(v2:\w+):[^:]+/, '$1:')],
+      ['another kind, same MAC', (v: string) => v.replace(/^v2:person:/, 'v2:job:')],
+      [
+        'a kiosk login added, same MAC',
+        (v: string) =>
+          v.replace(
+            /^(v2:\w+:[^:]*:[^:]*):/,
+            `$1:${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}`,
+          ),
+      ],
       ['one MAC digit flipped', (v: string) => v.slice(0, -1) + (v.endsWith('0') ? '1' : '0')],
       ['upper-case', (v: string) => v.toUpperCase()],
       ['an extra part', (v: string) => `${v}:00`],
       ['truncated', (v: string) => v.slice(0, -2)],
-      ['another version', (v: string) => v.replace(/^v1/, 'v2')],
+      ['the older version (v1)', (v: string) => v.replace(/^v2/, 'v1')],
       ['garbage', () => 'not a context'],
       [
         'a MAC from another key',
         (v: string) => {
           const parts = v.split(':');
           return signRequestContext(randomBytes(48), {
-            tenantId: parts[1] || null,
-            userId: parts[2] || null,
-            pid: parts[3]!,
-            startedMicros: parts[4]!,
+            tenantId: parts[2] || null,
+            userId: parts[3] || null,
+            pid: parts[5]!,
+            startedMicros: parts[6]!,
           });
         },
       ],
@@ -196,6 +206,59 @@ describe('the verified request context', () => {
       return tx.student.count();
     });
     expect(ok).toBe(1);
+  });
+
+  // Phase 2 item 9c, review of #185: the kind names exactly its fields, so a check that lets our
+  // own jobs through (no person) can tell a kiosk login's request from a job.
+  it('the kind is signed and names exactly its fields: a person, a job or a kiosk login', async () => {
+    const login = randomUUID();
+    const raw = (tx: TenantTx) =>
+      tx.$queryRaw<{ v: string }[]>`SELECT current_setting('app.context') AS v`.then(
+        ([row]) => row!.v,
+      );
+    expect(await withTenant(app, tenantA, raw)).toMatch(
+      new RegExp(`^v2:job:${tenantA}:::\\d+:\\d+:[0-9a-f]{64}$`),
+    );
+    expect(await withContext(app, { userId: userA }, raw)).toMatch(
+      new RegExp(`^v2:person::${userA}::\\d+:\\d+:[0-9a-f]{64}$`),
+    );
+    const kiosk = { tenantId: tenantA, kioskCredentialId: login };
+    expect(await withContext(app, kiosk, raw)).toMatch(
+      new RegExp(`^v2:kiosk:${tenantA}::${login}:\\d+:\\d+:[0-9a-f]{64}$`),
+    );
+    // The app never signs a mixed one.
+    await expect(
+      withContext(app, { tenantId: tenantA, userId: userA, kioskCredentialId: login }, raw),
+    ).rejects.toThrow(TypeError);
+    await expect(withContext(app, { kioskCredentialId: login }, raw)).rejects.toThrow(TypeError);
+    // Signed correctly with the key, a kind that does not name exactly its fields is refused too.
+    const mixed = [
+      { kind: 'job', tenantId: tenantA, userId: userA },
+      { kind: 'job', tenantId: tenantA, userId: null, kioskCredentialId: login },
+      { kind: 'job', tenantId: null, userId: null },
+      { kind: 'person', tenantId: tenantA, userId: null },
+      { kind: 'person', tenantId: tenantA, userId: userA, kioskCredentialId: login },
+      { kind: 'kiosk', tenantId: tenantA, userId: null },
+      { kind: 'kiosk', tenantId: null, userId: null, kioskCredentialId: login },
+      { kind: 'kiosk', tenantId: tenantA, userId: userA, kioskCredentialId: login },
+      { kind: 'root', tenantId: tenantA, userId: null },
+    ] as const;
+    for (const parts of mixed) {
+      await expect(
+        app.$transaction(async (tx) => {
+          await setContext(
+            tx,
+            signRequestContext(key, {
+              ...parts,
+              kind: parts.kind as ContextKind,
+              ...(await here(tx)),
+            }),
+          );
+          return tx.student.count();
+        }),
+        JSON.stringify(parts),
+      ).rejects.toThrow(INVALID);
+    }
   });
 
   it('a value copied from one transaction is refused in the next one on the same connection, and on another', async () => {
