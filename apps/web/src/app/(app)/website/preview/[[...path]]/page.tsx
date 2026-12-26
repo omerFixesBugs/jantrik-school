@@ -72,6 +72,13 @@ function Preview() {
   const lang: SiteLang = search.get('lang') === 'en' ? 'en' : 'bn';
   const view: View = search.get('view') === 'phone' ? 'phone' : 'wide';
   const at = websitePageForPath(path);
+  // The page shown (not a notice), for "edit this page": a fixed page by its kind, an own by id.
+  const shown = at && !at.postId ? site.data?.pages.find((p) => p.path === at.path) : undefined;
+  const editHref = !shown
+    ? null
+    : shown.kind === 'OWN'
+      ? shown.id && `/website/own-pages/${idPart(shown.id)}`
+      : `/website/pages/${shown.kind}`;
   const go = (l: SiteLang, v: View) =>
     router.replace(`${pathname}${query(l, v)}`, { scroll: false });
   const parts: SiteParts = {
@@ -85,12 +92,8 @@ function Preview() {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <BackLink href="/website" label={tc('back')} />
-        {at && !at.postId && (
-          <ButtonLink
-            variant="outline"
-            href={`/website/pages/${at.kind}`}
-            data-testid="website-preview-edit"
-          >
+        {editHref && (
+          <ButtonLink variant="outline" href={editHref} data-testid="website-preview-edit">
             <PencilIcon aria-hidden />
             {t('edit')}
           </ButtonLink>

@@ -15,10 +15,16 @@
     "kinds": {
       "HOME": "Home",
       "ABOUT": "About us",
+      "PEOPLE": "Teachers and staff",
       "ADMISSION": "Admission",
       "NOTICES": "Notices",
       "GALLERY": "Gallery",
       "CONTACT": "Contact"
+    },
+    "groups": {
+      "TEACHER": "Teachers",
+      "STAFF": "Officers and staff",
+      "COMMITTEE": "Managing committee"
     }
   },
   "errors": {
@@ -32,7 +38,13 @@
     "notFound": "Not found; it may have been deleted.",
     "checkForm": "Some fields are not right; check them and try again.",
     "NOTICE_NOT_PUBLISHED": "Only a published notice can go on the website; publish it on the notice board first.",
-    "NOTICE_NOT_FOR_ALL": "Only a notice for everyone or for all guardians can go on the website, not one for staff or for some classes."
+    "NOTICE_NOT_FOR_ALL": "Only a notice for everyone or for all guardians can go on the website, not one for staff or for some classes.",
+    "PEOPLE_FULL": "The website holds at most {max} people; delete someone.",
+    "OWN_PAGES_FULL": "At most {max} pages of your own; delete an old one.",
+    "PATH_TAKEN": "Another page already has this address; choose another.",
+    "STAFF_ADDED": "This staff member is already on the website.",
+    "STAFF_NOT_ACTIVE": "Only an active staff member can be added.",
+    "STAFF_NO_NAME": "This staff member’s profile has no name to copy."
   },
   "overview": {
     "intro": "Arrange the pages' texts, the website's notices and its pictures here; the preview shows how it looks on a phone and a computer.",
@@ -49,7 +61,11 @@
     "settingsTitle": "Settings",
     "settingsHint": "Template, colours, menu, contact and social links.",
     "open": "Open",
-    "count": "{count}"
+    "count": "{count}",
+    "peopleTitle": "Teachers and staff",
+    "peopleHint": "Names, designations and photos of teachers, staff and the committee.",
+    "ownTitle": "Your own pages",
+    "ownHint": "Pages of your own, such as fees or rules (at most 10)."
   },
   "editor": {
     "titleSection": "Page name",
@@ -77,7 +93,8 @@
       "link": "Link",
       "contact": "Contact details",
       "posts": "Notice list",
-      "gallery": "Picture row"
+      "gallery": "Picture row",
+      "people": "Teachers and staff"
     },
     "headingField": "Heading",
     "textField": "Text",
@@ -100,7 +117,11 @@
     "pictureGone": "The picture in this block was deleted from the gallery: choose another or remove the block.",
     "pageSize": "Page size: {kb} KB of {max} KB",
     "pageNear": "The page is nearly at its size limit.",
-    "pageTooBig": "The page is too big to save: shorten or remove some blocks."
+    "pageTooBig": "The page is too big to save: shorten or remove some blocks.",
+    "group": "Who to show",
+    "allGroups": "Everyone (by group)",
+    "peopleNote": "Add names, designations and photos under",
+    "peopleLink": "Teachers and staff"
   },
   "posts": {
     "hint": "These notices show only on the website; the app's notice board is separate.",
@@ -203,11 +224,12 @@
     "searchBn": "Description (Bangla)",
     "searchEn": "Description (English)",
     "menuTitle": "Menu",
-    "menuHint": "Home is always first. A page left out of the menu still opens at its address.",
+    "menuHint": "Home is always first. Order the fixed pages and your own pages together. A page left out of the menu still opens at its address.",
     "inMenu": "In the menu",
     "moveUp": "Move {page} up",
     "moveDown": "Move {page} down",
-    "saved": "The settings were saved"
+    "saved": "The settings were saved",
+    "ownPage": "Own page"
   },
   "preview": {
     "notice": "Only you see this: it is the draft's preview; the website is not published yet.",
@@ -216,5 +238,64 @@
     "desktop": "Computer",
     "language": "Language",
     "edit": "Edit this page"
+  },
+  "people": {
+    "consentTitle": "Consent before a photo",
+    "consent": "Ask a person before showing their photo. Never write a phone number, an address or other personal details: the website shows the office’s number only.",
+    "count": "{count} people (at most {max})",
+    "hint": "Shown by group on the website’s “Teachers and staff” page.",
+    "new": "New name",
+    "fromStaff": "Add from staff",
+    "empty": "No one in this group yet.",
+    "newTitle": "New name",
+    "editTitle": "Edit details",
+    "group": "Group",
+    "name": "Name",
+    "designation": "Designation",
+    "designationHint": "For example: Head teacher, Assistant teacher, Chair",
+    "photo": "Photo",
+    "photoHint": "A gallery picture; without one, the name and designation show alone.",
+    "noPhoto": "No photo",
+    "noPictures": "No pictures in the gallery yet; add one there first.",
+    "pictureName": "{album}: picture {n}",
+    "needName": "Write the name in Bangla (at most {max} characters).",
+    "textProblem": "The text holds something that cannot be kept, or is too long.",
+    "create": "Add",
+    "created": "Name added",
+    "saved": "Details saved",
+    "deleteTitle": "Delete this name?",
+    "deleteBody": "The name leaves the website; the staff profile stays as it is.",
+    "deleted": "Name deleted",
+    "moveUp": "Move {name} up",
+    "moveDown": "Move {name} down",
+    "moved": "Order changed",
+    "fromStaffPill": "From staff",
+    "staffTitle": "Which staff member to add?",
+    "staffHint": "Only the name and designation are copied, never a phone number or a photo. Later changes on either side never reach the other.",
+    "staffEmpty": "No active staff member to add.",
+    "addOne": "Add",
+    "added": "On the website",
+    "addDone": "Staff member added"
+  },
+  "ownPages": {
+    "count": "{count} pages of your own (at most {max})",
+    "hint": "Each page opens at /p/ on the website. A new page is not in the menu; show it from the settings’ “Menu”.",
+    "new": "New page",
+    "newTitle": "New page",
+    "empty": "No pages of your own yet.",
+    "path": "Address",
+    "pathHint": "Small English letters, digits and hyphens, such as fees-2027. The page opens at /p/address.",
+    "pathProblem": "Use 1 to 40 small English letters, digits or hyphens; no hyphen at the start or end, nor two in a row.",
+    "title": "Page name",
+    "create": "Create",
+    "created": "Page created",
+    "hidden": "Not in the menu",
+    "openMenu": "Open the settings to show it in the menu",
+    "deleteTitle": "Delete this page?",
+    "deleteBody": "The page and all its parts are deleted; this cannot be undone.",
+    "deleted": "Page deleted",
+    "delete": "Delete this page",
+    "back": "Your own pages",
+    "pathSection": "Address and name"
   }
 }

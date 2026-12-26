@@ -94,6 +94,10 @@ describe('the page editor’s blocks', () => {
       { type: 'gallery', album: 'ক্রীড়া', count: 6 },
       { type: 'gallery', album: long(61), count: 6 },
       { type: 'gallery', album: null, count: 301 },
+      { type: 'people', group: null },
+      { type: 'people', group: 'TEACHER' },
+      { type: 'people', group: 'COMMITTEE' },
+      { type: 'people', group: 'PARENT' as never },
     ];
     for (const b of samples) {
       expect(blockOk(b), JSON.stringify(b).slice(0, 80)).toBe(
