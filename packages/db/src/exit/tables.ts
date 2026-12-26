@@ -444,6 +444,14 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // phone or e-mail column) and the institute's own pages.
   website_people: institute,
   website_own_pages: institute,
+  // Phase 2b: the publish history (each publish's whole snapshot, and each "take offline").
+  website_publications: {
+    class: 'INSTITUTE',
+    reviewed: {
+      snapshot_hash:
+        'the SHA-256 of the published snapshot (tells whether the draft changed since), not a secret',
+    },
+  },
 
   // ── Documents (P8) ──
   document_templates: {
