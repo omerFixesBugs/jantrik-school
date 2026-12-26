@@ -83,6 +83,7 @@ walked through and marked `verified`.
 | [হাজিরা নেওয়া](bn/attendance-take.md)            | `/attendance`                                                                                           |
 | [আজকের হাজিরা](bn/attendance-today.md)            | `/attendance/today`                                                                                     |
 | [ড্যাশবোর্ড](bn/dashboard.md)                     | `/dashboard`                                                                                            |
+| [ওএমআর শিট](bn/exam-omr.md)                       | `/exams/[id]/omr`, `/exams/[id]/omr/print`                                                              |
 | [একটি পরীক্ষা](bn/exams-exam.md)                  | `/exams/[id]`                                                                                           |
 | [নম্বর দেওয়া](bn/exams-marks-entry.md)           | `/exams/[id]/sheet`, `/exams/[id]/sheet/blank`                                                          |
 | [রিপোর্ট কার্ড](bn/exams-report-cards.md)         | `/exams/[id]/report-cards`                                                                              |

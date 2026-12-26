@@ -8,6 +8,7 @@ import {
   requestContextKey,
   setRequestContextKeySource,
   signRequestContext,
+  withContext,
   withTenant,
   type PrismaClient,
   type ProvisionTenantInput,
@@ -47,6 +48,21 @@ export async function setSignedContext(
     startedMicros: here!.started,
   });
   await tx.$executeRaw`SELECT set_config('app.context', ${value}, true)`;
+}
+
+/**
+ * A kiosk login's transaction (phase 2 item 9c, review of #185): the institute and the login
+ * signed, no person, and not a job. The guards read only the context, so any login id will do
+ * unless the test needs a real one.
+ */
+export function asKiosk<T>(
+  app: PrismaClient,
+  tenantId: string,
+  fn: (tx: TenantTx) => Promise<T>,
+  kioskCredentialId: string = randomUUID(),
+): Promise<T> {
+  const context = { tenantId, kioskCredentialId };
+  return withContext(app, context, fn);
 }
 
 export type IsolationLevelName = 'READ COMMITTED' | 'REPEATABLE READ' | 'SERIALIZABLE';

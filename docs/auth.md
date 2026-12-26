@@ -591,6 +591,75 @@ HTTP. So they talk to a separate server, not the API ([devices.md](devices.md)):
   passes on a client's `X-Forwarded-For` ([decisions-pending.md](decisions-pending.md) →
   Deployment requirements).
 
+## Kiosk logins (no person)
+
+A tablet paired as a card kiosk (phase 2 item 9c, Tier C; [devices.md](devices.md) → Kiosk
+login) has a credential of its own, the only one in the API that is not a person's:
+
+- **The credential**: a row of `kiosk_credentials` (the kiosk device, a name, who paired it, last
+  use, revocation; [database.md](database.md) → Devices → Kiosk logins) and a random 256-bit
+  token the tablet keeps in the cookie `jantrik_kiosk=<institute id>.<token>` (HttpOnly, Secure,
+  SameSite=Strict, host-only, `Path=/api/kiosk`, 400 days, renewed by the config and the
+  heartbeat). Only the token's SHA-256 is stored. Made with a one-use pairing code (60 bits, 10
+  minutes, kept in Redis as HMAC-SHA256(`OTP_PEPPER`, …), as the admission form's codes; no new
+  `.env` line), signed as the OWNER or ADMIN who made the code, who is checked again when it is
+  used (and the database's `kiosk_credentials_guard` lets nobody else pair one). Making a code is
+  audited (`kiosk_pairing`: who, which kiosk, until when; never the code). Pairing again with an
+  old cookie gives that login up, as itself (audited `PAIRED_AGAIN`). A Redis error after the
+  login is made (the devices screen's "used" note) is logged and the tablet still gets its
+  cookie: the code is spent by then.
+- **Only `/kiosk/*`** (`KioskLoginController`): `@Public()` (no JWT, so a person's token is never
+  read there) with its own guard, `KioskAuthGuard`: `X-Jantrik-Client: kiosk` (403
+  `KIOSK_CLIENT_REQUIRED`), no `Authorization` header (401), the address's limit (300 a minute,
+  an IPv6 address by its /64) before any lookup, a cookie of the right shape (401) and not on the
+  Redis deny-list of revoked tokens (401). `/kiosk` follows the Fetch Metadata and JSON-only rules
+  of `/auth` (below, "Requests from other sites"); with SameSite=Strict and the client header,
+  that is its CSRF defence. The cookie's path keeps it away from every other route, and a
+  person's routes would not read it anyway.
+- **A request context of its own kind, the institute and the login and no person**:
+  `KioskTransaction`
+  ([`kiosk-transaction.service.ts`](../apps/api/src/tenancy/kiosk-transaction.service.ts)) finds
+  the login by its token's hash through RLS, so only in the institute the cookie names (one fixed
+  statement in that institute's job context, in a read-only transaction), then runs the request
+  in one RLS transaction
+  signed as that kiosk login (`withContext({ tenantId, kioskCredentialId })`, kind `kiosk`:
+  [database.md](database.md) → The request context). The database tells it from our own jobs, so
+  no check that lets a job through without a person lets it through (review of #185). In it the
+  login is read again: active (not revoked, nor unused for 30 days), of an active KIOSK device,
+  the institute open (ACTIVE or TRIAL) with ATTENDANCE on; otherwise 401 (the page asks to pair
+  again) or 403. The request then
+  runs with the login as the request context's
+  **kiosk principal** (`RequestContext.kiosk`; `requirePrincipal()` still throws, so no person's
+  service can run by mistake), and `kiosk_store_punches` and `kiosk_seen` read the login from the
+  signed context and check it again. **After the handler** (review round 2 of #185), every
+  request reads its login again, and writes `last_used_at` and `last_ip` (by the login itself) when
+  due, at most every 5 minutes: a login revoked while its request ran makes the request fail (401)
+  and roll back, so nothing of it is kept. The write locks the login's row last and the read locks
+  nothing: every path locks the kiosk's row before the login's (taps, the heartbeat, revoking,
+  switching the kiosk off), so none deadlocks with another.
+- **Revoking** is immediate: the row's `revoked_at` (the database refuses the login from the next
+  request on) and, after the commit, the token's hash on the deny-list for 24 hours (refused
+  before any database work). Revoking takes the kiosk's row lock, as a batch of taps does, so no
+  batch is stored after the revoke commits. Switching the kiosk off revokes all its logins.
+  A revoked login is never active again, and a person revokes one only as an active OWNER or
+  ADMIN (`kiosk_credentials_guard`). The admin's confirm says that taps still waiting on the
+  tablet will not be sent and may need entering by hand.
+- **Unused for 30 days, a login ends** (the owner's answer of 23 Dec 2026): when its last use
+  (`last_used_at`, or `created_at` if never used) is more than `KIOSK_LOGIN_IDLE_DAYS` ago, it is
+  refused exactly as a revoked one (401). One database rule decides it everywhere:
+  `kiosk_credential_active(revoked_at, last_used_at, created_at)`, in the find, the request's
+  read, the read and the use write after the handler, the kiosk's active-login count,
+  `kiosk_store_punches` and `kiosk_seen`. `kiosk_credentials_guard` lets no one record a use of an
+  ended login, so it cannot be brought back. A tablet in use writes its use every 5 minutes and
+  never expires. No job writes the state; an expired login can still be revoked.
+- **Pairing** (`POST /kiosk/pair`, no session; `KioskPairController`): the same client header,
+  Fetch Metadata and JSON-only; wrong codes throttled per address (an IPv4 address or an IPv6
+  /64, /56 and /48), never per code or institute, so nobody can lock a real pairing out.
+- Tests: `kiosk-login.e2e-spec.ts` (the cookie, the guard, the routes, revocation, the limits,
+  and `/kiosk` under Fetch Metadata and JSON-only; a revoke or a switch-off racing a tablet's
+  request: no deadlock, no tap stored); in `@jantrik/db`, `kiosk-context.test.ts` (the kind, the
+  guard) and the checks next to their tables.
+
 ## Requests from other sites
 
 The web apps reach the API on their own origin (plan C), so no real browser call of ours is
@@ -601,7 +670,7 @@ ever cross-origin, and the API answers none:
   `Authorization`, `X-Jantrik-Client` or `X-Jantrik-Tenant` (the preflight fails, so the request
   is never sent). If a site of someone else's ever needs the API (an admission form embedded
   elsewhere), it gets a narrow CORS of its own, through a plan.
-- **Fetch Metadata on `/auth/*` and `/platform/*`** ([`fetch-metadata.ts`](../apps/api/src/auth/fetch-metadata.ts)):
+- **Fetch Metadata on `/auth/*`, `/platform/*` and `/kiosk/*`** ([`fetch-metadata.ts`](../apps/api/src/auth/fetch-metadata.ts); `/kiosk` since 9c, [Kiosk logins](#kiosk-logins-no-person)):
   a request the browser marks `Sec-Fetch-Site: cross-site` or `same-site` gets **403
   `CROSS_SITE_REFUSED`** before any guard, rate limit or database call. In the browsers that send
   it, that closes login CSRF (a login form posted from another site would otherwise plant the
@@ -610,7 +679,7 @@ ever cross-origin, and the API answers none:
   `platform.` from using an institute session (`same-site`). No header passes: the mobile app,
   servers, old browsers and plain http on a LAN send none; so do `same-origin` and `none` (an
   address typed or bookmarked). The next rule closes the forms for those too.
-- **Only JSON on `/auth/*` and `/platform/*`** ([`json-only.ts`](../apps/api/src/auth/json-only.ts)):
+- **Only JSON on `/auth/*`, `/platform/*` and `/kiosk/*`** ([`json-only.ts`](../apps/api/src/auth/json-only.ts)):
   every request there with a method other than GET, HEAD or OPTIONS must say
   `Content-Type: application/json`, with a body or without one (a logout, a refresh by cookie);
   anything else gets **415 `JSON_REQUIRED`**. It runs right after the Fetch Metadata rule, before

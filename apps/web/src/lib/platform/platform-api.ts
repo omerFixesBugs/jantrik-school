@@ -32,3 +32,18 @@ export async function platformApi<T>(
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
+
+/** A GET answered with a file (a support ticket's screenshot), as a Blob. */
+export async function platformBlob(path: string): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      credentials: 'include',
+      headers: { 'X-Jantrik-Client': PLATFORM_CLIENT },
+    });
+  } catch {
+    throw new NetworkError();
+  }
+  if (!res.ok) throw await toApiError(res);
+  return res.blob();
+}

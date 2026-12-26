@@ -223,6 +223,14 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // Phase 2 item 9b-1: the RFID cards students and staff hold, ended ones too (history, kept like
   // device_people).
   person_cards: institute,
+  // Phase 2 item 9c: the tablets paired as kiosk logins (which kiosk, who paired it, when, last
+  // used, revoked): working rows, exported as context. The token's hash never leaves.
+  kiosk_credentials: {
+    class: 'WORKING',
+    exclude: {
+      token_hash: 'the SHA-256 of a tablet’s kiosk login token (a credential: never exported)',
+    },
+  },
 
   // ── Exams and results ──
   exam_rooms: institute,
@@ -237,6 +245,16 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   question_papers: institute,
   question_paper_items: institute,
   question_paper_sets: institute,
+  // Exam tools part 3a: the OMR keys (per exam subject, MCQ part and set) and the students' answers
+  // confirmed into the MCQ marks (no picture, ET-5).
+  omr_keys: {
+    class: 'INSTITUTE',
+    reviewed: { part_key: "the exam subject's MCQ part it is for (MCQ, P1_MCQ…)" },
+  },
+  omr_scans: {
+    class: 'INSTITUTE',
+    reviewed: { part_key: "the exam subject's MCQ part the answers are for (MCQ, P1_MCQ…)" },
+  },
   exams: institute,
   exam_classes: {
     class: 'INSTITUTE',
@@ -367,6 +385,36 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   asset_locations: institute,
   assets: institute,
   asset_log_entries: institute,
+  // Phase 2 item 7b: the institute's support tickets and their threads (what it asked Jantrik and
+  // Jantrik's answers). Which Jantrik admin wrote a reply is Jantrik's staff, not the institute's
+  // data: the institute sees "Jantrik support" (P2-7b.5).
+  support_tickets: institute,
+  support_ticket_messages: {
+    class: 'INSTITUTE',
+    exclude: {
+      platform_admin_id:
+        "which Jantrik staff member wrote a reply (Jantrik's, not the institute's)",
+    },
+    reviewed: {
+      ticket_id:
+        'the support ticket the message belongs to (a support ticket, not an access ticket)',
+      author: 'who wrote it: the institute or Jantrik (INSTITUTE, PLATFORM)',
+      author_user_id: 'the institute member who wrote it (a person, not an authentication value)',
+    },
+  },
+  // The owner's decision of 20 Dec 2026: the screenshots the institute attached to its messages
+  // (which file, which message, its place on the ticket). The images themselves are its stored
+  // files, exported under files/support-screenshot/.
+  support_ticket_screenshots: {
+    class: 'INSTITUTE',
+    reviewed: {
+      ticket_id:
+        'the support ticket the screenshot belongs to (a support ticket, not an access ticket)',
+    },
+  },
+  // Phase 2 item 7a: the recycle bin. A deleted question, draft paper or routine version is still
+  // the institute's work for its 30 days (P2-7a.1): the snapshot is exported with the item.
+  recycle_bin_items: institute,
 
   // ── Promotion (P5) ──
   promotion_runs: institute,

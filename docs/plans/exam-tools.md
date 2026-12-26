@@ -3,7 +3,8 @@
 **Status:** decided by the owner on 17 Dec 2026: every default approved (ET-1 to ET-8 and the
 build order, part 4 first). Built: part 4 (the routine generator, docs/exams.md → "The routine
 generator", and ET-6's start from the last exam's date sheet); part 1's question bank (phase 2 item 2a, docs/exams.md → "The question bank") and
-papers (2b, docs/exams.md → "Question papers"); parts 2, 3 and 5 not yet. Builds on the exams module (docs/exams.md): exams,
+papers (2b, docs/exams.md → "Question papers"); part 2's sheets, keys and typed or CSV results
+(3a, docs/exams.md → "OMR sheets"); part 2's camera (3b), parts 3 and 5 not yet. Builds on the exams module (docs/exams.md): exams,
 exam subjects with their parts (CQ, MCQ, practical), marks sheets, the routine columns on exam
 subjects (`exam_date`, `start_time`, used by admit cards), rooms, seat plans and invigilation.
 
@@ -100,6 +101,120 @@ MCQ marks today are typed one student at a time. An OMR sheet lets the institute
   the image reading tested on a fixed set of photographed sample sheets in CI (pass rate recorded,
   not a live camera).
 - **Tier B, size L.**
+
+The owner split this part in two (23 Dec 2026): **3a**, the sheets, the keys and the results typed
+or imported (this build), and **3b**, reading sheets with a camera or a scanner (plan only).
+
+### 3a. Sheets, keys and typed or CSV results (built: docs/exams.md → OMR sheets)
+
+- **Keys (`omr_keys`):** one per exam subject, MCQ part and set (ET-3a.1, ET-3a.2): the question
+  count (1–100) and one option per question. Typed on a compact grid (or as a line of letters), or
+  copied in one press from the exam subject's locked question paper covering the part: each set's
+  key in that set's order (ET-3a.9). An edit sends the `updatedAt` it started from (409 `STALE`).
+- **Results (`omr_scans`):** typed for one student (an answers grid with the score live), or a CSV
+  of a section (roll or student code, set, q1…qN; `A`–`D`, `ক`–`ঘ` or `1`–`4`; blank; `*` or two
+  letters for more than one) → a preview with each row's problems in words, nothing saved
+  (ET-3a.7). **Confirm** scores each against its set's key (ET-3a.3) and writes only the MCQ part
+  of the student's mark through the marks sheet's save (its `submissionId`, its audit; 409 when the
+  sheet is submitted or locked, ET-3a.6); the answers are kept, confirmed (ET-3a.4), with the
+  mark they wrote. A confirm writes over only the marks it showed, an absent only when told
+  (ET-3a.10); a key changed after a confirm is followed by a re-score (ET-3a.11).
+- **Print:** A4, CSS print, one sheet per student of a section pre-filled (name, roll, student
+  code, set bubbles, a QR of the candidate id; ET-3a.8) plus blank sheets; four corner markers for
+  3b; up to 100 questions of ক খ গ ঘ in columns.
+- **API** (EXAMS, OWNER/ADMIN/TEACHER; ET-3a.5): `GET /exams/:id/subjects/:examSubjectId/omr`,
+  `PUT …/omr/keys`, `POST …/omr/keys/from-paper`, `POST …/omr/keys/rescore`, `GET
+…/omr/results?sectionId=&part=`, `POST …/omr/results/preview`, `POST …/omr/results/confirm`, `GET
+…/omr/print?sectionId=`.
+- **Tables** (each: `tenant_id`, forced RLS with the wrapped `tenant_isolation` policy, composite
+  keys, grants, CHECKs, an isolation test, `EXIT_TABLES` INSTITUTE, audit entities NOT_YET_LISTED):
+  `omr_keys` (exam subject CASCADE, part key, set code, count, key `smallint[]`), `omr_scans`
+  (exam subject and candidate RESTRICT, part key, set code, answers `smallint[]`, source, who,
+  `confirmed_at`, the mark written `score_h`; no picture column, ET-5).
+- **Tier B, size L** (one PR: the tables and API, the screens, the print).
+
+**Decisions (pre-approved defaults, 23 Dec 2026):**
+
+- **ET-3a.1. Codes.** Default: sets stored and sent as `A`–`D` (ক=A, খ=B, গ=C, ঘ=D) and shown as
+  ক–ঘ; options 0–3 (ক–ঘ, as the bank's `answer`); a blank is −1 and more than one −2.
+- **ET-3a.2. Which part.** Default: every part of kind MCQ of the exam subject has its own keys and
+  results (a two-paper subject has `P1_MCQ` and `P2_MCQ`); matched by the part's key, so an exam
+  setup edit that remakes the parts keeps them. A subject with no MCQ part says so and writes
+  nothing.
+- **ET-3a.3. Marks per question.** Default: the part's full marks shared equally by the key's
+  questions (30 for 30: one each; 25 for 50: half each), the total rounded half up to hundredths;
+  a right answer earns its share, a wrong, blank or doubly marked one 0. No negative marking: no
+  exam scheme has one today.
+- **ET-3a.4. When answers are kept.** Default: only at a confirm (the typed grid stays on the
+  phone, the CSV preview is computed and not stored); a later confirm for the same student replaces
+  the earlier answers. `confirmed_at` is null only for 3b's camera reads awaiting review: the
+  table takes one confirmed and one pending row per candidate and part.
+- **ET-3a.5. Who.** Default: keys by OWNER/ADMIN and the subject's teachers in an active section
+  of the exam's class and year (a key serves every section; the question papers' rule); print by
+  the marks sheet's rule (the section's subject teachers, OWNER/ADMIN); results (typed, CSV
+  preview, confirm) by both rules at once, since they score against the keys (scores of guessed
+  answers would give a key away; 403 `OMR_KEY_NOT_YOURS`). A teacher without key access types the
+  marks on the marks sheet as before.
+- **ET-3a.6. A submitted sheet.** Default: refused like a locked one (409 `SHEET_SUBMITTED`: the
+  office returns it first), so a submitted sheet never changes behind the office's back.
+- **ET-3a.7. CSV.** Default: a header row is required; confirm only when no row has a problem (as
+  marks from Excel); at most 200 rows and 30 000 characters (about 140 students with 100
+  questions), said on the screen.
+- **ET-3a.8. Who the sheet is.** Default: name, roll and student code printed (ASCII), a QR of the
+  candidate id, and bubbles for the roll (4 digits) and the student code's digits (its letters are
+  the institute's prefix and class token, the same for everyone); a pre-filled sheet has them
+  shaded.
+- **ET-3a.9. The key from a paper.** Default: one press copies every set's key of the locked paper,
+  audited like a print (who, which paper, its version). A key is shown to whoever may edit it, not
+  audited per view (the same people print the paper with its keys).
+- **ET-3a.10. What a confirm writes over** (review of #190, 24 Dec 2026). Each entry sends the MCQ
+  mark the screen showed; under the sheet's lock a mark that moved on refuses the whole confirm
+  (409 `MARKS_CHANGED`, with the marks now; nothing written). The preview and the typed screen say
+  when a row writes over an absent or over a mark the OMR did not write (typed on the marks sheet,
+  or changed there since). An absent is never written over unless that row says so
+  (`overwriteAbsent`, ticked per row); otherwise the student stays absent, with no answers kept,
+  and the answer says how many (`keptAbsent`).
+- **ET-3a.11. A key changed after a confirm** (review of #190). A confirmed row keeps the mark it
+  wrote (`score_h`). The overview says per set how many answers are confirmed and how many marks
+  an earlier key worked out (a key save answers with it, and the screens show it); the results say
+  each row's state (current, to re-score, changed on the sheet). `POST …/omr/keys/rescore` writes
+  today's key's marks for that part and set through each section's marks sheet save (its locks,
+  `submissionId` and audit with source OMR): a submitted or locked sheet is said and skipped, a
+  mark changed on the sheet since (or absent) is left, a teacher covers their own sections. A key
+  change is refused (409 `KEY_IN_USE`, the sections said) while a sheet holding marks of that set
+  is submitted or locked: the office returns it first, so a re-score can follow. A set with
+  confirmed answers keeps its question count (409 `KEY_COUNT_IN_USE`; round 2 of the review): a
+  re-score cannot add or drop questions, so such marks are typed on the marks sheet. The counts
+  and the re-score cover the students who sit the subject now; a replayed confirm says "already
+  saved" without counts.
+
+### 3b. Reading with a camera or a scanner (plan only, not built)
+
+- **Where:** a phone page `/exams/[id]/omr/scan?subject=&section=`, its reader loaded only there
+  (a dynamic import; the budget pages untouched). A computer may upload a scanner's JPEG or PNG
+  instead and use the same reader.
+- **Finding the sheet:** the camera at about 1280 px; each frame downscaled to about 400 px and
+  thresholded; the four corner markers are the four dark squares near the corners whose sizes and
+  spacing match the A4 layout. When they are found in a few frames in a row and the frame is sharp
+  (variance of the Laplacian over a threshold), the full frame is taken.
+- **Straightening and reading:** a homography from the four markers' centres to the sheet's own
+  millimetres (pure JavaScript, no OpenCV); each bubble's darkness is the mean of its inner disc
+  against the paper's white near it; marked, blank, too light (unclear) or more than one per
+  question. The student from the QR (ET-3b.1), else from the roll and code bubbles within the
+  section.
+- **Review:** the picture with what was read drawn on it; unclear bubbles highlighted for the
+  teacher to settle; saved as a pending `omr_scans` row (`source` CAMERA, `confirmed_at` null),
+  then **the same confirm as 3a** (a pending read never replaces a confirmed one before its
+  confirm). The picture is not kept (ET-5).
+- **Tests:** the reader is pure (an image in, answers and doubts out) and runs in Node: a fixed set
+  of photographed sample sheets (light, shadow, tilt, crumpled, pencil and pen) in the repo with
+  their true answers; CI records the pass rate and fails under an agreed floor; no live camera.
+- **Tier B, size L** (reader M; camera page and review M; samples S).
+- **ET-3b.1. Reading the QR.** Answered by the owner (24 Dec 2026): a QR decoder package is
+  allowed if it is well maintained and pinned to an exact version (chosen in 3b). As planned, it
+  is loaded on the scan page only.
+- **ET-3b.2. Thresholds.** Answered by the owner (24 Dec 2026): fixed bubble thresholds for now
+  (one set, tuned on the samples; none per institute).
 
 ## 3. Item analysis
 

@@ -7,7 +7,7 @@
  *
  * Use these formatters instead of calling Intl / toLocaleString directly.
  */
-import { toAsciiDigits } from './digits.js';
+import { toAsciiDigits, toBanglaDigits } from './digits.js';
 
 export type UiLocale = 'bn' | 'en';
 
@@ -188,6 +188,14 @@ export function formatYear(year: number, locale: UiLocale): string {
 }
 
 /**
+ * A financial year's label (`financialYearOf`, "2026–27" or "2026"): "২০২৬–২৭" / "2026–27". A
+ * label of years, so no grouping, like `formatYear`.
+ */
+export function formatFinancialYear(label: string, locale: UiLocale): string {
+  return locale === 'bn' ? toBanglaDigits(label) : label;
+}
+
+/**
  * Identifiers (student code, roll, birth registration no., IDs): always ASCII, whatever the
  * UI language, and whatever digits the value was typed with.
  */
@@ -202,6 +210,13 @@ export function formatMonth(month: string, locale: UiLocale): string {
     month: 'long',
     year: 'numeric',
   }).format(new Date(`${month}-01T00:00:00Z`));
+}
+
+/** A month's name alone (1–12): "জুলাই" / "July" (the financial year's start month). */
+export function formatMonthName(month: number, locale: UiLocale): string {
+  return new Intl.DateTimeFormat(intlLocale(locale), { timeZone: 'UTC', month: 'long' }).format(
+    new Date(Date.UTC(2000, month - 1, 1)),
+  );
 }
 
 /** The month before or after a YYYY-MM month. */

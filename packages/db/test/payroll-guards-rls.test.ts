@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
-import { appClient } from './helpers.js';
+import { appClient, asKiosk } from './helpers.js';
 import {
   DEC,
   NOV,
@@ -229,6 +229,42 @@ describe('payroll: pay once, who approves, and the guards of review round 1', ()
       tx.payrollSettings.create({ data: { tenantId: s.tenantId, adminsApprove: true } }),
     );
     await asUser(app, s.tenantId, s.admin, (tx) => approve(tx, run, s.admin));
+  });
+
+  it('a kiosk login’s context (no person, not a job) approves no run, turns on no switch, changes no pay; a job is not checked (9c, review of #185)', async () => {
+    const s = await payrollInstitute(app);
+    const { run, slip } = await as(s)(async (tx) => {
+      const emp = await addEmployee(tx, s, s.teacher);
+      const run = await addRun(tx, s);
+      return { run, slip: await addPayslip(tx, s, run, emp, 1_000_000) };
+    });
+    const kiosk = <T>(fn: (tx: TenantTx) => Promise<T>) => asKiosk(app, s.tenantId, fn);
+    const switchOn = (tx: TenantTx) =>
+      tx.payrollSettings.create({ data: { tenantId: s.tenantId, adminsApprove: true } });
+    const leaveOut = (tx: TenantTx) =>
+      tx.payrollPayslip.update({
+        where: { id: slip },
+        data: { status: 'EXCLUDED', excludeReason: 'ছুটিতে' },
+      });
+    const backIn = (tx: TenantTx) =>
+      tx.payrollPayslip.update({
+        where: { id: slip },
+        data: { status: 'DRAFT', excludeReason: null },
+      });
+    // The run's own row, approved in the owner's name (its payslips' numbers aside).
+    const approveRun = (tx: TenantTx) =>
+      tx.payrollRun.update({
+        where: { id: run },
+        data: { status: 'APPROVED', approvedById: s.owner, approvedAt: new Date() },
+      });
+    await expect(kiosk(approveRun)).rejects.toThrow(/PAYROLL_APPROVER/);
+    await expect(kiosk(switchOn)).rejects.toThrow(/PAYROLL_OWNER_ONLY/);
+    await expect(kiosk(leaveOut)).rejects.toThrow(OWN);
+    // The same in a job's context: not checked, as before.
+    await as(s)(switchOn);
+    await as(s)(leaveOut);
+    await as(s)(backIn);
+    await as(s)((tx) => approve(tx, run, s.owner));
   });
 
   it('an issued payslip only in an approved run: left in a draft run or the run cancelled, refused at commit', async () => {

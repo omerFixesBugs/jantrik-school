@@ -187,6 +187,7 @@ export class ExamService {
         'Only an exam in setup can be deleted; archive it instead',
       );
     }
+    await this.auditOmrKeysGone({ examSubject: { examId: id } });
     await this.db.tx.exam.delete({ where: { id } });
     await this.audit.record({
       entity: 'exams',
@@ -217,7 +218,9 @@ export class ExamService {
       throw apiError(409, 'CLASS_IN_USE', 'A class with a roster cannot be dropped from the exam');
     }
     if (dropped.length > 0) {
-      await tx.examClass.deleteMany({ where: { id: { in: dropped.map((c) => c.id) } } });
+      const ids = dropped.map((c) => c.id);
+      await this.auditOmrKeysGone({ examSubject: { examClassId: { in: ids } } });
+      await tx.examClass.deleteMany({ where: { id: { in: ids } } });
     }
     const added = classLevelIds.filter((cl) => !current.some((c) => c.classLevelId === cl));
     for (const classLevelId of added) {
@@ -244,6 +247,41 @@ export class ExamService {
       newValues: { classLevelIds },
     });
     return this.detail(id);
+  }
+
+  /**
+   * The OMR keys a removal takes with its exam subjects (their CASCADE), each audited first, in
+   * the same transaction (the owner, 24 Dec 2026): the part, the set, the question count and the
+   * source, not the answers. The exam's lock (FOR UPDATE) keeps a key save out meanwhile.
+   */
+  private async auditOmrKeysGone(where: Prisma.OmrKeyWhereInput): Promise<void> {
+    const keys = await this.db.tx.omrKey.findMany({
+      where,
+      orderBy: [{ examSubjectId: 'asc' }, { partKey: 'asc' }, { setCode: 'asc' }],
+      select: {
+        id: true,
+        examSubjectId: true,
+        partKey: true,
+        setCode: true,
+        questionCount: true,
+        source: true,
+      },
+    });
+    if (keys.length === 0) return;
+    await this.audit.recordMany(
+      keys.map((k) => ({
+        entity: 'omr_key' as const,
+        entityId: k.id,
+        action: 'DELETE' as const,
+        oldValues: {
+          examSubjectId: k.examSubjectId,
+          partKey: k.partKey,
+          setCode: k.setCode,
+          questionCount: k.questionCount,
+          source: k.source,
+        },
+      })),
+    );
   }
 
   /** Which subjects an exam class sits; kept ones keep their setup, new ones copy the subject's. */
@@ -275,6 +313,7 @@ export class ExamService {
       if (marked + sheets > 0) {
         throw apiError(409, 'MARKS_EXIST', 'A subject with marks cannot be dropped from the exam');
       }
+      await this.auditOmrKeysGone({ examSubjectId: { in: dropped } });
       await tx.examSubject.deleteMany({ where: { id: { in: dropped } } });
     }
     const added = subjectIds.filter((sid) => !current.some((c) => c.subjectId === sid));

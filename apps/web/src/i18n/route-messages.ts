@@ -24,6 +24,8 @@ export const ROUTE_MESSAGES = {
     'platformBilling',
     'platformInstitutes',
     'platformSettings',
+    // Support tickets and the trial-request inbox (phase 2 item 7b).
+    'platformSupport',
     'platformUsage',
     'setup',
     'shell',
@@ -129,6 +131,11 @@ export const ROUTE_MESSAGES = {
   deviceCards: ['devices.cards', 'setup'],
   /** The card kiosk (phase 2 item 9b-2): its picker and the kiosk itself. */
   kiosk: ['devices.kiosk'],
+  /**
+   * A tablet paired as a kiosk (9c, /kiosk outside the app): the kiosk and its pairing, and the
+   * staff roles a tap shows (the app's shell sends them elsewhere).
+   */
+  kioskLogin: ['devices.kiosk', 'roles'],
   /** Tap to assign: the cards' words too (the Test reader box, the errors). */
   kioskAssign: ['devices.cards', 'setup'],
 
@@ -179,6 +186,8 @@ export const ROUTE_MESSAGES = {
    * its filters and kinds.
    */
   examPapers: ['exams.papers', 'exams.questions'],
+  /** OMR sheets (exam tools part 3a): keys, results typed or from a CSV, and the sheets' print. */
+  examOmr: ['exams.omr'],
   /** The invigilation roster and its prints (workload item 9). */
   examInvigilation: ['exams.invigilation'],
   examPrint: ['exams.print', 'fees.common.period', 'fees.common.status', 'fees.reports'],
@@ -247,6 +256,11 @@ export const ROUTE_MESSAGES = {
 
   /** The asset register (phase 2 item 6): the list, an asset, labels, summary, settings. */
   assets: ['assets', 'setup'],
+  /** The recycle bin (phase 2 item 7a): its list, preview and restore; OWNER/ADMIN, a teacher's own. */
+  recycleBin: ['recycleBin', 'setup'],
+
+  /** Support tickets (phase 2 item 7b): the list, a new ticket, a ticket's thread. */
+  support: ['setup', 'support'],
 
   /** Daily lesson evaluation (build program item 2): the sheet and its print. */
   lessonEval: ['lessonEval.common', 'lessonEval.print', 'lessonEval.sheet'],

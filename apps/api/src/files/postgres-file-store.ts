@@ -153,6 +153,25 @@ export class PostgresFileStore implements FileStore {
     });
   }
 
+  async deleteMany(ids: readonly string[]): Promise<string[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    const tx = this.db.tx;
+    await this.lock();
+    const gone = await tx.$queryRaw<{ id: string; size: number }[]>`
+      DELETE FROM stored_files WHERE id = ANY(${unique}::uuid[])
+      RETURNING id::text AS id, size_bytes AS size`;
+    if (gone.length > 0) {
+      await tx.storedFileUsage.updateMany({
+        data: {
+          bytesUsed: { decrement: gone.reduce((sum, f) => sum + f.size, 0) },
+          fileCount: { decrement: gone.length },
+        },
+      });
+    }
+    return gone.map((f) => f.id);
+  }
+
   async usage(): Promise<{ bytesUsed: number; capBytes: number }> {
     const row = await this.db.tx.storedFileUsage.findFirst({ select: { bytesUsed: true } });
     return { bytesUsed: Number(row?.bytesUsed ?? 0), capBytes: this.capBytes };

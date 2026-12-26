@@ -58,12 +58,14 @@ import { FILE_STORE, type FileStore } from '../files/file-store.js';
 import { ImageUpload, sendStoredImage, type UploadedImage } from '../files/files.module.js';
 import { AttendanceUsageModule } from '../attendance/attendance-usage.js';
 import { ExamUsageModule } from '../exams/setup/exam-usage.js';
+import { RecycleBinModule } from '../recycle-bin/recycle-bin.module.js';
 import { SubjectChoicesModule } from '../exams/setup/subject-choices-copier.js';
 import { FeeUsageModule } from '../fees/fee-usage.js';
 import { Db } from '../tenancy/db.service.js';
 import { GuardianLinker } from './guardian-linker.service.js';
 import { StudentAdminService } from './student-admin.service.js';
 import { StudentAccess } from './student-access.service.js';
+import { StudentBinAdapter } from './student-bin.adapter.js';
 import { StudentReturnHooks } from './student-return-hooks.js';
 import { StudentCodesService } from './student-codes.service.js';
 import { StudentPhotoService } from './student-photo.service.js';
@@ -611,7 +613,14 @@ export class GuardiansController {
 }
 
 @Module({
-  imports: [SubjectChoicesModule, AttendanceUsageModule, ExamUsageModule, FeeUsageModule],
+  // RecycleBinModule: "Deactivate" keeps the student's item (the owner, 20 Dec 2026, 7a).
+  imports: [
+    SubjectChoicesModule,
+    AttendanceUsageModule,
+    ExamUsageModule,
+    FeeUsageModule,
+    RecycleBinModule,
+  ],
   controllers: [StudentsController, GuardiansController],
   providers: [
     StudentsService,
@@ -621,6 +630,7 @@ export class GuardiansController {
     GuardianLinker,
     StudentAccess,
     StudentReturnHooks,
+    StudentBinAdapter,
   ],
   // StudentReturnHooks: the documents module revokes a returned student's TC (sprint 1 P9b).
   exports: [

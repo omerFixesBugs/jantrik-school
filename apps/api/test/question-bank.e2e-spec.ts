@@ -615,14 +615,15 @@ describe('the question bank (phase 2 item 2a)', () => {
       .get(`/question-bank/questions/${q.id}/picture`)
       .set(bearer(s.tokens.teacher))
       .expect(404);
-    // A question deleted with its picture takes the file along.
+    // A question deleted with its picture leaves the file to the recycle bin (P2-7a.6): it goes
+    // when the bin purges the item (recycle-bin.e2e-spec.ts).
     await put().expect(200);
     expect(await files()).toBe(1);
     await http(h)
       .delete(`/question-bank/questions/${q.id}`)
       .set(bearer(s.tokens.teacher))
       .expect(204);
-    expect(await files()).toBe(0);
+    expect(await files()).toBe(1);
   });
 
   it('delete: an unused question goes (audited); a chapter with questions stays (409)', async () => {
