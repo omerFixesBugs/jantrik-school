@@ -1758,7 +1758,8 @@ with it.
   - **Any change to the kiosk voids its open codes**: as built (the code names the kiosk's
     `updated_at`).
   - **Archiving an institute revokes its kiosk logins**: in its own Tier C PR in the exits code,
-    stacked on 9c (`draft/exit-kiosk-logins`, merged after 9c).
+    stacked on 9c (`draft/exit-kiosk-logins`, merged after 9c): the X-O step revokes every
+    unrevoked login, naming no one, audited with the exit.
 - 9c: the signed context's format changes (v2), and the database refuses the older one, so the
   API and the migration must be deployed together. Default: as built (one deploy, as every
   migration with its API).

@@ -433,11 +433,13 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   transaction; idempotent): `auth_archive_due_exit(today)` sets `ARCHIVED`, keeps the status it
   had on the exit, and revokes (`INSTITUTE_ARCHIVED`) the sessions that have this institute
   selected of everyone but its active owners; then every active device is deactivated (X-O: the
-  receiver refuses their punches; the rows stay), every switched-on payment gateway account is
+  receiver refuses their punches; the rows stay), every unrevoked kiosk login (a tablet paired to a
+  card kiosk, phase 2 item 9c) is revoked naming no one, so a kiosk switched on again later takes
+  none back, every switched-on payment gateway account is
   switched off (X-P: the credentials stay until the purge), and the SMS not sent yet (`QUEUED`,
   `HELD_OVER_LIMIT`) become `CANCELLED`. Audited in the institute's log, no actor, each entry with
-  `exit: true`: each device, each account, and the institute (`status`, the revoked sessions and
-  the counts). After the commit the revoked sessions' access tokens go on the revocation list (they
+  `exit: true`: each device, each kiosk login, each account, and the institute (`status`, the
+  revoked sessions and the counts, `kioskLoginsRevoked` among them). After the commit the revoked sessions' access tokens go on the revocation list (they
   stop at once; their refresh fails anyway) and the institute's queued jobs are dropped.
 - **Staff and guardians:** signed out of it (above) and refused: the institute is not selectable
   for them (`selectable: false`, switch-tenant 403, a password login with no other institute 401),
