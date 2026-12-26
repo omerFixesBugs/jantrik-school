@@ -1,9 +1,17 @@
-import type { Prisma, WebsiteGalleryItem, WebsitePost } from '@jantrik/db';
+import type {
+  Prisma,
+  WebsiteGalleryItem,
+  WebsiteOwnPage,
+  WebsitePerson,
+  WebsitePost,
+} from '@jantrik/db';
 import {
   WEBSITE_SOCIAL_NETWORKS,
   dateFromDb,
   safeHref,
   type FileRef,
+  type WebsiteOwnPageSummary,
+  type WebsitePersonView,
   type WebsitePictureView,
   type WebsitePostView,
   type WebsiteSocialLink,
@@ -52,5 +60,26 @@ export const pictureView = (r: WebsiteGalleryItem, meta: StoredFileMeta): Websit
   caption: { bn: r.captionBn ?? '', en: r.captionEn ?? '' },
   sortOrder: r.sortOrder,
   image: fileRef(meta),
+  updatedAt: r.updatedAt.toISOString(),
+});
+
+/** A person as the editor sees them: never a phone or an e-mail (there is no such column). */
+export const personView = (r: WebsitePerson): WebsitePersonView => ({
+  id: r.id,
+  group: r.group,
+  name: { bn: r.nameBn, en: r.nameEn ?? '' },
+  designation: { bn: r.designationBn ?? '', en: r.designationEn ?? '' },
+  photoItemId: r.photoItemId,
+  staffProfileId: r.staffProfileId,
+  sortOrder: r.sortOrder,
+  updatedAt: r.updatedAt.toISOString(),
+});
+
+export const ownPageSummary = (r: WebsiteOwnPage): WebsiteOwnPageSummary => ({
+  id: r.id,
+  path: r.path,
+  title: { bn: r.titleBn, en: r.titleEn ?? '' },
+  inMenu: r.inMenu,
+  sortOrder: r.sortOrder,
   updatedAt: r.updatedAt.toISOString(),
 });

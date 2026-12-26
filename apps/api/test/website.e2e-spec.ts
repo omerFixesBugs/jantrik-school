@@ -32,7 +32,7 @@ interface School {
   teacher: string;
 }
 
-const MENU = ['ABOUT', 'ADMISSION', 'NOTICES', 'GALLERY', 'CONTACT'] as const;
+const MENU = ['ABOUT', 'PEOPLE', 'ADMISSION', 'NOTICES', 'GALLERY', 'CONTACT'] as const;
 const menu = (hidden: string[] = [], order: readonly string[] = MENU) =>
   order.map((kind) => ({ kind, inMenu: !hidden.includes(kind) }));
 
@@ -122,6 +122,7 @@ describe('website builder', () => {
     expect(pages.map((p) => p.kind)).toEqual([
       'HOME',
       'ABOUT',
+      'PEOPLE',
       'ADMISSION',
       'NOTICES',
       'GALLERY',
@@ -133,7 +134,7 @@ describe('website builder', () => {
     expect(JSON.stringify(admission.blocks)).toContain('শ্রেণি অনুযায়ী');
     expect(JSON.stringify(admission.blocks)).not.toMatch(/\{[a-z_]+\}/);
     const rows = await withTenant(h.prisma, s.tenantId, (tx) => tx.websitePage.findMany());
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(7);
     expect(await audits(rows[0]!.id)).toEqual([]);
   });
 
@@ -217,7 +218,7 @@ describe('website builder', () => {
       mapUrl: 'https://maps.app.goo.gl/abc',
       social: [{ network: 'FACEBOOK', url: 'https://facebook.com/school' }],
       searchDescriptionBn: 'একটি আদর্শ বিদ্যালয়',
-      menu: menu(['GALLERY'], ['NOTICES', 'ABOUT', 'ADMISSION', 'GALLERY', 'CONTACT']),
+      menu: menu(['GALLERY'], ['NOTICES', 'ABOUT', 'PEOPLE', 'ADMISSION', 'GALLERY', 'CONTACT']),
       updatedAt: null,
     };
     for (const bad of [
@@ -235,11 +236,12 @@ describe('website builder', () => {
       template: 'MODERN',
       phone: '01711000000',
       menu: [
-        { kind: 'NOTICES', inMenu: true },
-        { kind: 'ABOUT', inMenu: true },
-        { kind: 'ADMISSION', inMenu: true },
-        { kind: 'GALLERY', inMenu: false },
-        { kind: 'CONTACT', inMenu: true },
+        { kind: 'NOTICES', ownPageId: null, inMenu: true },
+        { kind: 'ABOUT', ownPageId: null, inMenu: true },
+        { kind: 'PEOPLE', ownPageId: null, inMenu: true },
+        { kind: 'ADMISSION', ownPageId: null, inMenu: true },
+        { kind: 'GALLERY', ownPageId: null, inMenu: false },
+        { kind: 'CONTACT', ownPageId: null, inMenu: true },
       ],
     });
     // A second "first save" is STALE.
@@ -257,7 +259,7 @@ describe('website builder', () => {
     expect(entries[0]).toMatchObject({ entity: 'website_settings', action: 'CREATE' });
     expect(entries[0]!.newValues).toMatchObject({
       template: 'MODERN',
-      menu: ['NOTICES', 'ABOUT', 'ADMISSION', 'GALLERY:hidden', 'CONTACT'],
+      menu: ['NOTICES', 'ABOUT', 'PEOPLE', 'ADMISSION', 'GALLERY:hidden', 'CONTACT'],
     });
     // Back to the defaults' order and the classic look, from the saved copy.
     const back = (
@@ -286,6 +288,7 @@ describe('website builder', () => {
     expect(menuOnly.updatedAt).not.toBe(back.updatedAt);
     expect(menuOnly.menu.find((m) => m.kind === 'CONTACT')).toEqual({
       kind: 'CONTACT',
+      ownPageId: null,
       inMenu: false,
     });
     const fromOld = await owner().put('/website/settings', {
@@ -299,7 +302,7 @@ describe('website builder', () => {
     const entries3 = await audits(row.id);
     expect(entries3).toHaveLength(3);
     expect(entries3[2]!.newValues).toEqual({
-      menu: ['ABOUT', 'ADMISSION', 'NOTICES', 'GALLERY', 'CONTACT:hidden'],
+      menu: ['ABOUT', 'PEOPLE', 'ADMISSION', 'NOTICES', 'GALLERY', 'CONTACT:hidden'],
     });
   });
 
@@ -570,7 +573,7 @@ describe('website builder', () => {
       .expect(200);
     const snap = (await admin().get('/website/preview').expect(200)).body as WebsiteSnapshot;
     expect(snap).toMatchObject({
-      version: 1,
+      version: 2,
       template: 'CLASSIC',
       institute: {
         slug: s.slug,
@@ -587,13 +590,14 @@ describe('website builder', () => {
       },
       description: { bn: 'একটি আদর্শ বিদ্যালয়', en: '' },
       // CONTACT left the menu in the settings test; its page stays in the snapshot.
-      menu: ['HOME', 'ABOUT', 'ADMISSION', 'NOTICES', 'GALLERY'],
+      menu: ['', 'about', 'people', 'admission', 'notices', 'gallery'],
       admissionPath: `/apply/${s.slug}`,
     });
     expect(snap.theme.preset).toBe('SCHOOL');
     expect(snap.pages.map((p) => [p.kind, p.path])).toEqual([
       ['HOME', ''],
       ['ABOUT', 'about'],
+      ['PEOPLE', 'people'],
       ['ADMISSION', 'admission'],
       ['NOTICES', 'notices'],
       ['GALLERY', 'gallery'],
