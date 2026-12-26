@@ -332,3 +332,19 @@ export const updateWebsiteOwnPageSchema = z.strictObject({
 });
 export type UpdateWebsiteOwnPage = z.output<typeof updateWebsiteOwnPageSchema>;
 export type UpdateWebsiteOwnPageBody = z.input<typeof updateWebsiteOwnPageSchema>;
+
+/**
+ * POST /website/publish and /website/unpublish (phase 2b, P2-8c.28): the latest row's number the
+ * owner saw (`latestSeq`, 0 for none); another one meanwhile is 409 STALE.
+ */
+export const websitePublishSchema = z.strictObject({
+  expectedSeq: z.number().int().min(0).max(2_000_000_000),
+});
+export type WebsitePublish = z.output<typeof websitePublishSchema>;
+
+/** GET /website/publications: newest first, by page. */
+export const websitePublicationsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(L.publicationsPage).default(20),
+});
+export type WebsitePublicationsQuery = z.output<typeof websitePublicationsQuerySchema>;

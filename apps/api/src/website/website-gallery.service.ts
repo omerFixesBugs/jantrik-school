@@ -14,6 +14,7 @@ import { FILE_STORE, type FileStore } from '../files/file-store.js';
 import { ImageUploads, type UploadedImage } from '../files/files.module.js';
 import { Db } from '../tenancy/db.service.js';
 import { RequestTransaction } from '../tenancy/request-transaction.service.js';
+import { WebsitePublishingService } from './website-publishing.service.js';
 import { pictureView } from './website-views.js';
 
 /** Who edits the website (the routes' @Roles), checked again when a picture is stored. */
@@ -33,6 +34,7 @@ export class WebsiteGalleryService {
     private readonly audit: AuditService,
     private readonly transaction: RequestTransaction,
     private readonly uploads: ImageUploads,
+    private readonly publishing: WebsitePublishingService,
     @Inject(FILE_STORE) private readonly files: FileStore,
   ) {}
 
@@ -40,11 +42,17 @@ export class WebsiteGalleryService {
     return this.context.requirePrincipal().userId;
   }
 
-  /** GET /website/gallery: in order, each with its image's size. */
+  /**
+   * GET /website/gallery: in order, each with its image's size, and which of them the live
+   * publication names (deleting one takes it off the published site at once, P2-8c.32).
+   */
   async list(): Promise<WebsiteGalleryView> {
-    const rows = await this.db.tx.websiteGalleryItem.findMany({
-      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
-    });
+    const [rows, published] = await Promise.all([
+      this.db.tx.websiteGalleryItem.findMany({
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      }),
+      this.publishing.publishedPictureIds(),
+    ]);
     const metas = new Map(
       (await this.files.metaMany(rows.map((r) => r.imageFileId))).map((m) => [m.id, m]),
     );
@@ -54,6 +62,7 @@ export class WebsiteGalleryService {
         return meta ? [pictureView(r, meta)] : [];
       }),
       max: WEBSITE_LIMITS.pictures,
+      published,
     };
   }
 
