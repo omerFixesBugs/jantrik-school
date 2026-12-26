@@ -866,6 +866,10 @@ model User {
   websitePostsUpdated   WebsitePost[]        @relation("WebsitePostUpdatedBy")
   websitePicturesAdded  WebsiteGalleryItem[] @relation("WebsiteGalleryItemCreatedBy")
   websitePicturesEdited WebsiteGalleryItem[] @relation("WebsiteGalleryItemUpdatedBy")
+  websitePeopleAdded    WebsitePerson[]      @relation("WebsitePersonCreatedBy")
+  websitePeopleEdited   WebsitePerson[]      @relation("WebsitePersonUpdatedBy")
+  websiteOwnPagesMade   WebsiteOwnPage[]     @relation("WebsiteOwnPageCreatedBy")
+  websiteOwnPagesEdited WebsiteOwnPage[]     @relation("WebsiteOwnPageUpdatedBy")
 
   @@map("users")
 }
@@ -1160,6 +1164,8 @@ model Tenant {
   websitePages        WebsitePage[]
   websitePosts        WebsitePost[]
   websiteGalleryItems WebsiteGalleryItem[]
+  websitePeople       WebsitePerson[]
+  websiteOwnPages     WebsiteOwnPage[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -1895,6 +1901,8 @@ model StaffProfile {
   assetsInCare      Asset[]
   /// Phase 2 item 9b-1: their RFID cards (history).
   personCards       PersonCard[]
+  /// Item 8c phase 2a: shown on the institute's website ("add from staff": names only).
+  websitePerson     WebsitePerson?
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -9611,6 +9619,8 @@ enum WebsitePageKind {
   NOTICES
   GALLERY
   CONTACT
+  /// Teachers, staff and the committee (phase 2a): `website_people`, shown by people blocks.
+  PEOPLE
 
   @@map("website_page_kind")
 }
@@ -9724,6 +9734,8 @@ model WebsiteGalleryItem {
   image     StoredFile @relation("WebsiteGalleryImage", fields: [tenantId, imageFileId, imageFileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
   createdBy User       @relation("WebsiteGalleryItemCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   updatedBy User       @relation("WebsiteGalleryItemUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// The people whose photo it is (phase 2a); cleared when the picture is deleted.
+  people    WebsitePerson[]
 
   @@unique([tenantId, id])
   // One file is used in one place (also the foreign key's index).
@@ -9732,4 +9744,80 @@ model WebsiteGalleryItem {
   @@index([createdById])
   @@index([updatedById])
   @@map("website_gallery_items")
+}
+
+/// Which group of the people page a person is in (phase 2a).
+enum WebsitePersonGroup {
+  TEACHER
+  STAFF
+  COMMITTEE
+
+  @@map("website_person_group")
+}
+
+/// A person shown on the website (phase 2a, P2-8c.22): names and designation as the institute
+/// wrote them (or copied once from a staff profile), an optional gallery picture. No phone or
+/// e-mail column at all (P2-8c.3).
+model WebsitePerson {
+  id             String             @id @default(uuid(7)) @db.Uuid
+  tenantId       String             @map("tenant_id") @db.Uuid
+  group          WebsitePersonGroup
+  nameBn         String             @map("name_bn")
+  nameEn         String?            @map("name_en")
+  designationBn  String?            @map("designation_bn")
+  designationEn  String?            @map("designation_en")
+  /// A gallery picture (P2-8c.23); NULL: no photo. Cleared before the picture is deleted.
+  photoItemId    String?            @map("photo_item_id") @db.Uuid
+  /// The staff profile it was copied from ("add from staff", once); never changed.
+  staffProfileId String?            @map("staff_profile_id") @db.Uuid
+  sortOrder      Int                @default(0) @map("sort_order")
+  createdById    String             @map("created_by_id") @db.Uuid
+  updatedById    String             @map("updated_by_id") @db.Uuid
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  photo        WebsiteGalleryItem? @relation(fields: [tenantId, photoItemId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  staffProfile StaffProfile?       @relation(fields: [tenantId, staffProfileId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy    User                @relation("WebsitePersonCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy    User                @relation("WebsitePersonUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  // A staff member is added once (also the foreign key's index).
+  @@unique([tenantId, staffProfileId])
+  @@index([tenantId, group, sortOrder])
+  @@index([tenantId, photoItemId])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("website_people")
+}
+
+/// One of the institute's own pages (phase 2a, P2-8c.21): at `/p/<path>`, at most 10 a site; the
+/// same blocks as a fixed page. Deleted when the institute wants (a fixed page never is).
+model WebsiteOwnPage {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  /// ASCII: lower-case letters, digits and single hyphens, 1–40 (P2-8c.26).
+  path        String
+  titleBn     String   @map("title_bn")
+  titleEn     String?  @map("title_en")
+  /// The blocks, in order (websiteBlocksSchema in packages/shared).
+  blocks      Json     @default("[]")
+  /// Its place in the menu, among the fixed pages' (P2-8c.25).
+  sortOrder   Int      @default(1) @map("sort_order") @db.SmallInt
+  inMenu      Boolean  @default(false) @map("in_menu")
+  createdById String   @map("created_by_id") @db.Uuid
+  updatedById String   @map("updated_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User   @relation("WebsiteOwnPageCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User   @relation("WebsiteOwnPageUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, path])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("website_own_pages")
 }
