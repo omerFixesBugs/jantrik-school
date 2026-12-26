@@ -18,15 +18,16 @@ export const E2E_REDIS_URL = process.env['REDIS_URL_E2E'] ?? 'redis://localhost:
 /**
  * The proxy run (plan C, PC-7; CI only, after the main run): the API and the web app's
  * standalone server (as in the production image, no /api rewrite) behind the real
- * deploy/Caddyfile, with Caddy serving https://app.localhost and https://platform.localhost from
- * its own local CA, so the cookies are Secure as in production. A few specs and the probes
- * (proxy-probes.spec.ts) run against it. Never run locally.
+ * deploy/Caddyfile, with Caddy serving https://app.localhost:8443 and
+ * https://platform.localhost:8443 from its own local CA, so the cookies are Secure as in
+ * production (8443, not 443: the CI runner sometimes had 443 taken; ci.yml → Start Caddy). A few
+ * specs and the probes (proxy-probes.spec.ts) run against it. Never run locally.
  */
 export const PROXY_RUN = process.env['E2E_PROXY'] === '1';
 /** The institute app's origin; the API is at `${APP_URL}/api`. */
-export const APP_URL = PROXY_RUN ? 'https://app.localhost' : 'http://localhost:3000';
+export const APP_URL = PROXY_RUN ? 'https://app.localhost:8443' : 'http://localhost:3000';
 /** The platform's origin: its own host behind Caddy, the app's origin otherwise (as in development). */
-export const PLATFORM_URL = PROXY_RUN ? 'https://platform.localhost' : APP_URL;
+export const PLATFORM_URL = PROXY_RUN ? 'https://platform.localhost:8443' : APP_URL;
 
 /** The specs the proxy run repeats behind Caddy, and its probes (which only it runs). */
 const PROXY_SPECS = [

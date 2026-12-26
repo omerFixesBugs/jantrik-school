@@ -1205,6 +1205,8 @@ on the devices page has **Tablet logins** (OWNER and ADMIN).
   a Redis list refuses it before any database work), audited. It waits for a batch of taps in
   flight on the kiosk (the kiosk's row lock), so none is stored after it. **Switching the kiosk off revokes
   all its logins** and ends its pending code; switched on again, they stay revoked (pair again).
+  **Archiving an institute** (its exit's read-only day) revokes all its logins too, naming no one
+  ([exit.md](exit.md) → Read-only).
   A revoked tablet's page stops: "pair this tablet again". Taps still waiting on it are **not
   sent**, not even after it is paired again (its queue is the old login's): a revoked tablet may
   be a stolen one (the owner's answer of 23 Dec). So the confirm, for revoking a tablet and for
