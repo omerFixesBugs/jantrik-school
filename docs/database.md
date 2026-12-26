@@ -2480,6 +2480,41 @@ INSERT, DELETE`: a lock makes them, an unlock removes them.
   `question_paper_print`, NOT_YET_LISTED in the retention list. Tests:
   `question-papers-rls.test.ts`, `schema-safety.test.ts` lists the three tables.
 
+### OMR sheets (exam tools part 3a, docs/exams.md → OMR sheets)
+
+One migration, `20261223120352_omr_sheets`: the enums `omr_key_source` (TYPED, PAPER) and
+`omr_scan_source` (TYPED, CSV, CAMERA) and two tenant tables. No policy, grant, column, index or
+function of an existing table changes: the composite keys point at the uniques `exam_subjects
+(tenant_id, id, exam_id)` and `exam_candidates (tenant_id, exam_id, student_id)` that were there.
+Forced RLS with the wrapped `tenant_isolation` policy and `UNIQUE (tenant_id, id)` on both; every
+index leads with `tenant_id`. Neither grants DELETE: a key goes with its exam subject (the
+cascade runs as the table owner).
+
+- **`omr_keys`**: `(tenant_id, exam_subject_id)` → `exam_subjects` (CASCADE: dropping the subject
+  from the exam takes its keys; the API writes a DELETE audit row for each first), `part_key` (the MCQ part's key text, as the components are made
+  again by the setup), `set_code` (A–D), `question_count`, `answers` (smallint[], one option 0–3 per
+  question), `source`, `updated_by_id` → users. `UNIQUE (tenant_id, exam_subject_id, part_key,
+set_code)`. CHECKs `omr_keys_set_code`, `_part_key` (1–40 characters, trimmed), `_answers` (one
+  dimension, 1–100 of them, as many as `question_count`, none NULL, each 0–3). Grants `SELECT,
+INSERT` and `UPDATE (question_count, answers, source, updated_by_id, updated_at)`: never the exam
+  subject, the part or the set.
+- **`omr_scans`**: `(tenant_id, exam_subject_id, exam_id)` → `exam_subjects` and `(tenant_id,
+exam_id, student_id)` → `exam_candidates` (both RESTRICT: a subject or a candidate with answers is
+  not dropped), `part_key`, `set_code`, `answers` (smallint[], each −2 marked twice, −1 blank or
+  0–3), `source`, `entered_by_id`, `confirmed_at`, `confirmed_by_id` (both or neither: CHECK
+  `omr_scans_confirmed_by`), `score_h` (the MCQ mark the confirm wrote, hundredths: exactly when
+  confirmed, never below 0, CHECK `omr_scans_score`; a re-score after a key change rewrites only
+  marks still equal to it, docs/exams.md → OMR sheets). Partial uniques: one confirmed
+  (`omr_scans_confirmed`) and one pending (`omr_scans_pending`, for 3b's camera reads) per
+  `(tenant_id, exam_subject_id, part_key, student_id)`. CHECKs `omr_scans_set_code`, `_part_key`,
+  `_answers` (1–100, none NULL, each −2–3). Grants `SELECT, INSERT` and `UPDATE (set_code, answers,
+source, entered_by_id, confirmed_at, confirmed_by_id, score_h, updated_at)`.
+- Exit: INSTITUTE (`src/exit/tables.ts`, `part_key` reviewed: a part's name, not a secret). Audit
+  entities `omr_key` and `omr_scan`, kept with the marks (MONEY_MARKS, 7 years; the owner, 24 Dec
+  2026; nothing changes in the database, which keeps every entity off its two-year list 7 years).
+  Tests:
+  `omr-rls.test.ts`; `schema-safety.test.ts` lists the two tables.
+
 ### The admission CRM (phase 2 item 3, docs/admission.md → Leads)
 
 One migration, `20261218190100_admission_leads`: the enums `admission_lead_stage` (NEW,

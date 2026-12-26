@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { getQueueToken } from '@nestjs/bullmq';
-import { findOrCreateUser, withTenant } from '@jantrik/db';
+import { findOrCreateUser, withContext, withTenant, type TenantTx } from '@jantrik/db';
 import {
   addDays,
   type AuthResponse,
@@ -823,5 +823,112 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
     expect(await statusOf(d.id)).toBe('ARCHIVED');
     await http(h).get('/me/context').set(bearer(d.teacherLogin.access)).expect(401);
     await http(h).get('/me/context').set(bearer(d.ownerLogin.access)).expect(200);
+  });
+
+  it('archiving revokes every kiosk login of the institute, naming no one, audited; switched on again, its kiosk takes none back; another institute’s stay (#185 part 2)', async () => {
+    clock.set('2027-03-13T04:00:00.000Z');
+    /** An institute with an owner, a card kiosk and two tablet logins, one revoked already. */
+    const withKiosk = async () => {
+      const t = await createTenant(h, { modules: ['ATTENDANCE'] });
+      const owner = await addMember(h, t.id, { roles: ['OWNER'] });
+      const kiosk = await withTenant(h.prisma, t.id, (tx) =>
+        tx.attendanceDevice.create({
+          data: { tenantId: t.id, kind: 'KIOSK', name: 'Gate kiosk', direction: 'BOTH' },
+        }),
+      );
+      // Paired by the owner in their own request (kiosk_credentials_guard).
+      const asOwner = <T>(fn: (tx: TenantTx) => Promise<T>) =>
+        withContext(h.prisma, { tenantId: t.id, userId: owner.userId }, fn);
+      const pair = (name: string) =>
+        asOwner((tx) =>
+          tx.kioskCredential.create({
+            data: {
+              tenantId: t.id,
+              deviceId: kiosk.id,
+              tokenHash: createHash('sha256').update(randomUUID()).digest('hex'),
+              name,
+              createdById: owner.userId,
+            },
+          }),
+        );
+      const active = await pair('Gate tablet');
+      const old = await pair('Old tablet');
+      const revoked = await asOwner((tx) =>
+        tx.kioskCredential.update({
+          where: { id: old.id },
+          data: { revokedAt: new Date(), revokedById: owner.userId },
+        }),
+      );
+      return { id: t.id, slug: t.slug, owner, kioskId: kiosk.id, active, revoked };
+    };
+    const loginsOf = (tenantId: string) =>
+      withTenant(h.prisma, tenantId, (tx) =>
+        tx.kioskCredential.findMany({ orderBy: { name: 'asc' } }),
+      );
+    const k = await withKiosk();
+    const other = await withKiosk();
+    await recordExit(k, today());
+    expect(await statusOf(k.id)).toBe('ARCHIVED');
+
+    const [active, revoked] = await loginsOf(k.id);
+    expect(active).toMatchObject({ id: k.active.id, revokedById: null });
+    expect(active!.revokedAt).not.toBeNull();
+    // The one revoked before stays as it was.
+    expect(revoked).toMatchObject({
+      id: k.revoked.id,
+      revokedAt: k.revoked.revokedAt,
+      revokedById: k.owner.userId,
+    });
+    // Audited as the step audits the kiosk it switches off: no actor, the exit named.
+    const audit = await withTenant(h.prisma, k.id, (tx) =>
+      tx.auditLog.findMany({
+        where: { entity: { in: ['kiosk_credential', 'attendance_device', 'tenant'] } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      }),
+    );
+    const moved = audit.filter((r) => (r.newValues as { exit?: boolean } | null)?.exit === true);
+    expect(moved.map((r) => `${r.entity}:${r.entityId}`).sort()).toEqual(
+      [
+        `attendance_device:${k.kioskId}`,
+        `kiosk_credential:${k.active.id}`,
+        `tenant:${k.id}`,
+      ].sort(),
+    );
+    expect(moved.every((r) => r.actorUserId === null)).toBe(true);
+    const login = moved.find((r) => r.entity === 'kiosk_credential')!;
+    expect(login).toMatchObject({ action: 'UPDATE', oldValues: { revokedAt: null } });
+    expect(login.newValues).toMatchObject({
+      revokedAt: active!.revokedAt!.toISOString(),
+      exit: true,
+      reason: 'INSTITUTE_ARCHIVED',
+    });
+    expect(moved.find((r) => r.entity === 'tenant')!.newValues).toMatchObject({
+      devicesUnlinked: 1,
+      kioskLoginsRevoked: 1,
+    });
+
+    // The exit cancelled and the kiosk switched on again: no login comes back.
+    await p()
+      .post(`/platform/institutes/${k.id}/exits/cancel`)
+      .send({ reason: 'The school stays after all' })
+      .expect(200);
+    expect(await statusOf(k.id)).toBe('ACTIVE');
+    await withTenant(h.prisma, k.id, (tx) =>
+      tx.attendanceDevice.update({ where: { id: k.kioskId }, data: { isActive: true } }),
+    );
+    expect((await loginsOf(k.id)).every((l) => l.revokedAt !== null)).toBe(true);
+    // The database refuses the login on the kiosk, on again (kiosk_seen in its own context).
+    await expect(
+      withContext(
+        h.prisma,
+        { tenantId: k.id, kioskCredentialId: k.active.id },
+        (tx) => tx.$executeRaw`SELECT kiosk_seen(${k.kioskId}::uuid, now())`,
+      ),
+    ).rejects.toThrow(/KIOSK_LOGIN_REFUSED/);
+
+    // Another institute's logins: untouched.
+    const [otherActive, otherRevoked] = await loginsOf(other.id);
+    expect(otherActive).toMatchObject({ id: other.active.id, revokedAt: null, revokedById: null });
+    expect(otherRevoked).toMatchObject({ revokedAt: other.revoked.revokedAt });
   });
 });

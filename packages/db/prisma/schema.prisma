@@ -816,6 +816,10 @@ model User {
   questionPapersUpdated QuestionPaper[] @relation("QuestionPaperUpdatedBy")
   questionPapersLocked  QuestionPaper[] @relation("QuestionPaperLockedBy")
 
+  omrKeysUpdated    OmrKey[]  @relation("OmrKeyUpdatedBy")
+  omrScansEntered   OmrScan[] @relation("OmrScanEnteredBy")
+  omrScansConfirmed OmrScan[] @relation("OmrScanConfirmedBy")
+
   admissionLeadsCreated   AdmissionLead[]         @relation("AdmissionLeadCreatedBy")
   admissionLeadActivities AdmissionLeadActivity[] @relation("AdmissionLeadActivityBy")
 
@@ -1108,6 +1112,9 @@ model Tenant {
   questionPapers     QuestionPaper[]
   questionPaperItems QuestionPaperItem[]
   questionPaperSets  QuestionPaperSet[]
+  // OMR sheets (exam tools part 3a).
+  omrKeys            OmrKey[]
+  omrScans           OmrScan[]
 
   // The admission CRM (phase 2 item 3).
   admissionLeadSources    AdmissionLeadSource[]
@@ -2377,6 +2384,102 @@ model QuestionPaperSet {
   @@map("question_paper_sets")
 }
 
+/// Where an OMR key came from (exam tools part 3a, ET-3a.9).
+enum OmrKeySource {
+  TYPED
+  /// Copied from a locked question paper's set.
+  PAPER
+
+  @@map("omr_key_source")
+}
+
+/// Where a student's OMR answers came from (exam tools part 3a; CAMERA is 3b's).
+enum OmrScanSource {
+  TYPED
+  CSV
+  CAMERA
+
+  @@map("omr_scan_source")
+}
+
+/// An OMR answer key (exam tools part 3a, docs/exams.md → OMR sheets): one per exam subject, MCQ
+/// part (by its key, ET-3a.2) and set (A–D, shown ক–ঘ, ET-3a.1); one option (0–3) per question.
+/// Typed, or copied from a locked question paper's set (ET-3a.9).
+model OmrKey {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  tenantId      String       @map("tenant_id") @db.Uuid
+  examSubjectId String       @map("exam_subject_id") @db.Uuid
+  /// The MCQ part's key (exam_subject_components.key): text, so a setup edit that remakes the
+  /// parts keeps it (ET-3a.2).
+  partKey       String       @map("part_key")
+  /// A, B, C or D (CHECK).
+  setCode       String       @map("set_code")
+  /// 1–100 (ET-3).
+  questionCount Int          @map("question_count") @db.SmallInt
+  /// One option (0–3) per question, `question_count` of them (CHECK).
+  answers       Int[]        @db.SmallInt
+  source        OmrKeySource @default(TYPED)
+  updatedById   String       @map("updated_by_id") @db.Uuid
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// An edit sends the one it read (409 STALE otherwise).
+  updatedAt     DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // CASCADE: a key is its exam subject's own, like its parts.
+  examSubject ExamSubject @relation(fields: [tenantId, examSubjectId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict)
+  updatedBy   User        @relation("OmrKeyUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  // One key per part and set; also the exam subject key's index.
+  @@unique([tenantId, examSubjectId, partKey, setCode])
+  @@map("omr_keys")
+}
+
+/// A student's answers on an MCQ part's OMR sheet (exam tools part 3a): typed or from a CSV (the
+/// camera is 3b's). Kept when confirmed into the marks (ET-3a.4): one confirmed row per candidate
+/// and part, and one awaiting review (3b). No picture (ET-5). Never deleted.
+model OmrScan {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  tenantId      String        @map("tenant_id") @db.Uuid
+  examId        String        @map("exam_id") @db.Uuid
+  examSubjectId String        @map("exam_subject_id") @db.Uuid
+  studentId     String        @map("student_id") @db.Uuid
+  /// The MCQ part's key, as the keys' (ET-3a.2).
+  partKey       String        @map("part_key")
+  /// A, B, C or D (CHECK).
+  setCode       String        @map("set_code")
+  /// Per question: an option 0–3, −1 blank, −2 more than one (CHECK; ET-3a.1).
+  answers       Int[]         @db.SmallInt
+  source        OmrScanSource
+  enteredById   String        @map("entered_by_id") @db.Uuid
+  /// When the answers were written into the marks; null: awaiting review (3b).
+  confirmedAt   DateTime?     @map("confirmed_at") @db.Timestamptz(3)
+  confirmedById String?       @map("confirmed_by_id") @db.Uuid
+  /// The MCQ mark the confirm wrote, in hundredths (CHECK: exactly when confirmed; ET-3a.11): a
+  /// re-score after a key change rewrites only marks that are still this.
+  scoreH        Int?          @map("score_h")
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  examSubject ExamSubject   @relation(fields: [tenantId, examSubjectId, examId], references: [tenantId, id, examId], onDelete: Restrict, onUpdate: Restrict)
+  // The student on the exam's roster, as a mark's.
+  candidate   ExamCandidate @relation(fields: [tenantId, examId, studentId], references: [tenantId, examId, studentId], onDelete: Restrict, onUpdate: Restrict)
+  enteredBy   User          @relation("OmrScanEnteredBy", fields: [enteredById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  confirmedBy User?         @relation("OmrScanConfirmedBy", fields: [confirmedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  /// One confirmed row per candidate and part (ET-3a.4).
+  @@unique([tenantId, examSubjectId, partKey, studentId], name: "confirmedScan", map: "omr_scans_confirmed", where: raw("(confirmed_at IS NOT NULL)"))
+  /// One row awaiting review per candidate and part (3b).
+  @@unique([tenantId, examSubjectId, partKey, studentId], name: "pendingScan", map: "omr_scans_pending", where: raw("(confirmed_at IS NULL)"))
+  // A part's results; also the exam subject key's index.
+  @@index([tenantId, examSubjectId, partKey])
+  // The candidate key's index.
+  @@index([tenantId, examId, studentId])
+  @@map("omr_scans")
+}
+
 /// An exam room (the institute's own list, reused by every exam's seat plan).
 model ExamRoom {
   id        String   @id @default(uuid(7)) @db.Uuid
@@ -2514,6 +2617,10 @@ model ExamSubject {
   marks          ExamMark[]
   /// Its question papers (phase 2 item 2b): RESTRICT, so it is not dropped while it has papers.
   questionPapers QuestionPaper[]
+  /// Its OMR keys (exam tools part 3a): CASCADE, its own like its parts.
+  omrKeys        OmrKey[]
+  /// Its students' OMR answers (exam tools part 3a): RESTRICT, like its marks.
+  omrScans       OmrScan[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, examClassId, subjectId])
@@ -2602,8 +2709,9 @@ model ExamCandidate {
   room       ExamRoom?   @relation(fields: [tenantId, roomId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   remarksBy  User?       @relation("ExamCandidateRemarksBy", fields: [remarksById], references: [id], onDelete: SetNull)
 
-  marks   ExamMark[]
-  results ExamResult[]
+  marks    ExamMark[]
+  results  ExamResult[]
+  omrScans OmrScan[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, examId, studentId])

@@ -120,6 +120,14 @@ export const AUDIT_ENTITIES = {
   exam_subjects: 'MONEY_MARKS',
   exams: 'MONEY_MARKS',
   grading_schemes: 'MONEY_MARKS',
+  /**
+   * Exam tools part 3a: an OMR key typed, changed, copied from a locked paper (audited like a
+   * print, ET-3a.9) or deleted with its subject, and the answers confirmed into the MCQ marks or
+   * re-scored (the marks' own rows are exam_mark_sheet's). Kept with the marks (the owner, 24 Dec
+   * 2026).
+   */
+  omr_key: 'MONEY_MARKS',
+  omr_scan: 'MONEY_MARKS',
   student_subject_choices: 'MONEY_MARKS',
   subject_components: 'MONEY_MARKS',
   /** Each student's PROMOTE or REPEAT and the exam it was decided by. */

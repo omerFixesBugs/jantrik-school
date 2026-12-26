@@ -186,6 +186,8 @@ export const ROUTE_MESSAGES = {
    * its filters and kinds.
    */
   examPapers: ['exams.papers', 'exams.questions'],
+  /** OMR sheets (exam tools part 3a): keys, results typed or from a CSV, and the sheets' print. */
+  examOmr: ['exams.omr'],
   /** The invigilation roster and its prints (workload item 9). */
   examInvigilation: ['exams.invigilation'],
   examPrint: ['exams.print', 'fees.common.period', 'fees.common.status', 'fees.reports'],

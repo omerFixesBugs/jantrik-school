@@ -118,6 +118,8 @@ import { PaperBinAdapter } from './question-papers/paper-bin.adapter.js';
 import { RecycleBinModule } from '../recycle-bin/recycle-bin.module.js';
 import { QuestionPapersController } from './question-papers/question-papers.controller.js';
 import { QuestionPapersService } from './question-papers/question-papers.service.js';
+import { OmrController } from './omr/omr.controller.js';
+import { OmrService } from './omr/omr.service.js';
 import { RemarkBankService } from './remark-bank/remark-bank.service.js';
 import { ExamRoutineController } from './routine/exam-routine.controller.js';
 import { ExamRoutineService } from './routine/exam-routine.service.js';
@@ -769,6 +771,8 @@ export class ChildResultsController {
     MyInvigilationController,
     // Phase 2 item 2b: question papers (exams/papers before exams/:id; exams/:id/subjects/…/papers).
     QuestionPapersController,
+    // Exam tools part 3a: OMR sheets (exams/:id/subjects/…/omr/…).
+    OmrController,
     ExamsReadController,
     ExamsAdminController,
     // Exam tools part 4: the routine generator (exams/:id/routine/…).
@@ -787,6 +791,7 @@ export class ChildResultsController {
     ExamRoutineService,
     QuestionBankService,
     QuestionPapersService,
+    OmrService,
     // Phase 2 item 7a: the recycle bin's kinds for questions and draft papers.
     QuestionBinAdapter,
     PaperBinAdapter,

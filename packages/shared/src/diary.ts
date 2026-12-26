@@ -39,9 +39,6 @@ export const DIARY_DUE_SOON_DAYS = 7;
 /** A section's week for staff (and its print). */
 export const DIARY_WEEK_DAYS = 7;
 
-/** The key of a section's general note where a subject id would be (drafts, lists). */
-export const DIARY_GENERAL = 'general';
-
 /** Photos on one entry (diary item 11, HW-8): positions 1 to this. */
 export const DIARY_MAX_IMAGES = 3;
 /** The share of the institute's file total diary photos may use (HW-10). */
