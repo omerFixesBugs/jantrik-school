@@ -119,6 +119,11 @@ describe('schema safety net', () => {
         'person_cards',
         // Phase 2 item 9c: a kiosk's own login (a tablet without a person).
         'kiosk_credentials',
+        // Item 8c: the institute website.
+        'website_settings',
+        'website_pages',
+        'website_posts',
+        'website_gallery_items',
         'staff_attendance_days',
         'stored_files',
         'stored_file_usage',

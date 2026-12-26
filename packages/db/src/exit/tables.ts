@@ -426,6 +426,20 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   notice_reads: institute,
   sms_broadcasts: institute,
   sms_broadcast_targets: institute,
+  // Item 8c: the institute's website draft (settings, pages, public notices, the gallery; the
+  // pictures are stored files, under files/ like the others). A site goes offline with the
+  // institute (P2-8c.10, phase 3).
+  website_settings: {
+    class: 'INSTITUTE',
+    reviewed: {
+      map_url: "the institute's own link to a map, written for its public site, not a secret",
+      social_links:
+        "the institute's own public social pages (network and https link), not a secret",
+    },
+  },
+  website_pages: institute,
+  website_posts: institute,
+  website_gallery_items: institute,
 
   // ── Documents (P8) ──
   document_templates: {

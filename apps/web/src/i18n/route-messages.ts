@@ -262,6 +262,12 @@ export const ROUTE_MESSAGES = {
   /** Support tickets (phase 2 item 7b): the list, a new ticket, a ticket's thread. */
   support: ['setup', 'support'],
 
+  /**
+   * The website builder (phase 2 item 8c): the overview, a page's blocks, the public notices, the
+   * gallery, the settings and the preview (the site's own words come from packages/shared).
+   */
+  website: ['website', 'setup'],
+
   /** Daily lesson evaluation (build program item 2): the sheet and its print. */
   lessonEval: ['lessonEval.common', 'lessonEval.print', 'lessonEval.sheet'],
 

@@ -56,17 +56,18 @@ decoding anything. The browser also shrinks a chosen image to 1600 px on the lon
 (`apps/web/src/lib/image-shrink.ts`: JPEG 0.85 for photos, PNG otherwise; the original when the
 browser cannot decode it or the copy is not smaller), so a phone photo is about 300 KB.
 
-| Kind                 | Stored as                         | Cap    | Box         | Used by                                |
-| -------------------- | --------------------------------- | ------ | ----------- | -------------------------------------- |
-| `STUDENT_PHOTO`      | JPEG (transparency on white)      | 200 KB | 600 × 800   | the student's page, report cards       |
-| `APPLICANT_PHOTO`    | JPEG                              | 200 KB | 600 × 800   | P3 (online admission)                  |
-| `LOGO`, `SEAL`       | PNG, or WebP when a PNG won't fit | 100 KB | 512 × 512   | the institute profile                  |
-| `SIGNATURE`          | PNG                               | 100 KB | 600 × 240   | the institute profile (the head)       |
-| `DOCUMENT_ASSET`     | JPEG, PNG or WebP                 | 256 KB | —           | P8: a template's artwork (upload: P8b) |
-| `BAZAR_MEMO`         | JPEG (transparency on white)      | 256 KB | 1600 × 1600 | a bazar entry's memo photo (item 8)    |
-| `DIARY_IMAGE`        | JPEG (transparency on white)      | 250 KB | 1600 × 1600 | a diary entry's photo (item 11, DI-1)  |
-| `QUESTION_IMAGE`     | PNG, or JPEG when a PNG won't fit | 250 KB | 1600 × 1600 | a question's diagram (phase 2 item 2a) |
-| `SUPPORT_SCREENSHOT` | PNG, or JPEG when a PNG won't fit | 1 MB   | 2400 × 2400 | a support ticket's screenshot (7b)     |
+| Kind                 | Stored as                                      | Cap    | Box         | Used by                                |
+| -------------------- | ---------------------------------------------- | ------ | ----------- | -------------------------------------- |
+| `STUDENT_PHOTO`      | JPEG (transparency on white)                   | 200 KB | 600 × 800   | the student's page, report cards       |
+| `APPLICANT_PHOTO`    | JPEG                                           | 200 KB | 600 × 800   | P3 (online admission)                  |
+| `LOGO`, `SEAL`       | PNG, or WebP when a PNG won't fit              | 100 KB | 512 × 512   | the institute profile                  |
+| `SIGNATURE`          | PNG                                            | 100 KB | 600 × 240   | the institute profile (the head)       |
+| `DOCUMENT_ASSET`     | JPEG, PNG or WebP                              | 256 KB | —           | P8: a template's artwork (upload: P8b) |
+| `BAZAR_MEMO`         | JPEG (transparency on white)                   | 256 KB | 1600 × 1600 | a bazar entry's memo photo (item 8)    |
+| `DIARY_IMAGE`        | JPEG (transparency on white)                   | 250 KB | 1600 × 1600 | a diary entry's photo (item 11, DI-1)  |
+| `QUESTION_IMAGE`     | PNG, or JPEG when a PNG won't fit              | 250 KB | 1600 × 1600 | a question's diagram (phase 2 item 2a) |
+| `SUPPORT_SCREENSHOT` | PNG, or JPEG when a PNG won't fit              | 1 MB   | 2400 × 2400 | a support ticket's screenshot (7b)     |
+| `WEBSITE_IMAGE`      | WebP, or JPEG when a WebP won't fit (on white) | 250 KB | 1600 × 1600 | a website gallery picture (item 8c)    |
 
 The caps are in `packages/shared/src/files.ts` (`FILE_LIMITS`) and again in the database
 (`stored_files_size`, `stored_files_mime`), so a bug in the code cannot store more.
@@ -160,6 +161,11 @@ Entity routes only; there is no `/files/:id`.
   `GET /support/tickets/:id/screenshots/:fileId` (OWNER, ADMIN) and, for Jantrik, only through
   `platform_get_support_screenshot` (each view audited). The one stored file kind the platform
   can read, and only when attached to a ticket.
+- **Website pictures** (`WEBSITE_IMAGE`, item 8c, [website.md](website.md) → Gallery): the
+  website gallery's pictures, at most 300 an institute (counted under the files lock), each bound
+  by a kind-bound foreign key on `website_gallery_items` (unique). On white; WebP 80 down to 48,
+  then JPEG 70 down to 45. Read only by OWNER/ADMIN through `GET /website/gallery/:id/image`
+  (private, no-cache); nothing is public in phase 1. Deleting the picture deletes its file.
 
 ## Backups and size
 

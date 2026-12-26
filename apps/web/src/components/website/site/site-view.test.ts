@@ -1,0 +1,206 @@
+import type { WebsiteBlock, WebsiteSnapshot } from '@jantrik/shared';
+import { createElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { SiteView, type SiteParts } from './site-view';
+
+// The site renderer (phase 2 item 8c, P2-8c.4): content is data. Links reach the page only when
+// they are http(s) (checked again here, past the schemas: an old or tampered snapshot), text is
+// text (a <script> in it is shown, never run), and an English text left empty shows the Bangla
+// one marked lang="bn" (P2-8c.6).
+
+const parts: SiteParts = {
+  href: (path) => `/site/${path}`,
+  otherLanguageHref: '/site/?lang=en',
+  Link: ({ href, children, ...rest }: { href: string; children: ReactNode }) =>
+    createElement('a', { href, ...rest }, children),
+  Picture: ({ picture, alt }) => createElement('img', { src: `/pic/${picture.id}`, alt }),
+  Logo: () => createElement('img', { src: '/logo', alt: '' }),
+};
+
+const POST = '0194d1a8-0000-7000-8000-000000000001';
+const PIC = '0194d1a8-0000-7000-8000-000000000002';
+
+function site(blocks: WebsiteBlock[], extra: Partial<WebsiteSnapshot> = {}): WebsiteSnapshot {
+  return {
+    version: 1,
+    template: 'CLASSIC',
+    theme: { preset: 'SCHOOL', accent: null },
+    institute: { slug: 'shapla', name: { bn: 'শাপলা বিদ্যালয়', en: '' }, logo: null },
+    contact: { address: null, phone: null, email: null, mapUrl: null, social: [] },
+    description: null,
+    menu: ['HOME', 'ABOUT'],
+    pages: [
+      { kind: 'HOME', path: '', title: { bn: 'প্রচ্ছদ', en: 'Home' }, inMenu: true, blocks: [] },
+      {
+        kind: 'ABOUT',
+        path: 'about',
+        title: { bn: 'আমাদের কথা', en: 'About us' },
+        inMenu: true,
+        blocks,
+      },
+    ],
+    posts: [],
+    pictures: [],
+    admissionPath: '/apply/shapla',
+    ...extra,
+  };
+}
+
+const render = (s: WebsiteSnapshot, path: string[], lang: 'bn' | 'en' = 'bn') =>
+  renderToStaticMarkup(createElement(SiteView, { site: s, path, lang, parts }));
+
+const link = (url: string): WebsiteBlock => ({
+  type: 'link',
+  label: { bn: 'এখানে দেখুন', en: '' },
+  url,
+});
+
+describe('the site renderer keeps content inert', () => {
+  it('a javascript: link is text, not a link', () => {
+    const html = render(site([link('javascript:alert(1)')]), ['about']);
+    expect(html).toContain('এখানে দেখুন');
+    expect(html).not.toMatch(/javascript:/i);
+    expect(html).not.toMatch(/href="[^"]*alert/);
+  });
+
+  it('a data: link is text, not a link', () => {
+    const html = render(site([link('data:text/html,<script>alert(1)</script>')]), ['about']);
+    expect(html).not.toMatch(/href="data:/i);
+    expect(html).not.toContain('<script');
+    expect(html).toContain('এখানে দেখুন');
+  });
+
+  it('a spaced or mixed-case javascript: link and a social link of another scheme are text', () => {
+    const html = render(
+      site([link(' JavaScript:alert(1)'), link('java\nscript:alert(1)'), link('/relative')], {
+        contact: {
+          address: null,
+          phone: null,
+          email: null,
+          mapUrl: 'javascript:alert(1)',
+          social: [{ network: 'FACEBOOK', url: 'javascript:alert(1)' }],
+        },
+      }),
+      ['about'],
+    );
+    expect(html).not.toMatch(/javascript:/i);
+    expect(html).not.toContain('href="/relative"');
+  });
+
+  it('an https link is a link that opens apart, without the opener', () => {
+    const html = render(site([link('https://example.org/a?b=1')]), ['about']);
+    expect(html).toContain('href="https://example.org/a?b=1"');
+    expect(html).toContain('rel="noopener noreferrer nofollow"');
+  });
+
+  it('<script> in a text, a heading, a list and a notice is shown as text', () => {
+    const evil = '<script>alert(1)</script><img src=x onerror=alert(2)>';
+    const html = render(
+      site(
+        [
+          { type: 'heading', text: { bn: evil, en: '' } },
+          { type: 'text', text: { bn: evil, en: '' } },
+          { type: 'list', items: [{ bn: evil, en: '' }] },
+          { type: 'posts', count: 5 },
+        ],
+        {
+          posts: [
+            {
+              id: POST,
+              title: { bn: evil, en: '' },
+              body: { bn: evil, en: '' },
+              postedOn: '2026-12-24',
+              pinned: false,
+            },
+          ],
+        },
+      ),
+      ['about'],
+    );
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('<img src=x');
+    // Shown as the characters typed: escaped text, never an element or an attribute.
+    expect(html).toContain(
+      '&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=alert(2)&gt;',
+    );
+    expect(html).not.toMatch(/<[a-z]+[^>]*\sonerror=/i);
+  });
+});
+
+describe('the site renderer', () => {
+  it('shows the Bangla where the English is empty, marked lang="bn"', () => {
+    const html = render(
+      site([{ type: 'text', text: { bn: 'আমাদের ইতিহাস', en: '' } }]),
+      ['about'],
+      'en',
+    );
+    expect(html).toContain('lang="en"');
+    expect(html).toContain('<p class="max-w-3xl leading-relaxed');
+    expect(html).toMatch(/<p[^>]*lang="bn"[^>]*>আমাদের ইতিহাস<\/p>/);
+    expect(html).toContain('About us');
+  });
+
+  it('opens a notice by its path, and says "not found" for an unknown path or notice', () => {
+    const s = site([], {
+      posts: [
+        {
+          id: POST,
+          title: { bn: 'বার্ষিক ক্রীড়া', en: '' },
+          body: { bn: 'মাঠে সকাল ৯টায়', en: '' },
+          postedOn: '2026-12-24',
+          pinned: true,
+        },
+      ],
+      pages: [
+        ...site([]).pages,
+        {
+          kind: 'NOTICES',
+          path: 'notices',
+          title: { bn: 'নোটিশ', en: '' },
+          inMenu: false,
+          blocks: [],
+        },
+      ],
+    });
+    const html = render(s, ['notices', POST]);
+    expect(html).toContain('বার্ষিক ক্রীড়া');
+    expect(html).toContain('মাঠে সকাল ৯টায়');
+    expect(html).toContain('২৪ ডিসেম্বর, ২০২৬');
+    expect(render(s, ['nowhere'])).toContain('পাতাটি পাওয়া যায়নি।');
+    expect(render(s, ['notices', PIC])).toContain('পাতাটি পাওয়া যায়নি।');
+  });
+
+  it('draws a picture block only for a gallery picture, and the admission page’s button', () => {
+    const s = site([{ type: 'image', itemId: PIC }], {
+      pictures: [
+        {
+          id: PIC,
+          fileId: PIC,
+          album: { bn: 'ক্রীড়া', en: '' },
+          caption: { bn: 'দৌড়', en: '' },
+          width: 1600,
+          height: 1200,
+        },
+      ],
+    });
+    expect(render(s, ['about'])).toContain(`src="/pic/${PIC}"`);
+    expect(render({ ...s, pictures: [] }, ['about'])).not.toContain('/pic/');
+    const admission = site([], {
+      pages: [
+        ...site([]).pages,
+        {
+          kind: 'ADMISSION',
+          path: 'admission',
+          title: { bn: 'ভর্তি', en: '' },
+          inMenu: true,
+          blocks: [],
+        },
+      ],
+    });
+    expect(render(admission, ['admission'])).toContain('href="/apply/shapla"');
+    expect(
+      render({ ...admission, admissionPath: 'javascript:alert(1)' }, ['admission']),
+    ).not.toContain('javascript:');
+  });
+});

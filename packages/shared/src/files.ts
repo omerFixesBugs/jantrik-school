@@ -15,6 +15,7 @@ export const STORED_FILE_KINDS = [
   'DIARY_IMAGE',
   'QUESTION_IMAGE',
   'SUPPORT_SCREENSHOT',
+  'WEBSITE_IMAGE',
 ] as const;
 export type StoredFileKind = (typeof STORED_FILE_KINDS)[number];
 
@@ -78,6 +79,13 @@ export const FILE_LIMITS: Record<StoredFileKind, FileLimit> = {
     maxBytes: 1024 * 1024,
     box: { width: 2400, height: 2400 },
     mimes: ['image/png', 'image/jpeg'],
+  },
+  // A picture on the institute's website (item 8c, P2-8c.12): a photo for phones and desktops;
+  // WebP is smaller at the same look, a JPEG only when no WebP fits.
+  WEBSITE_IMAGE: {
+    maxBytes: 250 * 1024,
+    box: { width: 1600, height: 1600 },
+    mimes: ['image/webp', 'image/jpeg'],
   },
 };
 

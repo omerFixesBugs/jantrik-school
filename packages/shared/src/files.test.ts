@@ -50,6 +50,15 @@ describe('file limits (docs/files.md, the stored_files CHECKs)', () => {
     });
   });
 
+  it('a website picture (item 8c, P2-8c.12): WebP first, else JPEG, 1600 px, 250 KB', () => {
+    expect(STORED_FILE_KINDS).toContain('WEBSITE_IMAGE');
+    expect(FILE_LIMITS.WEBSITE_IMAGE).toEqual({
+      maxBytes: 256_000,
+      box: { width: 1600, height: 1600 },
+      mimes: ['image/webp', 'image/jpeg'],
+    });
+  });
+
   it('a support screenshot (7b, the owner of 20 Dec 2026): PNG first, else JPEG, 2400 px, 1 MB', () => {
     expect(STORED_FILE_KINDS).toContain('SUPPORT_SCREENSHOT');
     expect(FILE_LIMITS.SUPPORT_SCREENSHOT).toEqual({

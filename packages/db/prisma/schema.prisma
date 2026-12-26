@@ -848,8 +848,8 @@ model User {
   supportTicketsOpened  SupportTicket[]        @relation("SupportTicketOpenedBy")
   supportTicketMessages SupportTicketMessage[] @relation("SupportTicketMessageBy")
   // The recycle bin (phase 2 item 7a).
-  recycleBinDeleted  RecycleBinItem[] @relation("RecycleBinItemDeletedBy")
-  recycleBinRestored RecycleBinItem[] @relation("RecycleBinItemRestoredBy")
+  recycleBinDeleted     RecycleBinItem[]       @relation("RecycleBinItemDeletedBy")
+  recycleBinRestored    RecycleBinItem[]       @relation("RecycleBinItemRestoredBy")
 
   // RFID cards (phase 2 item 9b-1).
   personCardsCreated PersonCard[] @relation("PersonCardCreatedBy")
@@ -858,6 +858,14 @@ model User {
   // Kiosk logins (phase 2 item 9c).
   kioskCredentialsCreated KioskCredential[] @relation("KioskCredentialCreatedBy")
   kioskCredentialsRevoked KioskCredential[] @relation("KioskCredentialRevokedBy")
+
+  // The institute website (item 8c).
+  websiteSettingsSaved  WebsiteSettings[]    @relation("WebsiteSettingsUpdatedBy")
+  websitePagesEdited    WebsitePage[]        @relation("WebsitePageUpdatedBy")
+  websitePostsCreated   WebsitePost[]        @relation("WebsitePostCreatedBy")
+  websitePostsUpdated   WebsitePost[]        @relation("WebsitePostUpdatedBy")
+  websitePicturesAdded  WebsiteGalleryItem[] @relation("WebsiteGalleryItemCreatedBy")
+  websitePicturesEdited WebsiteGalleryItem[] @relation("WebsiteGalleryItemUpdatedBy")
 
   @@map("users")
 }
@@ -1139,13 +1147,19 @@ model Tenant {
   supportTicketMessages    SupportTicketMessage[]
   supportTicketScreenshots SupportTicketScreenshot[]
   // The recycle bin (phase 2 item 7a).
-  recycleBinItems RecycleBinItem[]
+  recycleBinItems          RecycleBinItem[]
 
   // RFID cards (phase 2 item 9b-1).
   personCards PersonCard[]
 
   // Kiosk logins (phase 2 item 9c).
   kioskCredentials KioskCredential[]
+
+  // The institute website (item 8c).
+  websiteSettings     WebsiteSettings?
+  websitePages        WebsitePage[]
+  websitePosts        WebsitePost[]
+  websiteGalleryItems WebsiteGalleryItem[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -4519,6 +4533,8 @@ enum StoredFileKind {
   /// A screenshot on a support ticket (phase 2 item 7b, the owner's decision of 20 Dec 2026;
   /// docs/platform.md → Support tickets).
   SUPPORT_SCREENSHOT
+  /// A picture on the institute's website (item 8c, docs/website.md → Pictures).
+  WEBSITE_IMAGE
 
   @@map("stored_file_kind")
 }
@@ -4554,6 +4570,7 @@ model StoredFile {
   diaryImage        DiaryEntryImage?         @relation("DiaryEntryImageFile")
   questionPicture   Question?                @relation("QuestionPicture")
   supportScreenshot SupportTicketScreenshot? @relation("SupportTicketScreenshotFile")
+  websitePicture    WebsiteGalleryItem?      @relation("WebsiteGalleryImage")
 
   @@unique([tenantId, id])
   // What the kind-bound foreign keys point at.
@@ -5871,6 +5888,8 @@ model Notice {
   targets     NoticeTarget[]
   reads       NoticeRead[]
   broadcasts  SmsBroadcast[]
+  /// The public notice copied from it (item 8c, P2-8c.17).
+  websitePost WebsitePost?
 
   @@unique([tenantId, id])
   @@index([tenantId, status, publishAt(sort: Desc)])
@@ -9571,4 +9590,146 @@ model RecycleBinItem {
   @@index([deletedById])
   @@index([restoredById])
   @@map("recycle_bin_items")
+}
+
+// ─────────────────────────── The institute website (item 8c, docs/website.md) ───────────────────────────
+// Phase 1: the editor and an in-app preview behind the login; nothing here is public yet.
+
+/// The website's layout (P2-8c.5): chosen by the institute, never by its type.
+enum WebsiteTemplate {
+  CLASSIC
+  MODERN
+
+  @@map("website_template")
+}
+
+/// A fixed page of the website: one row per kind per institute, never deleted.
+enum WebsitePageKind {
+  HOME
+  ABOUT
+  ADMISSION
+  NOTICES
+  GALLERY
+  CONTACT
+
+  @@map("website_page_kind")
+}
+
+/// The website's settings: one row per institute, made on the first save (until then the defaults).
+model WebsiteSettings {
+  id                  String          @id @default(uuid(7)) @db.Uuid
+  tenantId            String          @unique @map("tenant_id") @db.Uuid
+  template            WebsiteTemplate @default(CLASSIC)
+  /// NULL: the institute's own app theme, preset and accent (P2-8c.15).
+  themePreset         ThemePreset?    @map("theme_preset")
+  /// Overrides of the institute profile's contact details (NULL: the profile's, P2-8c.18).
+  contactAddressBn    String?         @map("contact_address_bn")
+  contactAddressEn    String?         @map("contact_address_en")
+  contactPhone        String?         @map("contact_phone")
+  contactEmail        String?         @map("contact_email")
+  /// An http(s) link to a map, never an embed (P2-8c.4).
+  mapUrl              String?         @map("map_url")
+  /// `[{ network, url }]`, each network once, https only (the API's schema; P2-8c.18).
+  socialLinks         Json            @default("[]") @map("social_links")
+  searchDescriptionBn String?         @map("search_description_bn")
+  searchDescriptionEn String?         @map("search_description_en")
+  updatedById         String?         @map("updated_by_id") @db.Uuid
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?  @relation("WebsiteSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([updatedById])
+  @@map("website_settings")
+}
+
+/// A fixed page of the website: its titles and blocks (jsonb, the shared zod schema; P2-8c.4),
+/// its place in the menu. Made from the template on the first read (P2-8c.16).
+model WebsitePage {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  tenantId    String          @map("tenant_id") @db.Uuid
+  kind        WebsitePageKind
+  titleBn     String          @map("title_bn")
+  titleEn     String?         @map("title_en")
+  /// The blocks, in order (websiteBlocksSchema in packages/shared).
+  blocks      Json            @default("[]")
+  sortOrder   Int             @default(0) @map("sort_order") @db.SmallInt
+  inMenu      Boolean         @default(true) @map("in_menu")
+  /// NULL until a person edits the page: such a page follows a template change (P2-8c.16).
+  updatedById String?         @map("updated_by_id") @db.Uuid
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?  @relation("WebsitePageUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, kind])
+  @@index([updatedById])
+  @@map("website_pages")
+}
+
+/// A notice for the public (a post): written here or copied from a notice (text only, P2-8c.17).
+model WebsitePost {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  titleBn     String   @map("title_bn")
+  titleEn     String?  @map("title_en")
+  bodyBn      String   @map("body_bn")
+  bodyEn      String?  @map("body_en")
+  /// The day it shows (the institute's calendar day).
+  postedOn    DateTime @map("posted_on") @db.Date
+  pinned      Boolean  @default(false)
+  /// The notice it was copied from (one post per notice); never changed.
+  noticeId    String?  @map("notice_id") @db.Uuid
+  createdById String   @map("created_by_id") @db.Uuid
+  updatedById String   @map("updated_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  notice    Notice? @relation(fields: [tenantId, noticeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User    @relation("WebsitePostCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User    @relation("WebsitePostUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, noticeId])
+  @@index([tenantId, pinned, postedOn(sort: Desc)])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("website_posts")
+}
+
+/// A picture in the website's gallery (P2-8c.12, P2-8c.13): one WEBSITE_IMAGE file, its album and
+/// caption. A page's image block names one of these.
+model WebsiteGalleryItem {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  tenantId      String         @map("tenant_id") @db.Uuid
+  albumBn       String         @map("album_bn")
+  albumEn       String?        @map("album_en")
+  imageFileId   String         @map("image_file_id") @db.Uuid
+  /// Always WEBSITE_IMAGE (CHECK): part of the foreign key, so the file can only be a website picture.
+  imageFileKind StoredFileKind @default(WEBSITE_IMAGE) @map("image_file_kind")
+  captionBn     String?        @map("caption_bn")
+  captionEn     String?        @map("caption_en")
+  sortOrder     Int            @default(0) @map("sort_order")
+  createdById   String         @map("created_by_id") @db.Uuid
+  updatedById   String         @map("updated_by_id") @db.Uuid
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  image     StoredFile @relation("WebsiteGalleryImage", fields: [tenantId, imageFileId, imageFileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User       @relation("WebsiteGalleryItemCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User       @relation("WebsiteGalleryItemUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  // One file is used in one place (also the foreign key's index).
+  @@unique([tenantId, imageFileId, imageFileKind])
+  @@index([tenantId, albumBn, sortOrder])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("website_gallery_items")
 }

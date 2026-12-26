@@ -100,5 +100,10 @@ export class AppearanceController {
   }
 }
 
-@Module({ controllers: [AppearanceController], providers: [AppearanceService] })
+@Module({
+  controllers: [AppearanceController],
+  providers: [AppearanceService],
+  // The website preview takes the institute's theme (item 8c, P2-8c.15).
+  exports: [AppearanceService],
+})
 export class AppearanceModule {}

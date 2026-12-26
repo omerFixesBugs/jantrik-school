@@ -145,7 +145,8 @@
     "accounts": "Books of account",
     "payroll": "Payroll",
     "myPayslips": "My payslips",
-    "boarding": "Boarding and food"
+    "boarding": "Boarding and food",
+    "website": "Website"
   },
   "dashboard": {
     "subtitle": "Today at {institute}, at a glance.",
