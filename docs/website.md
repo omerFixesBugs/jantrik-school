@@ -1,8 +1,8 @@
-# The institute website (phase 2 item 8c, phase 1: the editor and its preview)
+# The institute website (phase 2 item 8c: the editor, its preview, the people and own pages)
 
 Module CORE (P2-8c.11), OWNER and ADMIN only (P2-8c.9). Plan and decisions P2-8c.1 to P2-8c.12:
 [plans/phase2.md](plans/phase2.md) → "Item 8c"; this build, the later phases and P2-8c.13 to
-P2-8c.20: [plans/website-builder.md](plans/website-builder.md). API:
+P2-8c.27: [plans/website-builder.md](plans/website-builder.md). API:
 [`apps/api/src/website`](../apps/api/src/website). Web:
 [`apps/web/src/app/(app)/website`](<../apps/web/src/app/(app)/website>),
 [`apps/web/src/components/website`](../apps/web/src/components/website) and
@@ -17,18 +17,21 @@ Phase 1 builds the editor and a preview, both behind the login. No route answers
 session, no database role reads the website for a visitor, and there is no publish button: the
 overview and the preview say so in words. Going public is phase 3 (Tier C, the owner's): the
 `jantrik_website` role with `website_public()`, `GET /public/website/*`, the subdomains, Caddy
-and DNS, and `website_publications` (publish, take offline). Phase 2 adds the people page, the
-institute's own pages and the students-by-class block. See the plan for both lists.
+and DNS. Phase 2a (below) adds the people page and the institute's own pages, still behind the
+login; phase 2b adds `website_publications` (publish, take offline: the OWNER's, still not
+public). See the plan for the lists.
 
 ## What an institute gets
 
-- **Six fixed pages**: home, about, admission, notices, gallery, contact. Each is a name (bn, en)
+- **Seven fixed pages**: home, about, teachers and staff (phase 2a), admission, notices, gallery,
+  contact. Each is a name (bn, en)
   and a list of **blocks** (at most 30): heading, text, picture (one of the gallery's), list,
   link, contact details, a list of the website's notices, a row of gallery pictures; together at
   most 90 000 bytes, which the editor shows as one types (P2-8c.19). A picture block whose
   picture was deleted from the gallery is marked on the block (choose another or remove it). The
   pages are made from the template on the first read (P2-8c.16); a page nobody has edited follows
-  a template change, an edited one keeps its texts.
+  a template change, an edited one keeps its texts. Phase 2a adds a ninth block, the people (one
+  group, or every group under its name).
 - **Content is data** (P2-8c.4): plain text with line breaks, no HTML, scripts, embeds or custom
   CSS. A link is clickable only to http or https (`safeHref`: the schema refuses others, and the
   renderer checks again and shows anything else as text). The map is a link. The renderer
@@ -49,12 +52,43 @@ institute's own pages and the students-by-class block. See the plan for both lis
   menu on top, a large heading on home), the colours (the institute's app theme and accent, or
   another preset; light or dark as the visitor's device, never forced dark: P2-8c.15), contact
   overrides over the profile's address, phone and e-mail, the map link, five social links (https
-  only), the search description, and the menu (home first; the other five ordered and shown or
-  hidden; a hidden page still opens at its address: P2-8c.14).
+  only), the search description, and the menu (home first; the other fixed pages and the own
+  pages ordered together and shown or hidden; a hidden page still opens at its address:
+  P2-8c.14, P2-8c.25).
 - **Words that differ by institute** come from the institute's labels: the templates' texts fill
   `{class_level}`, `{section}` and `{student}` when a page is made (P2-8c.5).
 - **Languages** (P2-8c.6): Bangla first, English by `?lang=en`; an English text left empty shows
   the Bangla, marked `lang="bn"`. Dates and counts through the shared formatters.
+
+## Phase 2a: the people page and the institute's own pages
+
+- **Teachers and staff** (`/website/people`, P2-8c.21 to P2-8c.24): three groups (teachers,
+  officers and staff, the managing committee), each person a name and a designation (bn, en,
+  plain text, 100 characters) and perhaps a photo, which is one of the gallery's pictures; at most
+  200 people. Ordered by hand within the group (up and down). The page says first to ask a person
+  before their photo is shown, and that no phone or address goes on the website; the table has no
+  phone or e-mail column. Deleting a gallery picture clears it from every person first (audited),
+  and their name and designation show alone.
+- **Add from staff** (P2-8c.22): `GET /website/people/staff` lists the active staff, each with
+  the profile's name and the payroll designation (read through `apps/api/src/payroll/payroll-designations.ts`,
+  the only payroll table code outside payroll) and whether they are on the website already. Adding
+  one copies the name and designation once: never a phone or a photo, and later changes on either
+  side never reach the other. The group is teachers when they hold an active TEACHER role, else
+  staff. A staff member is added once (409 `STAFF_ADDED`), only while active (422
+  `STAFF_NOT_ACTIVE`).
+- **Own pages** (`/website/own-pages`, P2-8c.21, P2-8c.24, P2-8c.26): at most 10, each at
+  `/p/<path>` (lower-case English letters, digits and single hyphens, 1 to 40, unique: 409
+  `PATH_TAKEN`; it can change) with a name and the same blocks and limits as a fixed page. A new
+  page starts at the end of the menu, not shown; deleting one asks first. The fixed pages are
+  never deleted.
+- **The menu across both** (P2-8c.25): one list in the settings, home first; a save writes the
+  order and "shown" to both tables under the site's lock. A menu that names a deleted own page,
+  or leaves one out, is 409 `STALE` (reload). On a site made before 2a the people page joins at
+  the end of the menu, shown.
+- **The snapshot, version 2** (P2-8c.27): the menu as the shown pages' paths (`''` for home), the
+  own pages among the pages (kind `OWN`, path `p/<path>`), and the people by group (name,
+  designation, picture id only when the picture is in the snapshot). Never a phone, a staff id
+  or a user.
 
 ## The preview
 
@@ -68,12 +102,15 @@ website notices and pictures.
 ## API
 
 All under `/website`, `@RequireModule('CORE')`, `@Roles('OWNER', 'ADMIN')`: `GET|PUT settings`;
-`GET pages`, `GET|PATCH pages/:kind`; `GET|POST posts`, `POST posts/from-notice/:noticeId`,
+`GET pages`, `GET|PATCH pages/:kind`; `GET|POST people`, `GET people/staff`,
+`POST people/from-staff/:staffProfileId`, `PATCH|DELETE people/:id`; `GET|POST own-pages`,
+`GET|PATCH|DELETE own-pages/:id`; `GET|POST posts`, `POST posts/from-notice/:noticeId`,
 `GET|PATCH|DELETE posts/:id`; `GET|POST gallery` (multipart, `?albumBn=&albumEn=`),
 `PATCH|DELETE gallery/:id`, `GET gallery/:id/image` (private, no-cache); `GET preview`. Edits send
 `updatedAt` (409 `STALE`); every write is audited (`website_settings`, `website_page`,
-`website_post`, `website_gallery_item`). Codes: `STALE`, `POSTS_FULL` (500), `PICTURES_FULL`
-(300), `NOTICE_COPIED`, `NOTICE_NOT_PUBLISHED`, `NOTICE_NOT_FOR_ALL`, `NOTICE_WITHDRAWN`,
+`website_post`, `website_gallery_item`, `website_person`, `website_own_page`). Codes: `STALE`,
+`POSTS_FULL` (500), `PICTURES_FULL` (300), `PEOPLE_FULL` (200), `OWN_PAGES_FULL` (10),
+`PATH_TAKEN`, `STAFF_ADDED`, `STAFF_NOT_ACTIVE`, `STAFF_NO_NAME`, `NOTICE_COPIED`, `NOTICE_NOT_PUBLISHED`, `NOTICE_NOT_FOR_ALL`, `NOTICE_WITHDRAWN`,
 `NOTICE_EMPTY`, `PICTURE_NOT_FOUND`, the 400 messages `page_too_big` (a page over 90 000 bytes of
 blocks, under the 100 KB body limit, P8-x6) and `date_out_of_range`, and the image codes of the
 files module.
@@ -81,9 +118,13 @@ files module.
 ## Tests
 
 `packages/shared/src/website.test.ts` (block schema, link safety, templates, limits),
-`packages/db/test/website-rls.test.ts` (isolation, keys, grants, CHECKs),
-`apps/api/test/website.e2e-spec.ts` (roles, STALE, copy from a notice, the picture kind and cap,
-the snapshot, audit rows, another institute's rows), `apps/web/src/components/website/site/site-view.test.ts`
-(`javascript:`, `data:` and `<script>` stay inert), `apps/web/src/lib/website/blocks.test.ts`, and
+`packages/db/test/website-rls.test.ts` (isolation, keys, grants, CHECKs; phase 2a's two tables
+too), `apps/api/test/website.e2e-spec.ts` (roles, STALE, copy from a notice, the picture kind and
+cap, the snapshot, audit rows, another institute's rows), `apps/api/test/website-people.e2e-spec.ts`
+(phase 2a: people, photos, add from staff, the caps, own pages and their paths, the menu across
+both, the version 2 snapshot without phones, another institute's rows),
+`apps/web/src/components/website/site/site-view.test.ts` (`javascript:`, `data:` and `<script>`
+stay inert, in people and own pages too), `apps/web/src/lib/website/blocks.test.ts`,
 `apps/web/e2e/website.spec.ts` (390 px: edit the about page, add a notice, see both in the
-preview).
+preview) and `apps/web/e2e/website-people.spec.ts` (390 px: add a teacher, make an own page, put
+it in the menu, see both in the preview).

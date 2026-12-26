@@ -2951,6 +2951,35 @@ sort_order)`. Grants `SELECT, INSERT, DELETE` and UPDATE of the album, caption, 
   (isolation, composite keys, uniques, grants, every CHECK), `files-rls.test.ts` (the kind's mime
   and size), `schema-safety.test.ts` lists the four tables.
 
+Phase 2a (the people page and the institute's own pages, P2-8c.21 to P2-8c.27): two migrations.
+`20261226214902_website_page_kind_people` adds `PEOPLE` to `website_page_kind`, alone (as
+`WEBSITE_IMAGE`). `20261226214903_website_people_and_own_pages`: the enum `website_person_group`
+(TEACHER, STAFF, COMMITTEE) and two tenant tables, forced RLS with the wrapped `tenant_isolation`
+policy, `UNIQUE (tenant_id, id)`, every key composite and `ON DELETE RESTRICT ON UPDATE RESTRICT`,
+indexes leading with `tenant_id`. No grant, policy or column grant of an existing table changes;
+neither table is append-only.
+
+- **`website_people`**: `group`, `name_bn` (1–100, one line, plain) and `name_en`,
+  `designation_bn/_en` (1–100), `photo_item_id` (`(tenant_id, photo_item_id)` →
+  `website_gallery_items`, nullable: the app clears it before deleting the picture),
+  `staff_profile_id` (`(tenant_id, staff_profile_id)` → `staff_profiles`, nullable,
+  `UNIQUE (tenant_id, staff_profile_id)`: a staff member is added once), `sort_order`
+  (0–10 000), `created_by_id`, `updated_by_id`. Index `(tenant_id, group, sort_order)`. No phone
+  or e-mail column (P2-8c.3). Grants `SELECT, INSERT, DELETE` and UPDATE of the group, names,
+  designations, photo, order, `updated_by_id`, `updated_at`; never `staff_profile_id` or
+  `created_by_id`.
+- **`website_own_pages`**: `path` (1–40, `^[a-z0-9]+(-[a-z0-9]+)*$`, `UNIQUE (tenant_id, path)`),
+  `title_bn` (1–60) and `title_en`, `blocks` (a JSON array of at most 30, at most 100 000 bytes,
+  as `website_pages`), `sort_order` (1–100), `in_menu`, `created_by_id`, `updated_by_id`. Grants
+  `SELECT, INSERT, DELETE` and UPDATE of the path, titles, blocks, order, menu, `updated_by_id`,
+  `updated_at`.
+- Stale writes compare `updated_at` (409 `STALE`); a new person, a new or changed own page and a
+  menu save take the site's advisory lock. Exit: INSTITUTE (`src/exit/tables.ts`). Audit entities
+  `website_person` and `website_own_page`, NOT_YET_LISTED in the retention list. Tests:
+  `website-rls.test.ts` (isolation, composite keys to another institute's picture or staff
+  profile, the uniques, grants, every CHECK, the PEOPLE kind), `schema-safety.test.ts` lists both
+  tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one
