@@ -260,6 +260,12 @@ export const AUDIT_ENTITIES = {
   // CREATE entry holds the tablet's address (pairedFrom): docs/exit.md.
   kiosk_credential: 'NOT_YET_LISTED',
   kiosk_pairing: 'NOT_YET_LISTED',
+  // Item 8c: the website draft (its settings, a page's text, a public notice, a picture; 2 years
+  // once listed: no money and no marks).
+  website_settings: 'NOT_YET_LISTED',
+  website_page: 'NOT_YET_LISTED',
+  website_post: 'NOT_YET_LISTED',
+  website_gallery_item: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

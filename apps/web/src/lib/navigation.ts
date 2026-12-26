@@ -13,6 +13,7 @@ import {
   ReceiptTextIcon,
   CalendarCheckIcon,
   HandHeartIcon,
+  HouseIcon,
   IdCardIcon,
   LayoutDashboardIcon,
   LibraryBigIcon,
@@ -61,7 +62,8 @@ export type NavKey =
   | 'plan'
   | 'support'
   | 'staff'
-  | 'recycleBin';
+  | 'recycleBin'
+  | 'website';
 
 /** Sidebar groups, in display order. */
 export type NavGroup = 'overview' | 'academic' | 'accounts' | 'admin';
@@ -368,6 +370,17 @@ export const NAV_ITEMS: NavItem[] = [
     module: 'CORE',
     // A teacher's own deleted items, "Items you deleted" (the owner's decision of 20 Dec 2026).
     roles: ['OWNER', 'ADMIN', 'TEACHER'],
+  },
+  {
+    // The institute website builder (phase 2 item 8c, docs/website.md): the editor and its preview
+    // behind the login, nothing public yet; module CORE, OWNER/ADMIN (P2-8c.9, P2-8c.11). The
+    // shell already carries the house icon (its breadcrumb), so the item adds no icon.
+    key: 'website',
+    href: '/website',
+    icon: HouseIcon,
+    group: 'admin',
+    module: 'CORE',
+    roles: ['OWNER', 'ADMIN'],
   },
 ];
 

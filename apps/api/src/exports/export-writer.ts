@@ -213,6 +213,7 @@ const KIND_DIRS: Record<string, string> = {
   DIARY_IMAGE: 'diary-image',
   QUESTION_IMAGE: 'question-image',
   SUPPORT_SCREENSHOT: 'support-screenshot',
+  WEBSITE_IMAGE: 'website-image',
 };
 
 /** The stored images, through the FileStore (only it touches their table, docs/files.md). */
