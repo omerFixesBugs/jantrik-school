@@ -4,6 +4,7 @@ import {
   WEBSITE_LIMITS,
   WEBSITE_PAGE_KINDS,
   WEBSITE_PAGE_PATHS,
+  isWebsiteOwnPagePath,
   noticeCopyRefusal,
   pickText,
   safeHref,
@@ -12,7 +13,11 @@ import {
   websitePageForPath,
 } from './website.js';
 import {
+  createWebsiteOwnPageSchema,
+  createWebsitePersonSchema,
   createWebsitePostSchema,
+  updateWebsiteOwnPageSchema,
+  updateWebsitePersonSchema,
   updateWebsitePageSchema,
   updateWebsitePostSchema,
   websiteBlockSchema,
@@ -68,12 +73,20 @@ describe('the block schema', () => {
       { type: 'contact' },
       { type: 'posts', count: '৫' },
       { type: 'gallery', album: '', count: 6 },
+      { type: 'people', group: 'TEACHER' },
+      { type: 'people', group: null },
+      { type: 'people' },
     ]);
     expect(blocks[0]).toEqual({ type: 'heading', text: { bn: 'স্বাগতম', en: '' } });
     expect(blocks[1]).toEqual({ type: 'text', text: { bn: 'প্রথম লাইন\nদ্বিতীয় লাইন', en: '' } });
     expect(blocks[2]).toEqual({ type: 'image', itemId: '0193f5e0-0000-7000-8000-000000000001' });
     expect(blocks[6]).toEqual({ type: 'posts', count: 5 });
     expect(blocks[7]).toEqual({ type: 'gallery', album: null, count: 6 });
+    expect(blocks.slice(8)).toEqual([
+      { type: 'people', group: 'TEACHER' },
+      { type: 'people', group: null },
+      { type: 'people', group: null },
+    ]);
   });
 
   it.each([
@@ -89,6 +102,8 @@ describe('the block schema', () => {
     ['an empty list', { type: 'list', items: [] }],
     ['no posts', { type: 'posts', count: 0 }],
     ['a picture that is not an id', { type: 'image', itemId: 'cat.jpg' }],
+    ['an unknown group of people', { type: 'people', group: 'STUDENT' }],
+    ['people with a phone', { type: 'people', group: null, phone: '01711000000' }],
   ])('refuses %s', (_, block) => {
     expect(websiteBlockSchema.safeParse(block).success).toBe(false);
   });
@@ -146,10 +161,10 @@ describe('the block schema', () => {
 });
 
 describe('the settings and posts schemas', () => {
-  const menu = (['ABOUT', 'ADMISSION', 'NOTICES', 'GALLERY', 'CONTACT'] as const).map((kind) => ({
-    kind,
-    inMenu: true,
-  }));
+  const menu = (['ABOUT', 'PEOPLE', 'ADMISSION', 'NOTICES', 'GALLERY', 'CONTACT'] as const).map(
+    (kind) => ({ kind, inMenu: true }),
+  );
+  const OWN = '0193f5e0-0000-7000-8000-00000000000a';
   const base = { template: 'CLASSIC', menu, updatedAt: null };
 
   it('normalises the contact fields and refuses unsafe or repeated links', () => {
@@ -178,6 +193,18 @@ describe('the settings and posts schemas', () => {
       },
       { menu: [...menu.slice(1), menu[1]] },
       { menu: [{ kind: 'HOME', inMenu: true }, ...menu.slice(1)] },
+      // Every fixed page once; an own page by its id, once; a fixed page names no id.
+      { menu: menu.slice(1) },
+      { menu: [...menu, { kind: 'OWN', inMenu: true }] },
+      { menu: [...menu, { kind: 'OWN', ownPageId: 'x', inMenu: true }] },
+      {
+        menu: [
+          ...menu,
+          { kind: 'OWN', ownPageId: OWN, inMenu: true },
+          { kind: 'OWN', ownPageId: OWN, inMenu: false },
+        ],
+      },
+      { menu: [{ kind: 'ABOUT', ownPageId: OWN, inMenu: true }, ...menu.slice(1)] },
       { phone: 'call us' },
       // An e-mail with a character that prints nothing or turns the text (the CHECK refuses
       // the same; U+0085 is no "space" to JavaScript but one to some databases).
@@ -265,7 +292,7 @@ describe('templates (P2-8c.5)', () => {
     for (const template of ['CLASSIC', 'MODERN'] as const) {
       const pages = websiteStarterPages(template);
       expect(pages.map((p) => p.kind)).toEqual([...WEBSITE_PAGE_KINDS]);
-      expect(pages.map((p) => p.sortOrder)).toEqual([0, 1, 2, 3, 4, 5]);
+      expect(pages.map((p) => p.sortOrder)).toEqual([0, 1, 2, 3, 4, 5, 6]);
       for (const page of pages) {
         expect(websiteBlocksSchema.parse(page.blocks), `${template} ${page.kind}`).toEqual(
           page.blocks,
@@ -276,6 +303,24 @@ describe('templates (P2-8c.5)', () => {
           expect(JSON.stringify(block)).not.toMatch(/\{[a-z_]+\}/);
         }
       }
+    }
+  });
+
+  it('the people page: a people block for each group, each under its heading', () => {
+    for (const template of ['CLASSIC', 'MODERN'] as const) {
+      const people = websiteStarterPages(template).find((p) => p.kind === 'PEOPLE')!;
+      expect(people.title).toEqual({ bn: 'শিক্ষক ও কর্মচারী', en: 'Teachers and staff' });
+      expect(people.blocks.filter((b) => b.type === 'people')).toEqual([
+        { type: 'people', group: 'TEACHER' },
+        { type: 'people', group: 'STAFF' },
+        { type: 'people', group: 'COMMITTEE' },
+      ]);
+      people.blocks.forEach((b, i) => {
+        if (b.type === 'people') expect(people.blocks[i - 1]?.type).toBe('heading');
+      });
+      // The institute's word for its students fills the starter text.
+      const filled = websiteStarterPages(template, { student: { bn: 'ছাত্র', en: 'Pupil' } });
+      expect(JSON.stringify(filled.find((p) => p.kind === 'PEOPLE'))).toContain('ছাত্র');
     }
   });
 
@@ -294,18 +339,29 @@ describe('templates (P2-8c.5)', () => {
 });
 
 describe('paths and languages', () => {
-  it('opens each page by its path, one notice by its id, nothing else', () => {
+  it('opens each page by its path, an own page under p/, one notice by its id, nothing else', () => {
     for (const kind of WEBSITE_PAGE_KINDS) {
       const path = WEBSITE_PAGE_PATHS[kind] ? [WEBSITE_PAGE_PATHS[kind]] : [];
-      expect(websitePageForPath(path)).toEqual({ kind, postId: null });
+      expect(websitePageForPath(path)).toEqual({ path: WEBSITE_PAGE_PATHS[kind], postId: null });
     }
+    expect(WEBSITE_PAGE_PATHS.PEOPLE).toBe('people');
     const id = '0193f5e0-0000-7000-8000-000000000001';
     expect(websitePageForPath(['notices', id.toUpperCase()])).toEqual({
-      kind: 'NOTICES',
+      path: 'notices',
       postId: id,
     });
-    for (const bad of [['home'], ['about', id], ['notices', 'x'], ['p', 'x'], ['a', 'b', 'c']]) {
-      expect(websitePageForPath(bad)).toBeNull();
+    expect(websitePageForPath(['p', 'fees-2027'])).toEqual({ path: 'p/fees-2027', postId: null });
+    for (const bad of [
+      ['home'],
+      ['about', id],
+      ['notices', 'x'],
+      ['p'],
+      ['p', 'Fees'],
+      ['p', 'a--b'],
+      ['p', 'fees', 'x'],
+      ['a', 'b', 'c'],
+    ]) {
+      expect(websitePageForPath(bad), bad.join('/')).toBeNull();
     }
   });
 
@@ -324,5 +380,145 @@ describe('WEBSITE_IMAGE (P2-8c.12)', () => {
       box: { width: 1600, height: 1600 },
       mimes: ['image/webp', 'image/jpeg'],
     });
+  });
+});
+
+describe('people (phase 2a, P2-8c.22 to .24)', () => {
+  it('a person: group, Bangla name, an optional designation and gallery picture', () => {
+    expect(
+      createWebsitePersonSchema.parse({
+        group: 'TEACHER',
+        name: { bn: ' মো. রহিম ', en: 'Md. Rahim' },
+        photoItemId: '0193F5E0-0000-7000-8000-000000000001',
+      }),
+    ).toEqual({
+      group: 'TEACHER',
+      name: { bn: 'মো. রহিম', en: 'Md. Rahim' },
+      designation: { bn: '', en: '' },
+      photoItemId: '0193f5e0-0000-7000-8000-000000000001',
+    });
+    expect(
+      createWebsitePersonSchema.parse({
+        group: 'COMMITTEE',
+        name: { bn: 'করিম' },
+        designation: { bn: 'সভাপতি', en: null },
+      }),
+    ).toMatchObject({ designation: { bn: 'সভাপতি', en: '' }, photoItemId: null });
+    for (const bad of [
+      { group: 'STUDENT', name: { bn: 'ক' } },
+      { group: 'STAFF', name: { bn: ' ' } },
+      { group: 'STAFF', name: { bn: 'এক\nদুই' } },
+      { group: 'STAFF', name: { bn: 'ক'.repeat(WEBSITE_LIMITS.personName + 1) } },
+      { group: 'STAFF', name: { bn: 'ক' }, designation: { bn: 'ক\u202eখ' } },
+      { group: 'STAFF', name: { bn: 'ক' }, designation: { bn: 'ক'.repeat(101) } },
+      { group: 'STAFF', name: { bn: 'ক' }, photoItemId: 'face.jpg' },
+      // Never a phone or an e-mail (P2-8c.3).
+      { group: 'STAFF', name: { bn: 'ক' }, phone: '01711000000' },
+      { group: 'STAFF', name: { bn: 'ক' }, email: 'a@b.org' },
+    ]) {
+      expect(createWebsitePersonSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('an edit sends only what changed; the photo may be cleared', () => {
+    const updatedAt = '2026-12-27T10:00:00.000Z';
+    expect(updateWebsitePersonSchema.parse({ photoItemId: null, updatedAt })).toEqual({
+      photoItemId: null,
+      updatedAt,
+    });
+    expect(updateWebsitePersonSchema.parse({ sortOrder: '৩', updatedAt })).toEqual({
+      sortOrder: 3,
+      updatedAt,
+    });
+    expect(updateWebsitePersonSchema.safeParse({ sortOrder: -1, updatedAt }).success).toBe(false);
+    expect(updateWebsitePersonSchema.safeParse({ staffProfileId: null, updatedAt }).success).toBe(
+      false,
+    );
+  });
+
+  it('the limits', () => {
+    expect(WEBSITE_LIMITS).toMatchObject({
+      people: 200,
+      personName: 100,
+      designation: 100,
+      ownPages: 10,
+      ownPagePath: 40,
+    });
+  });
+});
+
+describe('own pages (phase 2a, P2-8c.26)', () => {
+  it.each([
+    ['fees', true],
+    ['fees-2027', true],
+    ['2027', true],
+    [`a${'b'.repeat(38)}c`, true],
+    ['', false],
+    ['Fees', false],
+    ['-fees', false],
+    ['fees-', false],
+    ['a--b', false],
+    ['a_b', false],
+    ['a b', false],
+    ['a/b', false],
+    ['বেতন', false],
+    [`a${'b'.repeat(39)}c`, false],
+  ])('the path %j is %s', (path, ok) => {
+    expect(isWebsiteOwnPagePath(path)).toBe(ok);
+  });
+
+  it('a new page: its path (trimmed, lower-cased as typed) and its name', () => {
+    expect(
+      createWebsiteOwnPageSchema.parse({ path: ' Fees-2027 ', title: { bn: 'বেতন', en: 'Fees' } }),
+    ).toEqual({ path: 'fees-2027', title: { bn: 'বেতন', en: 'Fees' } });
+    for (const bad of [
+      { path: 'a--b', title: { bn: 'ক' } },
+      { path: 'বেতন', title: { bn: 'ক' } },
+      { path: 'fees', title: { bn: '' } },
+      { path: 'fees', title: { bn: 'ক'.repeat(61) } },
+      { path: 'fees', title: { bn: 'ক' }, blocks: [] },
+    ]) {
+      expect(createWebsiteOwnPageSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('an edit: the path, the name or the blocks, as a fixed page’s', () => {
+    const updatedAt = '2026-12-27T10:00:00.000Z';
+    expect(
+      updateWebsiteOwnPageSchema.parse({
+        blocks: [{ type: 'text', text: { bn: 'লেখা' } }, { type: 'people' }],
+        updatedAt,
+      }),
+    ).toEqual({
+      blocks: [
+        { type: 'text', text: { bn: 'লেখা', en: '' } },
+        { type: 'people', group: null },
+      ],
+      updatedAt,
+    });
+    const big = Array.from({ length: 28 }, () => ({
+      type: 'text',
+      text: { bn: 'ক'.repeat(1100), en: '' },
+    }));
+    expect(updateWebsiteOwnPageSchema.safeParse({ blocks: big, updatedAt }).success).toBe(false);
+    expect(
+      updateWebsiteOwnPageSchema.safeParse({
+        blocks: [{ type: 'link', label: { bn: 'ক' }, url: 'javascript:alert(1)' }],
+        updatedAt,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('the menu names an own page by its id', () => {
+    const OWN = '0193F5E0-0000-7000-8000-00000000000A';
+    const menu = [
+      ...(['ABOUT', 'PEOPLE', 'ADMISSION', 'NOTICES', 'GALLERY', 'CONTACT'] as const).map(
+        (kind) => ({ kind, inMenu: true }),
+      ),
+      { kind: 'OWN', ownPageId: OWN, inMenu: false },
+    ];
+    const s = websiteSettingsSchema.parse({ template: 'CLASSIC', menu, updatedAt: null });
+    expect(s.menu[0]).toEqual({ kind: 'ABOUT', ownPageId: null, inMenu: true });
+    expect(s.menu.at(-1)).toEqual({ kind: 'OWN', ownPageId: OWN.toLowerCase(), inMenu: false });
   });
 });

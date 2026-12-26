@@ -10,6 +10,7 @@ import {
   type BiText,
   type WebsiteBlock,
   type WebsitePageKind,
+  type WebsitePersonGroup,
   type WebsiteTemplate,
 } from './website.js';
 
@@ -35,10 +36,22 @@ const t = (bn: string, en: string): BiText => ({ bn, en });
 const heading = (bn: string, en: string): WebsiteBlock => ({ type: 'heading', text: t(bn, en) });
 const text = (bn: string, en: string): WebsiteBlock => ({ type: 'text', text: t(bn, en) });
 const list = (...items: BiText[]): WebsiteBlock => ({ type: 'list', items });
+const people = (group: WebsitePersonGroup | null): WebsiteBlock => ({ type: 'people', group });
+
+/** The people page's groups, each under its heading (phase 2a). */
+const PEOPLE_GROUPS: WebsiteBlock[] = [
+  heading('শিক্ষকবৃন্দ', 'Teachers'),
+  people('TEACHER'),
+  heading('কর্মকর্তা ও কর্মচারী', 'Officers and staff'),
+  people('STAFF'),
+  heading('পরিচালনা কমিটি', 'Managing committee'),
+  people('COMMITTEE'),
+];
 
 const TITLES: Record<WebsitePageKind, BiText> = {
   HOME: t('প্রচ্ছদ', 'Home'),
   ABOUT: t('আমাদের কথা', 'About us'),
+  PEOPLE: t('শিক্ষক ও কর্মচারী', 'Teachers and staff'),
   ADMISSION: t('ভর্তি', 'Admission'),
   NOTICES: t('নোটিশ', 'Notices'),
   GALLERY: t('ছবি', 'Gallery'),
@@ -79,6 +92,13 @@ const CLASSIC: Record<WebsitePageKind, WebsiteBlock[]> = {
       t('নিয়মিত পরীক্ষা ও মূল্যায়ন', 'Regular tests and assessment'),
       t('অভিভাবকদের সঙ্গে নিয়মিত যোগাযোগ', 'Regular contact with guardians'),
     ),
+  ],
+  PEOPLE: [
+    text(
+      'প্রত্যেক {student} যেন এগিয়ে যায়, সেজন্য পাশে আছেন আমাদের শিক্ষক ও কর্মীরা। এই লেখাটি বদলে নিন; নাম, পদবি ও ছবি ওয়েবসাইটের “শিক্ষক ও কর্মচারী” অংশ থেকে যোগ করুন।',
+      'Our teachers and staff stand beside every {student}. Replace this text; add names, designations and photos under the website’s “Teachers and staff”.',
+    ),
+    ...PEOPLE_GROUPS,
   ],
   ADMISSION: [
     text(
@@ -122,6 +142,14 @@ const MODERN: Record<WebsitePageKind, WebsiteBlock[]> = {
       t('নিয়মিত পরীক্ষা ও ফলাফল', 'Regular tests and results'),
       t('নিরাপদ ও পরিচ্ছন্ন ক্যাম্পাস', 'A safe and clean campus'),
     ),
+  ],
+  PEOPLE: [
+    heading('আমাদের মানুষেরা', 'Our people'),
+    text(
+      'যাঁদের যত্নে প্রত্যেক {student} এগিয়ে যায়।',
+      'The people who help every {student} move ahead.',
+    ),
+    ...PEOPLE_GROUPS,
   ],
   ADMISSION: [
     heading('ভর্তির তথ্য', 'Admission details'),
