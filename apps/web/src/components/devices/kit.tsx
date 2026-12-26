@@ -93,6 +93,8 @@ export function useInvalidateDevices() {
       'attendance-device-alerts',
       'attendance-device-ips',
       'attendance-device-people',
+      // Switching a kiosk off revokes its tablet logins (9c).
+      'attendance-device-kiosk-logins',
     ])
       void queryClient.invalidateQueries({ queryKey: [key] });
   }, [queryClient]);

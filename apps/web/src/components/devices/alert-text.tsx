@@ -5,6 +5,7 @@ import {
   CirclePauseIcon,
   ClockAlertIcon,
   GlobeLockIcon,
+  LockIcon,
   PlugZapIcon,
   WavesIcon,
   WifiOffIcon,
@@ -28,7 +29,7 @@ export interface AlertText {
 
 /**
  * A device alert in words. The API sends them worst first (offline, new address, flood, held,
- * clock), and both the devices screen and the dashboard keep that order.
+ * clock, a kiosk login locked), and both the devices screen and the dashboard keep that order.
  */
 export function useAlertText() {
   const t = useTranslations('devices.devices.alerts');
@@ -97,6 +98,17 @@ export function useAlertText() {
             help: t('clockHelp'),
             icon: ClockAlertIcon,
             tone: 'info',
+          };
+        case 'KIOSK_LOCKED':
+          return {
+            title: t('kioskLockedTitle', {
+              device,
+              tablet: alert.loginName,
+              time: formatTime(alert.at, locale),
+            }),
+            help: t('kioskLockedHelp'),
+            icon: LockIcon,
+            tone: 'warning',
           };
       }
     },

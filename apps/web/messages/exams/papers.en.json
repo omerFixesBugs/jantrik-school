@@ -151,7 +151,7 @@
     },
     "delete": {
       "title": "Delete this draft paper?",
-      "description": "“{title}” will be deleted. The questions stay in the question bank.",
+      "description": "“{title}” will be deleted. It stays in the recycle bin for 30 days; you, or an owner or admin, can restore it. The questions stay in the question bank.",
       "submit": "Delete",
       "done": "Question paper deleted"
     },

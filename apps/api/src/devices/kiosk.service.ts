@@ -1,8 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import type { AttendanceDevice } from '@jantrik/db';
 import {
+  KIOSK_LOGIN_LOCK_SEC,
+  KIOSK_LOGIN_TAPS_PER_HOUR,
+  KIOSK_LOGIN_TAPS_PER_MIN,
   KIOSK_PAUSE_SEC,
   KIOSK_PHOTO_TICKET_SEC,
   KIOSK_TAPS_PER_MIN,
@@ -35,6 +38,7 @@ import { AttendanceSettingsService } from '../attendance/attendance-settings.ser
 import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
 import { RequestContext } from '../common/request-context.js';
+import { kioskLoginLockKey, recordKioskLock } from './kiosk-locks.js';
 import { RateLimiter } from '../redis/rate-limiter.service.js';
 import { REDIS } from '../redis/redis.constants.js';
 import { Db } from '../tenancy/db.service.js';
@@ -50,10 +54,24 @@ import {
 /** The words a kiosk's panel needs, by their tenant_labels keys. */
 const LABEL_KEYS = ['class_level', 'section', 'roll'] as const;
 
-/** A photo ticket in Redis (P2-9.11): one person, the user and institute that got it, 120 s. */
+/**
+ * Who runs the kiosk: a person's session (9b-2: OWNER, ADMIN or STAFF) or a kiosk login (9c: a
+ * tablet without a person, docs/devices.md → Kiosk login). The limits, the lock and the photo
+ * tickets are the operator's.
+ */
+type Operator =
+  | { kind: 'USER'; tenantId: string; userId: string }
+  | { kind: 'LOGIN'; tenantId: string; credentialId: string };
+
+/** The operator as photo tickets name it. */
+const operatorKey = (o: Operator) =>
+  o.kind === 'USER' ? `user:${o.userId}` : `login:${o.credentialId}`;
+
+/** A photo ticket in Redis (P2-9.11): one person, the operator and institute that got it, 120 s. */
 interface PhotoTicket {
   tenantId: string;
-  userId: string;
+  /** operatorKey: the user or the kiosk login. */
+  operator: string;
   deviceId: string;
   studentId: string;
 }
@@ -62,16 +80,18 @@ const photoKey = (ticket: string) => `kiosk:photo:${ticket}`;
 /**
  * Reserves a request's unknown cards in two 10-minute windows at once, the kiosk's and the
  * operator's (KEYS[1], KEYS[2]; their pauses KEYS[3], KEYS[4]). ARGV: the count, the limit, the
- * window and the pause in seconds. When either window would pass the limit, that window is spent
- * to the limit (keeping its end; a new one runs its full length), its pause is set and 0 is
- * returned: the request is refused whole. A refusal says every number in it is nobody's, so it is
- * not free: for the rest of that window any request with an unknown card is refused. Otherwise
- * both are counted (a window reaching the limit pauses its owner) and 1 is returned.
+ * window, the kiosk's pause and the operator's in seconds (a kiosk login's is its 10-minute lock,
+ * 9c). When either window would pass the limit, that window is spent to the limit (keeping its
+ * end; a new one runs its full length), its pause is set and the request is refused whole. A
+ * refusal says every number in it is nobody's, so it is not free: for the rest of that window any
+ * request with an unknown card is refused. Otherwise both are counted (a window reaching the limit
+ * pauses its owner). Answers {1 counted or 0 refused, 1 when the operator's pause was set now}.
  */
 const RESERVE_UNKNOWN = `
 local n = tonumber(ARGV[1])
 local limit = tonumber(ARGV[2])
-local refused = false
+local refused = 0
+local paused = 0
 for i = 1, 2 do
   if tonumber(redis.call('GET', KEYS[i]) or '0') + n > limit then
     if redis.call('EXISTS', KEYS[i]) == 1 then
@@ -79,18 +99,41 @@ for i = 1, 2 do
     else
       redis.call('SET', KEYS[i], limit, 'EX', ARGV[3])
     end
-    redis.call('SET', KEYS[i + 2], '1', 'EX', ARGV[4])
-    refused = true
+    redis.call('SET', KEYS[i + 2], '1', 'EX', ARGV[3 + i])
+    refused = 1
+    if i == 2 then paused = 1 end
   end
 end
-if refused then return 0 end
+if refused == 1 then return {0, paused} end
 for i = 1, 2 do
   redis.call('SET', KEYS[i], 0, 'EX', ARGV[3], 'NX')
   if redis.call('INCRBY', KEYS[i], n) >= limit then
-    redis.call('SET', KEYS[i + 2], '1', 'EX', ARGV[4])
+    redis.call('SET', KEYS[i + 2], '1', 'EX', ARGV[3 + i])
+    if i == 2 then paused = 1 end
   end
 end
-return 1`;
+return {1, paused}`;
+
+/**
+ * A kiosk login's taps (9c, P2-9.18): KEYS[1] the minute's, KEYS[2] the hour's; ARGV: the count,
+ * the minute's limit, the hour's. Counts the request's taps in both only when both have room
+ * (a refused request spends nothing); answers 0, else the seconds until the full window ends.
+ */
+const CONSUME_TAPS = `
+local n = tonumber(ARGV[1])
+local windows = {60, 3600}
+for i = 1, 2 do
+  if tonumber(redis.call('GET', KEYS[i]) or '0') + n > tonumber(ARGV[i + 1]) then
+    local ttl = redis.call('TTL', KEYS[i])
+    if ttl < 1 then ttl = windows[i] end
+    return ttl
+  end
+end
+for i = 1, 2 do
+  redis.call('SET', KEYS[i], 0, 'EX', windows[i], 'NX')
+  redis.call('INCRBY', KEYS[i], n)
+end
+return 0`;
 
 /** A card's holder, as the tap needs them. */
 interface Holder {
@@ -122,12 +165,14 @@ interface Stored {
 
 /**
  * The card kiosk (phase 2 item 9b-2, docs/devices.md → Card kiosk), run by an OWNER, ADMIN or
- * STAFF session: the kiosks, a kiosk's config and heartbeat, its taps and the tapped person's
- * photo. A tap's number is normalised with the institute's format, its active card gives the
- * holder and their device ID, the repeat and direction rules decide, and `kiosk_store_punches`
- * (owned by jantrik_ingest; the institute and the person come from the signed context) stores the
- * punches as the kiosk's; the existing process-punches job then treats them as received punches.
- * Nothing here can insert a punch for an ID the API did not resolve from a card.
+ * STAFF session, or by a kiosk login (9c: a paired tablet, no person; docs/devices.md → Kiosk
+ * login): the kiosks, a kiosk's config and heartbeat, its taps and the tapped person's photo. A
+ * tap's number is normalised with the institute's format, its active card gives the holder and
+ * their device ID, the repeat and direction rules decide, and `kiosk_store_punches` (owned by
+ * jantrik_ingest; the institute and the person, or the institute and the login, come from the
+ * signed context only) stores the punches as the kiosk's; the existing
+ * process-punches job then treats them as received punches. Nothing here can insert a punch for
+ * an ID the API did not resolve from a card.
  */
 @Injectable()
 export class KioskService {
@@ -173,11 +218,10 @@ export class KioskService {
   async seen(deviceId: string): Promise<KioskSeenResult> {
     const now = this.clock.now();
     try {
-      await this.db.tx
-        .$executeRaw`SELECT public.kiosk_seen(${deviceId}::uuid, ${now}::timestamptz)`;
+      await this.db.tx.$executeRaw`
+        SELECT public.kiosk_seen(${deviceId}::uuid, ${now}::timestamptz)`;
     } catch (error) {
-      if (raised(error, 'KIOSK_DEVICE_NOT_FOUND')) throw kioskNotFound();
-      throw error;
+      throw kioskRefusal(error);
     }
     await this.listInstitute(now);
     const { settings } = await this.settings.load();
@@ -192,16 +236,19 @@ export class KioskService {
    * so one kiosk's requests run one at a time.
    * Limits (P2-9.13): a paused kiosk or operator is 429 KIOSK_SLOW_DOWN; 120 requests a minute
    * per kiosk; a request whose unknown cards would pass 30 in 10 minutes (the kiosk's or the
-   * operator's) is refused whole.
+   * operator's) is refused whole. A kiosk login (9c) also sends at most 60 taps a minute and 600
+   * an hour (429 KIOSK_TOO_MANY_TAPS), and its 30 unknown cards lock it for 10 minutes, shown to
+   * the OWNERs and ADMINs as a device alert.
    */
   async taps(deviceId: string, input: KioskTaps, res: Response): Promise<KioskTapsResult> {
-    const me = this.context.requirePrincipal();
-    const tenantId = me.tenantId!;
+    const operator = this.operator();
+    const tenantId = operator.tenantId;
     // Under the kiosk's lock, so a pause set by a request this one waited for is seen. The limits'
     // keys come from the database's id (lower case), never the route's spelling.
     const kiosk = await this.lockKiosk(deviceId);
-    const limits = limitKeys(tenantId, kiosk.id, me.userId);
+    const limits = limitKeys(tenantId, kiosk.id, operator);
     await this.checkLimits(limits, res);
+    if (operator.kind === 'LOGIN') await this.consumeTaps(limits, input.taps.length, res);
     const now = this.clock.now();
     const { settings, timezone } = await this.settings.load();
 
@@ -249,7 +296,7 @@ export class KioskService {
 
     // Before anything is stored or anyone shown: more unknown cards than the windows have room
     // for refuse the whole request (P2-9.13).
-    if (unknown > 0) await this.reserveUnknown(limits, unknown, res);
+    if (unknown > 0) await this.reserveUnknown(limits, unknown, res, operator, kiosk.id);
 
     // In time order (a queued batch may come in any order): the repeat check sees the punches
     // stored before and the taps of this request decided before it.
@@ -294,7 +341,7 @@ export class KioskService {
         answer.person = w.holder!.person;
         continue;
       }
-      answer.person = await this.withPhoto(w.holder!, tenantId, kiosk.id);
+      answer.person = await this.withPhoto(w.holder!, operator, kiosk.id);
     }
 
     if (stored.some((r) => r.stored)) {
@@ -310,15 +357,21 @@ export class KioskService {
   }
 
   /**
-   * The photo file of the ticket's student, for GET …/photo/:ticket: only for the user and the
-   * institute that got the ticket, on the same kiosk, within its 120 seconds; otherwise 404, as for
-   * a ticket that never was. The photo is read now (a removed one is 404).
+   * The photo file of the ticket's student, for GET …/photo/:ticket: only for the operator (the
+   * user, or the kiosk login) and the institute that got the ticket, on the same kiosk, within its
+   * 120 seconds; otherwise 404, as for a ticket that never was. The photo is read now (a removed
+   * one is 404).
    */
   async photoFileId(deviceId: string, ticket: string): Promise<string | null> {
-    const me = this.context.requirePrincipal();
+    const operator = this.operator();
     const raw = await this.redis.get(photoKey(ticket));
     const t = raw ? (JSON.parse(raw) as PhotoTicket) : null;
-    if (!t || t.tenantId !== me.tenantId || t.userId !== me.userId || t.deviceId !== deviceId) {
+    if (
+      !t ||
+      t.tenantId !== operator.tenantId ||
+      t.operator !== operatorKey(operator) ||
+      t.deviceId !== deviceId
+    ) {
       throw apiError(404, 'NOT_FOUND', 'No image');
     }
     await this.findKiosk(deviceId);
@@ -327,6 +380,18 @@ export class KioskService {
       select: { photoFileId: true },
     });
     return student?.photoFileId ?? null;
+  }
+
+  // ─────────────────────────── Operator ───────────────────────────
+
+  /** The request's operator: a kiosk login (9c) or the signed-in person. */
+  private operator(): Operator {
+    const login = this.context.kiosk;
+    if (login) {
+      return { kind: 'LOGIN', tenantId: login.tenantId, credentialId: login.credentialId };
+    }
+    const me = this.context.requirePrincipal();
+    return { kind: 'USER', tenantId: me.tenantId!, userId: me.userId };
   }
 
   // ─────────────────────────── Limits ───────────────────────────
@@ -338,16 +403,41 @@ export class KioskService {
    * never spend its budget.
    */
   private async checkLimits(keys: LimitKeys, res: Response): Promise<void> {
-    const ttls = await this.redis.multi().ttl(keys.kioskPause).ttl(keys.userPause).exec();
+    const ttls = await this.redis.multi().ttl(keys.kioskPause).ttl(keys.operatorPause).exec();
     const paused = Math.max(0, ...(ttls ?? []).map(([, ttl]) => Number(ttl)));
     if (paused > 0) slowDown(res, paused);
     await this.limiter.consume({ key: keys.taps, limit: KIOSK_TAPS_PER_MIN, windowSec: 60 });
   }
 
   /**
+   * A kiosk login's taps (9c): 60 a minute and 600 an hour, counted by the taps a request sends
+   * (a refused request spends nothing); past either, 429 KIOSK_TOO_MANY_TAPS with Retry-After.
+   * The page keeps its queue and sends it once the wait is over.
+   */
+  private async consumeTaps(keys: LimitKeys, n: number, res: Response): Promise<void> {
+    const wait = Number(
+      await this.redis.eval(
+        CONSUME_TAPS,
+        2,
+        keys.loginTapsMinute!,
+        keys.loginTapsHour!,
+        n,
+        KIOSK_LOGIN_TAPS_PER_MIN,
+        KIOSK_LOGIN_TAPS_PER_HOUR,
+      ),
+    );
+    if (wait > 0) {
+      res.setHeader('Retry-After', String(wait));
+      throw apiError(429, 'KIOSK_TOO_MANY_TAPS', 'Too many taps: the kiosk waits a moment', {
+        retryAfter: wait,
+      });
+    }
+  }
+
+  /**
    * Reserves this request's unknown cards, atomically, in the kiosk's 10-minute window and the
    * operator's (the same 30 across every kiosk of the institute, so one account cannot multiply
-   * the budget; 9c keys a kiosk login's on its credential). When either would pass 30, that one is
+   * the budget; a kiosk login's is keyed on the login, 9c). When either would pass 30, that one is
    * spent to 30 for the rest of its window and pauses for 2 minutes, and the whole request is
    * refused (P2-9.13): the transaction rolls back, so nothing is stored and nobody is named. So
    * guessing numbers can neither fish out more than 30 names in 10 minutes nor learn, through
@@ -356,20 +446,37 @@ export class KioskService {
    * before the commit: a request that then fails (409 BUSY, say) has its unknown cards counted
    * again when retried, which errs on the safe side. Redis is called under the kiosk's row lock:
    * a hung Redis holds that kiosk's requests until the transaction's timeout, no other kiosk's.
+   * A kiosk login's pause is its 10-minute lock (9c): recorded for the devices screen's alerts
+   * (Redis, so a refused request's rollback keeps it).
    */
-  private async reserveUnknown(keys: LimitKeys, n: number, res: Response): Promise<void> {
-    const reserved = await this.redis.eval(
+  private async reserveUnknown(
+    keys: LimitKeys,
+    n: number,
+    res: Response,
+    operator: Operator,
+    deviceId: string,
+  ): Promise<void> {
+    const operatorPause = operator.kind === 'LOGIN' ? KIOSK_LOGIN_LOCK_SEC : KIOSK_PAUSE_SEC;
+    const [reserved, paused] = (await this.redis.eval(
       RESERVE_UNKNOWN,
       4,
       keys.kioskUnknown,
-      keys.userUnknown,
+      keys.operatorUnknown,
       keys.kioskPause,
-      keys.userPause,
+      keys.operatorPause,
       n,
       KIOSK_UNKNOWN_LIMIT,
       KIOSK_UNKNOWN_WINDOW_SEC,
       KIOSK_PAUSE_SEC,
-    );
+      operatorPause,
+    )) as [number, number];
+    if (Number(paused) === 1 && operator.kind === 'LOGIN') {
+      await recordKioskLock(this.redis, operator.tenantId, {
+        credentialId: operator.credentialId,
+        deviceId,
+        at: this.clock.now(),
+      });
+    }
     if (Number(reserved) !== 1) slowDown(res, KIOSK_PAUSE_SEC);
   }
 
@@ -532,7 +639,8 @@ export class KioskService {
 
   /**
    * The rows through kiosk_store_punches (one per row, in order); with none, the kiosk's
-   * heartbeat instead, so a request of repeats and unknown cards still shows it open.
+   * heartbeat instead, so a request of repeats and unknown cards still shows it open. A kiosk
+   * login's request is signed as one (9c): the functions read the login from the context.
    */
   private async store(
     deviceId: string,
@@ -542,7 +650,8 @@ export class KioskService {
     const tx = this.db.tx;
     try {
       if (rows.length === 0) {
-        await tx.$executeRaw`SELECT public.kiosk_seen(${deviceId}::uuid, ${now}::timestamptz)`;
+        await tx.$executeRaw`
+          SELECT public.kiosk_seen(${deviceId}::uuid, ${now}::timestamptz)`;
         return [];
       }
       return await tx.$queryRaw<Stored[]>`
@@ -550,18 +659,17 @@ export class KioskService {
         FROM public.kiosk_store_punches(${deviceId}::uuid, ${now}::timestamptz,
           ${JSON.stringify(rows)}::jsonb)`;
     } catch (error) {
-      if (raised(error, 'KIOSK_DEVICE_NOT_FOUND')) throw kioskNotFound();
-      throw error;
+      throw kioskRefusal(error);
     }
   }
 
   /** The person for the panel, with a photo ticket when the student has a photo. */
-  private async withPhoto(holder: Holder, tenantId: string, deviceId: string) {
+  private async withPhoto(holder: Holder, operator: Operator, deviceId: string) {
     if (holder.person.kind !== 'STUDENT' || !holder.hasPhoto) return holder.person;
     const ticket = randomBytes(32).toString('base64url');
     const value: PhotoTicket = {
-      tenantId,
-      userId: this.context.requirePrincipal().userId,
+      tenantId: operator.tenantId,
+      operator: operatorKey(operator),
       deviceId,
       studentId: holder.studentId!,
     };
@@ -571,29 +679,59 @@ export class KioskService {
 
   /** Lists the institute for the minute tick and retention once the request commits. */
   private async listInstitute(at: Date): Promise<void> {
-    const tenantId = this.context.requirePrincipal().tenantId!;
+    const tenantId = this.context.requireTenantId();
     await this.context.afterCommit(() => listDevicesTenant(this.redis, tenantId, at));
   }
 }
 
 const kioskNotFound = () => new NotFoundException('Kiosk not found');
 
+/**
+ * What the kiosk functions' refusals answer: a kiosk that is not (or no longer) an active kiosk
+ * here is 404; a kiosk login revoked meanwhile (the guard found it active when the request came)
+ * is 401, as a revoked login's next request is.
+ */
+const kioskRefusal = (error: unknown): unknown => {
+  if (raised(error, 'KIOSK_DEVICE_NOT_FOUND')) return kioskNotFound();
+  if (raised(error, 'KIOSK_LOGIN_REFUSED')) return new UnauthorizedException();
+  return error;
+};
+
 /** The Redis keys of one operator's requests to one kiosk (P2-9.13). */
 interface LimitKeys {
   /** The kiosk's requests a minute (RateLimiter adds `rl:`). */
   taps: string;
   kioskUnknown: string;
-  userUnknown: string;
+  operatorUnknown: string;
   kioskPause: string;
-  userPause: string;
+  /** A person's 2-minute pause, or a kiosk login's 10-minute lock (9c). */
+  operatorPause: string;
+  /** A kiosk login's taps a minute and an hour (9c). */
+  loginTapsMinute?: string;
+  loginTapsHour?: string;
 }
-const limitKeys = (tenantId: string, kioskId: string, userId: string): LimitKeys => ({
-  taps: `kiosk-taps:${tenantId}:${kioskId}`,
-  kioskUnknown: `rl:kiosk-unknown:${tenantId}:${kioskId}`,
-  userUnknown: `rl:kiosk-unknown-user:${tenantId}:${userId}`,
-  kioskPause: `rl:kiosk-pause:${tenantId}:${kioskId}`,
-  userPause: `rl:kiosk-pause-user:${tenantId}:${userId}`,
-});
+const limitKeys = (tenantId: string, kioskId: string, operator: Operator): LimitKeys => {
+  const kiosk = {
+    taps: `kiosk-taps:${tenantId}:${kioskId}`,
+    kioskUnknown: `rl:kiosk-unknown:${tenantId}:${kioskId}`,
+    kioskPause: `rl:kiosk-pause:${tenantId}:${kioskId}`,
+  };
+  if (operator.kind === 'USER') {
+    return {
+      ...kiosk,
+      operatorUnknown: `rl:kiosk-unknown-user:${tenantId}:${operator.userId}`,
+      operatorPause: `rl:kiosk-pause-user:${tenantId}:${operator.userId}`,
+    };
+  }
+  const login = operator.credentialId;
+  return {
+    ...kiosk,
+    operatorUnknown: `rl:kiosk-unknown-login:${tenantId}:${login}`,
+    operatorPause: kioskLoginLockKey(tenantId, login),
+    loginTapsMinute: `rl:kiosk-login-taps-min:${tenantId}:${login}`,
+    loginTapsHour: `rl:kiosk-login-taps-hour:${tenantId}:${login}`,
+  };
+};
 
 /** 429 KIOSK_SLOW_DOWN with Retry-After: the kiosk or its operator waits out a pause. */
 const slowDown = (res: Response, seconds: number): never => {

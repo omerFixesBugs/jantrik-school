@@ -109,15 +109,15 @@ only SMS and audit rows past their period, in every institute.** Code:
 
 One ZIP:
 
-| Path                      | What                                                                                                                                                                                                          |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `README.md`               | In Bangla and English: what each file is, its columns and row count, what is not included and why, the institute and the time                                                                                 |
-| `manifest.json`           | Format version, the export, the institute, the time, and per file its path, table, class, rows, columns, size and SHA-256; the excluded columns with their reasons                                            |
-| `data/<table>.csv`        | One CSV per exported table, ids kept so rows can be joined                                                                                                                                                    |
-| `people/students.csv`     | Students with their current class, section, roll and guardians (not the deleted ones)                                                                                                                         |
-| `people/staff.csv`        | Staff as the institute recorded them (staff profiles), with their roles                                                                                                                                       |
-| `people/guardians.csv`    | Guardians with their children                                                                                                                                                                                 |
-| `files/<kind>/<id>.<ext>` | Student photos, logo, signature, seal, document artwork, bazar memo photos (`student-photo`, `logo`, `bazar-memo`, …: the stored files) and admission applicants' photos (`admission-photo/<application id>`) |
+| Path                      | What                                                                                                                                                                                                                                                     |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `README.md`               | In Bangla and English: what each file is, its columns and row count, what is not included and why, the institute and the time                                                                                                                            |
+| `manifest.json`           | Format version, the export, the institute, the time, and per file its path, table, class, rows, columns, size and SHA-256; the excluded columns with their reasons                                                                                       |
+| `data/<table>.csv`        | One CSV per exported table, ids kept so rows can be joined                                                                                                                                                                                               |
+| `people/students.csv`     | Students with their current class, section, roll and guardians (not the deleted ones)                                                                                                                                                                    |
+| `people/staff.csv`        | Staff as the institute recorded them (staff profiles), with their roles                                                                                                                                                                                  |
+| `people/guardians.csv`    | Guardians with their children                                                                                                                                                                                                                            |
+| `files/<kind>/<id>.<ext>` | Student photos, logo, signature, seal, document artwork, bazar memo photos, support screenshots (`student-photo`, `logo`, `bazar-memo`, `support-screenshot`, …: the stored files) and admission applicants' photos (`admission-photo/<application id>`) |
 
 CSV rules: UTF-8 with a BOM (Excel shows Bangla), CRLF, RFC 4180 quoting. Money columns
 (`…_paisa`) get a `…_taka` column next to them; every time (`timestamptz`) is ISO in UTC plus a
@@ -253,6 +253,24 @@ application with its decision, cancel request and end, refused and cancelled one
 
 **Classified with build program item 10b** (8 Dec 2026, the class diary): `INSTITUTE`:
 `diary_entries` (withdrawn entries with their reasons too).
+
+**Classified with phase 2 item 7b** (19 Dec 2026, support tickets): `INSTITUTE`:
+`support_tickets` (every ticket, closed ones too) and `support_ticket_messages` (both sides of the
+thread), `platform_admin_id` excluded: which Jantrik staff member wrote a reply is Jantrik's, not
+the institute's (the message still says it came from Jantrik).
+
+**Classified with the owner's decision of 20 Dec 2026** (7b, screenshots): `INSTITUTE`:
+`support_ticket_screenshots` (which screenshot is on which message, its place on the ticket). The
+images are stored files of kind `SUPPORT_SCREENSHOT`, which the export writes under
+`files/support-screenshot/`. Nothing deletes a ticket today; if tickets are ever removed, their
+screenshots and the stored files go with them.
+**Classified with phase 2 item 7a** (19 Dec 2026, the recycle bin): `INSTITUTE`:
+`recycle_bin_items` (the owners' deleted work is still theirs for its 30 days). Each snapshot holds
+rows of `INSTITUTE` tables only, which exclude no column and hold no file column, so an item's
+snapshot carries nothing the export would leave out (`recycle-bin-rls.test.ts`). A `STUDENT` item
+(the owner's decision of 20 Dec 2026, a deactivated student) holds no rows at all, only what the
+deactivation changed (status, its time, roll numbers); the student's own rows stay in their tables
+and classes.
 
 ## Delivery and storage (decision X-E)
 
@@ -429,8 +447,11 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   GET (and HEAD) passes; every other method answers **403 `INSTITUTE_READ_ONLY`**, checked in one
   place, the request transaction's institute check (`assertTenantAccess`), which every institute
   request passes, uploads included. Allowed writes (`@AllowedWhenReadOnly()`): starting the
-  export and its download link (`/institute/exports`), and the person's own password code and set
-  (`/me/password`; an owner who signs in with a code needs a password to export). The download
+  export and its download link (`/institute/exports`), the person's own password code and set
+  (`/me/password`; an owner who signs in with a code needs a password to export), and asking
+  Jantrik: opening a support ticket and replying in one (`POST /support/tickets` and
+  `POST /support/tickets/:id/messages`, phase 2 item 7b, P2-7b.7; closing one is refused). Reading
+  a ticket still marks Jantrik's replies seen (one column of the institute's own ticket). The download
   link accepts an `ARCHIVED` institute. GETs that tidy up as they read (a lost export failed as
   STALE, an import's expired raw rows cleared) still do.
 - **No SMS and no jobs** (X-N): `TenantJobRunner` refuses a job of an `ARCHIVED` or `DELETED`
@@ -455,6 +476,10 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   started), and drops nothing unless the move still stands when it runs (the institute `ARCHIVED`
   from that move, or `DELETED` since): a drop job held past a cancel (a busy or stopped worker)
   leaves the live institute's jobs alone, and a later move gets a drop job of its own.
+- **The recycle bin** (phase 2 item 7a, [recycle-bin.md](recycle-bin.md)): the owners list and
+  preview it; a restore is a write, so 403 `INSTITUTE_READ_ONLY`. The nightly purge skips a
+  read-only institute (nothing is deleted in read-only): its items, past their 30 days or not, stay
+  in the bin and in its export until the exit's purge.
 - **Invitations:** a read-only or deleted institute's pending invitations cannot be accepted or
   declined (409 `INSTITUTE_READ_ONLY`; those routes are user-scoped, so `respondToInvitation`
   checks the institute's status itself) and are not listed, so nobody becomes an owner or staff
@@ -572,6 +597,14 @@ owner's rule: **nothing is removed before its period ends.**
   never its text) as not yet listed (HW-32).
   The device log import (12 Dec 2026) added `device_log_import` (a stored log file: who, which
   device, the counts) as not yet listed (DI-8); its table `device_log_imports` is institute data.
+  Phase 2 item 9c added `kiosk_credential` (a tablet paired as a kiosk login, or a login revoked)
+  and `kiosk_pairing` (a pairing code made: who, which kiosk, never the code) as not yet listed.
+  **Two addresses are personal data:** a login's CREATE entry holds `pairedFrom`, the IP the
+  tablet paired from, kept with the audit log (7 years until listed, 2 years once listed); and
+  `kiosk_credentials.last_ip`, the tablet's last address, is institute data and **exported** (only
+  `token_hash` is not), deleted with the institute.
+  Phase 2 item 7a added `recycle_bin_item` (an item restored or purged: its kind, the deleted
+  row's id, the label, never a question's text, only its length) as not yet listed (P2-7a.7).
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during
@@ -591,6 +624,22 @@ owner's rule: **nothing is removed before its period ends.**
   logged by its id and the error's name (never the message: it can hold row values) and stops none
   of the rest. Each run ends with one line, `Log retention: <n> institutes, <n> SMS texts removed,
 <n> SMS deleted, <n> audit entries deleted, <n> failures` (deploy.md → Monitoring).
+- **The recycle bin's purge** (phase 2 item 7a, P2-7a.5; [recycle-bin.md](recycle-bin.md)): a step
+  of this job, run for each listed institute before its logs, and failing or skipped on its own. In
+  the institute's own signed context **without** `allowClosed`, so a read-only institute is skipped
+  (counted, not logged per institute). Items past `purge_after` and the run's cutoff
+  (`recycleBinPurgeCutoff`: never one on the last day the list shows, however late the run), oldest
+  first, at most 200 a transaction under their row locks, again while a call takes a whole batch;
+  the items not restored give their held files back to the file store first, in one delete (the
+  institute's total kept in step; no query per file); one audit entry per item (`recycle_bin_item`
+  DELETE, no actor, `purged: true`). A `STUDENT` item (a deactivated student, 20 Dec 2026) holds no
+  rows and no files: its purge deletes the item only, never the student, who stays deactivated
+  with all their history (`recycle-bin-people.e2e-spec.ts`). The restrictive policy
+  `recycle_bin_purge_only` lets no item go earlier, whoever deletes. After it the step counts items still more than an hour past their day:
+  an error (`Recycle bin for <id> left <n> items past their 30 days`); a failure is logged by id and
+  error name (`Recycle bin purge failed for <id>: <name>`). Its own run line (X3's line above is
+  unchanged; deploy.md → Monitoring):
+  `Recycle bin purge: <n> institutes, <n> items purged, <n> files deleted, <n> read-only skipped, <n> failures`.
 - **Who may delete** (decision X3-a): the limits are fixed inside four `jantrik_auth` definer
   functions that `jantrik_app` runs (`retention_sms_redact`, `retention_sms_delete`,
   `retention_audit_delete`, each for the signed institute only, and `retention_institutes`), so no
@@ -631,6 +680,10 @@ owner's rule: **nothing is removed before its period ends.**
 
 - X2b: the purge (`DELETED`, the tombstone), shared persons, Redis keys and export files, the
   certificate, the restore guard. The purge will delete by `EXIT_TABLES` class.
+  - **The recycle bin** (phase 2 item 7a): `recycle_bin_items` is `INSTITUTE` and goes with the
+    rest; its restrictive DELETE policy lets a `DELETED` institute's items go at once, before
+    their 30 days. A held file (a question's picture) is an ordinary `stored_files` row of the
+    institute and goes with the files.
   - **Its required first step, before `issued_documents` is deleted:** `keepExitDocumentCodes`
     ([`packages/db/src/exit/document-codes.ts`](../packages/db/src/exit/document-codes.ts), built
     and tested, called from nowhere yet), run as the purge runs: the owner's login in the

@@ -40,6 +40,8 @@ import type { Response } from 'express';
 import { AttendanceModule } from '../attendance/attendance.module.js';
 import { Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
+import { RecycleBinModule } from '../recycle-bin/recycle-bin.module.js';
+import { RoutineBinAdapter } from './routine-bin.adapter.js';
 import { RoutineEditorService } from './routine-editor.service.js';
 import { StaffLeaveModule } from '../staff-leave/staff-leave.module.js';
 import { RoutineSetupService } from './routine-setup.service.js';
@@ -252,9 +254,11 @@ export class ChildRoutineController {
 @Module({
   // AttendanceSettingsService: today, the weekly off days and holidays. StaffLeaveModule: who is
   // on leave on a date (StaffLeaveCalendar, SL-12), for the substitutes (workload item 8).
-  imports: [AttendanceModule, StaffLeaveModule],
+  // RecycleBinModule: a version deleted before it came into force is kept 30 days (phase 2 item 7a).
+  imports: [AttendanceModule, StaffLeaveModule, RecycleBinModule],
   controllers: [RoutineController, ChildRoutineController],
   providers: [
+    RoutineBinAdapter,
     RoutineSetupService,
     RoutineEditorService,
     RoutineWeeksService,
