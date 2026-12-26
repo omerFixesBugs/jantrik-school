@@ -196,7 +196,8 @@ export class WebsitePeopleService {
     if (roles.length === 0) {
       throw apiError(422, 'STAFF_NOT_ACTIVE', 'Only an active staff member can be added');
     }
-    await this.assertRoom();
+    // Under the site's lock: one already on the website is STAFF_ADDED, even on a full site.
+    await this.site.lockSite();
     const copied = await tx.websitePerson.findFirst({
       where: { staffProfileId },
       select: { id: true },
@@ -206,6 +207,7 @@ export class WebsitePeopleService {
         personId: copied.id,
       });
     }
+    await this.assertRoom();
     const names = copiedNames(profile);
     if (!names) throw apiError(422, 'STAFF_NO_NAME', 'The staff member has no name to copy');
     const designation = (await this.designations.byUser([profile.userId])).get(profile.userId);
@@ -236,6 +238,9 @@ export class WebsitePeopleService {
   /** PATCH /website/people/:id: only what changed, from the copy the form opened on. */
   async update(id: string, input: UpdateWebsitePerson): Promise<WebsitePersonView> {
     const tx = this.db.tx;
+    // A move to another group takes the group's next place, so it holds the site's lock as a
+    // new person does (taken before the row's, the order every writer here follows).
+    if (input.group !== undefined && input.sortOrder === undefined) await this.site.lockSite();
     await tx.$queryRaw`SELECT id FROM public.website_people WHERE id = ${id}::uuid FOR UPDATE`;
     const before = await tx.websitePerson.findUnique({ where: { id } });
     if (!before) throw new NotFoundException('Person not found');

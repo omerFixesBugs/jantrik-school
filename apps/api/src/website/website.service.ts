@@ -39,12 +39,25 @@ type FixedMenuKind = Exclude<WebsitePageKind, 'HOME'>;
  * A page after home in the menu's order (P2-8c.25): a fixed page or an own page, by place; on the
  * same place a fixed page first (in the kinds' order), then own pages by age.
  */
-type MenuItem =
+type MenuItem<O extends OwnMenuRow = OwnMenuRow> =
   | { kind: FixedMenuKind; own: null; page: WebsitePage; sortOrder: number; inMenu: boolean }
-  | { kind: 'OWN'; own: WebsiteOwnPage; page: null; sortOrder: number; inMenu: boolean };
+  | { kind: 'OWN'; own: O; page: null; sortOrder: number; inMenu: boolean };
 
-function menuItems(pages: readonly WebsitePage[], own: readonly WebsiteOwnPage[]): MenuItem[] {
-  const items: MenuItem[] = [
+/** What the menu needs of an own page (the settings never load the blocks). */
+type OwnMenuRow = Pick<WebsiteOwnPage, 'id' | 'path' | 'sortOrder' | 'inMenu' | 'createdAt'>;
+const OWN_MENU_SELECT = {
+  id: true,
+  path: true,
+  sortOrder: true,
+  inMenu: true,
+  createdAt: true,
+} as const;
+
+function menuItems<O extends OwnMenuRow>(
+  pages: readonly WebsitePage[],
+  own: readonly O[],
+): MenuItem<O>[] {
+  const items: MenuItem<O>[] = [
     ...pages
       .filter((p) => p.kind !== 'HOME')
       .map((p) => ({
@@ -299,9 +312,9 @@ export class WebsiteService {
 
   // ─────────────────────────── Settings ───────────────────────────
 
-  /** The institute's own pages (phase 2a), any order (menuItems orders them). */
-  private ownPages(): Promise<WebsiteOwnPage[]> {
-    return this.db.tx.websiteOwnPage.findMany();
+  /** The institute's own pages for the menu (phase 2a), any order (menuItems orders them). */
+  private ownPages(): Promise<OwnMenuRow[]> {
+    return this.db.tx.websiteOwnPage.findMany({ select: OWN_MENU_SELECT });
   }
 
   /** GET /website/settings: the defaults until the first save. */
@@ -502,7 +515,7 @@ export class WebsiteService {
           captionEn: true,
         },
       }),
-      this.ownPages(),
+      tx.websiteOwnPage.findMany(),
       // Names, designations and a picture only: there is no phone or e-mail column (P2-8c.3).
       tx.websitePerson.findMany({
         orderBy: [{ group: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],

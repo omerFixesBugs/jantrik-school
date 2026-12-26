@@ -70,12 +70,12 @@ public). See the plan for the lists.
   phone or e-mail column. Deleting a gallery picture clears it from every person first (audited),
   and their name and designation show alone.
 - **Add from staff** (P2-8c.22): `GET /website/people/staff` lists the active staff, each with
-  the profile's name and the payroll designation (read through `apps/api/src/payroll/payroll-designations.ts`,
-  the only payroll table code outside payroll) and whether they are on the website already. Adding
-  one copies the name and designation once: never a phone or a photo, and later changes on either
+  the profile's name, the current payroll designation (none once they have left payroll; read
+  through `apps/api/src/payroll/payroll-designations.ts`, the only payroll table code outside
+  payroll) and whether they are on the website already. Adding one copies the name and designation once: never a phone or a photo, and later changes on either
   side never reach the other. The group is teachers when they hold an active TEACHER role, else
-  staff. A staff member is added once (409 `STAFF_ADDED`), only while active (422
-  `STAFF_NOT_ACTIVE`).
+  staff. A staff member is added once (409 `STAFF_ADDED`, answered before `PEOPLE_FULL` on a
+  full site), only while active (422 `STAFF_NOT_ACTIVE`).
 - **Own pages** (`/website/own-pages`, P2-8c.21, P2-8c.24, P2-8c.26): at most 10, each at
   `/p/<path>` (lower-case English letters, digits and single hyphens, 1 to 40, unique: 409
   `PATH_TAKEN`; it can change) with a name and the same blocks and limits as a fixed page. A new

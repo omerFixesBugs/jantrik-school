@@ -168,14 +168,16 @@ Results by roll stay off (asked in phase2.md).
   and limits as a fixed page; only its path and its DELETE differ.
 - **P2-8c.22 What "add from staff" copies.** Default: the staff profile's names (its Bangla name
   as Bangla, its other name as English; the one name as Bangla when there is no Bangla one) and,
-  when the person is on payroll, the payroll designation (bn, en), as text, once (409
+  when the person is on payroll now, the payroll designation (bn, en), as text, once (409
   `STAFF_ADDED` the second time). Never the phone, an e-mail or a photo: the office's number only
   (P2-8c.3). Only staff with an active staff membership here (422 `STAFF_NOT_ACTIVE`); another
   institute's profile does not exist here (404). The person's row keeps `staff_profile_id` only so
   the same person is not added twice; later edits on either side never reach the other. The
   designation is read through payroll's own read-only reader (`PayrollDesignations`), never its
-  tables. The group: teachers when they hold an active TEACHER role here, else officers and
-  staff; it can be changed like any person's.
+  tables. Only a current payroll row offers one: no leaving date, or one from today on (payroll
+  pays until then); someone who has left payroll is offered with no designation. The group:
+  teachers when they hold an active TEACHER role here, else officers and staff; it can be
+  changed like any person's.
 - **P2-8c.23 A person's photo.** Default: optional, one of the gallery's pictures (P2-8c.13: every
   website picture lives in the gallery), never the staff or student photo. The people page says
   to ask the person before showing their photo. Deleting the picture from the gallery clears it
