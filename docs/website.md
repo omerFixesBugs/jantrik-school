@@ -118,7 +118,11 @@ the plan for the lists.
   phase 3 will.
 - **The preview's switch**: draft or published (`?version=published`, `GET
 /website/publications/latest`), drawn by the same renderer; offline, it says the site is
-  offline and shows the last published version.
+  offline and shows the last published version. The logo: the published view shows one when the
+  publication names one, and draws the profile's current logo (the only logo the app serves).
+- **The institute's export** (P2-8c.34): every publication row (number, action, size, hash, who,
+  when), without the `snapshot` column: the published copies are the website's own text, already
+  in the export from the draft tables, and each can be 4 MB.
 - **Phase 3 reads** only the latest row by `seq`: a PUBLISH, its snapshot; an OFFLINE or none,
   "not available". Through its own role and definer functions (Tier C), none of them yet.
 

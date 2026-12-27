@@ -2980,7 +2980,7 @@ neither table is append-only.
   profile, the uniques, grants, every CHECK, the PEOPLE kind), `schema-safety.test.ts` lists both
   tables.
 
-Phase 2b (publishing, P2-8c.28 to P2-8c.33): one migration, `20261226235100_website_publications`:
+Phase 2b (publishing, P2-8c.28 to P2-8c.34): one migration, `20261226235100_website_publications`:
 the enum `website_publication_action` (PUBLISH, OFFLINE) and one tenant table, forced RLS with the
 wrapped `tenant_isolation` policy, `UNIQUE (tenant_id, id)`, keys `ON DELETE RESTRICT ON UPDATE
 RESTRICT`. **Append-only**: no grant, policy or column grant of an existing table changes, and
@@ -2994,7 +2994,8 @@ nothing here is readable without a login (phase 3's role and definer functions a
   action is PUBLISH (and the snapshot is a JSON object). Grants **`SELECT, INSERT` only**: a
   publication or a take-offline is never changed or deleted (P2-8c.2). The state is the latest row
   by `seq`. Writes take the site's advisory lock and compare the latest `seq` (409 `STALE`).
-- Exit: INSTITUTE (`snapshot_hash` reviewed: a fingerprint, not a secret). Audit entity
+- Exit: INSTITUTE (`snapshot_hash` reviewed: a fingerprint, not a secret; `snapshot` excluded
+  from the export, P2-8c.34: the website's own text, already exported from the draft tables). Audit entity
   `website_publication` (its number, action, size and hash; never the snapshot), NOT_YET_LISTED
   in the retention list. Tests: `website-rls.test.ts` (isolation, UPDATE and DELETE denied, every
   CHECK, one row per number), `schema-safety.test.ts` lists the table.

@@ -108,7 +108,7 @@ needed new column grants: Tier C).
 
 - **Table** (one migration `website_publications`; `tenant_id` NOT NULL, RLS enabled and forced,
   wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)`, indexes leading with `tenant_id`, exit
-  class `INSTITUTE` with `snapshot_hash` reviewed, audit entity `website_publication`
+  class `INSTITUTE` with `snapshot_hash` reviewed and `snapshot` excluded (P2-8c.34), audit entity `website_publication`
   NOT_YET_LISTED, isolation test in `website-rls.test.ts`, listed in `schema-safety.test.ts`):
   `website_publications`: `seq` (1, 2, 3, … per institute), `action` (`website_publication_action`:
   PUBLISH, OFFLINE), `snapshot` (jsonb), `snapshot_hash`, `snapshot_bytes`, `created_by_id`,
@@ -271,11 +271,23 @@ Results by roll stay off (asked in phase2.md).
   names it), so a guardian's request to remove a child's photo never waits for the next publish. The
   gallery's delete confirm says so when the picture is in the live publication;
   `GET publications/latest` leaves such pictures out, as phase 3 will. A caption changed after
-  publishing reaches the site with the next publish. The logo is the profile's: the preview shows
-  the current one; how phase 3 serves it is phase 3's.
+  publishing reaches the site with the next publish. The logo: a publication names the profile's
+  logo by its file id; the preview's published view shows a logo when the publication names one,
+  and draws the profile's current logo (the app's only logo route), so a logo changed or removed
+  after publishing shows as the current one, or as none; how phase 3 serves it is phase 3's.
 - **P2-8c.33 While there is no public address.** Default: the overview says plainly, in bn and en,
   that the website has no public address yet and that what is published now is what visitors will
   see once the address is turned on. The state in words: never published; published (version n,
   on a date, by whom); offline since a date, by whom. An ADMIN sees all of it and "only the owner
   can publish or take the site offline", with no buttons. The list of publications names who and
   when, never the snapshot.
+- **P2-8c.34 The full export leaves the snapshots out.** Default: the institute's export
+  (`EXIT_TABLES`) writes every `website_publications` row (number, action, size, hash, who, when)
+  but excludes the `snapshot` column: each is up to 4 MB, republishing adds one a time (up to 30 a
+  day), and the export writes 1000 rows to one string, so a site of about 1 MB published a few
+  hundred times would make every export of that institute fail; a JSON cell of megabytes is no
+  use in a spreadsheet either. The published copies are the website's own text and settings,
+  already exported from the draft tables (`website_settings`, `website_pages`, `website_posts`,
+  `website_people`, `website_own_pages`, `website_gallery_items`). Whether the export should also
+  carry past published versions (as files, say) is the owner's call. Left as is: republishing after
+  taking the site offline stores the same snapshot again, within the daily cap.
