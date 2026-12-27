@@ -386,7 +386,8 @@ describe('Hikvision receiver', () => {
     const id = hikKey(dev.key).id;
     const budget = async () => Number(await h.redis.get(`rl:ingest-hik:${id}:untrusted`));
     const before = await budget();
-    const [two, three] = [2, 3].map((nc) => term.authorization('POST', { nc }));
+    const two = term.authorization('POST', { nc: 2 });
+    const three = term.authorization('POST', { nc: 3 });
 
     // nc 2 reaches ingest_hik_resolve first and waits there until nc 3 has been resolved and
     // raised the nonce's nc: both passed the nonce's read, 3 wins the raise.
