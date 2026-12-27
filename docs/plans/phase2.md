@@ -1887,6 +1887,9 @@ through Caddy (a deploy change), follows as its own PR.
   Jantrik to reach it); people are added on the terminal or with Hikvision's software, using the
   IDs from Jantrik's people screen (its CSV export). For `NOT_ON_DEVICE`, a person counts as on a
   Hikvision terminal once it sent an event with their ID in the last 60 days.
+  **As built (10a):** a received punch (not a log file's) on an active Hikvision terminal; not one
+  rejected in review, nor one flagged `NEW_IP` that review has not cleared (OK or ACCEPTED);
+  `STALE` and `BURST` ones count (a late or repeated event still shows the ID is on it).
 - **P2-10.10 Limits.** Default: as the ZKTeco receiver (devices.md → Limits): per address and per
   key, refused keys counted per address (30 in 10 minutes → 429 with no database call), bodies
   capped (P2-10.5).

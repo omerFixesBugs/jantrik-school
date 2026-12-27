@@ -165,7 +165,9 @@ export async function idsOnDevices(
 /**
  * Of these IDs, those an active Hikvision terminal sent an event for (a received punch, not a log
  * file's) within the last HIK_ON_DEVICE_DAYS days: Jantrik sends nothing to a Hikvision terminal,
- * so having punched there is how it knows someone is on it (P2-10.9).
+ * so having punched there is how it knows someone is on it (P2-10.9). Not a punch rejected in
+ * review, nor one flagged NEW_IP that review has not cleared (it may come from anyone with the
+ * key, from anywhere).
  */
 export async function idsSeenOnHikvision(
   tx: TenantTx,
@@ -180,6 +182,12 @@ export async function idsSeenOnHikvision(
       receivedAt: { gte: since },
       importId: null,
       device: { brand: 'HIKVISION', isActive: true },
+      // STALE and BURST still count: a late or repeated event still shows the ID is on it.
+      AND: [
+        // `not` alone would drop unreviewed punches too (NULL <> 'REJECTED' is not true).
+        { OR: [{ review: null }, { review: { not: 'REJECTED' } }] },
+        { OR: [{ NOT: { flags: { has: 'NEW_IP' } } }, { review: { in: ['OK', 'ACCEPTED'] } }] },
+      ],
     },
     distinct: ['deviceUserId'],
     select: { deviceUserId: true },
