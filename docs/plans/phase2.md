@@ -1872,6 +1872,11 @@ through Caddy (a deploy change), follows as its own PR.
   and 113 (the card, card, face and fingerprint codes the third parties report) and is confirmed
   on the first terminal. Other events (doors, relays, failures, the doorbell) are counted per code
   on the device's page and dropped; heartbeats only mark the terminal seen.
+  **As built (10a, review round 1):** the allow-list is 1 (card), 38 (fingerprint) and 75 (face).
+  In HCNetSDK's minor table, the one that matches the relay (21, 22) and doorbell (37) codes above,
+  38 (0x26) is a fingerprint compare pass, not a card; 113 (0x71) is no known pass code and may be
+  a failure or blacklist event that still carries an `employeeNo`, so it is not a punch (it is
+  counted as `5/113` like any other code). The sources disagree: the first terminal confirms.
 - **P2-10.7 Time.** Default: a `dateTime` with an offset is an exact instant; without one it is
   read in the institute's zone; `device_time` (the dedupe key) is its wall-clock time in that zone.
   The setup sets the terminal to GMT+6 with NTP on. The rules of devices.md → Time apply
@@ -1947,8 +1952,8 @@ Decisions of the build (10a, 27 Dec 2026), after the owner's answers of 22 Dec:
   `OTHER`): `<major>/<minor>` for an access event not in the allow-list, `BAD_ID` (an allowed
   code without a Jantrik device ID), `BAD_TIME`, `UNREADABLE` (no JSON or XML event in the body)
   and `event:<type>` for other event types. Heartbeats and empty bodies only mark the device seen.
-- **P2-10.20 Verify mode.** Default: from the minor code (1 and 38 card → 4, 75 face → 15, 113
-  fingerprint → 1) until `currentVerifyMode`'s values are seen on a terminal.
+- **P2-10.20 Verify mode.** Default: from the minor code (1 card → 4, 38 fingerprint → 1, 75 face
+  → 15; review round 1, see P2-10.6) until `currentVerifyMode`'s values are seen on a terminal.
 - **P2-10.21 Alerts and commands.** Default: a Hikvision terminal gets the NEW_IP, FLOOD, HELD and
   CLOCK alerts, not OFFLINE until heartbeats in listening mode are seen on a terminal; no commands
   (P2-10.9), and "send people" is not offered.

@@ -1384,9 +1384,12 @@ patterns already cover these. Nothing of a refusal is written to the database.
   `INGEST_MAX_DRAIN_BYTES` (2 MB): past it, 413 and the connection closed, the rest unread. The
   setup guide asks for picture upload off.
 - **What is a punch** (P2-10.6): an access event (major type 5) whose minor code is in the
-  allow-list (`HIK_PUNCH_MINORS`: 1 and 38 card, 75 face, 113 fingerprint, until the first
-  terminal shows its codes), with a Jantrik device ID in `employeeNoString` (else `employeeNo`)
-  and a `dateTime`. Only these, the codes and `attendanceStatus` are read.
+  allow-list (`HIK_PUNCH_MINORS`: 1 card, 38 fingerprint and 75 face passes), with a Jantrik
+  device ID in `employeeNoString` (else `employeeNo`) and a `dateTime`. Only these, the codes and
+  `attendanceStatus` are read. The sources disagree on the codes (HCNetSDK's minor table makes 38
+  a fingerprint pass, one third party a card; 113, once read as a fingerprint, is no known pass
+  code and may be a failure that still names the person, so it is dropped): the first terminal
+  confirms them, its other codes showing in the dropped table.
 - **Heartbeats** (`heartBeat`, or `videoloss` with `eventState` inactive), empty bodies and GETs
   only mark the terminal seen.
 - **Time** (P2-10.7): a `dateTime` with an offset is an exact instant, its wall clock in the

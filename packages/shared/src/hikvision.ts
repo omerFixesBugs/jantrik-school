@@ -27,14 +27,16 @@ export const HIK_ON_DEVICE_DAYS = 60;
 export const HIK_ACCESS_MAJOR = 5;
 
 /**
- * Minor codes of access events that are punches (P2-10.6): 1 and 38 card, 75 face, 113
- * fingerprint, as third parties report them. Confirmed on the first terminal; anything else is
- * counted per code and dropped.
+ * Minor codes of access events that are punches (P2-10.6): 1 card, 38 (0x26) fingerprint and 75
+ * face passes, as HCNetSDK's minor table and third parties report them. The sources disagree (one
+ * third party reads 38 as a card), so the first terminal confirms them. 113 (0x71) is not a known
+ * pass code, and may be a failure that still names the person: it is not a punch. Anything not
+ * listed is counted per code and dropped, so the first terminal's codes show on its page.
  */
-export const HIK_PUNCH_MINORS: readonly number[] = [1, 38, 75, 113];
+export const HIK_PUNCH_MINORS: readonly number[] = [1, 38, 75];
 
 /** Jantrik's verify codes (verifyKind: 1 fingerprint, 4 card, 15 face) by minor code (P2-10.20). */
-const VERIFY_BY_MINOR: Readonly<Record<number, number>> = { 1: 4, 38: 4, 75: 15, 113: 1 };
+const VERIFY_BY_MINOR: Readonly<Record<number, number>> = { 1: 4, 38: 1, 75: 15 };
 
 /**
  * `attendanceStatus` as the ZKTeco state code (punchDirection reads it on a BOTH device): check in
