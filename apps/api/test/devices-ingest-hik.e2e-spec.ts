@@ -270,7 +270,7 @@ describe('Hikvision receiver', () => {
     expect(Object.values((await deviceRow(t.id, dev.id)).hikDropped as object)).toHaveLength(6);
   });
 
-  it('the nonce: reused with a growing nc; a replay is refused and counted; an unknown or expired one gets a new nonce, stale', async () => {
+  it('the nonce: reused with a growing nc; a replay, an unknown or an expired one gets a new nonce, stale, not counted; a forged nc moves nothing', async () => {
     const t = await institute();
     const dev = await addHik(t.id);
     const ip = randomIp();
@@ -286,18 +286,30 @@ describe('Hikvision receiver', () => {
     const auth = term.authorization('POST');
     expect(await term.raw({ authorization: auth })).toEqual({ ...OK, wwwAuthenticate: null });
     expect(await h.redis.zscore(nonceKey, 'nc')).toBe('2');
-    // The same nc again, then a lower one: replays, counted.
+    // The same nc again, then a lower one: replays, refused with a fresh nonce (stale) and not
+    // counted, so a terminal that reuses an nc cannot get its address braked.
     for (const replay of [auth, term.authorization('POST', { nc: 1 })]) {
       const res = await term.raw({ authorization: replay });
       expect(res.status).toBe(401);
       expect(res.wwwAuthenticate).toMatch(CHALLENGE);
-      expect(res.wwwAuthenticate).not.toContain('stale');
+      expect(res.wwwAuthenticate).toMatch(/, stale=true$/);
     }
-    expect(await refusalsFrom(ip)).toBe(2);
-    expect((await refusedOf(hikKey(dev.key).id)).map((e) => e.reason)).toEqual([
-      'NONCE_REPLAY',
-      'NONCE_REPLAY',
-    ]);
+    expect(await refusalsFrom(ip)).toBe(0);
+    expect(await refusedOf(hikKey(dev.key).id)).toEqual([]);
+
+    // Someone reading the traffic sends the highest nc with a made-up response, from elsewhere:
+    // refused as a wrong password, and the nonce's nc does not move, so the terminal goes on.
+    const forged = term
+      .authorization('POST', { nc: 0xffffffff })
+      .replace(/response="[0-9a-f]{32}"/, `response="${'0'.repeat(32)}"`);
+    const forger = await ingestHttp(h)
+      .post(term.path)
+      .set('X-Forwarded-For', randomIp())
+      .set('Authorization', forged);
+    expect(forger.status).toBe(401);
+    expect(await h.redis.zscore(nonceKey, 'nc')).toBe('2');
+    expect(await term.heartbeat()).toEqual({ ...OK, requests: 1 });
+    expect(await h.redis.zscore(nonceKey, 'nc')).toBe('3');
 
     // A nonce never issued, or another key's: stale, not counted.
     const other = terminal(await addHik(t.id));
@@ -309,13 +321,13 @@ describe('Hikvision receiver', () => {
       expect(res.status).toBe(401);
       expect(res.wwwAuthenticate).toMatch(/, stale=true$/);
     }
-    expect(await refusalsFrom(ip)).toBe(2);
+    expect(await refusalsFrom(ip)).toBe(0);
 
     // Expired: the terminal takes the new nonce and goes on.
     await h.redis.del(nonceKey);
     expect(await term.heartbeat()).toEqual({ ...OK, requests: 2 });
     expect(term.session.nonce).not.toBe(nonce);
-    expect(await refusalsFrom(ip)).toBe(2);
+    expect(await refusalsFrom(ip)).toBe(0);
   });
 
   it('a wrong key and a wrong password are answered alike and counted; only the log line tells them apart; nothing is written', async () => {
