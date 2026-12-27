@@ -117,9 +117,10 @@ needed new column grants: Tier C).
   `seq` ≥ 1; `snapshot_bytes` 2 to 4 000 000. Grants `SELECT, INSERT` only (P2-8c.28).
 - **API** (`/website`, CORE; reading OWNER/ADMIN, writing OWNER only, an ADMIN gets 403):
   `GET publishing` (the state NEVER, PUBLISHED or OFFLINE; `latestSeq`, 0 when none; the latest
-  PUBLISH's number, time, who and size; when it went offline and who; `draftChanged`; the draft's
-  size against the cap; today's count against the daily cap); `POST publish {expectedSeq}` and
-  `POST unpublish {expectedSeq}` under the site lock (`lockSite`): 409 `STALE`,
+  PUBLISH's number, time, who and size; when it went offline and who; `draftChanged` and
+  `draftHash`; the draft's size against the cap; today's count against the daily cap);
+  `POST publish {expectedSeq, expectedDraftHash}` and `POST unpublish {expectedSeq}` under the
+  site lock (`lockSite`): 409 `STALE` (another latest row, or for a publish a draft changed since),
   `NOTHING_TO_PUBLISH`, `NOT_PUBLISHED`, `PUBLISHES_TODAY_FULL`; 422 `SITE_TOO_BIG` (with the
   size); each row audited (`website_publication`); `GET publications?page=` (newest first, 20 a
   page; seq, action, who, when, bytes; never a snapshot); `GET publications/latest` (the latest
@@ -244,10 +245,13 @@ Results by roll stay off (asked in phase2.md).
   published with that snapshot; OFFLINE, offline. `SELECT, INSERT` only: no row is changed or
   deleted (P2-8c.2: past publications are kept; restoring one comes later). Both writes send the
   `seq` they saw (`expectedSeq`, 0 for none) and run under the site lock, so two owners pressing at
-  once get one row and a 409 `STALE`.
+  once get one row and a 409 `STALE`. A publish also sends the draft's hash the owner's page showed
+  (`expectedDraftHash`): a draft changed since (an ADMIN's edit) is 409 `STALE`, never published
+  unseen.
 - **P2-8c.29 What a publication holds, and the size cap.** Default: the version 2 snapshot exactly
   as `GET /website/preview` builds it (the same function), the SHA-256 of its canonical JSON (keys
-  sorted; the snapshot carries no time of its own, so the same content always gives the same hash)
+  sorted; the snapshot carries no time of its own and every list in it ends its order with the
+  id, so the same content always gives the same hash)
   and that JSON's size in bytes. The cap: 4 MB of snapshot JSON (`WEBSITE_LIMITS.publicationBytes`
   = 4 000 000 bytes, the CHECK the same; 422 `SITE_TOO_BIG` with the size). The worst case is
   about 18 MB: 17 full pages (7 fixed, 10 own) × 90 000 bytes = 1.5 MB; 500 posts with

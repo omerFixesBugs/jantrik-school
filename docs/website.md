@@ -106,7 +106,9 @@ the plan for the lists.
   now is what visitors will see once the address is turned on. An ADMIN sees all of it and "only
   the owner can publish or take the site offline", with no buttons (P2-8c.9).
 - **Refusals**: 409 `STALE` (someone published or took it offline meanwhile: the request sends
-  the latest number it saw), `NOTHING_TO_PUBLISH` (the draft is the published version; after
+  the latest number it saw; or, for a publish, the draft changed since the owner's page showed
+  it: the request also sends that draft's hash, so an ADMIN's later edit is never published
+  unseen), `NOTHING_TO_PUBLISH` (the draft is the published version; after
   OFFLINE the same content may be published again, which puts the site back), `NOT_PUBLISHED`
   (take offline only while published), `PUBLISHES_TODAY_FULL` (30 publishes and take-offlines a
   day, the institute's own day, P2-8c.30); 422 `SITE_TOO_BIG` (over 4 MB of snapshot JSON, with
@@ -145,8 +147,8 @@ All under `/website`, `@RequireModule('CORE')`, `@Roles('OWNER', 'ADMIN')`: `GET
 `PATCH|DELETE gallery/:id`, `GET gallery/:id/image` (private, no-cache); `GET preview`. Edits send
 `updatedAt` (409 `STALE`); every write is audited (`website_settings`, `website_page`,
 `website_post`, `website_gallery_item`, `website_person`, `website_own_page`, `website_publication`). Phase 2b:
-`GET publishing`, `POST publish` and `POST unpublish` (`{ expectedSeq }`, the OWNER only: an
-ADMIN gets 403), `GET publications?page=&pageSize=` (newest first, at most 50 a page, never a
+`GET publishing` (with `draftHash`), `POST publish` (`{ expectedSeq, expectedDraftHash }`) and
+`POST unpublish` (`{ expectedSeq }`), the OWNER only (an ADMIN gets 403), `GET publications?page=&pageSize=` (newest first, at most 50 a page, never a
 snapshot), `GET publications/latest` (404 when never published); `GET gallery` adds `published`,
 the picture ids the live publication names. Codes: `STALE`,
 `POSTS_FULL` (500), `PICTURES_FULL` (300), `PEOPLE_FULL` (200), `OWN_PAGES_FULL` (10),
