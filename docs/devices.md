@@ -308,7 +308,8 @@ In production Caddy serves the device host (`DEVICE_HOST`) on 443 with a Let's E
 certificate and sends only `/hik/*` on to the receiver, its path as sent (the digest is checked
 against it); anything else there, ZKTeco's `/iclock/*` included, is Caddy's own 404
 ([deploy.md](deploy.md) → Attendance devices). ZKTeco devices, and terminals that cannot do
-HTTPS, keep plain HTTP on 4080, straight to the receiver.
+HTTPS, keep plain HTTP on 4080, straight to the receiver: the only HTTP port for terminals (port 80
+only redirects to HTTPS).
 
 - **The source address** a request records, and that trust, the brake and the limits count, is
   the terminal's own, from Caddy's `X-Forwarded-For`: Caddy replaces any the terminal sent, and

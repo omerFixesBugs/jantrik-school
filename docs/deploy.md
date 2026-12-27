@@ -323,9 +323,15 @@ same way.
   Encrypt certificate for that name, sends `/hik/*` on to the receiver with its path as sent (the
   receiver checks the digest against it) and answers everything else itself with 404, so ZKTeco's
   paths never work there. So the device host needs its A record (§ 2) and ports 80 and 443 (§ 3)
-  like the other two; its certificate comes with the first request. No HSTS and no compression on
-  that host: terminals are not browsers, and a browser would apply HSTS to port 4080 too. Caddy
-  refuses bodies over 4 MB there; the receiver's own limit is 2 MB.
+  like the other two. Caddy gets its certificate at start; while the name's DNS is not ready,
+  Caddy keeps retrying without affecting the other sites. No HSTS and no compression on that host:
+  terminals are not browsers, and a browser would apply HSTS to port 4080 too. Caddy refuses
+  bodies over 4 MB there; the receiver's own limit is 2 MB.
+- **4080 is the only HTTP port for terminals.** Port 80 on the device host only answers Caddy's
+  automatic redirect to HTTPS (308): a terminal set to HTTP on port 80 has already sent its key in
+  clear by then, and is unlikely to follow the redirect. An explicit `http://` site answering 404
+  there would break CI's proxy run (its sites carry port 8443, and Caddy would then serve the device
+  host without TLS), so the redirect stays.
 - **Which address is the client's.** On 4080 the receiver sees each caller's own address, and an
   `X-Forwarded-For` there is the caller's own words. Through Caddy the receiver sees Caddy, whose
   `X-Forwarded-For` (replacing any the terminal sent) holds the terminal's address. So the
