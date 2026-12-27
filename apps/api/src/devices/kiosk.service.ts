@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
-import type { AttendanceDevice } from '@jantrik/db';
+import type { AttendanceDeviceRow } from '@jantrik/db';
 import {
   KIOSK_LOGIN_LOCK_SEC,
   KIOSK_LOGIN_TAPS_PER_HOUR,
@@ -483,7 +483,7 @@ export class KioskService {
   // ─────────────────────────── Reading ───────────────────────────
 
   /** An active kiosk of this institute (404 otherwise, another institute's included). */
-  private async findKiosk(id: string): Promise<AttendanceDevice> {
+  private async findKiosk(id: string): Promise<AttendanceDeviceRow> {
     const kiosk = await this.db.tx.attendanceDevice.findFirst({
       where: { id, isActive: true, kind: 'KIOSK' },
     });
@@ -495,7 +495,7 @@ export class KioskService {
    * The kiosk's row, locked until the request ends (kiosk_store_punches locks it too), so the
    * repeat check and the store of one kiosk's requests never interleave.
    */
-  private async lockKiosk(id: string): Promise<AttendanceDevice> {
+  private async lockKiosk(id: string): Promise<AttendanceDeviceRow> {
     const locked = await this.db.tx.$queryRaw<{ id: string }[]>`
       SELECT id FROM attendance_devices
       WHERE id = ${id}::uuid AND is_active AND kind = 'KIOSK'
@@ -741,7 +741,7 @@ const slowDown = (res: Response, seconds: number): never => {
   });
 };
 
-const kioskView = (d: AttendanceDevice): KioskView => ({
+const kioskView = (d: AttendanceDeviceRow): KioskView => ({
   id: d.id,
   name: d.name,
   gate: d.gate,

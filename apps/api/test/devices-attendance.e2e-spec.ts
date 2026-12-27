@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { getQueueToken } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { withTenant } from '@jantrik/db';
-import type { ZkDeviceSimulator } from '@jantrik/device-sim';
+import { HikTerminalSimulator, type ZkDeviceSimulator } from '@jantrik/device-sim';
 import {
   DEVICE_SUBMISSION_ID,
   dateToDb,
@@ -19,11 +19,19 @@ import { AbsentSmsService } from '../src/attendance/absent-sms.service.js';
 import { timeToDb } from '../src/attendance/attendance-settings.service.js';
 import { DeviceArrivalsService } from '../src/attendance/device-arrivals.service.js';
 import { DevicesProcessor, PUNCH_BATCH } from '../src/devices/devices.processor.js';
+import { newHikCredentials } from '../src/devices/hik-credentials.js';
 import { PunchProcessingService } from '../src/devices/punch-processing.service.js';
 import { Db } from '../src/tenancy/db.service.js';
 import { TenantJobRunner } from '../src/tenancy/tenant-job-runner.service.js';
 import { FakeClock } from './support/clock.js';
-import { bearer, createHarness, http, randomPhone, type Harness } from './support/harness.js';
+import {
+  bearer,
+  createHarness,
+  http,
+  randomIp,
+  randomPhone,
+  type Harness,
+} from './support/harness.js';
 import { createIngestHarness, type IngestHarness } from './support/ingest.js';
 import { dhaka, punchFixtures, type Institute } from './support/punches.js';
 
@@ -699,6 +707,52 @@ describe('device registers', () => {
       expect((await absentSms(s.tenantId)).map(([id]) => id).sort()).toEqual(
         [s.a[2]!.id, fourth.id].sort(),
       );
+    });
+
+    it('a student counts as on a Hikvision terminal once it sent an event with their ID in the last 60 days', async () => {
+      // 103 is not confirmed on the ZKTeco device; a Hikvision terminal gets nothing sent to it.
+      const s = await setup({}, ['101', '102', '201']);
+      const daysAgo = (n: number, time = '07:50:00') =>
+        new Date(at(time).getTime() - n * 24 * 3600_000);
+      const creds = newHikCredentials();
+      const hik = await f.inTenant(s.tenantId, (tx) =>
+        tx.attendanceDevice.create({
+          data: {
+            tenantId: s.tenantId,
+            brand: 'HIKVISION',
+            serialNo: null,
+            ...creds.stored,
+            name: 'Hikvision gate',
+            direction: 'IN',
+            createdAt: daysAgo(90),
+          },
+          select: { id: true },
+        }),
+      );
+      const terminal = new HikTerminalSimulator({
+        baseUrl: ingest.baseUrl,
+        ...creds.shown,
+        forwardedFor: randomIp(),
+      });
+      const notOnDevice = async () => {
+        clock.set(at('08:30:00'));
+        return sectionOf(await todayReport(s.admin), s.sectionA).device!.notOnDevice;
+      };
+      expect(await notOnDevice()).toBe(1);
+      // An event 61 days ago is too old; one 59 days ago puts 103 on the terminal.
+      for (const [days, expected] of [
+        [61, 1],
+        [59, 0],
+      ] as const) {
+        clock.set(daysAgo(days));
+        expect((await terminal.punch('103', { at: daysAgo(days) })).status).toBe(200);
+        expect(await notOnDevice(), `${days} days ago`).toBe(expected);
+      }
+      // Only an active terminal counts.
+      await f.inTenant(s.tenantId, (tx) =>
+        tx.attendanceDevice.update({ where: { id: hik.id }, data: { isActive: false } }),
+      );
+      expect(await notOnDevice()).toBe(1);
     });
 
     it('an inactive student still enrolled does not hold the section back, is written ABSENT and gets no absent SMS', async () => {

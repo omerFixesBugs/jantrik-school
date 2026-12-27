@@ -1,10 +1,11 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Prisma, type AttendanceDevice, type DeviceSourceIp } from '@jantrik/db';
+import { Prisma, type AttendanceDeviceRow, type DeviceSourceIp } from '@jantrik/db';
 import {
   DEVICE_CLOCK_WARNING_SEC,
   deviceConnection,
   deviceState,
+  type CreatedDevice,
   type DeviceAddress,
   type DeviceChanges,
   type DeviceCommandStatus,
@@ -12,6 +13,7 @@ import {
   type DeviceList,
   type DeviceSyncResult,
   type DeviceView,
+  type HikCredentials,
   type NewDevice,
   type TrustAddressResult,
 } from '@jantrik/shared';
@@ -27,6 +29,7 @@ import { Db } from '../tenancy/db.service.js';
 import { DeviceAttendanceService } from './device-attendance.service.js';
 import { deviceUsers, queueUpserts } from './device-users.js';
 import { listDevicesTenant } from './devices.constants.js';
+import { newHikCredentials } from './hik-credentials.js';
 import { KioskLoginService } from './kiosk-login.service.js';
 
 interface DeviceCounts {
@@ -104,20 +107,24 @@ export class DevicesService {
   /**
    * A serial number active anywhere is refused with SERIAL_TAKEN, never saying where. A card kiosk
    * (kind KIOSK) has none (the schema refuses one; a CHECK too): its taps come through the kiosk
-   * API, never the receiver or a log file.
+   * API, never the receiver or a log file. A Hikvision terminal has none either: it gets a key, a
+   * user name and a password, answered here once (P2-10.14); only their hashes are kept, and the
+   * audit row says a key was issued, never what it is.
    */
-  async create(input: NewDevice): Promise<DeviceView> {
+  async create(input: NewDevice): Promise<CreatedDevice> {
     const me = this.context.requirePrincipal();
     const tenantId = me.tenantId!;
     const now = this.clock.now();
-    let row: AttendanceDevice;
+    const hik = input.kind === 'TERMINAL' && input.brand === 'HIKVISION' ? newHikCredentials() : null;
+    let row: AttendanceDeviceRow;
     try {
       row = await this.db.tx.attendanceDevice.create({
         data: {
           tenantId,
           kind: input.kind,
           brand: input.brand,
-          serialNo: input.kind === 'KIOSK' ? null : input.serialNo,
+          serialNo: input.kind === 'KIOSK' || hik ? null : input.serialNo,
+          ...(hik ? hik.stored : {}),
           name: input.name,
           gate: input.gate,
           direction: input.direction,
@@ -143,10 +150,36 @@ export class DevicesService {
         gate: row.gate,
         direction: row.direction,
         isActive: row.isActive,
+        ...(hik ? { hikKey: 'issued' } : {}),
       },
     });
     await this.listInstitute();
-    return this.toView(row, NO_COUNTS, now);
+    const view = this.toView(row, NO_COUNTS, now);
+    return hik ? { ...view, hik: hik.shown } : view;
+  }
+
+  /**
+   * A Hikvision terminal's new key, user name and password (P2-10.17), answered once: the old ones
+   * stop working as this request commits (the receiver looks the key up by its hash, under the
+   * same row lock). Audited as "replaced", never with the secrets or their hashes.
+   */
+  async newHikKey(id: string): Promise<HikCredentials> {
+    const device = await this.lockDevice(id);
+    if (device.brand !== 'HIKVISION') {
+      throw apiError(409, 'NOT_HIKVISION', 'Only a Hikvision terminal has a key');
+    }
+    const hik = newHikCredentials();
+    await this.db.tx.attendanceDevice.update({
+      where: { id },
+      data: { ...hik.stored, updatedById: this.context.requirePrincipal().userId },
+    });
+    await this.audit.record({
+      entity: 'attendance_device',
+      entityId: id,
+      action: 'UPDATE',
+      newValues: { hikKey: 'replaced' },
+    });
+    return hik.shown;
   }
 
   /**
@@ -158,6 +191,9 @@ export class DevicesService {
     const before = await this.lockDevice(id);
     if (before.kind === 'KIOSK' && patch.serialNo != null) {
       throw apiError(422, 'KIOSK_NO_SERIAL', 'A card kiosk has no serial number');
+    }
+    if (before.brand === 'HIKVISION' && patch.serialNo != null) {
+      throw apiError(422, 'HIK_NO_SERIAL', 'A Hikvision terminal has no serial number');
     }
     await this.listInstitute();
     const next = {
@@ -178,7 +214,7 @@ export class DevicesService {
       (k) => next[k] !== before[k],
     );
     if (changed.length === 0) return this.view(before);
-    let row: AttendanceDevice;
+    let row: AttendanceDeviceRow;
     try {
       row = await this.db.tx.attendanceDevice.update({
         where: { id },
@@ -231,7 +267,9 @@ export class DevicesService {
         'NO_ADMS',
         device.kind === 'KIOSK'
           ? 'A card kiosk gets no commands'
-          : 'A file-import device gets no commands',
+          : device.brand === 'HIKVISION'
+            ? 'A Hikvision terminal gets no commands'
+            : 'A file-import device gets no commands',
       );
     }
     await this.listInstitute();
@@ -370,7 +408,7 @@ export class DevicesService {
   }
 
   /** The device (404 when it is not this institute's). */
-  private async findDevice(id: string): Promise<AttendanceDevice> {
+  private async findDevice(id: string): Promise<AttendanceDeviceRow> {
     const device = await this.db.tx.attendanceDevice.findUnique({ where: { id } });
     if (!device) throw new NotFoundException('Device not found');
     return device;
@@ -380,7 +418,7 @@ export class DevicesService {
    * The device row, locked until the request ends: the receiver locks it first too, so its
    * checks and this change see one another whole.
    */
-  private async lockDevice(id: string): Promise<AttendanceDevice> {
+  private async lockDevice(id: string): Promise<AttendanceDeviceRow> {
     const locked = await this.db.tx.$queryRaw<{ id: string }[]>`
       SELECT id FROM attendance_devices WHERE id = ${id}::uuid FOR NO KEY UPDATE`;
     if (locked.length === 0) throw new NotFoundException('Device not found');
@@ -411,7 +449,7 @@ export class DevicesService {
   }
 
   /** One device with its counts. */
-  private async view(device: AttendanceDevice): Promise<DeviceView> {
+  private async view(device: AttendanceDeviceRow): Promise<DeviceView> {
     const tx = this.db.tx;
     const commands = await tx.deviceCommand.groupBy({
       by: ['status'],
@@ -432,7 +470,7 @@ export class DevicesService {
     );
   }
 
-  private toView(d: AttendanceDevice, counts: DeviceCounts, now: Date): DeviceView {
+  private toView(d: AttendanceDeviceRow, counts: DeviceCounts, now: Date): DeviceView {
     return {
       id: d.id,
       kind: d.kind,
@@ -457,6 +495,7 @@ export class DevicesService {
       lastFloodAt: iso(d.lastFloodAt),
       lastFloodDropped: d.lastFloodDropped,
       untrustedAddresses: counts.untrusted,
+      hikDropped: d.brand === 'HIKVISION' ? (d.hikDropped as Record<string, number>) : null,
       createdAt: d.createdAt.toISOString(),
     };
   }

@@ -10,7 +10,8 @@ import {
   type IsoDate,
   type PunchFlag,
 } from '@jantrik/shared';
-import { idsOnDevices } from '../devices/device-users.js';
+import { Clock } from '../common/clock.js';
+import { idsOnDevices, idsSeenOnHikvision } from '../devices/device-users.js';
 import { Db } from '../tenancy/db.service.js';
 import { onRegisterOn } from './on-register.js';
 import { timeFromDb, type AttendanceTenant } from './attendance-settings.service.js';
@@ -58,13 +59,17 @@ interface StudentId {
  */
 @Injectable()
 export class DeviceArrivalsService {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly clock: Clock,
+  ) {}
 
   /**
    * For sections of the current year: their shift's cutoff, roster and arrivals on `date`, and how
    * many of their students cannot punch. A student can when they have a device ID and either a
    * device has them (`idsOnDevices`, the rule the people screen uses) or, while the institute has
-   * an active card kiosk, they hold an active card (P2-9.14): the kiosk punches under their ID.
+   * an active card kiosk, they hold an active card (P2-9.14): the kiosk punches under their ID;
+   * or an active Hikvision terminal sent an event with their ID in the last 60 days (P2-10.9).
    */
   async sectionDays(
     sectionIds: string[],
@@ -121,6 +126,13 @@ export class DeviceArrivalsService {
     for (const id of await this.carded(ids.filter((p) => !reachable.has(p.studentId)))) {
       reachable.add(id);
     }
+    const unseen = ids.filter((p) => !reachable.has(p.studentId));
+    const onHikvision = await idsSeenOnHikvision(
+      tx,
+      unseen.map((p) => p.deviceUserId),
+      this.clock.now(),
+    );
+    for (const p of unseen) if (onHikvision.has(p.deviceUserId)) reachable.add(p.studentId);
     const arrivals = await this.arrivalsOf(ids, starts, date, tenant);
     for (const day of days.values()) {
       for (const id of day.students) {

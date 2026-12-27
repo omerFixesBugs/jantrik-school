@@ -1,17 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { withTenant, type TenantTx } from '@jantrik/db';
-import { ZkDeviceSimulator } from '@jantrik/device-sim';
+import { HikTerminalSimulator, ZkDeviceSimulator } from '@jantrik/device-sim';
 import {
+  HIK_KEY_RE,
   addDays,
   isoWeekday,
   type AttendanceSettings,
+  type CreatedDevice,
   type DeviceAddress,
   type DeviceAlert,
   type DeviceCommandView,
   type DeviceList,
   type DeviceView,
   type FeedPunch,
+  type HikCredentials,
   type PunchFeed,
   type TrustAddressResult,
   type UnknownDeviceId,
@@ -315,6 +318,123 @@ describe('devices API', () => {
         'INACTIVE',
       ]);
       expect(never.state).toBe('NEVER_CONNECTED');
+    });
+
+    it('a Hikvision terminal: no serial; key, user name and password once, audited as issued; a new key stops the old', async () => {
+      const t = await institute();
+      await putSettings(t.admin, { weeklyOffDays: [] });
+      const res = await post(t.admin, '/attendance/devices', {
+        brand: 'HIKVISION',
+        name: 'Front',
+        direction: 'BOTH',
+      }).expect(201);
+      expect(res.headers['cache-control']).toBe('no-store');
+      const created = res.body as CreatedDevice;
+      expect(created).toMatchObject({
+        kind: 'TERMINAL',
+        brand: 'HIKVISION',
+        serialNo: null,
+        state: 'NEVER_CONNECTED',
+        hikDropped: {},
+      });
+      const hik = created.hik!;
+      expect(hik.key).toMatch(HIK_KEY_RE);
+      expect(hik.user).toMatch(/^jt[a-z0-9]{8}$/);
+      expect(hik.password).toMatch(/^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])[A-Za-z0-9]{16}$/);
+      // Never again: the list has neither the credentials nor their hashes.
+      const list = (await get(t.admin, '/attendance/devices').expect(200)).body as DeviceList;
+      const shown = list.devices.find((d) => d.id === created.id)!;
+      expect(shown).not.toHaveProperty('hik');
+      expect(Object.keys(shown).filter((k) => /hikKey|Hash|Ha1|hikUser/i.test(k))).toEqual([]);
+      for (const secret of Object.values(hik)) expect(JSON.stringify(list)).not.toContain(secret);
+
+      // The terminal gets in with them; its events show on its page by code.
+      const term = new HikTerminalSimulator({
+        baseUrl: ingest.baseUrl,
+        ...hik,
+        forwardedFor: randomIp(),
+      });
+      expect((await term.heartbeat()).status).toBe(200);
+      expect((await term.accessEvent(21)).status).toBe(200);
+      expect((await devices(t.admin)).find((d) => d.id === created.id)).toMatchObject({
+        state: 'ONLINE',
+        hikDropped: { '5/21': 1 },
+      });
+      // A ZKTeco device has none.
+      const zk = await addDevice(t.admin);
+      expect(zk.hikDropped).toBeNull();
+
+      // No serial number, no commands.
+      await post(t.admin, '/attendance/devices', {
+        brand: 'HIKVISION',
+        serialNo: newSerial(),
+        name: 'x',
+        direction: 'IN',
+      }).expect(400);
+      expect(
+        (await patch(t.admin, created.id, { serialNo: newSerial() }).expect(422)).body,
+      ).toMatchObject({
+        code: 'HIK_NO_SERIAL',
+      });
+      expect(
+        (await post(t.admin, `/attendance/devices/${created.id}/sync`).expect(409)).body,
+      ).toMatchObject({ code: 'NO_ADMS', message: 'A Hikvision terminal gets no commands' });
+
+      // Not OFFLINE (heartbeats are not confirmed yet), but the other alerts apply.
+      clock.set(at('09:00:00'));
+      expect((await alerts(t.admin)).filter((a) => a.deviceId === created.id)).toEqual([]);
+      const stranger = randomIp();
+      const elsewhere = new HikTerminalSimulator({
+        baseUrl: ingest.baseUrl,
+        ...hik,
+        forwardedFor: stranger,
+      });
+      expect((await elsewhere.punch('101', { at: at('08:59:00') })).status).toBe(200);
+      expect((await alerts(t.admin)).filter((a) => a.deviceId === created.id)).toEqual([
+        expect.objectContaining({ kind: 'NEW_IP', ip: stranger }),
+      ]);
+
+      // A new key: answered once (not cached), and the old key stops at once.
+      const renewed = await post(t.admin, `/attendance/devices/${created.id}/hik-key`).expect(200);
+      expect(renewed.headers['cache-control']).toBe('no-store');
+      const next = renewed.body as HikCredentials;
+      expect(next.key).toMatch(HIK_KEY_RE);
+      expect([next.key, next.user, next.password]).not.toContain(hik.key);
+      expect(next.password).not.toBe(hik.password);
+      expect((await term.heartbeat()).status).toBe(401);
+      const renewedTerm = new HikTerminalSimulator({
+        baseUrl: ingest.baseUrl,
+        ...next,
+        forwardedFor: randomIp(),
+      });
+      expect((await renewedTerm.heartbeat()).status).toBe(200);
+      expect(
+        (await post(t.admin, `/attendance/devices/${zk.id}/hik-key`).expect(409)).body,
+      ).toMatchObject({ code: 'NOT_HIKVISION' });
+      await post(t.admin, `/attendance/devices/${randomUUID()}/hik-key`).expect(404);
+
+      // Audited, never with the secrets or their hashes.
+      const rows = await audits(t.tenantId, 'attendance_device', created.id);
+      expect(rows).toEqual([
+        {
+          action: 'CREATE',
+          oldValues: null,
+          newValues: {
+            kind: 'TERMINAL',
+            brand: 'HIKVISION',
+            serialNo: null,
+            name: 'Front',
+            gate: null,
+            direction: 'BOTH',
+            isActive: true,
+            hikKey: 'issued',
+          },
+        },
+        { action: 'UPDATE', oldValues: null, newValues: { hikKey: 'replaced' } },
+      ]);
+      // Another institute's admin cannot renew it.
+      const other = await institute();
+      await post(other.admin, `/attendance/devices/${created.id}/hik-key`).expect(404);
     });
   });
 
