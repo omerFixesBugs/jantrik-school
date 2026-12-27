@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import { describe, expect, it } from 'vitest';
+import { INGEST_SERVER_LIMITS } from '../ingest/ingest.bootstrap.js';
 import { parseTrustProxy } from './env.js';
 import { trustsAnyClient } from './production-env.js';
 
@@ -133,6 +134,16 @@ describe('the device host in the Caddyfile (10b)', () => {
     expect(site).toMatch(/handle \{\n\s+respond 404\n\s+\}/);
     // Above the receiver's own 2 MB cap (INGEST_MAX_DRAIN_BYTES), which answers 413 itself.
     expect(site).toMatch(/request_body \{\n\s+max_size 4MB\n\s+\}/);
+  });
+
+  it("drops an idle connection to the receiver before the receiver's own keep-alive does", () => {
+    // A POST written on a connection the receiver is closing gets a 502 and is not retried: the
+    // event is lost. So Caddy's idle limit stays under the receiver's keepAliveTimeout.
+    const keepalive = deviceSite().match(
+      /reverse_proxy device-receiver:4080 \{\n\s+transport http \{\n\s+keepalive (\d+)s\n\s+\}\n\s+\}/,
+    )?.[1];
+    expect(keepalive).toBeDefined();
+    expect(Number(keepalive) * 1000).toBeLessThan(INGEST_SERVER_LIMITS.keepAliveTimeout);
   });
 
   it('no HSTS or compression for terminals; no trusted proxies', () => {
