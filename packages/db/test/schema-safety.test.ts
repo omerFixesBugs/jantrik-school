@@ -707,6 +707,131 @@ describe('schema safety net', () => {
     expect(role).toEqual({ superuser: false, bypassrls: false, roles: [], owned: 0n });
   });
 
+  // Phase 2 item 10a: a Hikvision terminal's key hash and digest HA1 (HA1 answers any challenge as
+  // the password would) are guarded as users.password_hash is, four ways: the app login reads every
+  // other attendance_devices column; no other login and not PUBLIC may read them; no view reads
+  // them; and the definer functions a runtime login may run whose owner can read them are pinned,
+  // with only the receiver's helper naming them and no function returning them.
+  const HIK_SECRETS = ['hik_key_hash', 'hik_digest_ha1'];
+
+  it('the app login reads every attendance_devices column but the Hikvision secrets, with no table-level SELECT', async () => {
+    const [table] = await app.$queryRaw<{ table_select: boolean }[]>`
+      SELECT has_table_privilege('jantrik_app', 'attendance_devices', 'SELECT') AS table_select`;
+    expect(table).toEqual({ table_select: false });
+    const columns = await app.$queryRaw<{ col: string; readable: boolean }[]>`
+      SELECT a.attname::text AS col,
+             has_column_privilege('jantrik_app', 'attendance_devices', a.attname, 'SELECT')
+               AS readable
+      FROM pg_attribute a
+      WHERE a.attrelid = 'attendance_devices'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+      ORDER BY a.attname`;
+    expect(columns.length).toBeGreaterThanOrEqual(20);
+    expect(columns.filter((c) => c.readable === HIK_SECRETS.includes(c.col))).toEqual([]);
+  });
+
+  it('no login role but the owner, and not PUBLIC, may read the Hikvision secrets', async () => {
+    const readers = await app.$queryRaw<{ name: string; col: string }[]>`
+      SELECT r.rolname::text AS name, c.col
+      FROM pg_roles r CROSS JOIN unnest(${HIK_SECRETS}::text[]) AS c(col)
+      WHERE r.rolcanlogin AND NOT r.rolsuper
+        AND r.oid <> (SELECT relowner FROM pg_class WHERE oid = 'attendance_devices'::regclass)
+        AND has_column_privilege(r.oid, 'attendance_devices'::regclass, c.col, 'SELECT')
+      UNION ALL
+      SELECT 'PUBLIC', c.col FROM unnest(${HIK_SECRETS}::text[]) AS c(col)
+      WHERE has_column_privilege('public', 'attendance_devices', c.col, 'SELECT')`;
+    expect(readers).toEqual([]);
+  });
+
+  const VIEWS_READING_HIK_SECRETS = `
+    SELECT DISTINCT r.ev_class::regclass::text AS view
+    FROM pg_depend d
+    JOIN pg_rewrite r ON r.oid = d.objid
+    WHERE d.classid = 'pg_rewrite'::regclass
+      AND d.refclassid = 'pg_class'::regclass
+      AND d.refobjid = 'attendance_devices'::regclass
+      AND d.refobjsubid IN (SELECT attnum FROM pg_attribute
+                            WHERE attrelid = 'attendance_devices'::regclass
+                              AND attname IN ('hik_key_hash', 'hik_digest_ha1'))`;
+
+  it('no view or materialised view reads the Hikvision secrets, and the check finds one that does', async () => {
+    expect(await app.$queryRawUnsafe(VIEWS_READING_HIK_SECRETS)).toEqual([]);
+    const owner = ownerClient();
+    class Rollback extends Error {}
+    let found: unknown;
+    try {
+      await owner.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('CREATE VIEW hik_probe AS SELECT d.* FROM attendance_devices d');
+        found = await tx.$queryRawUnsafe(VIEWS_READING_HIK_SECRETS);
+        throw new Rollback();
+      });
+    } catch (error) {
+      if (!(error instanceof Rollback)) throw error;
+    } finally {
+      await owner.$disconnect();
+    }
+    expect(found).toEqual([{ view: 'hik_probe' }]);
+  });
+
+  // Every definer function a runtime login may run whose owner (jantrik_ingest) can read the
+  // secrets; each was checked to return nothing of them. Adding one is a deliberate change here.
+  const HIK_SECRET_READING_OWNER_FUNCTIONS = [
+    'jantrik_app: import_store_punches', // an uploaded log's counts
+    'jantrik_app: kiosk_seen', // nothing
+    'jantrik_app: kiosk_store_punches', // each tap's ID, time, stored and flags
+    'jantrik_ingest_app: ingest_command_results', // a count
+    'jantrik_ingest_app: ingest_hik_resolve', // the device's settings; the digest checked inside
+    'jantrik_ingest_app: ingest_hik_store_events', // counts and the institute
+    'jantrik_ingest_app: ingest_resolve', // a ZKTeco device's settings
+    'jantrik_ingest_app: ingest_store_punches', // counts and the institute
+    'jantrik_ingest_app: ingest_take_commands', // queued commands
+  ];
+
+  it('the definer functions a runtime login may run, whose owner can read the Hikvision secrets, are pinned', async () => {
+    const rows = await app.$queryRaw<{ entry: string }[]>`
+      SELECT DISTINCT r.login || ': ' || p.proname AS entry
+      FROM pg_proc p
+      CROSS JOIN unnest(${RUNTIME_LOGINS}::text[]) AS r(login)
+      CROSS JOIN unnest(${HIK_SECRETS}::text[]) AS c(col)
+      WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef
+        AND has_function_privilege(r.login, p.oid, 'EXECUTE')
+        AND has_column_privilege(p.proowner, 'attendance_devices'::regclass, c.col, 'SELECT')
+      ORDER BY 1`;
+    expect(rows.map((r) => r.entry)).toEqual(HIK_SECRET_READING_OWNER_FUNCTIONS);
+  });
+
+  // The receiver's own lookup is the only body that names the secrets: it is no definer, no
+  // runtime login may run it, and it returns only a refusal and the device's ids. No function
+  // returns a column named like them, or a whole attendance_devices row.
+  it('only the receiver helper names the Hikvision secrets, and no function returns them', async () => {
+    const naming = await app.$queryRaw<
+      { fn: string; definer: boolean; result: string; runners: string[] }[]
+    >`
+      SELECT p.proname::text AS fn, p.prosecdef AS definer,
+             pg_get_function_result(p.oid) AS result,
+             ARRAY(SELECT r FROM unnest(${RUNTIME_LOGINS}::text[]) AS r
+                   WHERE has_function_privilege(r, p.oid, 'EXECUTE') ORDER BY 1) AS runners
+      FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace
+        AND p.prosrc ~* '\\mhik_(key_hash|digest_ha1)\\M'
+      ORDER BY 1`;
+    expect(naming).toEqual([
+      {
+        fn: 'ingest_hik_find_device',
+        definer: false,
+        result: 'TABLE(refusal text, device_id uuid, tenant_id uuid)',
+        runners: [],
+      },
+    ]);
+    const returning = await app.$queryRaw<{ fn: string }[]>`
+      SELECT p.proname::text AS fn
+      FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace
+        AND (pg_get_function_result(p.oid) ~* '\\mhik_(key_hash|digest_ha1)\\M'
+             OR p.prorettype = 'attendance_devices'::regtype)
+      ORDER BY 1`;
+    expect(returning).toEqual([]);
+  });
+
   // The login steps run before a platform session exists (the API has checked the password and
   // the second factor). Everything else needs a live session of an active admin.
   const PRE_SESSION_PLATFORM = [
