@@ -42,6 +42,8 @@ const REFUSED_LIST_MAX = 500;
 const REFUSAL_WINDOW_SEC = 600;
 /** As for ZKTeco (ingest.service.ts): an address the device trusted skips the early budget check. */
 const TRUSTED_CACHE_SEC = 7 * 24 * 3600;
+/** A terminal's online run lasts while its accepted calls are at most this far apart. */
+const ONLINE_RUN_SEC = Math.ceil(DEVICE_ONLINE_WINDOW_MS / 1000);
 
 /** A key as the receiver names it in Redis and the logs: the start of its SHA-256, never the key. */
 export interface HikKey {
@@ -70,6 +72,11 @@ export interface HikDevice {
   hoursStart: string;
   hoursEnd: string;
   previousSeenAt: Date | null;
+  /**
+   * When the terminal's current online run began: its first accepted call after more than
+   * DEVICE_ONLINE_WINDOW_MS without one (`ingest:hik-online:<keyId>`).
+   */
+  onlineSince: Date;
 }
 
 export type HikAdmission =
@@ -243,6 +250,9 @@ export class HikService {
       FROM ingest_hik_resolve(${key.hash}::text, ${auth.user}::text, ${auth.nonce}::text,
                               ${auth.nc}::text, ${auth.cnonce}::text, ${auth.ha2}::text,
                               ${auth.response}::text, ${ip}::inet, ${now}::timestamptz)`;
+    // From here on ingest_hik_resolve has already recorded the call (`last_seen_at`, `last_ip`,
+    // the address), also before a lost raise or a 403 below: harmless, since only a request with
+    // a valid response gets past the digest check to be recorded.
     const refusal = row?.accepted ? null : (row?.refusal ?? 'UNKNOWN');
     if (refusal !== null && REFUSED_BY_DIGEST.has(refusal)) {
       await this.recordRefusal(key, refusal, ip, now);
@@ -264,7 +274,7 @@ export class HikService {
       }
       return { kind: 'challenge', key, stale: true };
     }
-    if (refusal !== null || !row) {
+    if (!row?.accepted) {
       await this.recordRefusal(key, refusal ?? 'UNKNOWN', ip, now);
       return { kind: 'refused' };
     }
@@ -293,8 +303,28 @@ export class HikService {
         hoursStart: row.hours_start!,
         hoursEnd: row.hours_end!,
         previousSeenAt: row.previous_seen_at,
+        onlineSince: await this.onlineSince(key, now, row.previous_seen_at),
       },
     };
+  }
+
+  /**
+   * The start of the terminal's current online run, kept in Redis: a call more than
+   * ONLINE_RUN_SEC after the previous one (the database's answer) starts a new run; any other
+   * keeps the run's start (set only if missing) and extends its expiry.
+   */
+  private async onlineSince(key: HikKey, now: Date, previousSeenAt: Date | null): Promise<Date> {
+    const runKey = `ingest:hik-online:${key.id}`;
+    const since = now.getTime() - (previousSeenAt?.getTime() ?? Number.NEGATIVE_INFINITY);
+    const continuing = since >= 0 && since <= DEVICE_ONLINE_WINDOW_MS;
+    const value = String(now.getTime());
+    const multi = this.redis.multi();
+    if (continuing)
+      multi.set(runKey, value, 'EX', ONLINE_RUN_SEC, 'NX').expire(runKey, ONLINE_RUN_SEC);
+    else multi.set(runKey, value, 'EX', ONLINE_RUN_SEC);
+    const results = await multi.get(runKey).exec();
+    const started = Number(results?.at(-1)?.[1]);
+    return Number.isFinite(started) && started <= now.getTime() ? new Date(started) : now;
   }
 
   /**
@@ -384,19 +414,19 @@ export class HikService {
         flags,
       });
       // A terminal that was online posts in real time: the event shows its clock error. Only an
-      // event newer than its previous call: it posts one event per request, so a backlog sent
-      // after a time offline comes seconds apart, each event older than the call before it, and
-      // would agree on an offset of hours. (A clock slower than the time since its previous call
-      // gives no sample either: NTP, a setup step, keeps it right; P2-10.7.)
+      // event newer than the start of the terminal's online run: it posts one event per request,
+      // so a backlog sent after a time offline comes seconds apart, each event older than the
+      // run, and would agree on an offset of hours. A clock X minutes slow is measured once the
+      // run is longer than X minutes. (A backlog after a gap shorter than the run's window gives
+      // samples under 2 minutes, below what is corrected; live ones set it right.)
       const previous = device.previousSeenAt;
       const eventAt = wallClockToUtc(deviceTime, timeZone);
       const sinceSeen = previous === null ? null : now.getTime() - previous.getTime();
       if (
-        previous !== null &&
         sinceSeen !== null &&
         sinceSeen >= 0 &&
         sinceSeen <= DEVICE_ONLINE_WINDOW_MS &&
-        eventAt.getTime() > previous.getTime()
+        eventAt.getTime() > device.onlineSince.getTime()
       ) {
         const sample = Math.round((eventAt.getTime() - now.getTime()) / 1000);
         ({ samples, offset } = nextClockOffset(samples, offset, sample));

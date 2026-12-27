@@ -1881,14 +1881,18 @@ through Caddy (a deploy change), follows as its own PR.
   read in the institute's zone; `device_time` (the dedupe key) is its wall-clock time in that zone.
   The setup sets the terminal to GMT+6 with NTP on. The rules of devices.md → Time apply
   (`CLOCK_FUTURE`, `STALE`, the per-minute cap, `OUTSIDE_HOURS`).
-  **As built (10a, review round 1):** a clock sample only from an event newer than the terminal's
-  previous call (and that call at most 2 minutes ago). A terminal posts one event per request, so
-  a backlog after a time offline arrives seconds apart, each event older than the call before it:
-  three such samples would agree on an offset of hours and `CLOCK_CORRECTED` the rest of the
-  backlog and the live punches after it. Correction is kept (not alert-only): samples from live
-  events are sound, and it matches ZKTeco. The cost: a clock slower than the gap since the
-  previous call gives no sample, so one 2 minutes or more slow is never measured and raises no
-  CLOCK alert; NTP (a setup step) and the offset in `dateTime` keep the instant right.
+  **As built (10a, review rounds 1 and 2):** a clock sample only from an event newer than the
+  start of the terminal's current online run (its first accepted call after more than 2 minutes
+  without one, kept in Redis as `ingest:hik-online:<keyId>`), from a call at most 2 minutes after
+  the previous one. A terminal posts one event per request, so a backlog after a time offline
+  arrives seconds apart, each event older than the run's start: such samples would agree on an
+  offset of hours and `CLOCK_CORRECTED` the rest of the backlog and the live punches after it. A
+  clock X minutes slow is measured once the run is longer than X minutes (round 1 compared with
+  the previous call, so a clock 2 minutes or more slow was never measured; nothing else catches a
+  slow clock, `CLOCK_FUTURE` being for fast ones). A backlog after a gap of under 2 minutes, inside
+  a run, gives samples under 2 minutes, below what is corrected. Correction is kept, as for ZKTeco.
+  The offset in `dateTime` is the terminal's time zone, not its clock's accuracy: NTP (a setup
+  step) keeps the clock right, the samples show when it is not.
 - **P2-10.8 Into the same pipeline.** Default: `device_brand` gains HIKVISION; a Hikvision device
   is an `attendance_devices` row (direction, gate) with no serial number and the key's hash. New
   functions `hik_resolve` and `hik_store_events`, like the `ingest_*` ones (owned by
