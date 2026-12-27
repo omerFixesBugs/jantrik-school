@@ -109,15 +109,15 @@ only SMS and audit rows past their period, in every institute.** Code:
 
 One ZIP:
 
-| Path                      | What                                                                                                                                                                                                                                                     |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `README.md`               | In Bangla and English: what each file is, its columns and row count, what is not included and why, the institute and the time                                                                                                                            |
-| `manifest.json`           | Format version, the export, the institute, the time, and per file its path, table, class, rows, columns, size and SHA-256; the excluded columns with their reasons                                                                                       |
-| `data/<table>.csv`        | One CSV per exported table, ids kept so rows can be joined                                                                                                                                                                                               |
-| `people/students.csv`     | Students with their current class, section, roll and guardians (not the deleted ones)                                                                                                                                                                    |
-| `people/staff.csv`        | Staff as the institute recorded them (staff profiles), with their roles                                                                                                                                                                                  |
-| `people/guardians.csv`    | Guardians with their children                                                                                                                                                                                                                            |
-| `files/<kind>/<id>.<ext>` | Student photos, logo, signature, seal, document artwork, bazar memo photos, support screenshots (`student-photo`, `logo`, `bazar-memo`, `support-screenshot`, …: the stored files) and admission applicants' photos (`admission-photo/<application id>`) |
+| Path                      | What                                                                                                                                                                                                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `README.md`               | In Bangla and English: what each file is, its columns and row count, what is not included and why, the institute and the time                                                                                                                                                               |
+| `manifest.json`           | Format version, the export, the institute, the time, and per file its path, table, class, rows, columns, size and SHA-256; the excluded columns with their reasons                                                                                                                          |
+| `data/<table>.csv`        | One CSV per exported table, ids kept so rows can be joined                                                                                                                                                                                                                                  |
+| `people/students.csv`     | Students with their current class, section, roll and guardians (not the deleted ones)                                                                                                                                                                                                       |
+| `people/staff.csv`        | Staff as the institute recorded them (staff profiles), with their roles                                                                                                                                                                                                                     |
+| `people/guardians.csv`    | Guardians with their children                                                                                                                                                                                                                                                               |
+| `files/<kind>/<id>.<ext>` | Student photos, logo, signature, seal, document artwork, bazar memo photos, support screenshots, website pictures (`student-photo`, `logo`, `bazar-memo`, `support-screenshot`, `website-image`, …: the stored files) and admission applicants' photos (`admission-photo/<application id>`) |
 
 CSV rules: UTF-8 with a BOM (Excel shows Bangla), CRLF, RFC 4180 quoting. Money columns
 (`…_paisa`) get a `…_taka` column next to them; every time (`timestamptz`) is ISO in UTC plus a
@@ -147,9 +147,11 @@ three:
 `stored_files.bytes` / `admission_application_photos.bytes` as cells (they are the files under
 `files/`), `issued_documents.verify_code_hash` and `code_key_fp` (the public QR check's lookup
 hash and Jantrik's code key fingerprint), `institute_exports.key_id` (the fingerprint of
-Jantrik's export-file key, `EXPORT_FILES_KEY`), and `donation_receipt_counters.issued_xact` (an
-internal transaction id). Never exported by class: password hashes, sessions and refresh tokens
-(`PERSON`), the platform's secrets and the context key (`JANTRIK`).
+Jantrik's export-file key, `EXPORT_FILES_KEY`), `donation_receipt_counters.issued_xact` (an
+internal transaction id), and `website_publications.snapshot` (each published copy of the website,
+up to 4 MB; its content is already in the draft tables, P2-8c.34). Never exported by class:
+password hashes, sessions and refresh tokens (`PERSON`), the platform's secrets and the context
+key (`JANTRIK`).
 
 **A new column is exported automatically.** The export writes every column of a classified
 table except the excluded ones, so a column added later to an already classified table goes into
@@ -264,6 +266,7 @@ the institute's (the message still says it came from Jantrik).
 images are stored files of kind `SUPPORT_SCREENSHOT`, which the export writes under
 `files/support-screenshot/`. Nothing deletes a ticket today; if tickets are ever removed, their
 screenshots and the stored files go with them.
+
 **Classified with phase 2 item 7a** (19 Dec 2026, the recycle bin): `INSTITUTE`:
 `recycle_bin_items` (the owners' deleted work is still theirs for its 30 days). Each snapshot holds
 rows of `INSTITUTE` tables only, which exclude no column and hold no file column, so an item's
@@ -271,6 +274,24 @@ snapshot carries nothing the export would leave out (`recycle-bin-rls.test.ts`).
 (the owner's decision of 20 Dec 2026, a deactivated student) holds no rows at all, only what the
 deactivation changed (status, its time, roll numbers); the student's own rows stay in their tables
 and classes.
+
+**Classified with phase 2 item 8c** (26 and 27 Dec 2026, the website builder, phases 1, 2a and 2b):
+`INSTITUTE`:
+`website_settings` (the template, colours, menu and contact overrides; `map_url` and `social_links`
+were reviewed and kept: the institute's own public links, not secrets), `website_pages` (each
+page's texts and blocks), `website_posts` (the website's notices) and `website_gallery_items` (the
+albums and captions). The pictures are stored files of kind `WEBSITE_IMAGE`, which the export
+writes under `files/website-image/`. A page's picture block names a gallery item, so every picture
+on the site's pages is in that folder; the logo stays under `files/logo/`. Nothing of the site is
+public yet; a site going offline with the institute (P2-8c.10) comes with the public part (phase 3).
+Phase 2a added `website_people` (the people page: names, designations and an optional gallery
+picture; the table has no phone or e-mail column) and `website_own_pages` (the institute's own
+pages). Phase 2b added `website_publications`, the publish history: each publish and each "take
+offline", who and when, the size and the hash (`snapshot_hash` reviewed: a SHA-256 of the
+published copy, not a secret). The published copy itself (`snapshot`, up to 4 MB, hundreds of
+them) is left out (P2-8c.34): its content is the website's own text and settings, already
+exported from the draft tables, and a batch of them would break the export. Whether the export
+should also carry past published versions is the owner's decision.
 
 ## Delivery and storage (decision X-E)
 
