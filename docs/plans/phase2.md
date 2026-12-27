@@ -1942,6 +1942,10 @@ files, docs and tests only, no receiver code (docs/deploy.md → Attendance devi
   listens on 4080 as in production, and a probe checks that `/hik/…` is the receiver's answer and
   everything else Caddy's own 404 (true before and after 10a). A unit test pins the compose file's
   trust to Caddy's address.
+- **P2-10b.5 Logs** (from the security review). Default: no access log, and Caddy's own lines (an
+  upstream down, a timeout) drop the request's URI and all its headers on every site (a global
+  `log default` filter): paths hold the terminals' keys, verification codes and export tokens;
+  headers the admission status token and other paths. Checked with `caddy:2-alpine` 2.11.9.
 
 **Sources** (fetched 20–21 Dec 2026):
 
