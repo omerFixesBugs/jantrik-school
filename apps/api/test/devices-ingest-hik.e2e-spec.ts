@@ -483,6 +483,35 @@ describe('Hikvision receiver', () => {
     ]);
   });
 
+  it('the clock: live events measure it; a backlog posted one event per request does not', async () => {
+    const t = await institute();
+    const dev = await addHik(t.id);
+    const term = terminal(dev);
+    const tick = () => clock.advance(5_000);
+    expect((await term.heartbeat()).status).toBe(200);
+    // Back after two hours offline: its events from 06:00 come one per request, seconds apart.
+    // Each is older than the terminal's previous call: not a sample of its clock (three such
+    // samples agree, and would set the offset to -2 hours and "correct" the rest).
+    for (const time of ['06:00:00', '06:00:20', '06:00:40', '06:01:00']) {
+      tick();
+      expect((await term.punch('901', { at: at(time) })).status).toBe(200);
+    }
+    expect(await deviceRow(t.id, dev.id)).toMatchObject({ clockOffsetSec: null, clockSamples: [] });
+    const backlog = await punchesOf(t.id, dev.id);
+    expect(backlog.map((r) => r.flags)).toEqual([[], [], [], []]);
+
+    // Live events from a clock a minute fast: three agreeing samples set the offset.
+    for (let i = 0; i < 3; i++) {
+      tick();
+      const ahead = new Date(clock.now().getTime() + 60_000);
+      expect((await term.punch('902', { at: ahead })).status).toBe(200);
+    }
+    expect(await deviceRow(t.id, dev.id)).toMatchObject({
+      clockOffsetSec: 60,
+      clockSamples: [60, 60, 60],
+    });
+  });
+
   describe('biometric data never lands anywhere', () => {
     let owner: PrismaClient;
     beforeAll(() => {
