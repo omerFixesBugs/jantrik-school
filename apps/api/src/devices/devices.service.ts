@@ -115,7 +115,8 @@ export class DevicesService {
     const me = this.context.requirePrincipal();
     const tenantId = me.tenantId!;
     const now = this.clock.now();
-    const hik = input.kind === 'TERMINAL' && input.brand === 'HIKVISION' ? newHikCredentials() : null;
+    const hik =
+      input.kind === 'TERMINAL' && input.brand === 'HIKVISION' ? newHikCredentials() : null;
     let row: AttendanceDeviceRow;
     try {
       row = await this.db.tx.attendanceDevice.create({
