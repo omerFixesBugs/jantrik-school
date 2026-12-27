@@ -13,10 +13,15 @@ import { PrismaClient as GeneratedPrismaClient, type Prisma } from './generated/
  *
  * An institute's encrypted gateway credentials (sprint 1 P7a) likewise: only the API's
  * PaymentCredentialsService asks for them (`select`), so no other read ever carries them.
+ *
+ * A Hikvision terminal's key hash and digest HA1 (phase 2 item 10a): the app login writes them
+ * (a new key) but may not SELECT them (docs/database.md → Devices); only the receiver's
+ * ingest_hik_* functions read them.
  */
 export const CLIENT_OMIT = {
   user: { passwordHash: true },
   paymentGatewayAccount: { credentialsCiphertext: true },
+  attendanceDevice: { hikKeyHash: true, hikDigestHa1: true },
 } as const satisfies Prisma.GlobalOmitConfig;
 
 /** The Prisma client of this package: always built by `createPrismaClient`, so `CLIENT_OMIT` applies. */

@@ -809,10 +809,13 @@ describe('schema safety net', () => {
     ]);
   });
 
-  // The device receiver (jantrik_ingest_app) runs these four SECURITY DEFINER functions; any other
-  // function owned by jantrik_ingest is a helper that only they call, running as its caller.
+  // The device receiver (jantrik_ingest_app) runs these SECURITY DEFINER functions (ZKTeco's four
+  // and, phase 2 item 10a, the Hikvision terminals' two); any other function owned by
+  // jantrik_ingest is a helper that only they call, running as its caller.
   const INGEST_ENTRY_POINTS = [
     'ingest_command_results',
+    'ingest_hik_resolve',
+    'ingest_hik_store_events',
     'ingest_resolve',
     'ingest_store_punches',
     'ingest_take_commands',

@@ -208,7 +208,15 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   attendance_sessions: institute,
   attendance_records: institute,
   staff_attendance_days: institute,
-  attendance_devices: institute,
+  // Phase 2 item 10a: a Hikvision terminal's key and digest password, as hashes (credentials).
+  attendance_devices: {
+    class: 'INSTITUTE',
+    exclude: {
+      hik_key_hash: 'the SHA-256 of a Hikvision terminal’s key (a credential: never exported)',
+      hik_digest_ha1:
+        'the digest hash of a Hikvision terminal’s password (a credential: never exported)',
+    },
+  },
   device_people: institute,
   device_commands: institute,
   device_punches: {

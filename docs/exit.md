@@ -148,8 +148,11 @@ three:
 `files/`), `issued_documents.verify_code_hash` and `code_key_fp` (the public QR check's lookup
 hash and Jantrik's code key fingerprint), `institute_exports.key_id` (the fingerprint of
 Jantrik's export-file key, `EXPORT_FILES_KEY`), `donation_receipt_counters.issued_xact` (an
-internal transaction id), and `website_publications.snapshot` (each published copy of the website,
-up to 4 MB; its content is already in the draft tables, P2-8c.34). Never exported by class:
+internal transaction id), `website_publications.snapshot` (each published copy of the website,
+up to 4 MB; its content is already in the draft tables, P2-8c.34), and
+`attendance_devices.hik_key_hash` and `hik_digest_ha1` (a Hikvision terminal's key, as its
+SHA-256, and its digest password, as its HA1: credentials, phase 2 item 10a; the user name and the
+dropped-event counts are exported). Never exported by class:
 password hashes, sessions and refresh tokens (`PERSON`), the platform's secrets and the context
 key (`JANTRIK`).
 
