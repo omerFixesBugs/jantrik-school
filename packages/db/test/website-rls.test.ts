@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { findOrCreateUser, withTenant, type PrismaClient } from '../src/index.js';
+import { Prisma, findOrCreateUser, withTenant, type PrismaClient } from '../src/index.js';
 import { appClient, createTenant, randomPhone } from './helpers.js';
 
 // Item 8c, the institute website, phase 1 (docs/plans/website-builder.md): forced RLS on the four
@@ -869,8 +869,9 @@ describe('website RLS, phase 2b: publications', () => {
       ['a number below 1', { seq: 0 }, /website_publications_seq/],
       ['a publish without its snapshot', { snapshot: undefined }, /website_publications_snapshot/],
       [
+        // Prisma.JsonNull writes the jsonb value null (SQL NOT NULL): the CHECK's jsonb_typeof.
         'a publish whose snapshot is JSON null',
-        { snapshot: null },
+        { snapshot: Prisma.JsonNull },
         /website_publications_snapshot/,
       ],
       ['a publish without its hash', { snapshotHash: null }, /website_publications_snapshot/],
