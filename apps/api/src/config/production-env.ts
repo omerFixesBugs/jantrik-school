@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 /**
  * Settings a production server must never start with (NODE_ENV=production only; development and
  * tests are untouched). The API (env.ts), its worker and the device receiver (ingest-env.ts) apply
@@ -21,6 +23,25 @@ export function trustsAnyClient(value: string): boolean {
     .map((p) => p.trim());
   return parts.some((p) => p === 'true' || p.endsWith('/0'));
 }
+
+/**
+ * The receiver's `trust proxy` in production: `false`, or a comma list of exact IPv4 or IPv6
+ * addresses (Caddy's, 172.29.80.2 in the compose file). Port 4080 stays open to direct callers
+ * beside Caddy (docs/deploy.md → Attendance devices), so a hop count would believe whoever
+ * connects, and a range or a preset (`uniquelocal` holds Docker's 172.16/12 gateways, the userland
+ * proxy's address) a direct caller too: either could choose its own address, a school's trusted one
+ * included.
+ */
+export function isExactProxyList(value: string): boolean {
+  if (value === 'false') return true;
+  return value.split(',').every((part) => {
+    const address = part.trim();
+    return isIP(address) !== 0 && !address.includes('%');
+  });
+}
+
+const INGEST_TRUST_PROXY_MESSAGE =
+  "INGEST_TRUST_PROXY must be false or the exact addresses of the proxies in front of the receiver (Caddy's: 172.29.80.2 in the compose file), comma-separated, in production: a hop count, a range, a preset (loopback, uniquelocal) or true would let a direct caller on port 4080 claim any address, a school's trusted one included";
 
 const LOCAL_HOST = /^(localhost|127(\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0|\[::\])$/i;
 
@@ -265,13 +286,15 @@ export function apiProductionProblems(env: ApiProductionEnv): EnvProblem[] {
       `SMS_PROVIDER=${env.SMS_PROVIDER} is for development and tests only (it prints or keeps every code); use "none" until a real gateway is built`,
     );
   }
-  for (const key of ['TRUST_PROXY', 'INGEST_TRUST_PROXY'] as const) {
-    if (trustsAnyClient(env[key])) {
-      add(
-        key,
-        `${key} must be false, a hop count (e.g. 1) or the proxy's address in production, never true: any client could claim any address`,
-      );
-    }
+  if (trustsAnyClient(env.TRUST_PROXY)) {
+    add(
+      'TRUST_PROXY',
+      "TRUST_PROXY must be false, a hop count (e.g. 1) or the proxy's address in production, never true: any client could claim any address",
+    );
+  }
+  // Unused by the API in production (the receiver runs on its own), held to the receiver's rule.
+  if (!isExactProxyList(env.INGEST_TRUST_PROXY)) {
+    add('INGEST_TRUST_PROXY', INGEST_TRUST_PROXY_MESSAGE);
   }
   if (env.INGEST_IN_PROCESS) {
     add(
@@ -393,12 +416,8 @@ function redisUser(url: string): string {
 /** The receiver's production rules on its parsed values. */
 export function receiverProductionProblems(env: ReceiverProductionEnv): EnvProblem[] {
   const problems: EnvProblem[] = [];
-  if (trustsAnyClient(env.INGEST_TRUST_PROXY)) {
-    problems.push({
-      path: 'INGEST_TRUST_PROXY',
-      message:
-        "INGEST_TRUST_PROXY must be false (devices connect directly), a hop count or the proxy's address in production, never true: a client could claim a school's trusted address",
-    });
+  if (!isExactProxyList(env.INGEST_TRUST_PROXY)) {
+    problems.push({ path: 'INGEST_TRUST_PROXY', message: INGEST_TRUST_PROXY_MESSAGE });
   }
   // Only its own login: never one that can choose an institute or run the platform functions.
   const problem = databaseUrlProblem('DATABASE_INGEST_URL', env.DATABASE_INGEST_URL, [

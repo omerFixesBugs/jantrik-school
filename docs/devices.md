@@ -264,8 +264,8 @@ body limits follow. Counts are per minute unless shown, kept in Redis, and confi
   the untrusted budget is spent, and it gets no commands.
 - **Behind a proxy**, `INGEST_TRUST_PROXY` decides which address is the client's (Express
   `trust proxy`). Use the proxy's exact address (production: Caddy's, "HTTPS through Caddy"
-  below), never `true`, a hop count or a range while the port is also open to direct callers:
-  with those a direct caller can claim any address in `X-Forwarded-For`, including a
+  below). In production the receiver refuses anything but `false` or exact addresses: with
+  `true`, a hop count or a range, a direct caller could claim any address, including a
   school's trusted one. The default `false` is right when devices connect directly.
 
 ### Source addresses and trust
