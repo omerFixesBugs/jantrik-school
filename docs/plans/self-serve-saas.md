@@ -1,41 +1,125 @@
 # Self-serve SaaS: demo server, sign-up, trial, subscription (a plan for the owner)
 
-**Status: approved by the owner (13 Dec 2026), nothing built yet.** Every part is Tier C (auth,
-the platform, money, deploy files, new `.env` lines): the owner merges each PR after the CTO
-review. The decisions at the end are settled. Step 1 (the demo server) is being built; steps 2–7
-wait. The legal drafts (Terms, custody agreement) are updated for public sign-up in the step that
-builds sign-up.
+**Status:** approved by the owner on 13 Dec 2026, and updated for the owner's brief of 28 Dec
+2026 (below). Part 1, the demo server, is built. Steps 2–7 are not, and wait for the owner's
+go-ahead. Every PR of steps 2–7 is Tier C (auth, the platform, money, exits, new `.env` lines):
+built as a draft, reviewed, and merged by the owner. The decisions at the end are settled except
+those marked open. The legal drafts (Terms, custody agreement) are updated for public sign-up in
+the step that builds sign-up.
 
 **Today:** Jantrik creates every institute itself ([platform.md](../platform.md), part 2). There is
 no public sign-up ([auth.md](../auth.md), Terms 3.1). A trial never ends by itself (decision 6). A
 platform admin issues invoices and records payments by hand (part 3), and nothing is suspended
-automatically.
+automatically. Phase 2 item 1 added the setup checklist, a trial banner, `/plan` with "Request a
+trial" for a module, and the locked-module page (platform.md → Self-serve).
 
-**After this plan:** try the demo → "Start free" → the setup wizard → a trial → choose modules and
-see the price → pay Jantrik online or by bKash → keep going. If nobody pays, the institute becomes
-read-only, the owner can export, and later the data can be deleted.
+**After this plan:** Jantrik's website → "Start free trial" → the institute's type and modules → a
+15-day trial → the setup wizard → choose the plan and see the price → pay Jantrik monthly by bKash
+(later online) → keep going. If nobody pays, the institute becomes read-only, the owner can
+export, and later the data can be deleted.
 
-## Build order and what must come first
+## The owner's brief of 28 Dec 2026
 
-| Step | Part                                         | Needs first                                                                      | Size         |
-| ---- | -------------------------------------------- | -------------------------------------------------------------------------------- | ------------ |
-| 1    | Demo server (part 1)                         | nothing in code; a server (the staging plan's steps)                             | M, 5–7 days  |
-| 2    | Module keys and prices (part 4a, backlog S3) | nothing                                                                          | M, 5–6 days  |
-| 3    | System actor (shared, below)                 | nothing                                                                          | S, 2–3 days  |
-| 4    | Trial lifecycle (part 3)                     | 3                                                                                | M, 5–6 days  |
-| 5    | Plan page, automatic invoices, bKash (4b–4d) | 2, 3, 4                                                                          | M, 7–9 days  |
-| 6    | Self-serve sign-up (part 2)                  | 4 and 5 live; **the SMS gateway** (already a go-live blocker)                    | L, 8–10 days |
-| 7    | Paying Jantrik by SSLCommerz (4e)            | 5; **Jantrik's own SSLCommerz merchant account** (the owner, weeks of lead time) | L, 6–8 days  |
+"An institute signs up from the website, picks its type and modules, gets a 15-day trial, then
+pays monthly." The owner asked for the plan only: nothing is built until the owner says so.
+
+**What the institute does:**
+
+1. On Jantrik's website, presses "Start free trial". The button opens `/start` on the app host
+   (part 2, SS-20).
+2. Types a mobile number, then the code sent to it.
+3. Types a name and the institute's name, and picks the institute type (school, Bangla or English
+   version; Aliya or Qawmi madrasa; coaching centre) and a link name.
+4. Picks its modules (SS-17). CORE is always on, and the type ticks a starting set. Each module
+   shows a line on what it does and its price per student a month. An optional student count
+   shows what a month would cost after the trial.
+5. Accepts the Terms. The institute is created at once: in trial for 15 days (SS-7), with the
+   picked modules on. The owner lands in the setup wizard.
+6. **During the trial:**
+   - the dashboard counts the days down;
+   - `/plan` switches modules on and off for free (SS-18);
+   - reminders come 7, 3 and 1 days before the end, and on the last day.
+7. Before the end, `/billing` shows the picked modules (or a package) and the monthly total.
+   "Subscribe" confirms them.
+8. **Pays monthly (SS-19):** an invoice on the 1st of each month (the first one: SS-13).
+   - At launch: by bKash, typing in the TrxID, and a platform admin checks it (4d).
+   - Later: by card or mobile banking through SSLCommerz, once Jantrik's merchant account exists
+     (4e).
+9. **Read-only:** if the owner has not subscribed by the end of the trial, or an invoice is still
+   unpaid 15 days after its due date, the institute becomes read-only. Its owners can still export,
+   and paying lifts it at once (part 3, 4c).
+
+**What changes from the 13 Dec plan:**
+
+- **The trial** lasts 15 days instead of 30 (SS-7).
+- **Modules are picked at sign-up** (SS-17, SS-18). Only the picked ones are on during the trial,
+  instead of every module, and the choice carries over to `/billing`.
+- **Monthly only** for self-serve institutes (SS-19). Yearly stays for plans a platform admin
+  sets.
+- **The first invoice** (SS-13, open). With a 15-day trial, the 13 Dec rule ("the rest of the
+  trial's last month is free") could almost double the trial. The new default bills the rest of
+  that month by days, then the 1st of each month.
+- **Sign-up starts from Jantrik's website** (SS-20). That needs a website and the domain.
+
+## Build order, tiers and what must come first
+
+| Step | Part                                                                        | State on 28 Dec 2026                                                   | Tier                                                                          | Needs first                                         | Size         |
+| ---- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
+| 1    | Demo server (part 1)                                                        | Built ([deploy-demo.md](../deploy-demo.md)); the server is the owner's | C (merged)                                                                    | nothing                                             | done         |
+| –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                  | B (merged)                                                                    | nothing                                             | done         |
+| 2    | Module keys and prices (part 4a, backlog S3)                                | Not built                                                              | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
+| 3    | System actor (shared, below)                                                | Not built                                                              | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
+| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | Not built                                                              | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
+| 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | Not built                                                              | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
+| 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                              | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
+| 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                              | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
+| –    | "Start free trial" on Jantrik's website (SS-20)                             | Not built                                                              | none here if the website lives elsewhere; B if this repo gets a page          | the website and the domain                          | XS–S         |
+
+**Tiers:** every PR of steps 2–7 is Tier C. Each is built as a draft and reviewed, then "ready:
+#N" goes to the owner, who merges it. Nothing in them is Tier B except a website page, if this
+repo builds one. Changes to this plan are Tier A (docs).
 
 Sign-up opens only after step 5. Otherwise the first sign-ups reach the end of their trial with
 nothing to subscribe to. bKash payments checked by hand are enough at launch; SSLCommerz can follow.
-In total that is about 40–50 build days, plus the reviews.
+In total that is about 45–55 build days, plus the reviews.
 
-**The owner's own tasks, not code:** start the SSLCommerz merchant application now (trade licence,
-bank account); get a bKash number for Jantrik's receipts; sign the SMS gateway contract; set the
-module prices; get production Turnstile keys; update the legal text (Terms 3.1 "No public
-sign-up", fees, trial and suspension wording: [legal/README.md](../legal/README.md) item 3; the
-custody agreement's "No public sign-up" row).
+## What the build needs from the owner
+
+**Before the build starts:**
+
+1. **The go-ahead,** and answers to the open decisions SS-13, SS-17, SS-18 and SS-20 (the table at
+   the end gives each default).
+
+**Before sign-up opens** (step 6 cannot go live without these):
+
+2. **The SMS gateway contract,** already the go-live blocker. It sends sign-up codes, trial
+   reminders and invoice SMS.
+3. **The domain and the production server.** `/start` lives on the app host, and the Turnstile
+   keys are issued per domain.
+4. **Production Turnstile keys** for that domain.
+5. **The prices:**
+   - each module's price per student a month;
+   - the monthly minimum;
+   - packages with their student bands, if wanted (SS-11).
+
+   The build ships with every price at 0 and nothing on sale. Sign-up should not open before the
+   prices are set, or the first trials end with nothing to pay.
+
+6. **Jantrik's bKash number** for receipts, and the person on the team who checks bKash claims
+   against the statement each working day (4d).
+7. **The legal text:**
+   - Terms 3.1, "No public sign-up";
+   - the wording on fees, the trial and read-only;
+   - the custody agreement's "No public sign-up" row ([legal/README.md](../legal/README.md) item 3).
+
+   They are drafted in the sign-up PR; the owner (or a lawyer) approves them.
+
+8. **Jantrik's website:** where it lives, and who puts the "Start free trial" button on it (SS-20).
+
+**Later, for step 7 only:**
+
+9. **Jantrik's own SSLCommerz merchant account** (trade licence, bank account; weeks of lead time).
+   It is not needed at launch: bKash checked by hand is enough.
 
 ## Shared: a system actor for platform actions
 
@@ -56,7 +140,7 @@ admin.
 
 ## Part 1. The demo server
 
-**Built (draft PR, 13 Dec 2026): [deploy-demo.md](../deploy-demo.md).**
+**Built (13 Dec 2026, merged): [deploy-demo.md](../deploy-demo.md).**
 
 **Who it is for:** Jantrik's team and prospects, at `demo.<domain>`. It holds only the four seeded
 institutes: Shapla (NCTB school), Alo (coaching), Nurul Uloom (Qawmi) and Darul Huda (Aliya). Staff
@@ -113,16 +197,24 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
    - the institute's name (bn and en);
    - the institute type (from `institute_types`, the launch types);
    - a link name, suggested from the name (reserved and taken names are refused, as today);
-   - roughly how many students (optional, for sales);
+   - **the modules (SS-17):**
+     - CORE is always on, and the type's starting set is ticked;
+     - each module has a line on what it does and its price per student a month (the list prices
+       of 4a; packages too, when any are on sale);
+   - roughly how many students (optional): for sales, and for the estimate "about ৳… a month after
+     the trial";
    - "I accept the Terms" (the version is stored).
 4. Submit (Turnstile again, a honeypot field, the form ticket's 15 s – 2 h window) runs these steps
    in order:
    1. Write a `signup_requests` row first: phone hash, IP, chosen values, state.
    2. Find or create the user (the existing definer function).
    3. `InstituteProvisioning.create` (`src/tenancy`). It gets two new options: the owner's
-      membership starts **ACTIVE** (the phone is proven, so there is no invitation step) and
-      **every module is on**. The `onboarding_progress` row is written as today.
-   4. `platform_system_register_institute`: the trial plan from the settings (part 3).
+      membership starts **ACTIVE** (the phone is proven, so there is no invitation step), and
+      **the picked modules are on**. Today's `modules` input carries them; the module keys are
+      checked against the list, and CORE is added. The `onboarding_progress` row is written as
+      today.
+   4. `platform_system_register_institute`: the trial plan from the settings (part 3). It reads
+      the modules from the institute, never from the caller.
    5. Sign the owner in (the normal session after a code) and open `/setup/welcome` (the existing
       wizard).
    - **If a step fails part-way**, the row records how far it got. A nightly job finishes the
@@ -157,20 +249,28 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
   - find-or-create user, `InstituteProvisioning`, the link-name rules;
   - the part 5 setup wizard and the platform institute list.
 - **New:**
-  - the `/start` pages and `POST /public/signup/{otp,otp/verify,submit}`;
+  - the `/start` pages, with the module picker shared with `/billing` (4b), and
+    `POST /public/signup/{otp,otp/verify,submit}`;
   - `signup_requests`, the two provisioning options, the sign-up settings and the requests page;
   - docs: auth.md's "No self-signup" rule changes, and the guide and legal text change with it.
-- **Size L**, in 2–3 PRs. It cannot go live before the SMS gateway exists.
+- **Size L**, in 2–3 PRs. It cannot go live before the SMS gateway and the domain exist.
 
 ## Part 3. The free trial
 
-- **Length:** a platform setting, `trial_days` (default 30; 15 also allowed, any value from 7 to 60).
-  It is set at sign-up as today's `trial_ends_on`, which a platform admin can still move to extend
-  one trial.
-- **All modules on**, the unpriced ones included.
+- **Length:** a platform setting, `trial_days` (default 15, the owner's brief of 28 Dec 2026; any
+  value from 7 to 60). It is set at sign-up as today's `trial_ends_on`, which a platform admin can
+  still move to extend one trial.
+- **The picked modules are on** (SS-17).
+- **Switching modules during the trial (SS-18):** the owner switches any module on or off on
+  `/plan`, free, until the trial ends.
+  - **How:** a narrow definer function, `trial_set_modules(modules)`. It takes OWNER from the signed
+    context and works only while the institute is a self-serve TRIAL. It is audited on both sides.
+    `jantrik_app` still has no UPDATE on `tenant_modules`.
+  - It replaces "Request a trial" (phase 2 item 1) for self-serve trials. Institutes the platform
+    created keep the request.
 - **SMS:** the existing ceiling `sms_daily_cap` is set at sign-up from a trial setting (default 30
   a day; held SMS work as today, and the dashboard says why). Login codes are Jantrik's own and do
-  not count. At ৳0.30 a segment, a full trial costs Jantrik at most about ৳300–550.
+  not count. At ৳0.30 a segment, a full 15-day trial costs Jantrik at most about ৳150–300.
 - **Reminders:** a new daily job at 09:00 Dhaka, built like the exit sweep. It runs at 7, 3 and 1
   days before the end, and on the last day:
   - a dashboard card for owners: "12 days left · Choose your plan", linking to `/billing`;
@@ -199,7 +299,8 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
     notice, the export (X1), the cancel;
   - activation, `platform_sms_logs`, the dashboard notices.
 - **New:** the trial settings, the exit `kind` and system exits, the reminder job and texts, the
-  trial card, and the platform filters. **Size M**, in 1–2 PRs.
+  trial card, `trial_set_modules` and its switches on `/plan`, and the platform filters. **Size
+  M**, in 1–2 PRs.
 
 ## Part 4. The subscription
 
@@ -244,16 +345,23 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
 
 - **What the owner sees:** the packages on sale with their band prices, and "build your own": each
   module with its switch and its price per student. CORE is always on.
-- **The live total:** "212 active students × ৳… = ৳… a month", the minimum if it applies, and the
-  yearly option with its discount (the existing cycle).
+- **The live total:** "212 active students × ৳… = ৳… a month", and the minimum if it applies.
+  Monthly only (SS-19).
+- **Pre-filled** with the modules on at the end of the trial, which start as those picked at
+  sign-up.
 - **Subscribe:** a new narrow definer function, `billing_subscribe(modules, cycle)`. Its rules:
   - It checks OWNER from the signed context and copies the list prices.
   - It sets the modules and `billing_starts_on`. During a trial it moves TRIAL → ACTIVE; from
     read-only, see 4c. It audits both sides.
   - It is the only way an institute changes its own modules. `jantrik_app` still has no UPDATE on
     `tenant_modules` or `tenants`.
-- **Months (SS-13):** calendar months, as today. The first month invoiced is the one after the
-  trial ends, and the rest of the trial's last month is free. There is no proration code.
+- **Months (SS-13, open):** calendar months, as today.
+  - **Default (28 Dec 2026):** the day after the trial ends, a first invoice for the rest of that
+    month, by days (each line × days left ÷ days in the month). From then on, the usual invoice on
+    the 1st. This is the only proration in billing.
+  - **The 13 Dec rule** invoices first the month after the trial ends; the rest of the trial's last
+    month is free. It needs no proration code, but it can add up to about 30 free days to a 15-day
+    trial.
 - **Later changes (SS-14):**
   - Adding a module takes effect at once and is billed from the next invoice.
   - Removing one takes effect at once, with no refund. The module's data stays.
@@ -324,25 +432,30 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
 
 **Sizes:** 4a M; 4b+4c+4d M together; 4e L.
 
-## Decisions (settled 13 Dec 2026)
+## Decisions (settled 13 Dec 2026, updated 28 Dec 2026)
 
-"Owner" marks the owner's own answer; the rest are the defaults the owner accepted.
+"Owner" marks the owner's own answer; "default" marks a default the owner accepted. "Open" marks a
+default proposed on 28 Dec 2026 that waits for the owner's answer.
 
-| #     | Decision                        | Settled                                                                                                                                          | By      |
-| ----- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
-| SS-1  | Demo server                     | Its own 4 GB server, running the released version                                                                                                | default |
-| SS-2  | Demo access                     | Open, with no password: nightly reset and the demo locks                                                                                         | default |
-| SS-3  | Guardians on the demo           | The demo inbox, for the seeded phones only                                                                                                       | default |
-| SS-4  | The platform area on the demo   | Off (the team uses staging for it)                                                                                                               | default |
-| SS-5  | Sign-up at launch               | `OPEN` with caps (3 per address a day, 30 a day in total, the rest to approval)                                                                  | default |
-| SS-6  | Trials per phone                | One, ever (a platform admin can grant another)                                                                                                   | default |
-| SS-7  | Trial length                    | 30 days (a setting; 15 allowed)                                                                                                                  | default |
-| SS-8  | SMS during the trial            | 30 a day (the existing ceiling)                                                                                                                  | default |
-| SS-9  | Read-only after a lapse         | Automatic, by the system actor (`TRIAL_LAPSED`, `UNPAID` exits); never deleted automatically; paying lifts it at once                            | owner   |
-| SS-10 | The export window after a lapse | 30 days after a trial, 60 for a paying customer; deletion stays manual (X-F)                                                                     | default |
-| SS-11 | The pricing model               | Both: per-student-per-module rates with a monthly minimum, and packages (bundles of modules) priced by student-count band; real prices set later | owner   |
-| SS-12 | Where prices are stored         | Rows (list prices copied to the institute when it subscribes)                                                                                    | owner   |
-| SS-13 | The first invoice               | The calendar month after the trial ends; no proration                                                                                            | default |
-| SS-14 | Changing modules                | Add now (billed from the next invoice); remove now, with no refund                                                                               | default |
-| SS-15 | Institutes the platform created | Keep today's rules (decision 6; no automatic read-only)                                                                                          | default |
-| SS-16 | Grace after the due date        | 15 days with reminders, then read-only (a bKash claim waiting adds 3 days)                                                                       | owner   |
+| #     | Decision                        | Settled                                                                                                                                                                                                        | By            |
+| ----- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| SS-1  | Demo server                     | Its own 4 GB server, running the released version                                                                                                                                                              | default       |
+| SS-2  | Demo access                     | Open, with no password: nightly reset and the demo locks                                                                                                                                                       | default       |
+| SS-3  | Guardians on the demo           | The demo inbox, for the seeded phones only                                                                                                                                                                     | default       |
+| SS-4  | The platform area on the demo   | Off (the team uses staging for it)                                                                                                                                                                             | default       |
+| SS-5  | Sign-up at launch               | `OPEN` with caps (3 per address a day, 30 a day in total, the rest to approval)                                                                                                                                | default       |
+| SS-6  | Trials per phone                | One, ever (a platform admin can grant another)                                                                                                                                                                 | default       |
+| SS-7  | Trial length                    | 15 days (a setting from 7 to 60)                                                                                                                                                                               | owner, 28 Dec |
+| SS-8  | SMS during the trial            | 30 a day (the existing ceiling)                                                                                                                                                                                | default       |
+| SS-9  | Read-only after a lapse         | Automatic, by the system actor (`TRIAL_LAPSED`, `UNPAID` exits); never deleted automatically; paying lifts it at once                                                                                          | owner         |
+| SS-10 | The export window after a lapse | 30 days after a trial, 60 for a paying customer; deletion stays manual (X-F)                                                                                                                                   | default       |
+| SS-11 | The pricing model               | Both: per-student-per-module rates with a monthly minimum, and packages (bundles of modules) priced by student-count band; real prices set later                                                               | owner         |
+| SS-12 | Where prices are stored         | Rows (list prices copied to the institute when it subscribes)                                                                                                                                                  | owner         |
+| SS-13 | The first invoice               | Default: the rest of the month the trial ends in, by days, then the 1st of each month. Alternative: the next calendar month (the rest free, up to about 30 extra days)                                         | open          |
+| SS-14 | Changing modules                | Add now (billed from the next invoice); remove now, with no refund                                                                                                                                             | default       |
+| SS-15 | Institutes the platform created | Keep today's rules (decision 6; no automatic read-only)                                                                                                                                                        | default       |
+| SS-16 | Grace after the due date        | 15 days with reminders, then read-only (a bKash claim waiting adds 3 days)                                                                                                                                     | owner         |
+| SS-17 | Modules at sign-up              | Picked by the person signing up. CORE always on; the type ticks a starting set, a platform setting (default: Attendance, Fees and Exams for every type, plus Hifz, Donations and Boarding for a Qawmi madrasa) | open          |
+| SS-18 | Modules during the trial        | Only the picked ones are on; the owner switches any module on or off on `/plan`, free, until the trial ends                                                                                                    | open          |
+| SS-19 | Billing cycle for self-serve    | Monthly only; yearly stays for plans a platform admin sets                                                                                                                                                     | owner, 28 Dec |
+| SS-20 | Where sign-up starts            | A "Start free trial" button on Jantrik's website opens `/start` on the app host; the link can carry the type (`/start?type=…`)                                                                                 | open          |

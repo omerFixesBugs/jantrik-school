@@ -1507,6 +1507,13 @@ phase2.md → Item 10, "Verify on the first terminal"):
 - what it makes of our `200 OK`, 401, 413 and 429 (with `Retry-After`), and of a closed
   connection.
 
+**Built with that test** (the owner, 28 Dec 2026): a receiver-side guard for a misconfigured proxy
+trust. If `INGEST_TRUST_PROXY` ever lost Caddy's address, every terminal on 443 would appear as
+Caddy's address. They would share one rate-limit and refusal bucket, and the new-address check
+(`NEW_IP`) would mean nothing for them. Until the guard exists, the check after a deploy
+([deploy.md](deploy.md) → Attendance devices: a terminal or `pnpm device:sim` must show its own
+public address, never `172.29.80.2`) catches it.
+
 ## Development
 
 `pnpm dev` starts the receiver inside the API on port 4080 (`INGEST_IN_PROCESS` is on outside
