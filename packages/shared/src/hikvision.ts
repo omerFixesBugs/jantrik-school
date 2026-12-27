@@ -119,6 +119,30 @@ export function hikDeviceTime(time: HikTime, timeZone: string): string {
 /** Why an event was dropped (P2-10.19): `<major>/<minor>`, or one of these, or `event:<type>`. */
 export const HIK_DROP_CODES = ['BAD_ID', 'BAD_TIME', 'UNREADABLE'] as const;
 
+/**
+ * ISAPI event types a terminal may post that are not punches, in ISAPI's spelling: only these are
+ * named in the dropped counts (`event:<type>`, matched in any case); any other is `event:other`,
+ * so a sender cannot write its own words into what admins see.
+ */
+export const HIK_EVENT_TYPES = [
+  'AccessControllerEvent',
+  'IDCardInfoEvent',
+  'AlarmResult',
+  'videoloss',
+  'VMD',
+  'tamperdetection',
+  'shelteralarm',
+  'diskfull',
+  'diskerror',
+  'nicbroken',
+  'ipconflict',
+  'illaccess',
+] as const;
+
+const EVENT_TYPE_BY_LOWER = new Map<string, string>(
+  HIK_EVENT_TYPES.map((t) => [t.toLowerCase(), t]),
+);
+
 /** What one event body means. Null: an empty body (it only marks the terminal seen). */
 export type HikEvent =
   | { kind: 'heartbeat' }
@@ -239,10 +263,7 @@ export function parseHikEvent(body: string): HikEvent | null {
     return { kind: 'heartbeat' };
   }
   if (type !== 'AccessControllerEvent' || !fields.access) {
-    return {
-      kind: 'dropped',
-      code: /^[A-Za-z]{1,32}$/.test(type) ? `event:${type}` : 'event:other',
-    };
+    return { kind: 'dropped', code: `event:${EVENT_TYPE_BY_LOWER.get(lower) ?? 'other'}` };
   }
   const major = code(fields.major);
   const minor = code(fields.minor);

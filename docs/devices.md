@@ -1404,7 +1404,9 @@ patterns already cover these. Nothing of a refusal is written to the database.
 - **Dropped events** (P2-10.19) are counted per code on the device (`hik_dropped`):
   `<major>/<minor>` for an access event not in the allow-list, `BAD_ID` (an allowed code
   without a Jantrik device ID), `BAD_TIME`, `UNREADABLE` (no JSON or XML event) and
-  `event:<type>` for other event types; at most 64 codes, a new one past 48 under `OTHER`. The
+  `event:<type>` for other event types (only a known type, `HIK_EVENT_TYPES`, in ISAPI's
+  spelling; any other is `event:other`, so a sender cannot write its own words into what admins
+  see); at most 64 codes, a new one past 48 under `OTHER`. The
   device list shows their total, and the setup guide a table per code (`DeviceView.hikDropped`,
   null for other devices), so the first terminal's codes can be read off the screen.
 - **Stored** by `ingest_hik_store_events` as `ingest_store_punches` stores (dedupe, `NEW_IP`,

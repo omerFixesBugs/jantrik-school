@@ -1952,6 +1952,8 @@ Decisions of the build (10a, 27 Dec 2026), after the owner's answers of 22 Dec:
   `OTHER`): `<major>/<minor>` for an access event not in the allow-list, `BAD_ID` (an allowed
   code without a Jantrik device ID), `BAD_TIME`, `UNREADABLE` (no JSON or XML event in the body)
   and `event:<type>` for other event types. Heartbeats and empty bodies only mark the device seen.
+  **As built (review round 1):** `<type>` only from a fixed list of ISAPI types
+  (`HIK_EVENT_TYPES`), else `event:other`, so a sender cannot write its own words into the page.
 - **P2-10.20 Verify mode.** Default: from the minor code (1 card → 4, 38 fingerprint → 1, 75 face
   → 15; review round 1, see P2-10.6) until `currentVerifyMode`'s values are seen on a terminal.
 - **P2-10.21 Alerts and commands.** Default: a Hikvision terminal gets the NEW_IP, FLOOD, HELD and
