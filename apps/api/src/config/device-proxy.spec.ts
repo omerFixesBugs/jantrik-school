@@ -96,7 +96,9 @@ describe('the device host behind Caddy (10b): the receiver trusts exactly Caddy'
     expect(receiver).toMatch(/^\s+device-proxy:\n\s+aliases: \[device-receiver\]$/m);
     expect(receiver).toMatch(/^\s+networks:\n\s+default: \{\}\n/m);
     expect(code(compose).match(/device-receiver/g)).toHaveLength(1);
-    expect(deviceSite().match(/reverse_proxy .+/g)).toEqual(['reverse_proxy device-receiver:4080']);
+    expect(deviceSite().match(/reverse_proxy .+/g)).toEqual([
+      'reverse_proxy device-receiver:4080 {',
+    ]);
   });
 
   it('the value passes the production check and trusts Caddy alone', () => {

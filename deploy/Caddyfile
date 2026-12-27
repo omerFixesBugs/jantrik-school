@@ -94,7 +94,14 @@
 		}
 		# The receiver's name on the device-proxy network only, so Caddy always reaches it from
 		# its fixed address there, never across the default network.
-		reverse_proxy device-receiver:4080
+		reverse_proxy device-receiver:4080 {
+			# Under the receiver's own 5 s keep-alive (INGEST_SERVER_LIMITS.keepAliveTimeout):
+			# Caddy keeps an idle connection 2 minutes by default, and a POST written as the
+			# receiver closes it gets a 502 that is not retried, so the event would be lost.
+			transport http {
+				keepalive 4s
+			}
+		}
 	}
 	handle {
 		respond 404
