@@ -9,6 +9,7 @@ import type {
   WebsiteSnapshot,
 } from '@jantrik/shared';
 import sharp from 'sharp';
+import type { Response } from 'supertest';
 import { api } from './support/admission.js';
 import { FakeClock } from './support/clock.js';
 import {
@@ -62,8 +63,18 @@ describe('website builder, phase 2b: publishing', () => {
   const teacher = () => api(h, s.teacher);
   const state = async (school = s) =>
     (await admin(school).get('/website/publishing').expect(200)).body as WebsitePublishingView;
-  const publish = (expectedSeq: number, school = s) =>
-    owner(school).post('/website/publish', { expectedSeq });
+  /** POST publish with the draft's hash as GET publishing gives it now, unless one is given. */
+  const publish = async (expectedSeq: number, school = s, expectedDraftHash?: string) =>
+    owner(school).post('/website/publish', {
+      expectedSeq,
+      expectedDraftHash: expectedDraftHash ?? (await state(school)).draftHash,
+    });
+  /** A 201, with the body on failure. */
+  const created = async (res: Promise<Response>) => {
+    const r = await res;
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return r;
+  };
   const unpublish = (expectedSeq: number, school = s) =>
     owner(school).post('/website/unpublish', { expectedSeq });
   const rows = (school = s) =>
@@ -157,13 +168,27 @@ describe('website builder, phase 2b: publishing', () => {
     const stale = await publish(1);
     expect(stale.status).toBe(409);
     expect(stale.body).toMatchObject({ code: 'STALE', latestSeq: 0 });
-    for (const bad of [{}, { expectedSeq: -1 }, { expectedSeq: 1.5 }, { expectedSeq: '0' }]) {
+    const hash = (await state()).draftHash;
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    for (const bad of [
+      {},
+      { expectedSeq: 0 },
+      { expectedSeq: -1, expectedDraftHash: hash },
+      { expectedSeq: 1.5, expectedDraftHash: hash },
+      { expectedSeq: '0', expectedDraftHash: hash },
+      { expectedSeq: 0, expectedDraftHash: hash.toUpperCase() },
+      { expectedSeq: 0, expectedDraftHash: hash.slice(1) },
+      { expectedSeq: 0, expectedDraftHash: hash, extra: 1 },
+    ]) {
       await owner().post('/website/publish', bad).expect(400);
     }
+    await owner()
+      .post('/website/unpublish', { expectedSeq: 0, expectedDraftHash: hash })
+      .expect(400);
     expect(await rows()).toEqual([]);
 
     const preview = (await admin().get('/website/preview').expect(200)).body as WebsiteSnapshot;
-    const res = await publish(0).expect(201);
+    const res = await created(publish(0));
     const view = res.body as WebsitePublishingView;
     expect(view).toMatchObject({
       state: 'PUBLISHED',
@@ -197,17 +222,29 @@ describe('website builder, phase 2b: publishing', () => {
   });
 
   it('draftChanged turns on after an edit and off after publishing it', async () => {
-    expect((await state()).draftChanged).toBe(false);
+    const seen = await state();
+    expect(seen.draftChanged).toBe(false);
     await editAbout('About our school');
     const changed = await state();
     expect(changed).toMatchObject({ state: 'PUBLISHED', latestSeq: 1, draftChanged: true });
+    expect(changed.draftHash).not.toBe(seen.draftHash);
+    // The owner's page still shows the draft before the ADMIN's edit: publishing it is STALE (an
+    // edit is never published unseen), with the draft's hash now, and writes nothing.
+    const unseen = await publish(1, s, seen.draftHash);
+    expect(unseen.status).toBe(409);
+    expect(unseen.body).toMatchObject({
+      code: 'STALE',
+      latestSeq: 1,
+      draftHash: changed.draftHash,
+    });
+    expect(await rows()).toHaveLength(1);
     // What is published is still the old version.
     const before = (await admin().get('/website/publications/latest').expect(200))
       .body as WebsitePublishedView;
     expect(before.snapshot.pages.find((p) => p.kind === 'ABOUT')!.title.en).not.toBe(
       'About our school',
     );
-    await publish(1).expect(201);
+    await created(publish(1));
     const after = await state();
     expect(after).toMatchObject({ latestSeq: 2, draftChanged: false, published: { seq: 2 } });
     const latest = (await admin().get('/website/publications/latest').expect(200))
@@ -254,7 +291,7 @@ describe('website builder, phase 2b: publishing', () => {
     expect(twice.body).toMatchObject({ code: 'NOT_PUBLISHED' });
 
     // After OFFLINE the unchanged draft may be published again: the site is back.
-    const back = (await publish(3).expect(201)).body as WebsitePublishingView;
+    const back = (await created(publish(3))).body as WebsitePublishingView;
     expect(back).toMatchObject({
       state: 'PUBLISHED',
       latestSeq: 4,
@@ -309,7 +346,7 @@ describe('website builder, phase 2b: publishing', () => {
     expect((await gallery()).published).toEqual([]);
     const view = await state();
     expect(view.draftChanged).toBe(true);
-    await publish(view.latestSeq).expect(201);
+    await created(publish(view.latestSeq));
     expect((await gallery()).published.sort()).toEqual([kept.id, gone.id].sort());
 
     await http(h).delete(`/website/gallery/${gone.id}`).set(bearer(s.admin)).expect(204);
@@ -351,7 +388,7 @@ describe('website builder, phase 2b: publishing', () => {
     const guardianPhone = randomPhone();
     await addMember(h, s.tenantId, { roles: ['GUARDIAN'], name: 'Guardian', phone: guardianPhone });
 
-    await publish((await state()).latestSeq).expect(201);
+    await created(publish((await state()).latestSeq));
     const row = (await rows()).at(-1)!;
     const text = JSON.stringify(row.snapshot);
     const snap = row.snapshot as unknown as WebsiteSnapshot;
@@ -425,7 +462,7 @@ describe('website builder, phase 2b: publishing', () => {
     // Its numbers are its own.
     const stale = await publish(5, other);
     expect(stale.body).toMatchObject({ code: 'STALE', latestSeq: 0 });
-    await publish(0, other).expect(201);
+    await created(publish(0, other));
     expect((await state(other)).latestSeq).toBe(1);
     expect((await state()).latestSeq).toBeGreaterThan(1);
   });
@@ -435,7 +472,7 @@ describe('website builder, phase 2b: publishing', () => {
     let seq = 0;
     // 15 times published and taken offline: 30 rows today.
     for (let i = 0; i < 15; i++) {
-      await publish(seq++, c).expect(201);
+      await created(publish(seq++, c));
       await unpublish(seq++, c).expect(201);
     }
     expect(await state(c)).toMatchObject({ today: 30, maxPerDay: 30, state: 'OFFLINE' });
@@ -446,7 +483,7 @@ describe('website builder, phase 2b: publishing', () => {
     // The next day (in Dhaka) has room again.
     clock.advance(DAY);
     expect((await state(c)).today).toBe(0);
-    await publish(seq++, c).expect(201);
+    await created(publish(seq++, c));
     const view = await state(c);
     expect(view).toMatchObject({ today: 1, state: 'PUBLISHED', latestSeq: 31 });
   });

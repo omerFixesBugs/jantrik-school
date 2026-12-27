@@ -30,6 +30,7 @@ import {
   updateWebsitePostSchema,
   websitePublicationsQuerySchema,
   websitePublishSchema,
+  websiteUnpublishSchema,
   websiteSettingsSchema,
   websiteUploadQuerySchema,
   type WebsiteGalleryView,
@@ -75,6 +76,7 @@ class UpdatePersonDto extends zodDto(updateWebsitePersonSchema) {}
 class CreateOwnPageDto extends zodDto(createWebsiteOwnPageSchema) {}
 class UpdateOwnPageDto extends zodDto(updateWebsiteOwnPageSchema) {}
 class PublishDto extends zodDto(websitePublishSchema) {}
+class UnpublishDto extends zodDto(websiteUnpublishSchema) {}
 class PublicationsQueryDto extends zodDto(websitePublicationsQuerySchema) {}
 
 const Id = (name = 'id') => Param(name, ParseUUIDPipe);
@@ -285,7 +287,7 @@ export class WebsiteController {
   /** Take the site offline: the OWNER only (P2-8c.9). */
   @Post('unpublish')
   @Roles('OWNER')
-  unpublish(@Body() dto: PublishDto): Promise<WebsitePublishingView> {
+  unpublish(@Body() dto: UnpublishDto): Promise<WebsitePublishingView> {
     return this.publishing.unpublish(dto);
   }
 

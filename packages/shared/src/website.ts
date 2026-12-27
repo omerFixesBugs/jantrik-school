@@ -511,6 +511,8 @@ export interface WebsitePublishingView {
   offline: { seq: number; at: string; by: WebsitePublicationBy | null } | null;
   /** The draft's snapshot differs from the latest PUBLISH's (true when never published). */
   draftChanged: boolean;
+  /** The draft's SHA-256 now: POST publish sends it back as `expectedDraftHash`. */
+  draftHash: string;
   /** The draft's snapshot size against WEBSITE_LIMITS.publicationBytes. */
   draftBytes: number;
   maxBytes: number;

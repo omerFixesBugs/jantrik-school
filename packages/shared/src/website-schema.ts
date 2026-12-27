@@ -334,11 +334,21 @@ export type UpdateWebsiteOwnPage = z.output<typeof updateWebsiteOwnPageSchema>;
 export type UpdateWebsiteOwnPageBody = z.input<typeof updateWebsiteOwnPageSchema>;
 
 /**
- * POST /website/publish and /website/unpublish (phase 2b, P2-8c.28): the latest row's number the
- * owner saw (`latestSeq`, 0 for none); another one meanwhile is 409 STALE.
+ * POST /website/unpublish (phase 2b, P2-8c.28): the latest row's number the owner saw
+ * (`latestSeq`, 0 for none); another one meanwhile is 409 STALE.
+ */
+const expectedSeq = z.number().int().min(0).max(2_000_000_000);
+export const websiteUnpublishSchema = z.strictObject({ expectedSeq });
+export type WebsiteUnpublish = z.output<typeof websiteUnpublishSchema>;
+
+/**
+ * POST /website/publish: also the draft's hash the owner saw (`draftHash` of GET
+ * /website/publishing); a draft changed since (an ADMIN's edit) is 409 STALE, so nothing is
+ * published that the owner has not seen (P2-8c.28).
  */
 export const websitePublishSchema = z.strictObject({
-  expectedSeq: z.number().int().min(0).max(2_000_000_000),
+  expectedSeq,
+  expectedDraftHash: z.string().regex(/^[0-9a-f]{64}$/),
 });
 export type WebsitePublish = z.output<typeof websitePublishSchema>;
 

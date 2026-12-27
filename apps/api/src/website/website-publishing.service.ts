@@ -10,6 +10,7 @@ import {
   type WebsitePublishedView,
   type WebsitePublishingView,
   type WebsitePublish,
+  type WebsiteUnpublish,
 } from '@jantrik/shared';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
@@ -122,6 +123,7 @@ export class WebsitePublishingService {
           ? { seq: latest.seq, at: latest.createdAt.toISOString(), by: latest.createdBy }
           : null,
       draftChanged: published?.snapshotHash !== draft.hash,
+      draftHash: draft.hash,
       draftBytes: draft.bytes,
       maxBytes: WEBSITE_LIMITS.publicationBytes,
       today,
@@ -167,13 +169,23 @@ export class WebsitePublishingService {
 
   /**
    * POST /website/publish: the draft's snapshot, built by the preview's own function, as a new
-   * PUBLISH row. 409 NOTHING_TO_PUBLISH when it is what is published already (after OFFLINE the
-   * same content may be published again: that puts the site back); 422 SITE_TOO_BIG over 4 MB.
+   * PUBLISH row. 409 STALE also when the draft is not the one the owner saw (its hash: an ADMIN's
+   * later edit is never published unseen); 409 NOTHING_TO_PUBLISH when it is what is published
+   * already (after OFFLINE the same content may be published again: that puts the site back); 422
+   * SITE_TOO_BIG over 4 MB.
    */
   async publish(input: WebsitePublish): Promise<WebsitePublishingView> {
     const latest = await this.lockedLatest(input.expectedSeq);
     const snapshot = await this.site.preview();
     const digest = snapshotDigest(snapshot);
+    if (digest.hash !== input.expectedDraftHash) {
+      throw apiError(
+        409,
+        'STALE',
+        'The website was edited meanwhile: check the preview again and publish',
+        { latestSeq: latest?.seq ?? 0, draftHash: digest.hash },
+      );
+    }
     if (latest?.action === 'PUBLISH' && latest.snapshotHash === digest.hash) {
       throw apiError(409, 'NOTHING_TO_PUBLISH', 'The draft is the published version already');
     }
@@ -204,7 +216,7 @@ export class WebsitePublishingService {
   }
 
   /** POST /website/unpublish: an OFFLINE row, only while the site is published (409 NOT_PUBLISHED). */
-  async unpublish(input: WebsitePublish): Promise<WebsitePublishingView> {
+  async unpublish(input: WebsiteUnpublish): Promise<WebsitePublishingView> {
     const latest = await this.lockedLatest(input.expectedSeq);
     if (latest?.action !== 'PUBLISH') {
       throw apiError(409, 'NOT_PUBLISHED', 'The website is not published');
