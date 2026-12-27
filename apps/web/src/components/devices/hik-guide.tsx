@@ -24,7 +24,7 @@ import {
 } from '@/components/ui/sheet';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { hikDroppedRows } from '@/lib/devices/hikvision';
+import { hikDroppedRows, hikHttpsOffered } from '@/lib/devices/hikvision';
 import { useDevicesError, useInvalidateDevices } from './kit';
 import { CopyRow, GuideStatus, guideValue } from './setup-guide';
 
@@ -68,16 +68,20 @@ export function HikSetupGuide({
     onError: (e) => toast.error(message(e)),
   });
 
+  // HTTPS on 443 only for a domain name: an IP address gets no public certificate.
+  const https = hikHttpsOffered(setup.host);
   const steps: ReactNode[] = device
     ? [
         t('step1'),
         t.rich('step2', { v: guideValue }),
         t.rich('step3', { host: setup.host, v: guideValue }),
-        t.rich('step4', {
-          https: String(HIK_HTTPS_PORT),
-          http: String(setup.port),
-          v: guideValue,
-        }),
+        https
+          ? t.rich('step4', {
+              https: String(HIK_HTTPS_PORT),
+              http: String(setup.port),
+              v: guideValue,
+            })
+          : t.rich('step4HttpOnly', { http: String(setup.port), v: guideValue }),
         t.rich('step5', { v: guideValue }),
         t('step6'),
         t.rich('step7', { v: guideValue }),
@@ -121,7 +125,13 @@ export function HikSetupGuide({
 
               <dl className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-2 rounded-lg border p-3">
                 <CopyRow label={tGuide('server')} text={setup.host} testId="hik-host" />
-                <CopyRow label={t('httpsPort')} text={String(HIK_HTTPS_PORT)} testId="hik-https" />
+                {https && (
+                  <CopyRow
+                    label={t('httpsPort')}
+                    text={String(HIK_HTTPS_PORT)}
+                    testId="hik-https"
+                  />
+                )}
                 <CopyRow label={t('httpPort')} text={String(setup.port)} testId="hik-http" />
                 {credentials && (
                   <>

@@ -252,6 +252,7 @@
       "step2": "<v>Configuration</v> → <v>Network</v> → <v>Network Service</v> → <v>HTTP(S)</v> → <v>HTTP Listening</v> খুলুন (কিছু ফার্মওয়্যারে: <v>Network</v> → <v>Advanced</v> → <v>HTTP Listening</v>)।",
       "step3": "ইভেন্ট অ্যালার্মের IP ঠিকানা বা ডোমেইন নামে লিখুন <v>{host}</v>, আর <v>URL</v>-এ ওপরের URL-টি।",
       "step4": "পোর্ট: পাতায় <v>HTTPS</v> থাকলে <v>{https}</v>, না থাকলে <v>HTTP</v>-সহ <v>{http}</v>।",
+      "step4HttpOnly": "পোর্ট: <v>HTTP</v>-সহ <v>{http}</v>। HTTPS-এর জন্য ডোমেইন নাম লাগে, আর এই ঠিকানাটি একটি IP।",
       "step5": "Authentication: <v>MD5digest</v>, ওপরের ইউজার নাম আর পাসওয়ার্ড দিয়ে। প্রোটোকল বা ফরম্যাট থাকলে <v>JSON</v> দিন (XML-ও চলে)।",
       "step6": "ছবি আপলোড বন্ধ রাখুন (থাকলে ছবির জন্য URL বেছে নিন): Jantrik কখনো ছবি রাখে না।",
       "step7": "<v>Configuration</v> → <v>System</v> → <v>System Settings</v> → <v>Time Settings</v> খুলুন: সময় অঞ্চল <v>GMT+06:00</v>, <v>NTP</v> চালু।",

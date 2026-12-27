@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hikDroppedRows, hikDroppedTotal } from './hikvision';
+import { hikDroppedRows, hikDroppedTotal, hikHttpsOffered, isIpHost } from './hikvision';
 
 describe('hikDroppedRows', () => {
   it('one row per code, the most first; unknown codes under OTHER', () => {
@@ -27,5 +27,14 @@ describe('hikDroppedRows', () => {
     expect(hikDroppedRows({})).toEqual([]);
     expect(hikDroppedTotal(null)).toBe(0);
     expect(hikDroppedTotal({ '5/21': 2, BAD_ID: 1 })).toBe(3);
+  });
+});
+
+describe('hikHttpsOffered', () => {
+  it('offers HTTPS on 443 only for a domain name (an IP gets no public certificate)', () => {
+    expect(hikHttpsOffered('device.jantrik.app')).toBe(true);
+    expect(hikHttpsOffered('203.0.113.7')).toBe(false);
+    expect(hikHttpsOffered('2001:db8::7')).toBe(false);
+    expect(isIpHost('device.jantrik.app')).toBe(false);
   });
 });

@@ -29,6 +29,17 @@ export function hikDroppedRows(dropped: Record<string, number> | null): HikDropp
   return rows.sort((a, b) => b.count - a.count || (a.code < b.code ? -1 : 1));
 }
 
+/** An IPv4 or IPv6 address, not a domain name (the setup guides' rules differ for these). */
+export const isIpHost = (host: string): boolean =>
+  /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
+
+/**
+ * Whether the Hikvision guide offers HTTPS on 443 (10b: Caddy serves the device host). Only for a
+ * domain name: an IP address gets no public certificate, so its terminals use HTTP on the
+ * receiver's port.
+ */
+export const hikHttpsOffered = (host: string): boolean => !isIpHost(host);
+
 /** All dropped events together, for the list's pill. */
 export const hikDroppedTotal = (dropped: Record<string, number> | null): number =>
   hikDroppedRows(dropped).reduce((sum, r) => sum + r.count, 0);

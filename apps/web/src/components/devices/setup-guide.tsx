@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/sheet';
 import type { Locale } from '@/i18n/config';
 import { guideAddresses } from '@/lib/devices/addresses';
+import { isIpHost } from '@/lib/devices/hikvision';
 import { cn } from '@/lib/utils';
 import { TrustState, useAddressTrust, useDeviceAddresses } from './addresses';
 import { Ascii, copyText, formatSeen } from './kit';
@@ -42,7 +43,7 @@ type GuideKey = HikWord | 'inactive' | 'waiting' | 'connected' | 'lastSeen' | 'n
 const isHikWord = (key: string): key is HikWord => (HIK_WORDS as readonly string[]).includes(key);
 
 /** An IPv4 or IPv6 address (the device's "domain name" switch stays off for these). */
-const isIpAddress = (host: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
+const isIpAddress = isIpHost;
 
 /** A value to type into the device: ASCII, monospace, easy to read off the screen. */
 export const guideValue = (chunks: ReactNode) => (

@@ -1445,14 +1445,15 @@ patterns already cover these. Nothing of a refusal is written to the database.
   register held back at the cutoff; it then waits for a person, as any hold-back does (no wrong
   absent SMS).
 - **The setup guide** (P2-10.12, Bangla and English, from the device's card): the address (the
-  receiver's host), HTTPS port 443 (fixed, P2-10.23; it works once 10b is deployed) and the HTTP
-  port (`INGEST_PUBLIC_PORT`), and while the secrets are shown, the URL, user name and password,
+  receiver's host), HTTPS port 443 (fixed, P2-10.23; it works once 10b is deployed; shown only when
+  the host is a domain name, since an IP address gets no public certificate) and the HTTP port
+  (`INGEST_PUBLIC_PORT`), and while the secrets are shown, the URL, user name and password,
   each with a copy button; then the steps on the terminal's web page:
   1. Connect the terminal to power and the institute's network, open its web page and sign in.
   2. **Configuration → Network → Network Service → HTTP(S) → HTTP Listening** (on some firmware
      **Network → Advanced → HTTP Listening**).
   3. The host as the event alarm IP address or domain name, and the URL.
-  4. Port 443 with HTTPS where offered, else the HTTP port with HTTP.
+  4. Port 443 with HTTPS where offered, else the HTTP port with HTTP (for an IP host: HTTP only).
   5. Authentication **MD5digest** with the user name and password; **JSON** where offered (XML
      works too).
   6. Picture upload off (or pictures as URL where offered).
