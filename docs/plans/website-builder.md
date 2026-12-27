@@ -146,7 +146,8 @@ The NOLOGIN role `jantrik_website` with `website_public(slug)` and `website_publ
 (definer functions, policies `TO jantrik_website`); `GET /public/website/:slug[/images/:id]`;
 hostnames, the wildcard certificate, Caddy, DNS and their `.env` lines (P2-8c.1, P2-8c.7); the
 WEBSITE module key (P2-8c.11); docs/exit.md (a site goes offline when access ends, P2-8c.10).
-Results by roll stay off (asked in phase2.md).
+Results by roll stay off (asked in phase2.md). The "students by class and gender" block comes
+with this phase (the owner, 27 Dec 2026), and the phase waits for the domain.
 
 ## Decisions added in the build (defaults; the owner confirms them with the PR)
 
@@ -193,6 +194,8 @@ Results by roll stay off (asked in phase2.md).
 
 ## Decisions added in phase 2a (defaults; the owner confirms them with the PR)
 
+Confirmed by the owner, 27 Dec 2026: P2-8c.21 to P2-8c.27 as built.
+
 - **P2-8c.21 Own pages in their own table.** Default: `website_own_pages`, not kind OWN in
   `website_pages` as the first plan said. `website_pages` then keeps its grants (no DELETE: a
   fixed page can never be deleted, by the database itself) and no grant, policy or column grant
@@ -238,6 +241,9 @@ Results by roll stay off (asked in phase2.md).
   becomes the shown pages' paths in order ('' for home). 2b stores this shape; phase 3 reads it.
 
 ## Decisions added in phase 2b (defaults; the owner confirms them with the PR)
+
+Confirmed by the owner, 27 Dec 2026: P2-8c.28 to P2-8c.34 as built, past publications staying
+out of the export.
 
 - **P2-8c.28 The publish state as append-only rows.** Default: `website_publications`, one row per
   publish (PUBLISH, with the snapshot) and per "take offline" (OFFLINE, no snapshot), numbered
@@ -292,6 +298,6 @@ Results by roll stay off (asked in phase2.md).
   hundred times would make every export of that institute fail; a JSON cell of megabytes is no
   use in a spreadsheet either. The published copies are the website's own text and settings,
   already exported from the draft tables (`website_settings`, `website_pages`, `website_posts`,
-  `website_people`, `website_own_pages`, `website_gallery_items`). Whether the export should also
-  carry past published versions (as files, say) is the owner's call. Left as is: republishing after
+  `website_people`, `website_own_pages`, `website_gallery_items`). The owner, 27 Dec 2026: the
+  export does not carry past published versions. Left as is: republishing after
   taking the site offline stores the same snapshot again, within the daily cap.

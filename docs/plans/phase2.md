@@ -2060,3 +2060,12 @@ default, the decision wins.
   allowed for terminals that cannot do HTTPS; the same host as ZKTeco (`device.<domain>`).
 - **A flaky test:** `payments-settle.e2e-spec.ts` takes "today" from the same clock as the server,
   so a CI run that crosses Dhaka midnight (18:00 UTC) no longer fails it (Tier A).
+
+## The owner's decisions of 27 Dec 2026
+
+- **8c, website builder:** phase 2 is approved as built: P2-8c.17 and P2-8c.21 to P2-8c.34,
+  including own pages in their own table, publishing as append-only rows, and no past
+  publications in the export (website-builder.md). The "students by class and gender" block comes
+  with phase 3, which waits for the domain.
+- **Next:** the remaining open items in plan order. Tier A and B merge on green CI with no
+  must-fix; Tier C goes to the owner as a draft.
