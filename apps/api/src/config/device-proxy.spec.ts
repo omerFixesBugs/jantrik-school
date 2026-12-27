@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import { describe, expect, it } from 'vitest';
@@ -161,5 +163,66 @@ describe("Caddy's logs carry no path and no request header (keys, codes, tokens)
     );
     // That is the only `log` anywhere: no site has an access log.
     expect(code(caddyfile).match(/^\s*log\b.*$/gm)).toEqual(['\tlog default {']);
+  });
+});
+
+/**
+ * What deploy/compose.sh says about a settings file. The file also holds a password that is too
+ * short, so the script always stops before it runs docker: only its own checks run.
+ */
+function composeShProblems(lines: string[]): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'jantrik-compose-sh-'));
+  try {
+    const file = path.join(dir, '.env.prod');
+    writeFileSync(file, [...lines, 'TOO_SHORT_PASSWORD=x', ''].join('\n'));
+    const run = spawnSync(
+      'sh',
+      [path.join(root, 'deploy/compose.sh').replaceAll('\\', '/'), 'config'],
+      {
+        env: { ...process.env, JANTRIK_ENV_FILE: file.replaceAll('\\', '/') },
+        encoding: 'utf8',
+      },
+    );
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.stderr).toContain('TOO_SHORT_PASSWORD is shorter than 24 characters');
+    return run.stderr;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe('compose.sh refuses a DEVICE_HOST that would stop Caddy (and the whole site with it)', () => {
+  const domains = (device: string) => [
+    'APP_DOMAIN=app.jantrik.test',
+    'PLATFORM_DOMAIN=platform.jantrik.test',
+    `DEVICE_HOST=${device}`,
+  ];
+
+  it("the app's or the platform's own name: two Caddy sites with one name", () => {
+    for (const device of [
+      'app.jantrik.test',
+      'APP.Jantrik.Test',
+      'app.jantrik.test.',
+      'platform.jantrik.test',
+      '"platform.jantrik.test"',
+    ]) {
+      expect(composeShProblems(domains(device)), device).toContain(
+        'DEVICE_HOST must be a name of its own',
+      );
+    }
+  });
+
+  it('a port or a path: Caddy would serve that port, or refuse the address', () => {
+    for (const device of ['device.jantrik.test:4080', 'device.jantrik.test/hik', '2001:db8::7']) {
+      expect(composeShProblems(domains(device)), device).toContain(
+        'DEVICE_HOST must be a host name or an IPv4 address',
+      );
+    }
+  });
+
+  it('a name of its own, or an IPv4 address, passes', () => {
+    for (const device of ['device.jantrik.test', 'DEVICE.jantrik.test', '203.0.113.10']) {
+      expect(composeShProblems(domains(device)), device).not.toContain('DEVICE_HOST');
+    }
   });
 });
