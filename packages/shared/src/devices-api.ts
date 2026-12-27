@@ -27,7 +27,7 @@ import type { StaffRole } from './staff.js';
 // and its review, unknown IDs and alerts; and the people screen: who has which device ID.
 // Module ATTENDANCE.
 
-export const DEVICE_BRANDS = ['ZKTECO'] as const;
+export const DEVICE_BRANDS = ['ZKTECO', 'HIKVISION'] as const;
 export type DeviceBrand = (typeof DEVICE_BRANDS)[number];
 
 export const DEVICE_COMMAND_KINDS = ['USER_UPSERT', 'USER_DELETE'] as const;
@@ -57,9 +57,11 @@ const gateSchema = z
   .transform((v) => v || null);
 
 /**
- * POST /attendance/devices. A terminal (the default kind) needs `serialNo`: its serial number, or
- * null for a device without ADMS, whose punches come from log files (docs/devices.md → Importing a
- * log file); the receiver can never reach it. A card kiosk (`kind: 'KIOSK'`) has a name, a gate
+ * POST /attendance/devices. A ZKTeco terminal (the default kind and brand) needs `serialNo`: its
+ * serial number, or null for a device without ADMS, whose punches come from log files
+ * (docs/devices.md → Importing a log file); the receiver can never reach it. A Hikvision terminal
+ * (`brand: 'HIKVISION'`) has none (one sent is refused): it gets a key, a user name and a password
+ * instead, answered once (`CreatedDevice.hik`). A card kiosk (`kind: 'KIOSK'`) has a name, a gate
  * and a direction, no serial number and no brand: one sent with it is refused (a null serial
  * number or none left out is fine). Its row keeps the brand column's default (ZKTECO), unused.
  */
@@ -72,8 +74,12 @@ export const createDeviceSchema = z
     gate: gateSchema.optional().transform((v) => v ?? null),
     direction: z.enum(DEVICE_DIRECTIONS),
   })
-  .refine((v) => v.kind === 'KIOSK' || v.serialNo !== undefined, {
+  .refine((v) => v.kind === 'KIOSK' || v.brand === 'HIKVISION' || v.serialNo !== undefined, {
     message: 'A serial number, or null for a device without ADMS',
+    path: ['serialNo'],
+  })
+  .refine((v) => v.brand !== 'HIKVISION' || v.serialNo == null, {
+    message: 'A Hikvision terminal has no serial number',
     path: ['serialNo'],
   })
   .refine((v) => v.kind === 'TERMINAL' || v.serialNo == null, {
@@ -97,7 +103,7 @@ export const updateDeviceSchema = z.object({
   isActive: z.boolean().optional(),
   /**
    * null: no ADMS (file import only); allowed while the device has never connected. A card kiosk
-   * never has one (422 KIOSK_NO_SERIAL).
+   * and a Hikvision terminal never have one (422 KIOSK_NO_SERIAL, HIK_NO_SERIAL).
    */
   serialNo: deviceSerialSchema.nullable().optional(),
 });
@@ -246,10 +252,33 @@ export interface DeviceView {
   lastFloodDropped: number | null;
   /** Addresses the device called from that nobody has trusted. */
   untrustedAddresses: number;
+  /**
+   * A Hikvision terminal: the events it sent that were dropped, per code, since it was added
+   * (`5/21`, `BAD_ID`, `BAD_TIME`, `UNREADABLE`, `event:<type>`, `OTHER`; P2-10.19). Null for
+   * any other device.
+   */
+  hikDropped: Record<string, number> | null;
   createdAt: string;
 }
 
-/** GET /attendance/devices: the devices and what the setup guide tells a device. */
+/**
+ * A Hikvision terminal's key, digest user name and password: answered once, when it is added or
+ * gets a new key, and never again (Jantrik keeps only their hashes). The terminal's URL is
+ * `hikPath(key)`.
+ */
+export interface HikCredentials {
+  key: string;
+  user: string;
+  password: string;
+}
+
+/** POST /attendance/devices: the device, and a Hikvision terminal's credentials (once). */
+export type CreatedDevice = DeviceView & { hik?: HikCredentials };
+
+/**
+ * GET /attendance/devices: the devices and what the setup guide tells a device: the receiver's
+ * public host and its plain-HTTP port (a Hikvision terminal's HTTPS port is HIK_HTTPS_PORT).
+ */
 export interface DeviceList {
   devices: DeviceView[];
   setup: { host: string; port: number };

@@ -140,7 +140,8 @@ export function Ascii({
 
 /**
  * Online, offline for how long, not connected yet, or switched off: icon and words. A card kiosk
- * is never offline in red: "not open now" or "not opened yet" (`deviceStateShown`).
+ * is never offline in red: "not open now" or "not opened yet"; nor a Hikvision terminal: "no event
+ * lately" (`deviceStateShown`).
  */
 export function DeviceStatePill({ device }: { device: DeviceView }) {
   const t = useTranslations('devices.devices.state');
@@ -183,6 +184,13 @@ export function DeviceStatePill({ device }: { device: DeviceView }) {
         <Pill tone={tone}>
           <MonitorOffIcon aria-hidden className="size-3.5" />
           {t(shown)}
+        </Pill>
+      );
+    case 'HIK_QUIET':
+      return (
+        <Pill tone={tone}>
+          <WifiIcon aria-hidden className="size-3.5" />
+          {t('HIK_QUIET')}
         </Pill>
       );
   }

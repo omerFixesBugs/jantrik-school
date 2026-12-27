@@ -33,7 +33,8 @@ const seconds = (hhmm: string): number => {
  * alert but the last; a card kiosk only FLOOD, HELD (its taps go through the same per-minute cap)
  * and KIOSK_LOCKED (a kiosk login of it locked for unknown cards within the last day, 9c), never
  * OFFLINE: it is closed after the gate hours (the owner's answer of 22 Dec), and it has no
- * addresses or clock. A file-import terminal gets none.
+ * addresses or clock. A Hikvision terminal gets NEW_IP, FLOOD, HELD and CLOCK, not OFFLINE until
+ * its heartbeats are confirmed on a real terminal (P2-10.21). A file-import terminal gets none.
  */
 @Injectable()
 export class DeviceAlertsService {
@@ -48,13 +49,15 @@ export class DeviceAlertsService {
   async alerts(): Promise<DeviceAlert[]> {
     const tx = this.db.tx;
     const now = this.clock.now();
-    // Devices that connect: ADMS terminals and card kiosks (a file-import terminal never calls).
+    // Devices that connect: ADMS terminals, Hikvision terminals and card kiosks (a file-import
+    // terminal never calls).
     const devices = await tx.attendanceDevice.findMany({
-      where: { isActive: true, OR: [ADMS_DEVICES, { kind: 'KIOSK' }] },
+      where: { isActive: true, OR: [ADMS_DEVICES, { brand: 'HIKVISION' }, { kind: 'KIOSK' }] },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: {
         id: true,
         kind: true,
+        brand: true,
         name: true,
         lastSeenAt: true,
         createdAt: true,
@@ -70,7 +73,7 @@ export class DeviceAlertsService {
 
     if (await this.watchingForOffline(now)) {
       for (const d of devices) {
-        if (d.kind === 'KIOSK') continue;
+        if (d.kind === 'KIOSK' || d.brand === 'HIKVISION') continue;
         const state = deviceState(d.lastSeenAt, now, true);
         const since = d.lastSeenAt ?? d.createdAt;
         if (state === 'ONLINE' || state === 'INACTIVE') continue;

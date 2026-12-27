@@ -33,8 +33,8 @@ the template.
 | `jantrik_search`       | Owner of `search_student_ids()`                                  | Same rules as `jantrik_auth`, with SELECT-only `TO jantrik_search` policies on students, guardians, student_guardians. See "Student search" below.                                                                                                                                                                                                                                                                                                                                 |
 | `jantrik_platform`     | Owner of the `platform_*` functions (Jantrik's own admins)       | Same rules as `jantrik_auth`. Grants on the platform tables and explicit `TO jantrik_platform` policies for institute metadata only (and support tickets, which the institute writes to Jantrik), never student/guardian/attendance rows. See [platform.md](platform.md).                                                                                                                                                                                                          |
 | `jantrik_platform_app` | The API's platform module (`DATABASE_PLATFORM_URL`)              | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the `platform_*` functions (`jantrik_app` has none), and that is all it has: not a member of `jantrik_app`, no table grants, so it never reads an institute's rows.                                                                                                                                                                                                                               |
-| `jantrik_ingest`       | Owner of the `ingest_*` functions (the ZKTeco device receiver)   | Same rules as `jantrik_auth`, with `TO jantrik_ingest` policies on the device tables and by column on tenants, modules and attendance settings. See "Devices (step 11)" below.                                                                                                                                                                                                                                                                                                     |
-| `jantrik_ingest_app`   | The device receiver (`DATABASE_INGEST_URL`)                      | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the four `ingest_*` functions (`jantrik_app` has none), and that is all it has: a member of no role, no table, column or sequence grants. Its statements stop after 5 s (`statement_timeout`, decision #79): set on the role and sent by the receiver's pool.                                                                                                                                     |
+| `jantrik_ingest`       | Owner of the `ingest_*` functions (the device receiver)          | Same rules as `jantrik_auth`, with `TO jantrik_ingest` policies on the device tables and by column on tenants, modules and attendance settings. See "Devices (step 11)" below.                                                                                                                                                                                                                                                                                                     |
+| `jantrik_ingest_app`   | The device receiver (`DATABASE_INGEST_URL`)                      | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the six `ingest_*` functions (`jantrik_app` has none), and that is all it has: a member of no role, no table, column or sequence grants. Its statements stop after 5 s (`statement_timeout`, decision #79): set on the role and sent by the receiver's pool.                                                                                                                                      |
 | `jantrik_admission`    | Owner of the `admission_*` functions (the public admission form) | Same rules as `jantrik_auth`, with `TO jantrik_admission` policies and column grants on tenants, institute profiles, years, classes, groups and the admission tables only (pinned by `schema-safety.test.ts`). `jantrik_app` may run its three functions but is **not** a member. Sprint 1 P3b.                                                                                                                                                                                    |
 | `jantrik_payments`     | Owner of `payment_signal_record` (the gateway's return and IPN)  | Same rules as `jantrik_auth`, with `TO jantrik_payments` policies and column grants on `tenants (id, slug)`, `payment_intents (tenant_id, id, student_id, tran_id)` (read) and RETURN/IPN rows of `payment_gateway_events` (insert) only, and may run `app_verified_context()` (an INSERT checks the `tenant_isolation` policy too; it answers "no institute") (pinned by `schema-safety.test.ts`). `jantrik_app` may run its one function but is **not** a member. Sprint 1 P7a2. |
 | `jantrik_verify`       | Owner of `document_verify` (the public document verification)    | Same rules as `jantrik_auth`, with `TO jantrik_verify` SELECT policies and column grants on `issued_documents` (the public columns, the kind, student, hash and revocation time), `tenants (id, name, status)`, `students (tenant_id, id, status, deleted_at)` and `exit_document_codes` only, and EXECUTE on `document_validity` (pinned by `schema-safety.test.ts`). `jantrik_app` may run its one function but is **not** a member. Sprint 1 P9a.                               |
@@ -677,7 +677,8 @@ composite keys, every foreign key `ON UPDATE RESTRICT`), migration `202610290000
   on untrusted source addresses only (policy `ingest_delete`, to make room for new ones, and its
   RESTRICTIVE twin `ingest_delete_untrusted_only`, so no other policy, such as
   `tenant_isolation` inside a tenant context, can widen it).
-  `jantrik_ingest_app` has schema USAGE and EXECUTE on the four functions, nothing else.
+  `jantrik_ingest_app` has schema USAGE and EXECUTE on the four functions (six with the
+  Hikvision pair, below), nothing else.
 - **The `ingest_*` family** (migrations `20261029000100_devices_ingest_functions`,
   `20261029000200_devices_ingest_trust` and `20261029000300_devices_ingest_trust_hardening`).
   Those policies see every institute, so each function takes the device's serial number (never a
@@ -824,9 +825,42 @@ updated_at)` only, **no DELETE** (a revoked login keeps its row); `jantrik_inges
     (which switching the kiosk off and revoking a login take too): otherwise 42501
     `KIOSK_LOGIN_REFUSED`. A job's context, or none: 42501 `KIOSK_NO_CONTEXT`. The rest of 9a's
     bodies is unchanged.
+- **Hikvision receiver, 10a** (phase 2 item 10, Tier C, [devices.md](devices.md) → Hikvision
+  terminals; migrations `20261227103847_device_brand_hikvision`, the enum value in its own
+  migration, and `20261227104000_hikvision_receiver`).
+  - **`device_brand`** gained `HIKVISION`. **`attendance_devices`** gained `hik_key_hash` (the
+    SHA-256 of the terminal's key, `^[0-9a-f]{64}$`, unique), `hik_user` (the digest user name,
+    `^[a-z0-9]{4,32}$`), `hik_digest_ha1` (MD5(user:Jantrik:password), `^[0-9a-f]{32}$`) and
+    `hik_dropped` (jsonb object, default `{}`: dropped events per code). CHECK
+    `attendance_devices_hik`: a HIKVISION row has the three credentials, a `TERMINAL` kind and no
+    serial number; any other row has none of them; `attendance_devices_hik_forms` and
+    `attendance_devices_hik_dropped` the forms.
+  - **Column grants.** `jantrik_app` lost its table-wide SELECT on `attendance_devices` for a
+    column list without `hik_key_hash` and `hik_digest_ha1` (as `users.password_hash`), and the
+    Prisma client omits both (`CLIENT_OMIT`; `AttendanceDeviceRow` is the row type without
+    them). It may UPDATE the three credential columns (a new key) but never read two of them.
+    `jantrik_ingest` may UPDATE `hik_dropped`. Exit: both hashes are left out
+    (`src/exit/tables.ts`).
+  - **`ingest_hik_resolve(key_hash, user, nonce, nc, cnonce, ha2, response, ip, now)`** and
+    **`ingest_hik_store_events(…, ip, now, rows, dropped, clock_samples, clock_offset)`**:
+    `SECURITY DEFINER`, owned by `jantrik_ingest`, pinned, EXECUTE for `jantrik_ingest_app` only
+    (named `ingest_hik_*`, so the isolation spec and `schema-safety.test.ts` cover them). Both
+    find the device by its key's hash and check the digest response themselves, with `md5()`
+    against the stored HA1, so HA1 never leaves the database: `UNKNOWN` (no such key, a form
+    that is not one, and a dummy `md5()` so both cost the same) and `DIGEST` (wrong user name or
+    response) before the row lock; then, on the locked row, `INACTIVE`, `INSTITUTE_INACTIVE`,
+    `MODULE_OFF`. The receiver checks the nonce (Redis) and that the digest's `uri` is the
+    request's own path. The resolve returns what `ingest_resolve` returns (no stamp), and records
+    `last_seen_at`, `last_ip` and the address with the same first-contact trust and 50-address cap
+    (helper `ingest_hik_find_device_at`). The store takes at most 100 rows
+    (`INGEST_TOO_MANY_ROWS`; not an array: `INGEST_BAD_ROWS`) and a dropped map of at most 16
+    codes `^[A-Za-z0-9/_:-]{1,40}$`, each 1 to 100 000 (`INGEST_BAD_DROPPED`), stores the rows as
+    `ingest_store_punches` does (dedupe, `NEW_IP`, the cap, the clock) and adds the dropped
+    counts to `hik_dropped`, a new code only while it has fewer than 48, else under `OTHER`. A
+    ZKTeco serial number can never reach a Hikvision row, nor a key a ZKTeco row.
 - Tests: `packages/db/test/devices-rls.test.ts`, `ingest-functions.test.ts`,
   `device-log-import.test.ts`, `kiosk-punches.test.ts`, `kiosk-credentials-rls.test.ts`,
-  `kiosk-context.test.ts`, `kiosk-login-idle.test.ts`; the
+  `kiosk-context.test.ts`, `kiosk-login-idle.test.ts`, `hik-functions.test.ts`; the
   table list and the ingest checks in `schema-safety.test.ts`.
 
 ### Staff attendance (step 11)

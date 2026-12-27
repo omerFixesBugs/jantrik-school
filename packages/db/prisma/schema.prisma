@@ -4083,8 +4083,11 @@ model ExamResult {
 // through the ingest_* functions (owned by jantrik_ingest, with its own `TO jantrik_ingest`
 // policies); see docs/database.md → Devices.
 
+/// ZKTECO: ADMS (the serial number) or a log file. HIKVISION: ISAPI event push to /hik/<key>
+/// with digest authentication (phase 2 item 10), no serial number.
 enum DeviceBrand {
   ZKTECO
+  HIKVISION
 
   @@map("device_brand")
 }
@@ -4190,6 +4193,18 @@ model AttendanceDevice {
   /// The last minute with more than 5 × the per-minute cap, and how many punches were dropped.
   lastFloodAt      DateTime?       @map("last_flood_at") @db.Timestamptz(3)
   lastFloodDropped Int?            @map("last_flood_dropped")
+  /// HIKVISION only (CHECK): the SHA-256 (hex) of the key in its URL `/hik/<key>`. Unique across
+  /// institutes. The app login may write it (a new key) but not read it (column grants; omitted
+  /// by every client, CLIENT_OMIT); only the receiver's ingest_hik_* functions read it.
+  hikKeyHash       String?         @unique @map("hik_key_hash")
+  /// HIKVISION only: the digest user name Jantrik made (not a secret: it travels in every request).
+  hikUser          String?         @map("hik_user")
+  /// HIKVISION only: MD5(user:realm:password), as the app wrote it with a new key. Never read by
+  /// the app login (as hik_key_hash); the ingest_hik_* functions check a digest with it.
+  hikDigestHa1     String?         @map("hik_digest_ha1")
+  /// HIKVISION: events dropped since it was added, per code (`{"5/21": 3, "BAD_ID": 1}`), written
+  /// by the receiver only (P2-10.19).
+  hikDropped       Json            @default("{}") @map("hik_dropped") @db.JsonB
   createdById      String?         @map("created_by_id") @db.Uuid
   updatedById      String?         @map("updated_by_id") @db.Uuid
   createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)

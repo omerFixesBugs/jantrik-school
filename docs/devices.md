@@ -5,7 +5,8 @@ student's punches give their arrival time, the day's register at the cutoff and 
 and exit SMS; a staff member's give their in and out times. Module `ATTENDANCE` (no separate
 module). Built in step 11; the approved plan is [plans/step-11.md](plans/step-11.md), open
 decisions are [decisions-pending.md](decisions-pending.md) #39 onwards, later work is in
-[backlog.md](backlog.md).
+[backlog.md](backlog.md). Hikvision face and card terminals post their access events to the same
+receiver (phase 2 item 10a, below, "Hikvision terminals").
 
 No real device has been tested yet: everything was built against the simulator. See
 "Verify on the real device" at the end.
@@ -41,6 +42,9 @@ API devices worker ── TenantJobRunner.run(tenantId) ◀───────
 - A card kiosk (a device of kind KIOSK, no serial number) never talks to the receiver either: its
   page sends the taps to the API, which stores them as the kiosk's punches under the operator's
   signed request context and queues the same job (below, "Card kiosk").
+- A Hikvision terminal (no serial number) posts each event to `/hik/<key>` on the receiver, with
+  digest authentication; the key's hash takes the serial number's place in the database's
+  answer, and the same job follows (below, "Hikvision terminals").
 
 ## Where the code lives
 
@@ -49,7 +53,9 @@ API devices worker ── TenantJobRunner.run(tenantId) ◀───────
   [`ingest-main.ts`](../apps/api/src/ingest-main.ts) in production or by the API's
   [`api.bootstrap.ts`](../apps/api/src/api.bootstrap.ts) in development. The API loads the
   receiver's code only when it runs it (`INGEST_IN_PROCESS`): importing it validates the
-  receiver's environment, which a production API does not have.
+  receiver's environment, which a production API does not have. Hikvision terminals:
+  `hik.controller.ts`, `hik.service.ts`, `hik-digest.ts` (the digest header and challenge),
+  `hik-body.ts` (the body stream and its parts).
 - **Devices, the punch feed, reviews, alerts, device IDs, processing, the cutoff, retention, the
   card kiosk's API:** [`apps/api/src/devices`](../apps/api/src/devices). Arrivals from punches (take screen, today
   report, cutoff):
@@ -62,14 +68,19 @@ API devices worker ── TenantJobRunner.run(tenantId) ◀───────
   [`device-log.ts`](../packages/shared/src/device-log.ts) (reading a device log file, its rows'
   groups),
   [`person-cards.ts`](../packages/shared/src/person-cards.ts) (card numbers, the cards CSV),
-  [`staff-attendance.ts`](../packages/shared/src/staff-attendance.ts) (staff day and month).
+  [`staff-attendance.ts`](../packages/shared/src/staff-attendance.ts) (staff day and month),
+  [`hikvision.ts`](../packages/shared/src/hikvision.ts) (a Hikvision event: which count, the
+  ID, the time, the verify mode and the direction).
   Request and response shapes:
   [`devices-api.ts`](../packages/shared/src/devices-api.ts),
   [`staff-attendance-api.ts`](../packages/shared/src/staff-attendance-api.ts).
-- **The simulator:** [`packages/device-sim`](../packages/device-sim).
+- **The simulator:** [`packages/device-sim`](../packages/device-sim) (a Hikvision terminal:
+  `src/hikvision.ts`).
 - **Tables, roles, the ingest functions:** migrations `20261029000000_devices` to
   `20261029020000_staff_attendance` in
-  [`packages/db/prisma/migrations`](../packages/db/prisma/migrations); described in
+  [`packages/db/prisma/migrations`](../packages/db/prisma/migrations), and
+  `20261227103847_device_brand_hikvision` and `20261227104000_hikvision_receiver` for Hikvision
+  terminals; described in
   [database.md](database.md) → Devices and Staff attendance.
 - **Screens:** [`/attendance/devices`](<../apps/web/src/app/(app)/attendance/devices>) (devices,
   setup guide, live feed, alerts, addresses), its `people` page (device IDs) and its `import`
@@ -157,6 +168,38 @@ Nothing secret travels on the link: no tokens, and no names except the ones on t
 screen. Hikvision terminals can use HTTPS on 443 through Caddy (below, "HTTPS through Caddy");
 ZKTeco devices speak plain HTTP to the receiver's port.
 
+### What a Hikvision key and password prove
+
+A Hikvision terminal is named by a secret instead of a serial number (P2-10.3, P2-10.14): the key
+in its URL (`/hik/<key>`, 128 random bits) picks the device, and HTTP Digest (MD5, `qop="auth"`,
+realm `Jantrik`) with a user name and password Jantrik made proves the caller knows the password
+without sending it. Details: below, "Hikvision terminals".
+
+- **The key alone, or the password alone, gives nothing:** every request needs both. Someone who
+  has both (from the terminal's own web page, say) can post as the terminal from anywhere; then
+  the serial number's defences above apply (`NEW_IP`, no SMS from an untrusted address, the
+  limits), and "new key" replaces all three at once.
+- **Stored: only hashes.** The key's SHA-256 (a 128-bit random key cannot be guessed back) and
+  HA1 = MD5(user:Jantrik:password), which answers any challenge as the password would, so it is
+  kept like one: the app's login cannot read either column, the Prisma client omits them, the
+  exit export leaves them out, no log or audit carries them, and only the receiver's two definer
+  functions read them, checking the response with Postgres `md5()`, so HA1 never leaves the
+  database ([database.md](database.md) → Devices). The password is 16 random letters and digits,
+  far beyond an offline search of a captured response.
+- **No replay.** A nonce lives 2 minutes, is bound to the key it was issued for, and each use must
+  raise its `nc` (Redis, no `.env` secret). A captured request cannot be sent again. The `nc`
+  moves only once the database has accepted the response, so someone reading the traffic cannot
+  push it up with a made-up response and lock the terminal out of its nonce; a replay gets a
+  fresh nonce and is not counted, so a terminal that reuses an `nc` never gets its address (and
+  the institute's other devices behind it) braked.
+- **Not covered: the body.** `qop="auth"` signs the method and path, not the body: over plain HTTP
+  (port 4080) someone on the network path who holds back the terminal's request can send its
+  authorization once with another body. HTTPS on 443 (10b) closes this; the source-address trust
+  still applies either way.
+- **An outsider learns nothing from the answers:** a wrong key and a wrong password get the same
+  401, after the same drain and one database call each (P2-10.16); only the log line tells them
+  apart. A key's form that cannot be one gets 404, as an unknown path.
+
 ### The receiver, its process and its database login
 
 - **Own process.** `node apps/api/dist/ingest-main.js` in production; inside the API process in
@@ -173,10 +216,12 @@ ZKTeco devices speak plain HTTP to the receiver's port.
   `INGEST_PUBLIC_HOST` and `INGEST_PUBLIC_PORT` belong to the API, which refuses to start in
   production without the host (or with localhost or 0.0.0.0).
 - **Own login.** `DATABASE_INGEST_URL` logs in as `jantrik_ingest_app`, which can read no table
-  and run only four `SECURITY DEFINER` functions owned by `jantrik_ingest`: `ingest_resolve`,
-  `ingest_store_punches`, `ingest_take_commands` and `ingest_command_results`. None takes a
-  tenant or device id: each takes the serial number, finds and locks the device itself, and
-  scopes every query by that device. Details: [database.md](database.md) → Devices.
+  and run only six `SECURITY DEFINER` functions owned by `jantrik_ingest`: `ingest_resolve`,
+  `ingest_store_punches`, `ingest_take_commands`, `ingest_command_results`, and for Hikvision
+  terminals `ingest_hik_resolve` and `ingest_hik_store_events`. None takes a tenant or device
+  id: each takes the serial number (a Hikvision one: the key's hash and the digest's fields),
+  finds and locks the device itself, and scopes every query by that device. Details:
+  [database.md](database.md) → Devices.
 - **Own Redis user.** In production the receiver logs in to Redis as `jantrik_ingest` (and
   refuses any other user): its own keys (`ingest:*`, `rl:ingest-*`) and the `devices` queue only,
   no Pub/Sub, no dangerous, SCRIPT or FUNCTION commands and no listing of the keyspace, so code run
@@ -226,6 +271,12 @@ device are never stored, queued or logged.
   without the institute's context), every Redis key (BullMQ jobs included) and everything logged
   (Nest logger and `console`, Buffers included), in plain, base64 and hex. Planted leaks prove the
   search works.
+- A Hikvision event: only the person's ID, the time, the event codes and `attendanceStatus` are
+  read; names, card numbers, temperatures, picture URLs and pictures are never read (a picture
+  part is drained unseen). The same test in
+  [`devices-ingest-hik.e2e-spec.ts`](../apps/api/test/devices-ingest-hik.e2e-spec.ts) posts them
+  with a sentinel, in JSON, XML and multipart with a picture, and also looks for the terminal's
+  key and password everywhere (the shared search: `test/support/leaks.ts`).
 
 ### Limits
 
@@ -267,6 +318,10 @@ body limits follow. Counts are per minute unless shown, kept in Redis, and confi
   below). In production the receiver refuses anything but `false` or exact addresses: with
   `true`, a hop count or a range, a direct caller could claim any address, including a
   school's trusted one. The default `false` is right when devices connect directly.
+- **Hikvision terminals** share the first two checks (one count per address and one refusal
+  brake for both brands), then have the same limits per key instead of per serial number, with
+  the digest's checks between them (below, "Hikvision terminals → The endpoint"); a body is
+  capped at `INGEST_MAX_DRAIN_BYTES` (413 past it), its event part at 64 KB.
 
 ### Source addresses and trust
 
@@ -353,11 +408,14 @@ only redirects to HTTPS).
 ### Alerts
 
 On the devices screen and the owner's and admin's dashboard, for active devices
-(`GET /attendance/devices/alerts`; ADMS devices, and a card kiosk for FLOOD and HELD only):
+(`GET /attendance/devices/alerts`; ADMS devices, a Hikvision terminal for all but OFFLINE, and a
+card kiosk for FLOOD and HELD only):
 
 - **OFFLINE:** not seen (or never connected) for more than 10 minutes, on a working day, from an
   hour before the earliest start (any active shift's, or "school starts at") until the staff
-  office end. Never for a card kiosk (it is closed after the gate hours).
+  office end. Never for a card kiosk (it is closed after the gate hours), nor for a Hikvision
+  terminal until we know it sends heartbeats in listening mode (P2-10.21): a quiet one is not
+  necessarily off, so its pill says "No event lately" (grey) rather than "Offline".
 - **NEW_IP:** an untrusted address that sent punches in the last 7 days, with "trust".
 - **FLOOD:** punches dropped in the last 24 hours.
 - **HELD:** unreviewed `BURST` punches of the last 7 days.
@@ -592,12 +650,12 @@ hand.
   has passed, each in its own transaction, and writes the register (`closeDecision`) unless it
   holds it back:
 
-  | State              | Why                                                                                                                                                                                |
-  | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | `DEVICE_OFFLINE`   | no active device called in the last 15 minutes                                                                                                                                     |
-  | `NOT_ON_DEVICE`    | an active student of the section cannot punch: no ID, or no add for their ID confirmed on any active device, and no active card while an active kiosk exists (below, "Card kiosk") |
-  | `TOO_MANY_MISSING` | more than half of the section's active students have no arrival                                                                                                                    |
-  | `AUTO_CLOSE_ENDED` | an hour or more has passed since the cutoff: from then on it waits for a person (no surprise absent SMS at noon)                                                                   |
+  | State              | Why                                                                                                                                                                                                                                                        |
+  | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `DEVICE_OFFLINE`   | no active device called in the last 15 minutes                                                                                                                                                                                                             |
+  | `NOT_ON_DEVICE`    | an active student of the section cannot punch: no ID, or no add for their ID confirmed on any active device, no active card while an active kiosk exists (below, "Card kiosk"), and no recent punch on a Hikvision terminal (below, "Hikvision terminals") |
+  | `TOO_MANY_MISSING` | more than half of the section's active students have no arrival                                                                                                                                                                                            |
+  | `AUTO_CLOSE_ENDED` | an hour or more has passed since the cutoff: from then on it waits for a person (no surprise absent SMS at noon)                                                                                                                                           |
 
   While held back, the today page says why (with the count for `NOT_ON_DEVICE`); it rechecks
   every minute until an hour after the cutoff. Before the cutoff it shows `BEFORE_CUTOFF`, and
@@ -1267,6 +1325,188 @@ kiosk's taps.
 
 Rules, refusals and tests: [database.md](database.md) → Devices → Card-punch kiosk.
 
+## Hikvision terminals
+
+Phase 2 item 10a (the plan and its decisions P2-10.1 to P2-10.23:
+[plans/phase2.md → Item 10](plans/phase2.md#item-10-hikvision-access-control-terminals-isapi-event-push)).
+A Hikvision face or card terminal posts each access event to the receiver (ISAPI "HTTP
+Listening"); Jantrik keeps who, when and how as a punch of that device in `device_punches`, so
+everything after storing (processing, SMS, registers, staff days, reviews, retention) is the
+ZKTeco path, unchanged. **Not yet tried on a real terminal:** built from Hikvision's ISAPI guide,
+one terminal's manual and third-party reports, against the simulator's Hikvision mode. HTTPS on
+443 comes with 10b (Caddy, a deploy change); until it is deployed, terminals use plain HTTP on
+the receiver's port.
+
+### The device and its secrets
+
+- **Added** on the devices screen as "Hikvision terminal" (`POST /attendance/devices` with
+  `kind: TERMINAL`, `brand: HIKVISION`): a name, gate and direction, never a serial number (400
+  when one is sent; a later edit that adds one: 422 `HIK_NO_SERIAL`).
+- **Three secrets, shown once** (P2-10.3, P2-10.14): the key in the URL (`/hik/<key>`: 128 random
+  bits, 22 base64url characters), a digest user name (`jt` and 8 lower-case letters and digits)
+  and a password (16 letters and digits, at least one of each case and one digit). The create
+  answer carries them as `hik` (`Cache-Control: no-store`); the setup guide shows them with copy
+  buttons and a "copy these now" warning until it closes. Only the key's SHA-256, the user name
+  and HA1 are kept (above, "What a Hikvision key and password prove").
+- **New key** (`POST /attendance/devices/:id/hik-key`, OWNER or ADMIN, `no-store`; 409
+  `NOT_HIKVISION` for any other device), from the guide's "New key" button with a confirmation:
+  a new key, user name and password together, shown once (P2-10.17). The old key stops at once.
+  The device keeps its row, addresses, punches and counts.
+- **Audited** as the device's CREATE with `{hikKey: 'issued'}` and UPDATE with
+  `{hikKey: 'replaced'}`; never the secrets or their hashes.
+- **No commands** (P2-10.9, P2-10.21): "send to devices" answers 409 `NO_ADMS` ("A Hikvision
+  terminal gets no commands") and the people screen does not offer it. People are added on the
+  terminal (or with Hikvision's software) with **Employee ID** = their Jantrik device ID (the
+  people screen's CSV has them all).
+
+### The endpoint
+
+`POST /hik/<key>` on the receiver (port `INGEST_PORT`); `GET /hik/<key>` too, which has no body
+and only marks the terminal seen. Digest per RFC 7616: realm `Jantrik`, `qop="auth"`, MD5 only,
+and the digest's `uri` must be the request's own path. The order of checks (P2-10.16; the first
+that fails answers):
+
+1. requests from the address (429), shared with ZKTeco (above, "Limits");
+2. the brake on an address with 30 refusals in 10 minutes (429, no database call), shared too;
+3. the key's form (22 base64url characters), else 404, not counted;
+4. one key from one address (`INGEST_PER_DEVICE_PER_MIN`, 429);
+5. no `Authorization: Digest`: the body drained, then 401 with a challenge, not counted (every
+   exchange starts so, and a terminal set to no authentication never gets further: P2-10.18); a
+   malformed one (realm, qop, algorithm, uri, user name or nonce form): the same, counted as a
+   refusal (`AUTH_MALFORMED`);
+6. the nonce: unknown, expired or issued for another key, or an `nc` not above the last one
+   accepted with it (a replay) → 401 with a fresh nonce and `stale=true`, not counted (read
+   only: the `nc` moves at 8); the same for a (nonce, `nc`, response) already seen: each is
+   reserved just before the database call (`ingest:hik-use:<hash>`, 2 minutes, only a hash of
+   the three), so two copies of one request sent at once reach the database once, and a forged
+   response with the same nonce and `nc` (another tuple) cannot block the real one;
+7. the untrusted budget's early check (as ZKTeco's, by key: `INGEST_PER_DEVICE_ALL_PER_MIN`);
+8. `ingest_hik_resolve`: an unknown key (`UNKNOWN`) and a wrong user name or response
+   (`DIGEST`) get the same drained 401 with a fresh nonce; only a response it accepted raises
+   the nonce's `nc` (a request that lost the race for that `nc` is a replay, as at 6, and is
+   charged to the untrusted budget like any call from an untrusted address); the right
+   password but the device switched off, the institute not active or attendance off get 403;
+   all are counted;
+9. the untrusted budget, charged for an address the device does not trust;
+10. the body (below).
+
+**Nonces** (P2-10.15): 128 random bits with each 401, kept 2 minutes in Redis as a sorted set
+`ingest:hik-nonce:<nonce>` with `k:<keyId>` (the key it was issued for) and `nc` (the highest
+`nc` accepted with it). A nonce may serve several requests, each with a strictly greater `nc`:
+checked by reading before the database call, raised only after the database accepted the
+response (`ZADD XX GT CH`: no script; `XX` never brings an expired nonce back).
+
+**Answers** (P2-10.22), plain text as ZKTeco's: `200 OK`; 401 with
+`WWW-Authenticate: Digest realm="Jantrik", qop="auth", nonce="…", algorithm=MD5` (and
+`stale=true`); 403; 404; 413; 429 with `Retry-After`. A 401 comes after the body is drained, so
+the terminal can answer on the same connection; 403, 404 and 429 are sent before the body is
+read and close the connection, and so does a 413.
+
+**In Redis and the logs** a key is named by `keyId`, the first 16 hex digits of its SHA-256,
+never by the key: `rl:ingest-hik:<keyId>:<address>`, `rl:ingest-hik:<keyId>:untrusted`,
+`ingest:trusted:hik-<keyId>:<address>`, `ingest:refused-log:hik-<keyId>` (one log line per key
+per 10 minutes, `device refused: hik <keyId> (<reason>) from <address>`) and the shared list
+`ingest:refused` (`{hik, reason, ip, at}`). The receiver's Redis user needs no change: its key
+patterns already cover these. Nothing of a refusal is written to the database.
+
+### The body
+
+- **Read as a stream** (P2-10.5): the event (JSON or XML; in a `multipart/form-data` post the
+  first part that is JSON or XML, wherever the picture is) is kept, at most 64 KB; every other
+  part, pictures included, is read and thrown away unseen. The whole body is capped at
+  `INGEST_MAX_DRAIN_BYTES` (2 MB): past it, 413 and the connection closed, the rest unread. The
+  setup guide asks for picture upload off.
+- **What is a punch** (P2-10.6): an access event (major type 5) whose minor code is in the
+  allow-list (`HIK_PUNCH_MINORS`: 1 card, 38 fingerprint and 75 face passes), with a Jantrik
+  device ID in `employeeNoString` (else `employeeNo`) and a `dateTime`. Only these, the codes and
+  `attendanceStatus` are read. The sources disagree on the codes (HCNetSDK's minor table makes 38
+  a fingerprint pass, one third party a card; 113, once read as a fingerprint, is no known pass
+  code and may be a failure that still names the person, so it is dropped): the first terminal
+  confirms them, its other codes showing in the dropped table.
+- **Heartbeats** (`heartBeat`, or `videoloss` with `eventState` inactive), empty bodies and GETs
+  only mark the terminal seen.
+- **Time** (P2-10.7): a `dateTime` with an offset is an exact instant, its wall clock in the
+  institute's zone the `device_time` (the dedupe key); without one it is read in that zone. Then
+  the ZKTeco rules (above, "Time", and "Punch flags and review"): an event before the registration
+  day is skipped; `CLOCK_FUTURE`, `STALE`, `OUTSIDE_HOURS`, the per-minute cap and the clock
+  estimate as for a ZKTeco punch. A clock sample comes only from an event of a terminal seen in
+  the last 2 minutes **and newer than the start of its current online run** (its first call
+  after more than 2 minutes without one; Redis `ingest:hik-online:<keyId>`): a terminal posts
+  one event per request, so a backlog sent after a time offline comes seconds apart, each event
+  older than the run, and would otherwise agree on an offset of hours and "correct" every punch
+  after it. A clock X minutes slow is measured once the terminal has been online longer than X
+  minutes (then the CLOCK alert, and correction as for ZKTeco). A backlog after a gap of under
+  2 minutes gives samples under 2 minutes, below what is corrected. The offset in `dateTime` is
+  the terminal's time zone, not its clock's accuracy: NTP, a setup step, keeps the clock right.
+- **Verify mode** (P2-10.20) from the minor code: card 4, face 15, fingerprint 1.
+  **Direction** on a BOTH device from `attendanceStatus` (P2-10.4): check in, break in and
+  overtime in → IN; check out, break out and overtime out → OUT; none → IN.
+- **Dropped events** (P2-10.19) are counted per code on the device (`hik_dropped`):
+  `<major>/<minor>` for an access event not in the allow-list, `BAD_ID` (an allowed code
+  without a Jantrik device ID), `BAD_TIME`, `UNREADABLE` (no JSON or XML event) and
+  `event:<type>` for other event types (only a known type, `HIK_EVENT_TYPES`, in ISAPI's
+  spelling; any other is `event:other`, so a sender cannot write its own words into what admins
+  see); at most 64 codes, a new one past 48 under `OTHER`. The
+  device list shows their total, and the setup guide a table per code (`DeviceView.hikDropped`,
+  null for other devices), so the first terminal's codes can be read off the screen.
+- **Stored** by `ingest_hik_store_events` as `ingest_store_punches` stores (dedupe, `NEW_IP`,
+  the cap, the clock), then the same `process-punches` job `{tenantId}`: no new queue.
+
+### People, the cutoff and the guide
+
+- **`NOT_ON_DEVICE`** (P2-10.9): a terminal's people cannot be read back, so a person counts as
+  on a Hikvision terminal once it sent a received punch (not a log file's) with their ID in the
+  last 60 days (`HIK_ON_DEVICE_DAYS`) on an active Hikvision terminal; not one rejected in
+  review, nor one flagged `NEW_IP` that review has not cleared (OK or ACCEPTED); `STALE` and
+  `BURST` ones count (a late or repeated event still shows the ID is on it). `idsSeenOnHikvision`
+  in [`device-users.ts`](../apps/api/src/devices/device-users.ts).
+- **Known limit, `DEVICE_OFFLINE`:** the cutoff waits unless an active device called in the last
+  15 minutes. A Hikvision terminal calls only when someone punches (until heartbeats in listening
+  mode are seen), so an institute whose only device is a quiet Hikvision terminal may see the
+  register held back at the cutoff; it then waits for a person, as any hold-back does (no wrong
+  absent SMS).
+- **The setup guide** (P2-10.12, Bangla and English, from the device's card): the address (the
+  receiver's host), HTTPS port 443 (fixed, P2-10.23; it works once 10b is deployed; shown only when
+  the host is a domain name, since an IP address gets no public certificate) and the HTTP port
+  (`INGEST_PUBLIC_PORT`), and while the secrets are shown, the URL, user name and password,
+  each with a copy button; then the steps on the terminal's web page:
+  1. Connect the terminal to power and the institute's network, open its web page and sign in.
+  2. **Configuration → Network → Network Service → HTTP(S) → HTTP Listening** (on some firmware
+     **Network → Advanced → HTTP Listening**).
+  3. The host as the event alarm IP address or domain name, and the URL.
+  4. Port 443 with HTTPS where offered, else the HTTP port with HTTP (for an IP host: HTTP only).
+  5. Authentication **MD5digest** with the user name and password; **JSON** where offered (XML
+     works too).
+  6. Picture upload off (or pictures as URL where offered).
+  7. **Configuration → System → System Settings → Time Settings:** GMT+06:00, NTP on.
+  8. A BOTH device: the attendance status by time (Check In until 12 noon, then Check Out).
+  9. People with **Employee ID** = their Jantrik device ID.
+  10. Save and punch once: the guide turns "connected" and the punch shows in the live feed.
+
+  It then shows the addresses as for a ZKTeco device (trust only the institute's own), and the
+  dropped events per code.
+
+- **The simulator:** `pnpm device:sim hik-punch …` (below, "The simulator").
+
+### Verify on the first terminal
+
+Nothing above has met a Hikvision terminal. When the first one arrives, check (the plan's list,
+phase2.md → Item 10, "Verify on the first terminal"):
+
+- the menu path to HTTP Listening, and whether it offers JSON or only XML;
+- whether it answers our digest challenge with MD5 and `qop="auth"`, reuses a nonce with a
+  growing `nc`, and how long a user name and password its page takes (ours: 10 and 16);
+- the longest URL it takes (ours: 27 characters) and whether HTTPS with a public certificate
+  works (after 10b);
+- the minor codes it sends for face, card and fingerprint (the dropped table shows any we do not
+  take), `attendanceStatus` and `currentVerifyMode` values, and whether `employeeNoString` is
+  sent;
+- whether heartbeats come in listening mode (then OFFLINE alerts can be turned on), and whether
+  events missed while offline are posted later (else the file import fills the gap, P2-10.11);
+- that picture upload can be turned off, and what a post looks like when it cannot;
+- what it makes of our `200 OK`, 401, 413 and 429 (with `Retry-After`), and of a closed
+  connection.
+
 ## Development
 
 `pnpm dev` starts the receiver inside the API on port 4080 (`INGEST_IN_PROCESS` is on outside
@@ -1298,16 +1538,29 @@ pnpm device:sim --help                                # every command and option
   `INGEST_TRUST_PROXY` is set (a hop count, `loopback` or the proxy's address; the e2e tests use
   `true`, safe only on this machine and never in production; see the limits above).
 - Demo devices and IDs: [demo-accounts.md](demo-accounts.md) → Devices.
+- **A Hikvision terminal** (`HikTerminalSimulator`): add one on the devices screen and copy its
+  key, user name and password from the guide; it answers the digest challenge itself (a fresh
+  nonce, then a growing `nc`).
+
+```sh
+pnpm device:sim hik-punch --key <key> --user <user> --password <password> --pin 20260102 --at 07:45
+pnpm device:sim hik-punch --key <key> --user <user> --password <password> --pin 20260102 --xml --picture
+pnpm device:sim hik-heartbeat --key <key> --user <user> --password <password>   # only marks it seen
+pnpm device:sim hik-door --key <key> --user <user> --password <password> --minor 21  # counted, dropped
+```
+
+`--out` sends check out (a BOTH device's exit); `--xml` sends XML instead of JSON;
+`--picture` posts the event multipart with a small fake JPEG, as terminals do.
 
 ### Tests
 
 Only the affected ones during work (the full API suite takes about 11 minutes):
 
 ```sh
-pnpm --filter @jantrik/shared exec vitest run devices device-people staff-attendance kiosk
+pnpm --filter @jantrik/shared exec vitest run devices device-people staff-attendance kiosk hikvision
 pnpm --filter @jantrik/device-sim test
-pnpm --filter @jantrik/db exec vitest run devices-rls ingest-functions staff-attendance-rls attendance-rls demo-devices schema-safety
-pnpm --filter @jantrik/api exec vitest run ingest devices- staff-attendance kiosk person-cards
+pnpm --filter @jantrik/db exec vitest run devices-rls ingest-functions hik-functions staff-attendance-rls attendance-rls demo-devices schema-safety
+pnpm --filter @jantrik/api exec vitest run ingest devices- staff-attendance kiosk person-cards redis-acl
 ```
 
 - The API specs import the built simulator: run `pnpm build` first (or
@@ -1321,11 +1574,12 @@ pnpm --filter @jantrik/api exec vitest run ingest devices- staff-attendance kios
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `devices-ingest.e2e-spec.ts`     | the protocol, refusals, limits, addresses and trust, the per-minute cap, clock correction, commands, the biometric test                                                                                                                                                                                                                                                                                        |
 | `devices-ingest-env.e2e-spec.ts` | the stand-alone receiver starts in production from its own variables only and refuses (exits) without `DATABASE_INGEST_URL`; the API starts without it when the receiver is its own process                                                                                                                                                                                                                    |
-| `devices-api.e2e-spec.ts`        | devices, sync, the feed, reviews, trust and revoke, alerts, roles                                                                                                                                                                                                                                                                                                                                              |
+| `devices-ingest-hik.e2e-spec.ts` | Hikvision terminals: the digest and its nonces, JSON, XML and multipart, dropped codes, heartbeats, refusals answered alike, 403, a new key, `NEW_IP`, the limits, 413, the biometric test                                                                                                                                                                                                                     |
+| `devices-api.e2e-spec.ts`        | devices, sync, the feed, reviews, trust and revoke, alerts, roles, a Hikvision terminal (secrets once, new key, audits)                                                                                                                                                                                                                                                                                        |
 | `devices-people.e2e-spec.ts`     | IDs, defaults, collisions, CSV, sync states, IDs still on a device, removal                                                                                                                                                                                                                                                                                                                                    |
 | `devices-processing.e2e-spec.ts` | outcomes, entry and exit SMS, the DEVICE register, staff days, the minute sweep                                                                                                                                                                                                                                                                                                                                |
 | `devices-review.e2e-spec.ts`     | what accept, reject and OK do                                                                                                                                                                                                                                                                                                                                                                                  |
-| `devices-attendance.e2e-spec.ts` | the cutoff, hold-backs, close from device, races with a teacher, BUSY, the take screen                                                                                                                                                                                                                                                                                                                         |
+| `devices-attendance.e2e-spec.ts` | the cutoff, hold-backs, close from device, races with a teacher, BUSY, the take screen, `NOT_ON_DEVICE` with a Hikvision terminal                                                                                                                                                                                                                                                                              |
 | `devices-retention.e2e-spec.ts`  | what retention deletes and keeps                                                                                                                                                                                                                                                                                                                                                                               |
 | `devices-simulator.e2e-spec.ts`  | the simulator against the receiver, end to end, to the register and the SMS                                                                                                                                                                                                                                                                                                                                    |
 | `kiosk.e2e-spec.ts`              | the kiosk device (added, listed, no serial, no commands or OFFLINE alert, no import), roles, taps to IN and OUT, processing and the entry SMS, repeat, unknown, not active, no ID, `at`, a queued late tap without SMS, HELD and FLOOD, the photo ticket, the limits (per kiosk and per operator, batches, requests at once, under the lock, the id's case), the cutoff with a kiosk, a tap's own format (HEX) |
@@ -1334,7 +1588,8 @@ pnpm --filter @jantrik/api exec vitest run ingest devices- staff-attendance kios
 ## Verify on the real device
 
 Nothing here has met real hardware (the protocol comes from the sources under "The protocol").
-When the first device arrives, check:
+When the first device arrives, check (a Hikvision terminal: above, "Hikvision terminals → Verify
+on the first terminal"):
 
 - the `pushver` it sends (2.x expected; the 3.x access-control firmware is not supported), and
   the menu path and fields for the server (the setup guide's steps);

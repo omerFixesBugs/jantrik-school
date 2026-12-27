@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, type AttendanceDevice } from '@jantrik/db';
+import { Prisma, type AttendanceDeviceRow } from '@jantrik/db';
 import {
   DEVICE_LOG_GROUPS,
   DEVICE_LOG_MAX_STORE,
@@ -68,7 +68,7 @@ interface ReadLog {
   mappingSure: boolean;
   rows: ClassifiedLogRow<DeviceLogPerson>[];
   tenant: AttendanceTenant;
-  device: AttendanceDevice;
+  device: AttendanceDeviceRow;
 }
 
 /**
@@ -288,7 +288,7 @@ export class DeviceLogImportService {
 
   private async classify(
     rows: DeviceLogRow[],
-    device: AttendanceDevice,
+    device: AttendanceDeviceRow,
     tenant: AttendanceTenant,
     now: Date,
   ): Promise<ClassifiedLogRow<DeviceLogPerson>[]> {

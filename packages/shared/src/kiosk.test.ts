@@ -179,8 +179,14 @@ describe('a kiosk device', () => {
   });
 
   it('deviceConnection reads the kind, never a missing serial number alone', () => {
-    expect(deviceConnection({ kind: 'TERMINAL', serialNo: 'ABC123456' })).toBe('ADMS');
-    expect(deviceConnection({ kind: 'TERMINAL', serialNo: null })).toBe('FILE');
-    expect(deviceConnection({ kind: 'KIOSK', serialNo: null })).toBe('KIOSK');
+    expect(deviceConnection({ kind: 'TERMINAL', brand: 'ZKTECO', serialNo: 'ABC123456' })).toBe(
+      'ADMS',
+    );
+    expect(deviceConnection({ kind: 'TERMINAL', brand: 'ZKTECO', serialNo: null })).toBe('FILE');
+    expect(deviceConnection({ kind: 'KIOSK', brand: 'ZKTECO', serialNo: null })).toBe('KIOSK');
+    // A Hikvision terminal has no serial number either: the brand tells it apart (item 10a).
+    expect(deviceConnection({ kind: 'TERMINAL', brand: 'HIKVISION', serialNo: null })).toBe(
+      'HIKVISION',
+    );
   });
 });

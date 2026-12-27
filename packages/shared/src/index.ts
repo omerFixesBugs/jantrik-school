@@ -60,6 +60,7 @@ export * from './assessment-schema.js';
 export * from './devices.js';
 export * from './devices-schema.js';
 export * from './devices-api.js';
+export * from './hikvision.js';
 export * from './device-people.js';
 export * from './device-log.js';
 export * from './device-log-schema.js';

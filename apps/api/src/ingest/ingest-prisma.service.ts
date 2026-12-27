@@ -48,7 +48,7 @@ export const INGEST_POOL: PoolOptions = {
 
 /**
  * The device receiver's own database login (DATABASE_INGEST_URL, role jantrik_ingest_app). It may
- * run the four ingest_* functions and read no table, so a device request can never reach an
+ * run the ingest_* functions and read no table, so a device request can never reach an
  * institute's rows. Each function runs as its own statement in READ COMMITTED (never inside a
  * longer transaction): the per-device row lock relies on every statement taking a new snapshot.
  * READ COMMITTED is this pool's connection default whatever the database or role says

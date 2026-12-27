@@ -147,12 +147,13 @@ describe('the filter in the URL', () => {
 });
 
 describe('sendableDevices', () => {
-  it('keeps the active ADMS terminals: no file-import terminal, kiosk or switched-off device', () => {
+  it('keeps the active ADMS terminals: no file-import terminal, kiosk, Hikvision terminal or switched-off device', () => {
     const devices = [
-      { id: 'adms', isActive: true, kind: 'TERMINAL', serialNo: 'ABC123456' },
-      { id: 'file', isActive: true, kind: 'TERMINAL', serialNo: null },
-      { id: 'kiosk', isActive: true, kind: 'KIOSK', serialNo: null },
-      { id: 'off', isActive: false, kind: 'TERMINAL', serialNo: 'DEF123456' },
+      { id: 'adms', isActive: true, kind: 'TERMINAL', brand: 'ZKTECO', serialNo: 'ABC123456' },
+      { id: 'file', isActive: true, kind: 'TERMINAL', brand: 'ZKTECO', serialNo: null },
+      { id: 'kiosk', isActive: true, kind: 'KIOSK', brand: 'ZKTECO', serialNo: null },
+      { id: 'hik', isActive: true, kind: 'TERMINAL', brand: 'HIKVISION', serialNo: null },
+      { id: 'off', isActive: false, kind: 'TERMINAL', brand: 'ZKTECO', serialNo: 'DEF123456' },
     ] as const;
     expect(sendableDevices([...devices]).map((d) => d.id)).toEqual(['adms']);
   });

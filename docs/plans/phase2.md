@@ -1788,6 +1788,11 @@ and how, and store them in `device_punches`, so every rule after that is unchang
 built and no Hikvision terminal has been tested. Sources are listed at the end of this item;
 "third party" marks software written by others, useful but not proof.
 
+**Building 10a, 27 Dec 2026** (Tier C draft, the owner merges): the receiver with digest
+authentication, the database functions, the simulator's Hikvision mode and the device screens,
+with the owner's answers of 22 Dec and the decisions P2-10.14 onwards below. 10b, HTTPS on 443
+through Caddy (a deploy change), follows as its own PR.
+
 **What the sources say:**
 
 - **Two ways to get events.** Arming: the server opens
@@ -1867,10 +1872,27 @@ built and no Hikvision terminal has been tested. Sources are listed at the end o
   and 113 (the card, card, face and fingerprint codes the third parties report) and is confirmed
   on the first terminal. Other events (doors, relays, failures, the doorbell) are counted per code
   on the device's page and dropped; heartbeats only mark the terminal seen.
+  **As built (10a, review round 1):** the allow-list is 1 (card), 38 (fingerprint) and 75 (face).
+  In HCNetSDK's minor table, the one that matches the relay (21, 22) and doorbell (37) codes above,
+  38 (0x26) is a fingerprint compare pass, not a card; 113 (0x71) is no known pass code and may be
+  a failure or blacklist event that still carries an `employeeNo`, so it is not a punch (it is
+  counted as `5/113` like any other code). The sources disagree: the first terminal confirms.
 - **P2-10.7 Time.** Default: a `dateTime` with an offset is an exact instant; without one it is
   read in the institute's zone; `device_time` (the dedupe key) is its wall-clock time in that zone.
   The setup sets the terminal to GMT+6 with NTP on. The rules of devices.md → Time apply
   (`CLOCK_FUTURE`, `STALE`, the per-minute cap, `OUTSIDE_HOURS`).
+  **As built (10a, review rounds 1 and 2):** a clock sample only from an event newer than the
+  start of the terminal's current online run (its first accepted call after more than 2 minutes
+  without one, kept in Redis as `ingest:hik-online:<keyId>`), from a call at most 2 minutes after
+  the previous one. A terminal posts one event per request, so a backlog after a time offline
+  arrives seconds apart, each event older than the run's start: such samples would agree on an
+  offset of hours and `CLOCK_CORRECTED` the rest of the backlog and the live punches after it. A
+  clock X minutes slow is measured once the run is longer than X minutes (round 1 compared with
+  the previous call, so a clock 2 minutes or more slow was never measured; nothing else catches a
+  slow clock, `CLOCK_FUTURE` being for fast ones). A backlog after a gap of under 2 minutes, inside
+  a run, gives samples under 2 minutes, below what is corrected. Correction is kept, as for ZKTeco.
+  The offset in `dateTime` is the terminal's time zone, not its clock's accuracy: NTP (a setup
+  step) keeps the clock right, the samples show when it is not.
 - **P2-10.8 Into the same pipeline.** Default: `device_brand` gains HIKVISION; a Hikvision device
   is an `attendance_devices` row (direction, gate) with no serial number and the key's hash. New
   functions `hik_resolve` and `hik_store_events`, like the `ingest_*` ones (owned by
@@ -1882,6 +1904,9 @@ built and no Hikvision terminal has been tested. Sources are listed at the end o
   Jantrik to reach it); people are added on the terminal or with Hikvision's software, using the
   IDs from Jantrik's people screen (its CSV export). For `NOT_ON_DEVICE`, a person counts as on a
   Hikvision terminal once it sent an event with their ID in the last 60 days.
+  **As built (10a):** a received punch (not a log file's) on an active Hikvision terminal; not one
+  rejected in review, nor one flagged `NEW_IP` that review has not cleared (OK or ACCEPTED);
+  `STALE` and `BURST` ones count (a late or repeated event still shows the ID is on it).
 - **P2-10.10 Limits.** Default: as the ZKTeco receiver (devices.md → Limits): per address and per
   key, refused keys counted per address (30 in 10 minutes → 429 with no database call), bodies
   capped (P2-10.5).
@@ -1902,10 +1927,71 @@ built and no Hikvision terminal has been tested. Sources are listed at the end o
   type, if cards are used; capacity above the institute's numbers; an Employee ID field that takes
   digits; time zone and NTP settings.
 
+Decisions of the build (10a, 27 Dec 2026), after the owner's answers of 22 Dec:
+
+- **P2-10.14 Digest on top of the key** (the owner's answer, replacing P2-10.3's "not used").
+  Default: realm `Jantrik` (fixed); a user name `jt` and 8 random lower-case letters and digits,
+  and a password of 16 random letters and digits (at least one upper-case, one lower-case, one
+  digit), made by Jantrik for each Hikvision device and shown once with the key. Only
+  HA1 = MD5(user:realm:password) is kept, in `attendance_devices.hik_digest_ha1`, beside the key's
+  SHA-256 (`hik_key_hash`): the app login may not read either column (column grants and the
+  client's omit, as `users.password_hash`); only the receiver's definer functions read them and
+  check the response with Postgres `md5()`, so HA1 never leaves the database. `qop="auth"` and
+  MD5 only; the digest's `uri` must be the request's own path.
+- **P2-10.15 Nonces.** Default: 128 random bits from the receiver with each 401, kept in Redis
+  (`ingest:hik-nonce:<nonce>`, 2 minutes), bound to the key they were issued for. A nonce may
+  serve several requests in that time, each with a strictly greater `nc` (Redis `ZADD XX GT`, no
+  script). An unknown, expired or other key's nonce gets 401 with `stale=true`; a repeated or
+  lower `nc` gets 401 and counts as a refusal. No `.env` secret.
+  **As built (review round 1):** the `nc` is only read before the database call and raised once
+  the database accepted the response, so a forged `nc` with a made-up response moves nothing; a
+  repeated or lower `nc` gets 401 with a fresh nonce and `stale=true` and is **not** counted (a
+  terminal that reuses an `nc` must not brake its address, and the institute's ZKTeco devices
+  behind the same NAT with it). Each (nonce, `nc`, response) is reserved in Redis (`SET NX`, its
+  hash only, 2 minutes) just before the database call, so two copies of one request sent at once
+  reach the database (and its recording) once; the copy gets the same stale 401. A request that
+  passes the reservation but loses the raise is charged to the untrusted budget.
+- **P2-10.16 The order of checks** (the first that fails answers): (1) requests per address and
+  (2) the brake on addresses with 30 refusals in 10 minutes (429, no database call), both shared
+  with ZKTeco; (3) the key's form (22 base64url characters; else 404); (4) one key from one
+  address (300 a minute); (5) no `Authorization: Digest`: the body drained, 401, not counted; a
+  malformed one (realm, qop, algorithm, uri, user name or nonce form): drained, 401, counted; (6)
+  the nonce (P2-10.15); (7) the untrusted budget's early check; (8) the database: an unknown key
+  and a wrong password get the same drained 401 with a fresh nonce, one database call each, and
+  both count as a refusal; a switched-off device, an institute not active or attendance off
+  (with the right password) get 403 and count; (9) the untrusted budget; (10) the body. So an
+  outsider learns less than from ZKTeco, where an unknown serial gets 403 at once.
+- **P2-10.17 New key.** Default: "new key" replaces the key, the user name and the password
+  together, shown once; the old key stops at once (its nonces are bound to it). The device keeps
+  its row, addresses, punches and counts. Created and replaced keys are audited without the
+  secrets or their hashes.
+- **P2-10.18 Terminals without digest.** Default: not supported; the setup guide asks for
+  MD5digest, and a terminal set to "none" only ever gets 401.
+- **P2-10.19 Dropped events.** Default: counted per code on the device row
+  (`hik_dropped`, `{code: count}` since the device was added, at most 64 codes, more under
+  `OTHER`): `<major>/<minor>` for an access event not in the allow-list, `BAD_ID` (an allowed
+  code without a Jantrik device ID), `BAD_TIME`, `UNREADABLE` (no JSON or XML event in the body)
+  and `event:<type>` for other event types. Heartbeats and empty bodies only mark the device seen.
+  **As built (review round 1):** `<type>` only from a fixed list of ISAPI types
+  (`HIK_EVENT_TYPES`), else `event:other`, so a sender cannot write its own words into the page.
+- **P2-10.20 Verify mode.** Default: from the minor code (1 card → 4, 38 fingerprint → 1, 75 face
+  → 15; review round 1, see P2-10.6) until `currentVerifyMode`'s values are seen on a terminal.
+- **P2-10.21 Alerts and commands.** Default: a Hikvision terminal gets the NEW_IP, FLOOD, HELD and
+  CLOCK alerts, not OFFLINE until heartbeats in listening mode are seen on a terminal; no commands
+  (P2-10.9), and "send people" is not offered.
+- **P2-10.22 Answers.** Default: `200 OK` as plain text, like ZKTeco's; 401 with
+  `WWW-Authenticate: Digest realm="Jantrik", qop="auth", nonce="…", algorithm=MD5` (and
+  `stale=true`); 413 past 2 MB, the connection closed; 429 with `Retry-After`. GET and POST are
+  both accepted at `/hik/<key>` (a GET has no body: it only marks the device seen).
+- **P2-10.23 The guide's ports.** Default: HTTPS on 443 shown as a fixed port (the API has no
+  setting for it; 10b serves it), HTTP on `INGEST_PUBLIC_PORT`; the host is `INGEST_PUBLIC_HOST`.
+
 **Verify on the first terminal:** JSON or XML in listening mode; whether heartbeats come in
 listening mode; the minor codes for face, card and fingerprint; the `attendanceStatus` and verify
 mode values; whether HTTPS with a public certificate works; whether events missed offline are
-posted later; picture upload off; the URL length limit.
+posted later; picture upload off; the URL length limit; and, since the build: the user name and
+password lengths its HTTP Listening page takes, whether it answers our digest challenge (and
+reuses a nonce with a growing `nc`), and what it makes of our `200 OK`.
 
 **Open questions for the owner:**
 

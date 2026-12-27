@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   Inject,
   Module,
@@ -48,6 +49,7 @@ import {
   type CardAssignList,
   type CardImportResult,
   type CloseFromDeviceResult,
+  type CreatedDevice,
   type DeviceAddress,
   type DeviceAlert,
   type DeviceCommandView,
@@ -61,6 +63,7 @@ import {
   type DeviceSyncResult,
   type DeviceView,
   type FeedPunch,
+  type HikCredentials,
   type KioskConfig,
   type KioskSeenResult,
   type KioskTapsResult,
@@ -156,8 +159,10 @@ export class DevicesController {
     return this.devices.list();
   }
 
+  /** A Hikvision terminal's key, user name and password come back here once (never cached). */
   @Post()
-  create(@Body() dto: CreateDeviceDto): Promise<DeviceView> {
+  @Header('Cache-Control', 'no-store')
+  create(@Body() dto: CreateDeviceDto): Promise<CreatedDevice> {
     return this.devices.create(dto);
   }
 
@@ -196,6 +201,14 @@ export class DevicesController {
   @HttpCode(200)
   sync(@Param('id', ParseUUIDPipe) id: string): Promise<DeviceSyncResult> {
     return this.devices.sync(id);
+  }
+
+  /** A Hikvision terminal's new key, user name and password (the old ones stop at once). */
+  @Post(':id/hik-key')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  newHikKey(@Param('id', ParseUUIDPipe) id: string): Promise<HikCredentials> {
+    return this.devices.newHikKey(id);
   }
 
   @Get(':id/commands')

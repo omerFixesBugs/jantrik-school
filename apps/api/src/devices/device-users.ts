@@ -1,5 +1,10 @@
 import { Prisma, type TenantTx } from '@jantrik/db';
-import { STAFF_ROLE_VALUES, deviceDisplayName, userUpsertPayload } from '@jantrik/shared';
+import {
+  HIK_ON_DEVICE_DAYS,
+  STAFF_ROLE_VALUES,
+  deviceDisplayName,
+  userUpsertPayload,
+} from '@jantrik/shared';
 import { ADMS_DEVICES } from './devices.constants.js';
 
 /** A person as a device knows them: the ID and the USER_UPSERT that puts them on it. */
@@ -155,4 +160,37 @@ export async function idsOnDevices(
       { deviceIds: r.device_ids, lastSyncAt: r.last_sync_at, removing: r.removing },
     ]),
   );
+}
+
+/**
+ * Of these IDs, those an active Hikvision terminal sent an event for (a received punch, not a log
+ * file's) within the last HIK_ON_DEVICE_DAYS days: Jantrik sends nothing to a Hikvision terminal,
+ * so having punched there is how it knows someone is on it (P2-10.9). Not a punch rejected in
+ * review, nor one flagged NEW_IP that review has not cleared (it may come from anyone with the
+ * key, from anywhere).
+ */
+export async function idsSeenOnHikvision(
+  tx: TenantTx,
+  ids: string[],
+  now: Date,
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const since = new Date(now.getTime() - HIK_ON_DEVICE_DAYS * 24 * 60 * 60 * 1000);
+  const rows = await tx.devicePunch.findMany({
+    where: {
+      deviceUserId: { in: ids },
+      receivedAt: { gte: since },
+      importId: null,
+      device: { brand: 'HIKVISION', isActive: true },
+      // STALE and BURST still count: a late or repeated event still shows the ID is on it.
+      AND: [
+        // `not` alone would drop unreviewed punches too (NULL <> 'REJECTED' is not true).
+        { OR: [{ review: null }, { review: { not: 'REJECTED' } }] },
+        { OR: [{ NOT: { flags: { has: 'NEW_IP' } } }, { review: { in: ['OK', 'ACCEPTED'] } }] },
+      ],
+    },
+    distinct: ['deviceUserId'],
+    select: { deviceUserId: true },
+  });
+  return new Set(rows.map((r) => r.deviceUserId));
 }
