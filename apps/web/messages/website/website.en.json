@@ -337,6 +337,8 @@
     "offlineConfirmBody": "Visitors will see nothing of the website until you publish it again. The draft and the earlier versions are kept.",
     "publishedToast": "The website is published",
     "offlineToast": "The website is offline",
+    "stale": "The website changed meanwhile (an edit, or someone published it or took it offline). Check it again, then try once more.",
+    "confirmFailed": "The confirmation could not be loaded. Try again.",
     "historyTitle": "Earlier publications",
     "entryPUBLISH": "Version {seq} published",
     "entryOFFLINE": "Taken offline",

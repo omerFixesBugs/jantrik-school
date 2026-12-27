@@ -21,14 +21,19 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { SectionCard } from '@/components/form-kit';
 import { Pill, type PillTone } from '@/components/kit/pill';
-import { ConfirmDialog } from '@/components/setup/setup-kit';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useWebsiteError, useWebsiteQuery, useWebsiteRefresh } from '@/components/website/kit';
+import {
+  useWebsiteError,
+  useWebsiteQuery,
+  useWebsiteRefresh,
+  websiteErrorCode,
+} from '@/components/website/kit';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useMeContext } from '@/lib/hooks';
 import { displayUserName } from '@/lib/names';
+import { onDemand } from '@/lib/on-demand';
 import { cn } from '@/lib/utils';
 import {
   canTakeOffline,
@@ -50,6 +55,17 @@ const STATE_ICON = {
   OFFLINE: CirclePauseIcon,
 } as const;
 
+// The two confirms (the setup kit's dialog, with Radix Dialog) are their own part, loaded with
+// plain import() on the first tap and ahead of it on pointer or focus (lib/on-demand.ts), so the
+// overview stays light. If it cannot load, a toast says so and the next tap tries again.
+const confirmPart = onDemand(() =>
+  import('@/components/setup/setup-kit').then((m) => m.ConfirmDialog),
+);
+
+type Act =
+  | { what: 'publish'; expectedSeq: number; expectedDraftHash: string }
+  | { what: 'offline'; expectedSeq: number };
+
 /**
  * The website's publishing (phase 2b, P2-8c.28 to .33) on the overview: the state in words, "the
  * draft has changes not yet published", the draft's size against 4 MB, Publish and Take offline
@@ -69,10 +85,12 @@ export function PublishingCard() {
   const history = useWebsiteQuery<WebsitePublicationsPage>('/website/publications?pageSize=5');
   const [confirm, setConfirm] = useState<'publish' | 'offline' | null>(null);
   const act = useMutation({
-    mutationFn: ({ what, expectedSeq }: { what: 'publish' | 'offline'; expectedSeq: number }) =>
+    // Publish sends the draft's hash this page shows: an edit made since is 409 STALE, never
+    // published unseen (P2-8c.28).
+    mutationFn: ({ what, ...json }: Act) =>
       client.api<WebsitePublishingView>(
         what === 'publish' ? '/website/publish' : '/website/unpublish',
-        { method: 'POST', json: { expectedSeq } },
+        { method: 'POST', json },
       ),
     onSuccess: (_, { what }) => {
       toast.success(t(what === 'publish' ? 'publishedToast' : 'offlineToast'));
@@ -80,11 +98,17 @@ export function PublishingCard() {
       refresh();
     },
     onError: (e) => {
-      toast.error(describe(e));
+      toast.error(websiteErrorCode(e) === 'STALE' ? t('stale') : describe(e));
       setConfirm(null);
       refresh();
     },
   });
+  const ask = (what: 'publish' | 'offline') =>
+    void confirmPart.load().then(
+      () => setConfirm(what),
+      () => toast.error(t('confirmFailed')),
+    );
+  const Confirm = confirmPart.value;
 
   const who = (by: WebsitePublicationBy | null) =>
     by ? displayUserName(by, locale) : t('someone');
@@ -189,7 +213,9 @@ export function PublishingCard() {
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-3">
             <Button
-              onClick={() => setConfirm('publish')}
+              onClick={() => ask('publish')}
+              onPointerEnter={confirmPart.preload}
+              onFocus={confirmPart.preload}
               disabled={block !== null || act.isPending}
               data-testid="website-publish"
             >
@@ -198,7 +224,9 @@ export function PublishingCard() {
             {offersTakeOffline(v, isOwner) && (
               <Button
                 variant="outline"
-                onClick={() => setConfirm('offline')}
+                onClick={() => ask('offline')}
+                onPointerEnter={confirmPart.preload}
+                onFocus={confirmPart.preload}
                 disabled={!canTakeOffline(v, isOwner) || act.isPending}
                 data-testid="website-take-offline"
               >
@@ -250,25 +278,35 @@ export function PublishingCard() {
         </div>
       )}
 
-      <ConfirmDialog
-        open={confirm === 'publish'}
-        onOpenChange={(open) => !open && setConfirm(null)}
-        title={t('publishTitle')}
-        body={t('publishBody')}
-        confirmLabel={t('publish')}
-        destructive={false}
-        pending={act.isPending}
-        onConfirm={() => act.mutate({ what: 'publish', expectedSeq: v.latestSeq })}
-      />
-      <ConfirmDialog
-        open={confirm === 'offline'}
-        onOpenChange={(open) => !open && setConfirm(null)}
-        title={t('offlineTitle')}
-        body={t('offlineConfirmBody')}
-        confirmLabel={t('takeOffline')}
-        pending={act.isPending}
-        onConfirm={() => act.mutate({ what: 'offline', expectedSeq: v.latestSeq })}
-      />
+      {Confirm && (
+        <>
+          <Confirm
+            open={confirm === 'publish'}
+            onOpenChange={(open) => !open && setConfirm(null)}
+            title={t('publishTitle')}
+            body={t('publishBody')}
+            confirmLabel={t('publish')}
+            destructive={false}
+            pending={act.isPending}
+            onConfirm={() =>
+              act.mutate({
+                what: 'publish',
+                expectedSeq: v.latestSeq,
+                expectedDraftHash: v.draftHash,
+              })
+            }
+          />
+          <Confirm
+            open={confirm === 'offline'}
+            onOpenChange={(open) => !open && setConfirm(null)}
+            title={t('offlineTitle')}
+            body={t('offlineConfirmBody')}
+            confirmLabel={t('takeOffline')}
+            pending={act.isPending}
+            onConfirm={() => act.mutate({ what: 'offline', expectedSeq: v.latestSeq })}
+          />
+        </>
+      )}
     </SectionCard>
   );
 }

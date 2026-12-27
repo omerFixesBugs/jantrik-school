@@ -16,6 +16,7 @@ const view = (over: Partial<WebsitePublishingView> = {}): WebsitePublishingView 
   published: null,
   offline: null,
   draftChanged: true,
+  draftHash: 'a'.repeat(64),
   draftBytes: 120_000,
   maxBytes: 4_000_000,
   today: 0,
