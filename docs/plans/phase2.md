@@ -2184,3 +2184,20 @@ default, the decision wins.
   with phase 3, which waits for the domain.
 - **Next:** the remaining open items in plan order. Tier A and B merge on green CI with no
   must-fix; Tier C goes to the owner as a draft.
+
+## The owner's decisions of 28 Dec 2026
+
+- **Item 10, Hikvision:** 10a (#203) and 10b (#204) are merged by the owner (27 Dec 2026).
+  - **Event codes as built** (P2-10.6): 1, 38 and 75 count as punches. 113 is dropped and counted
+    (`5/113`) until a real terminal shows what it means.
+  - **Holding the register is fine.** When an institute's only device is a quiet Hikvision
+    terminal, the cutoff may hold the register back (`DEVICE_OFFLINE`) and leave it to a person
+    (devices.md → Known limit).
+  - **The receiver-side guard** for a misconfigured proxy trust comes with the first real
+    Hikvision test (devices.md → Verify on the first terminal).
+- **`deploy/.env.prod.example`:** the outdated device host comments are fixed in a Tier C draft,
+  #205, for the owner.
+- **Self-serve sign-up:** the owner's brief is planned in
+  [self-serve-saas.md](self-serve-saas.md), updated 28 Dec 2026. An institute signs up from the
+  website, picks its type and modules, gets a 15-day trial, then pays monthly. Nothing is built
+  until the owner says so; every build step is Tier C.
