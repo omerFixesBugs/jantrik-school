@@ -140,8 +140,8 @@ describe('the device host in the Caddyfile (10b)', () => {
   });
 });
 
-describe("Caddy's logs carry no path (the terminals' keys, verification codes, export tokens)", () => {
-  it('no access log in any site; its own lines (errors) drop the URI and the Referer', () => {
+describe("Caddy's logs carry no path and no request header (keys, codes, tokens)", () => {
+  it('no access log in any site; its own lines (errors) drop the URI and every request header', () => {
     const lines = code(caddyfile).split('\n');
     // The global options: the first block, before the snippet and the sites.
     const global = lines.slice(0, lines.indexOf('}') + 1).join('\n');
@@ -153,7 +153,7 @@ describe("Caddy's logs carry no path (the terminals' keys, verification codes, e
         '\t\t\twrap json',
         '\t\t\tfields {',
         '\t\t\t\trequest>uri delete',
-        '\t\t\t\trequest>headers>Referer delete',
+        '\t\t\t\trequest>headers delete',
         '\t\t\t}',
         '\t\t}',
         '\t}',
