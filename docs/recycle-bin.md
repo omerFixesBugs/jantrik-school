@@ -143,8 +143,10 @@ back with no enrolment in the current year, which puts them in no register, devi
 list of it (the dues need an enrolment), and their released roll goes back on the year it was
 taken from (now last year's). The preview and the answer name that year (`notEnrolledIn`, when they
 come back ACTIVE without a class in it), and the profile's "Add to <year>" (`POST
-/students/:id/enrolments`, OWNER/ADMIN, the admission's checks) puts them in a class, section and
-roll of it; from then on they are in the registers and dues again.
+/students/:id/enrolments`, OWNER/ADMIN, the admission's checks) puts them in a class of it, with a
+section and roll if chosen: from then on they are in its dues again, and in its registers once they
+have a section. Nothing is chosen to start with (their latest class is last year's), and it is not
+offered in a read-only institute.
 
 **Section capacity** (the owner's decision of 22 Dec 2026). A student coming back ACTIVE takes a
 seat again in the section of their enrolment in the current year (the restore changes no

@@ -200,7 +200,9 @@ function Profile() {
   const writable = isAdmin && !p.deletedAt;
   // Active with no class in the current year (restored from the recycle bin after it began, or not
   // carried over): added to one here, or they are in no register, roster or due list of it.
-  const enrolYear = writable ? yearToEnrol(p, context?.academicYear ?? null) : null;
+  // Not offered in a read-only institute, where the save would be refused.
+  const enrolYear =
+    writable && !context?.readOnly ? yearToEnrol(p, context?.academicYear ?? null) : null;
   const both = (bn: string | null, en: string | null) =>
     [bn, en].filter(Boolean).join(' / ') || null;
 
@@ -351,7 +353,8 @@ function Profile() {
             </p>
           )}
           {p.enrolments.length === 0 ? (
-            <p className="text-muted-foreground text-sm">{t('notEnrolled')}</p>
+            // The line above already says it when they can be added to the current year.
+            !enrolYear && <p className="text-muted-foreground text-sm">{t('notEnrolled')}</p>
           ) : (
             <ul className="flex flex-col divide-y rounded-lg border">
               {p.enrolments.map((e) => (
@@ -880,10 +883,11 @@ function EnrolDialog({
     queryKey: ['setup', session?.tenant?.id, '/setup/study-groups'],
     queryFn: () => client.api<SetupStudyGroup[]>('/setup/study-groups'),
   });
-  // The latest class they were in, to start from.
-  const [classLevelId, setClassLevelId] = useState(profile.enrolments[0]?.classLevel.id ?? '');
+  // Nothing chosen to start: their latest class is last year's (the promotion would have moved
+  // them on), and it or its group may no longer be active.
+  const [classLevelId, setClassLevelId] = useState('');
   const [sectionId, setSectionId] = useState('');
-  const [studyGroupId, setStudyGroupId] = useState(profile.enrolments[0]?.studyGroup?.id ?? '');
+  const [studyGroupId, setStudyGroupId] = useState('');
   const [roll, setRoll] = useState('');
   const [touched, setTouched] = useState(false);
   const required = useTranslations('admission')('errorRequired');
@@ -940,6 +944,7 @@ function EnrolDialog({
         });
       }}
       testId="enrol-dialog"
+      noValidate
     >
       <SelectField
         id="enrol-current-class"
