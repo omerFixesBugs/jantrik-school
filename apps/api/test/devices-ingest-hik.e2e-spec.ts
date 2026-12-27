@@ -624,6 +624,34 @@ describe('Hikvision receiver', () => {
     });
   });
 
+  it('the clock: a terminal 10 minutes slow is measured once it has been online longer, and corrected', async () => {
+    const t = await institute();
+    const dev = await addHik(t.id);
+    const term = terminal(dev);
+    expect((await term.heartbeat()).status).toBe(200);
+    // Online for 15 minutes, an event a minute, each stamped 10 minutes behind. An event older
+    // than the start of the run cannot be told from a backlog one: no sample until the run is
+    // longer than the clock is slow; then three agree.
+    for (let minute = 1; minute <= 15; minute++) {
+      clock.advance(60_000);
+      const behind = new Date(clock.now().getTime() - 600_000);
+      expect((await term.punch('904', { at: behind })).status).toBe(200);
+    }
+    // -600 s: the CLOCK alert's (10 minutes slow), and every punch after the third sample is
+    // corrected to when it happened, as a ZKTeco device's are.
+    expect(await deviceRow(t.id, dev.id)).toMatchObject({
+      clockOffsetSec: -600,
+      clockSamples: [-600, -600, -600, -600, -600],
+    });
+    const rows = await punchesOf(t.id, dev.id);
+    expect(rows).toHaveLength(15);
+    expect(rows.slice(0, 13).every((r) => r.flags.length === 0)).toBe(true);
+    for (const r of rows.slice(13)) {
+      expect(r.flags).toEqual(['CLOCK_CORRECTED']);
+      expect(r.punchedAt.getTime()).toBe(r.receivedAt.getTime());
+    }
+  });
+
   describe('biometric data never lands anywhere', () => {
     let owner: PrismaClient;
     beforeAll(() => {
