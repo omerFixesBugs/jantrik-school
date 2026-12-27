@@ -376,6 +376,60 @@ describe('Hikvision receiver', () => {
     expect(await refusalsFrom(ip)).toBe(0);
   });
 
+  it('nc 2 and 3 at once from an untrusted address, 3 first: 2 gets a new nonce, stale, uncounted but charged to the untrusted budget', async () => {
+    const t = await institute();
+    const dev = await addHik(t.id);
+    const term = terminal(dev);
+    // Its first address is trusted; the next two come from another one.
+    expect((await term.heartbeat()).status).toBe(200);
+    const stranger = randomIp();
+    const id = hikKey(dev.key).id;
+    const budget = async () => Number(await h.redis.get(`rl:ingest-hik:${id}:untrusted`));
+    const before = await budget();
+    const [two, three] = [2, 3].map((nc) => term.authorization('POST', { nc }));
+
+    // nc 2 reaches ingest_hik_resolve first and waits there until nc 3 has been resolved and
+    // raised the nonce's nc: both passed the nonce's read, 3 wins the raise.
+    const query = h.ingestDb.$queryRaw.bind(h.ingestDb);
+    let resolvedThree = () => {};
+    const threeDone = new Promise<void>((r) => (resolvedThree = r));
+    let reachedTwo = () => {};
+    const twoIn = new Promise<void>((r) => (reachedTwo = r));
+    const resolves: string[] = [];
+    vi.spyOn(h.ingestDb, '$queryRaw').mockImplementation(((
+      sql: TemplateStringsArray,
+      ...values: unknown[]
+    ) => {
+      if (!sql.join('?').includes('ingest_hik_resolve')) return query(sql, ...values);
+      const nc = values.includes('00000002') ? '2' : '3';
+      resolves.push(nc);
+      if (nc === '2') {
+        reachedTwo();
+        return threeDone
+          .then(() => new Promise((r) => setTimeout(r, 200)))
+          .then(() => query(sql, ...values));
+      }
+      return twoIn.then(() => query(sql, ...values)).finally(resolvedThree);
+    }) as never);
+    const send = (authorization: string) =>
+      ingestHttp(h)
+        .post(term.path)
+        .set('X-Forwarded-For', stranger)
+        .set('Authorization', authorization);
+    const [second, third] = await Promise.all([send(two), send(three)]);
+    vi.restoreAllMocks();
+
+    expect(resolves.sort()).toEqual(['2', '3']);
+    expect(third.status).toBe(200);
+    expect(second.status).toBe(401);
+    expect(second.headers['www-authenticate']).toMatch(/, stale=true$/);
+    expect(await h.redis.zscore(`ingest:hik-nonce:${term.session.nonce}`, 'nc')).toBe('3');
+    // The winner is charged as any untrusted call, and the loser once more.
+    expect(await budget()).toBe(before + 2);
+    expect(await refusalsFrom(stranger)).toBe(0);
+    expect(await refusedOf(id)).toEqual([]);
+  });
+
   it('a wrong key and a wrong password are answered alike and counted; only the log line tells them apart; nothing is written', async () => {
     const warn = vi.spyOn(Logger.prototype, 'warn');
     const t = await institute();
