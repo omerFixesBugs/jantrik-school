@@ -2,7 +2,11 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import type * as runtime from '@prisma/client/runtime/client';
 import pg from 'pg';
 import { parse as parseConnectionString } from 'pg-connection-string';
-import { PrismaClient as GeneratedPrismaClient, type Prisma } from './generated/prisma/client.js';
+import {
+  PrismaClient as GeneratedPrismaClient,
+  type AttendanceDevice,
+  type Prisma,
+} from './generated/prisma/client.js';
 
 /**
  * Columns every client leaves out of its reads unless a query asks for them (P1-J). The app
@@ -23,6 +27,13 @@ export const CLIENT_OMIT = {
   paymentGatewayAccount: { credentialsCiphertext: true },
   attendanceDevice: { hikKeyHash: true, hikDigestHa1: true },
 } as const satisfies Prisma.GlobalOmitConfig;
+
+/**
+ * An attendance device as every client reads it: without the Hikvision key hash and HA1, which
+ * CLIENT_OMIT leaves out (the app login may not read them). Use it instead of the generated
+ * `AttendanceDevice`, which names them.
+ */
+export type AttendanceDeviceRow = Omit<AttendanceDevice, keyof typeof CLIENT_OMIT.attendanceDevice>;
 
 /** The Prisma client of this package: always built by `createPrismaClient`, so `CLIENT_OMIT` applies. */
 export type PrismaClient = GeneratedPrismaClient<never, typeof CLIENT_OMIT>;

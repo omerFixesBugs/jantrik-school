@@ -77,6 +77,21 @@ describe('the receiver Redis user (deploy/redis/ingest-user.acl)', () => {
     await asUser.multi().lpush(refusedList, '{}').ltrim(refusedList, 0, 99).exec();
     expect(await asUser.set(`ingest:refused-log:SN${prefix}`, '1', 'EX', 60, 'NX')).toBe('OK');
 
+    // Hikvision terminals (hik.service.ts): a nonce's sorted set, its nc only ever raised (no
+    // script), and the limits, trusted address and refusal log by the start of the key's hash.
+    const nonceKey = `ingest:hik-nonce:N${prefix}`;
+    const id = `hik${prefix}`;
+    await asUser.multi().zadd(nonceKey, 0, 'nc', 0, `k:${id}`).expire(nonceKey, 120).exec();
+    expect(await asUser.zscore(nonceKey, `k:${id}`)).toBe('0');
+    expect(await asUser.zadd(nonceKey, 'XX', 'GT', 'CH', 1, 'nc')).toBe(1);
+    expect(await asUser.zadd(nonceKey, 'XX', 'GT', 'CH', 1, 'nc')).toBe(0);
+    await limiter.hit({ key: `ingest-hik:${id}:${ip}`, limit: 10, windowSec: 60 });
+    await limiter.hit({ key: `ingest-hik:${id}:untrusted`, limit: 10, windowSec: 60 });
+    expect((await limiter.peek(`ingest-hik:${id}:untrusted`)).count).toBe(1);
+    expect(await asUser.set(`ingest:trusted:hik-${id}:${ip}`, '1', 'EX', 60)).toBe('OK');
+    expect(await asUser.exists(`ingest:trusted:hik-${id}:${ip}`)).toBe(1);
+    expect(await asUser.set(`ingest:refused-log:hik-${id}`, '1', 'EX', 60, 'NX')).toBe('OK');
+
     // The receiver's own add (ingest.service.ts): delayed, one job id per institute, so a second
     // upload in the delay meets the duplicate path.
     const tenantId = `t-${prefix}`;

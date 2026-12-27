@@ -4,6 +4,7 @@
 export {
   CLIENT_OMIT,
   createPrismaClient,
+  type AttendanceDeviceRow,
   type PoolOptions,
   type PrismaClient,
   type TransactionClient,

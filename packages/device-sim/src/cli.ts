@@ -1,4 +1,10 @@
 import { parseArgs } from 'node:util';
+import {
+  fakeJpeg,
+  HikTerminalSimulator,
+  type HikExchange,
+  type HikPostOptions,
+} from './hikvision.js';
 import { morningPunches, parseAt, parsePins } from './morning.js';
 import { attlogLine, ZkDeviceSimulator } from './simulator.js';
 
@@ -13,9 +19,19 @@ Commands:
   listen [--interval <seconds>]     handshake, then poll for commands (default 30 s); Ctrl+C stops
   biometric --sentinel <text>       send biometric-looking payloads and print the statuses
 
+Hikvision terminal (--key, --user and --password as Jantrik showed them; no --sn):
+  hik-punch --pin <id> [--at <time>] [--out] [--xml] [--picture]
+                                    one access event (face); --picture posts it multipart with a
+                                    fake JPEG, as terminals do
+  hik-heartbeat                     a heartbeat (only marks the terminal seen)
+  hik-door --minor <code>           another access event (counted and dropped)
+
 Options:
   --url <base>        receiver address (default http://localhost:4080)
-  --sn <serial>       device serial number (required)
+  --sn <serial>       device serial number (required for the ZKTeco commands)
+  --key <key>         a Hikvision terminal's key (the end of its URL /hik/<key>)
+  --user <name>       its digest user name
+  --password <text>   its digest password
   --tz <zone>         device time zone (default Asia/Dhaka)
   --skew <seconds>    device clock = real clock + skew
   --ip <address>      sent as X-Forwarded-For
@@ -44,6 +60,12 @@ async function run(): Promise<void> {
       seed: { type: 'string' },
       interval: { type: 'string' },
       sentinel: { type: 'string' },
+      key: { type: 'string' },
+      user: { type: 'string' },
+      password: { type: 'string' },
+      xml: { type: 'boolean', default: false },
+      picture: { type: 'boolean', default: false },
+      minor: { type: 'string' },
       help: { type: 'boolean', default: false },
     },
   });
@@ -52,7 +74,6 @@ async function run(): Promise<void> {
     console.log(USAGE);
     return;
   }
-  if (!values.sn) throw new Error('--sn is required');
   const num = (name: string, v: string | undefined): number | undefined => {
     if (v === undefined) return undefined;
     const n = Number(v);
@@ -60,6 +81,49 @@ async function run(): Promise<void> {
     return n;
   };
   const timeZone = values.tz ?? 'Asia/Dhaka';
+  if (command.startsWith('hik-')) {
+    if (!values.key || !values.user || !values.password) {
+      throw new Error('--key, --user and --password are required');
+    }
+    const hik = new HikTerminalSimulator({
+      baseUrl: values.url,
+      key: values.key,
+      user: values.user,
+      password: values.password,
+      timeZone,
+      clockSkewSec: num('skew', values.skew) ?? 0,
+      ...(values.ip ? { forwardedFor: values.ip } : {}),
+    });
+    const format = values.xml ? 'xml' : 'json';
+    const post: HikPostOptions = values.picture ? { format, picture: fakeJpeg() } : { format };
+    let res: HikExchange;
+    switch (command) {
+      case 'hik-punch': {
+        if (!values.pin) throw new Error('--pin is required');
+        const at = values.at ? parseAt(values.at, timeZone) : hik.deviceNow();
+        res = await hik.punch(values.pin, {
+          ...post,
+          at,
+          status: values.out ? 'checkOut' : 'checkIn',
+        });
+        break;
+      }
+      case 'hik-heartbeat':
+        res = await hik.heartbeat(format);
+        break;
+      case 'hik-door': {
+        const minor = num('minor', values.minor);
+        if (minor === undefined) throw new Error('--minor is required');
+        res = await hik.accessEvent(minor, post);
+        break;
+      }
+      default:
+        throw new Error(`Unknown command "${command}". Try --help`);
+    }
+    console.log(`${res.status} ${res.body.trim()} (${res.requests} requests)`);
+    return;
+  }
+  if (!values.sn) throw new Error('--sn is required');
   const sim = new ZkDeviceSimulator({
     baseUrl: values.url,
     sn: values.sn,
