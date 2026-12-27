@@ -1,12 +1,13 @@
-# HTTPS in front of the web app and the API (docs/deploy.md → HTTPS). Caddy gets and renews the
-# Let's Encrypt certificates itself; the domains come from deploy/.env.prod. The device receiver
-# is not behind it: devices speak plain HTTP to port 4080 directly.
+# HTTPS in front of the web app and the API (docs/deploy.md → HTTPS), and in front of the device
+# receiver for Hikvision terminals (the device host's /hik/*). Caddy gets and renews the Let's
+# Encrypt certificates itself; the domains come from deploy/.env.prod. ZKTeco devices, and
+# terminals that cannot do HTTPS, speak plain HTTP to the receiver's port 4080 directly.
 #
 # The API has no host of its own (plan C): each web app reaches it on its own origin, under /api,
 # and Caddy strips /api, so the API sees the same paths as before. Caddy replaces any
 # X-Forwarded-For a client sends with the address it sees (TRUST_PROXY=1) and sets
 # X-Forwarded-Host to the host the browser asked for (the platform's rule reads it). No access log:
-# verification codes and export tokens are in paths.
+# verification codes, export tokens and the terminals' keys are in paths.
 {
 	email {$ACME_EMAIL}
 }
@@ -58,6 +59,28 @@
 	@platform path /platform /platform/* /_next/* /favicon.ico
 	handle @platform {
 		reverse_proxy web:3000
+	}
+	handle {
+		respond 404
+	}
+}
+
+# The device host (DEVICE_HOST, the same name ZKTeco devices dial on 4080): HTTPS for Hikvision
+# terminals (docs/deploy.md → Attendance devices). Only /hik/* reaches the receiver, its path as
+# sent (the receiver checks the digest's uri against it); everything else is Caddy's own 404. Not
+# `common`: no HSTS (a browser would apply it to every port of this host, 4080 included) and no
+# compression (terminals post small bodies and get short answers). X-Forwarded-For is replaced as
+# on the other sites, and the receiver believes it only from Caddy's own address on the
+# device-proxy network (INGEST_TRUST_PROXY in the compose file).
+{$DEVICE_HOST} {
+	handle /hik/* {
+		# Above the receiver's own 2 MB cap (INGEST_MAX_DRAIN_BYTES), which answers 413 itself.
+		request_body {
+			max_size 4MB
+		}
+		# The receiver's name on the device-proxy network only, so Caddy always reaches it from
+		# its fixed address there, never across the default network.
+		reverse_proxy device-receiver:4080
 	}
 	handle {
 		respond 404
