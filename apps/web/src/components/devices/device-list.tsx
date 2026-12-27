@@ -12,6 +12,7 @@ import {
   ClockAlertIcon,
   EllipsisVerticalIcon,
   FileUpIcon,
+  FilterXIcon,
   GlobeLockIcon,
   IdCardIcon,
   NetworkIcon,
@@ -39,6 +40,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { hikDroppedTotal } from '@/lib/devices/hikvision';
 import { useMediaQuery } from '@/lib/media';
 import { Ascii, DeviceStatePill, formatSeen, useDevicesError, useInvalidateDevices } from './kit';
 
@@ -84,7 +86,9 @@ export function useSyncDevice() {
  * a menu: setup guide, send people, addresses, import a log file, edit, switch off or on. A device
  * without ADMS (no serial number) has only the file import: no guide, sync or addresses. A card
  * kiosk has none of them: only its state (from the kiosk page's heartbeat), its page, its cards,
- * its tablet logins, edit and on or off.
+ * its tablet logins, edit and on or off. A Hikvision terminal has the guide (its key), addresses
+ * and the file import, no "send people" (nothing is sent to it), and a count of the events it
+ * sent that were not punches.
  */
 export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] } & DeviceActions) {
   const t = useTranslations('devices.devices.list');
@@ -131,20 +135,22 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
         }
       />
       <DropdownMenuContent align="end" className="w-64">
-        {deviceConnection(d) === 'ADMS' && (
+        {(deviceConnection(d) === 'ADMS' || deviceConnection(d) === 'HIKVISION') && (
           <>
-            <DropdownMenuItem onClick={() => actions.onGuide(d)}>
+            <DropdownMenuItem onClick={() => actions.onGuide(d)} data-testid="device-guide">
               <BookOpenIcon aria-hidden />
               {t('guide')}
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={() => sync.mutate(d)}
-              disabled={!d.isActive || sync.isPending}
-              data-testid="device-sync"
-            >
-              <SendIcon aria-hidden />
-              {t('sync')}
-            </DropdownMenuItem>
+            {deviceConnection(d) === 'ADMS' && (
+              <DropdownMenuItem
+                onClick={() => sync.mutate(d)}
+                disabled={!d.isActive || sync.isPending}
+                data-testid="device-sync"
+              >
+                <SendIcon aria-hidden />
+                {t('sync')}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               onClick={() => actions.onAddresses(d)}
               data-testid="device-addresses-open"
@@ -256,11 +262,28 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
           </Pill>
         </button>
       )}
-      {d.state === 'NEVER_CONNECTED' && deviceConnection(d) === 'ADMS' && (
-        <Button variant="link" size="sm" className="px-0" onClick={() => actions.onGuide(d)}>
-          {t('openGuide')}
-        </Button>
+      {hikDroppedTotal(d.hikDropped) > 0 && (
+        <button
+          type="button"
+          onClick={() => actions.onGuide(d)}
+          className="focus-visible:ring-ring inline-flex min-h-(--touch-min) items-center rounded-full outline-none focus-visible:ring-2"
+          data-testid="device-hik-dropped"
+        >
+          <Pill tone="neutral">
+            <FilterXIcon aria-hidden className="size-3.5" />
+            {t('hikDropped', {
+              count: f(hikDroppedTotal(d.hikDropped)),
+              n: hikDroppedTotal(d.hikDropped),
+            })}
+          </Pill>
+        </button>
       )}
+      {d.state === 'NEVER_CONNECTED' &&
+        (deviceConnection(d) === 'ADMS' || deviceConnection(d) === 'HIKVISION') && (
+          <Button variant="link" size="sm" className="px-0" onClick={() => actions.onGuide(d)}>
+            {t('openGuide')}
+          </Button>
+        )}
     </div>
   );
   const commands = (d: DeviceView) =>

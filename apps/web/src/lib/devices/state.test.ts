@@ -36,4 +36,18 @@ describe('deviceStateShown', () => {
       expect(deviceStateShown(device).tone).not.toBe('destructive');
     }
   });
+
+  it('never shows a Hikvision terminal offline: it posts only when something happens', () => {
+    expect(deviceStateShown({ kind: 'TERMINAL', brand: 'HIKVISION', state: 'OFFLINE' })).toEqual({
+      shown: 'HIK_QUIET',
+      tone: 'neutral',
+    });
+    expect(deviceStateShown({ kind: 'TERMINAL', brand: 'HIKVISION', state: 'ONLINE' })).toEqual({
+      shown: 'ONLINE',
+      tone: 'success',
+    });
+    expect(deviceStateShown({ kind: 'TERMINAL', brand: 'ZKTECO', state: 'OFFLINE' }).tone).toBe(
+      'destructive',
+    );
+  });
 });

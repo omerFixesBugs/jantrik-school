@@ -12,12 +12,12 @@ import {
  */
 
 /**
- * The devices people are sent to: the active ADMS terminals. A file-import terminal never calls
- * and a card kiosk takes no commands (P2-9.14).
+ * The devices people are sent to: the active ADMS terminals. A file-import terminal never calls,
+ * and neither a card kiosk (P2-9.14) nor a Hikvision terminal (P2-10.9) takes commands.
  */
-export function sendableDevices<D extends Pick<DeviceView, 'isActive' | 'kind' | 'serialNo'>>(
-  devices: D[],
-): D[] {
+export function sendableDevices<
+  D extends Pick<DeviceView, 'isActive' | 'kind' | 'brand' | 'serialNo'>,
+>(devices: D[]): D[] {
   return devices.filter((d) => d.isActive && deviceConnection(d) === 'ADMS');
 }
 

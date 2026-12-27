@@ -28,11 +28,24 @@ import { cn } from '@/lib/utils';
 import { TrustState, useAddressTrust, useDeviceAddresses } from './addresses';
 import { Ascii, copyText, formatSeen } from './kit';
 
+/** The status words a Hikvision terminal says its own way (`hikGuide`). */
+const HIK_WORDS = [
+  'waitingHint',
+  'offline',
+  'offlineHint',
+  'notOursHint',
+  'untrustedIntro',
+  'untrustedHint',
+] as const;
+type HikWord = (typeof HIK_WORDS)[number];
+type GuideKey = HikWord | 'inactive' | 'waiting' | 'connected' | 'lastSeen' | 'notOurs';
+const isHikWord = (key: string): key is HikWord => (HIK_WORDS as readonly string[]).includes(key);
+
 /** An IPv4 or IPv6 address (the device's "domain name" switch stays off for these). */
 const isIpAddress = (host: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
 
 /** A value to type into the device: ASCII, monospace, easy to read off the screen. */
-const value = (chunks: ReactNode) => (
+export const guideValue = (chunks: ReactNode) => (
   <span
     dir="ltr"
     className="bg-muted rounded px-1 py-0.5 font-mono text-[0.92em] font-semibold whitespace-nowrap"
@@ -63,15 +76,15 @@ export function SetupGuide({
   const steps: ReactNode[] = device
     ? [
         t('step1'),
-        t.rich('step2', { v: value }),
-        t.rich('step3', { host: setup.host, port, v: value }),
+        t.rich('step2', { v: guideValue }),
+        t.rich('step3', { host: setup.host, port, v: guideValue }),
         isIpAddress(setup.host)
-          ? t.rich('step4Ip', { v: value })
-          : t.rich('step4Domain', { v: value }),
-        t.rich('step5', { v: value }),
-        t.rich('step6', { v: value }),
-        ...(device.direction === 'BOTH' ? [t.rich('step7Both', { v: value })] : []),
-        t.rich('step8', { serial: device.serialNo ?? '', v: value }),
+          ? t.rich('step4Ip', { v: guideValue })
+          : t.rich('step4Domain', { v: guideValue }),
+        t.rich('step5', { v: guideValue }),
+        t.rich('step6', { v: guideValue }),
+        ...(device.direction === 'BOTH' ? [t.rich('step7Both', { v: guideValue })] : []),
+        t.rich('step8', { serial: device.serialNo ?? '', v: guideValue }),
         t('step9'),
       ]
     : [];
@@ -127,7 +140,8 @@ export function SetupGuide({
   );
 }
 
-function CopyRow({ label, text, testId }: { label: string; text: string; testId: string }) {
+/** A label, a value in monospace and a copy button: three cells of the guide's grid. */
+export function CopyRow({ label, text, testId }: { label: string; text: string; testId: string }) {
   const t = useTranslations('devices.devices.guide');
   return (
     <>
@@ -154,10 +168,15 @@ function CopyRow({ label, text, testId }: { label: string; text: string; testId:
  * Switched off, waiting for its first call, online now, or offline now (it has called before). A
  * device that has called shows its trusted address with "it isn't ours", or while none is trusted
  * every address it called from, each with its own "trust" (`guideAddresses`): never one picked
- * for the admin, since the latest caller can be anyone who knows the serial number.
+ * for the admin, since the latest caller can be anyone who knows the serial number. A Hikvision
+ * terminal (`hik`) has its own words where they differ: it calls only when something happens, and
+ * no commands go to any address.
  */
-function GuideStatus({ device }: { device: DeviceView }) {
-  const t = useTranslations('devices.devices.guide');
+export function GuideStatus({ device, hik = false }: { device: DeviceView; hik?: boolean }) {
+  const tGuide = useTranslations('devices.devices.guide');
+  const tHik = useTranslations('devices.devices.hikGuide');
+  const t = (key: GuideKey, values?: Record<string, string>) =>
+    hik && isHikWord(key) ? tHik(key, values) : tGuide(key, values);
   const tAddress = useTranslations('devices.devices.addresses');
   const locale = useLocale() as Locale;
   const seen = device.lastSeenAt !== null;
@@ -233,7 +252,9 @@ function GuideStatus({ device }: { device: DeviceView }) {
           className="bg-card flex flex-col gap-2 rounded-md border p-3"
           data-testid="guide-address"
         >
-          <p className="text-sm">{t.rich('fromAddress', { ip: shown.address.ip, v: value })}</p>
+          <p className="text-sm">
+            {tGuide.rich('fromAddress', { ip: shown.address.ip, v: guideValue })}
+          </p>
           <TrustState address={shown.address} />
           {seenLine(shown.address)}
           <p className="text-muted-foreground text-sm">{t('notOursHint')}</p>

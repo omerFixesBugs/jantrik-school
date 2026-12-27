@@ -6,6 +6,7 @@ import {
   deviceConnection,
   toAsciiDigits,
   type CreateDeviceInput,
+  type CreatedDevice,
   type DeviceConnection,
   type DeviceDirection,
   type DeviceView,
@@ -26,7 +27,9 @@ const SERIAL_RE = /^[A-Z0-9]{6,32}$/;
 
 /**
  * ADMS: the device sends its punches (it needs its serial number); FILE: its log is uploaded;
- * KIOSK: a card kiosk (a USB reader on a PC or tablet), chosen only when adding (its kind is fixed).
+ * KIOSK: a card kiosk (a USB reader on a PC or tablet); HIKVISION: a Hikvision terminal posting its
+ * events (no serial number: Jantrik makes it a key, a user name and a password). The last two are
+ * chosen only when adding (fixed afterwards).
  */
 type Form = {
   connection: DeviceConnection;
@@ -38,9 +41,10 @@ type Form = {
 
 /**
  * Add a device (how it connects, brand, serial number, name, gate, direction) or edit one. A
- * device without ADMS has no serial number: its log file is uploaded instead. A card kiosk has
- * only a name, gate and direction, and stays a kiosk. A device that has connected keeps its serial
- * number. Mounted per opening, so it starts from the device as it is.
+ * device without ADMS has no serial number: its log file is uploaded instead. A card kiosk and a
+ * Hikvision terminal have only a name, gate and direction, and stay what they are. A device that
+ * has connected keeps its serial number. Mounted per opening, so it starts from the device as it
+ * is. A new Hikvision terminal comes back with its credentials (`CreatedDevice.hik`), once.
  */
 export function DeviceFormDialog({
   device,
@@ -50,7 +54,7 @@ export function DeviceFormDialog({
   /** 'new' to add one. */
   device: DeviceView | 'new';
   onOpenChange: (open: boolean) => void;
-  onCreated: (device: DeviceView) => void;
+  onCreated: (device: CreatedDevice) => void;
 }) {
   const t = useTranslations('devices.devices.form');
   const tDir = useTranslations('devices.devices.direction');
@@ -59,7 +63,9 @@ export function DeviceFormDialog({
   const { client } = useAuth();
   const editing = device === 'new' ? null : device;
   const serialLocked = editing !== null && editing.lastSeenAt !== null;
-  const kioskEditing = editing?.kind === 'KIOSK';
+  // A kiosk stays a kiosk, a Hikvision terminal a Hikvision terminal: no connection to choose.
+  const fixedEditing =
+    editing !== null && ['KIOSK', 'HIKVISION'].includes(deviceConnection(editing));
   const [form, setForm] = useState<Form>(() => ({
     connection: editing ? deviceConnection(editing) : 'ADMS',
     serialNo: editing?.serialNo ?? '',
@@ -85,10 +91,12 @@ export function DeviceFormDialog({
         const body: CreateDeviceInput =
           form.connection === 'KIOSK'
             ? { kind: 'KIOSK', ...where }
-            : { kind: 'TERMINAL', brand: 'ZKTECO', serialNo, ...where };
+            : form.connection === 'HIKVISION'
+              ? { kind: 'TERMINAL', brand: 'HIKVISION', ...where }
+              : { kind: 'TERMINAL', brand: 'ZKTECO', serialNo, ...where };
         return {
           created: true,
-          device: await client.api<DeviceView>('/attendance/devices', {
+          device: await client.api<CreatedDevice>('/attendance/devices', {
             method: 'POST',
             json: body,
           }),
@@ -125,6 +133,7 @@ export function DeviceFormDialog({
 
   const adms = form.connection === 'ADMS';
   const kiosk = form.connection === 'KIOSK';
+  const hikvision = form.connection === 'HIKVISION';
   const submit = () => {
     const next: typeof errors = {};
     if (!serialLocked && adms && !SERIAL_RE.test(normalSerial(form.serialNo)))
@@ -139,14 +148,22 @@ export function DeviceFormDialog({
       open
       onOpenChange={onOpenChange}
       title={editing ? t('editTitle', { name: editing.name }) : t('addTitle')}
-      description={editing ? undefined : kiosk ? t('addDescriptionKiosk') : t('addDescription')}
+      description={
+        editing
+          ? undefined
+          : kiosk
+            ? t('addDescriptionKiosk')
+            : hikvision
+              ? t('addDescriptionHikvision')
+              : t('addDescription')
+      }
       submitLabel={editing ? t('save') : t('add')}
       pending={save.isPending}
       onSubmit={submit}
       testId="device-form"
     >
       <div className="grid gap-4 sm:grid-cols-2">
-        {!serialLocked && !kioskEditing && (
+        {!serialLocked && !fixedEditing && (
           <SelectField
             id="device-connection"
             label={t('connection')}
@@ -155,11 +172,23 @@ export function DeviceFormDialog({
             options={[
               { value: 'ADMS', label: t('connectionAdms') },
               { value: 'FILE', label: t('connectionFile') },
-              // A terminal never becomes a kiosk, nor a kiosk a terminal.
-              ...(editing ? [] : [{ value: 'KIOSK', label: t('connectionKiosk') }]),
+              // A terminal never becomes a kiosk, nor a kiosk a terminal; a ZKTeco device never
+              // becomes a Hikvision terminal.
+              ...(editing
+                ? []
+                : [
+                    { value: 'HIKVISION', label: t('connectionHikvision') },
+                    { value: 'KIOSK', label: t('connectionKiosk') },
+                  ]),
             ]}
             hint={t(
-              adms ? 'connectionAdmsHint' : kiosk ? 'connectionKioskHint' : 'connectionFileHint',
+              adms
+                ? 'connectionAdmsHint'
+                : kiosk
+                  ? 'connectionKioskHint'
+                  : hikvision
+                    ? 'connectionHikvisionHint'
+                    : 'connectionFileHint',
             )}
             className="sm:col-span-2"
           />

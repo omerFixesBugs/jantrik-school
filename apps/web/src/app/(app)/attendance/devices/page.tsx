@@ -1,7 +1,12 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { deviceConnection, type DeviceList, type DeviceView } from '@jantrik/shared';
+import {
+  deviceConnection,
+  type DeviceList,
+  type DeviceView,
+  type HikCredentials,
+} from '@jantrik/shared';
 import { FileUpIcon, LockIcon, PlusIcon, RouterIcon, UsersIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useMemo, useRef, useState } from 'react';
@@ -14,6 +19,7 @@ import {
 import { AlertsStrip } from '@/components/devices/alerts-strip';
 import { DeviceFormDialog } from '@/components/devices/device-form';
 import { DeviceListView } from '@/components/devices/device-list';
+import { HikSetupGuide } from '@/components/devices/hik-guide';
 import { KioskLoginsDialog } from '@/components/devices/kiosk-logins';
 import { LiveFeed, usePunchFeed } from '@/components/devices/punch-feed';
 import { SetupGuide } from '@/components/devices/setup-guide';
@@ -58,6 +64,9 @@ function DevicesScreen() {
   const { client, session } = useAuth();
   // Dialogs keep the device they opened with; the live row (refetched) is shown when there is one.
   const [guide, setGuide] = useState<DeviceView | null>(null);
+  // A Hikvision terminal's key, user name and password, just made: kept only while its guide is
+  // open (shown once).
+  const [hik, setHik] = useState<{ deviceId: string; credentials: HikCredentials } | null>(null);
   const [addresses, setAddresses] = useState<DeviceView | null>(null);
   const [kioskLogins, setKioskLogins] = useState<DeviceView | null>(null);
   const [editing, setEditing] = useState<DeviceView | 'new' | null>(null);
@@ -78,6 +87,12 @@ function DevicesScreen() {
   const live = (d: DeviceView | null) =>
     d ? (list.data?.devices.find((x) => x.id === d.id) ?? d) : null;
   const guideDevice = live(guide);
+  const hikGuide = guideDevice?.brand === 'HIKVISION';
+  const closeGuide = (open: boolean) => {
+    if (open) return;
+    setGuide(null);
+    setHik(null);
+  };
 
   // No device, no punches: the feed does not poll while the list is empty, loading or failed.
   const feed = usePunchFeed(flagged, (list.data?.devices.length ?? 0) > 0);
@@ -164,11 +179,20 @@ function DevicesScreen() {
         )}
 
         {list.data && (
-          <SetupGuide
-            device={guideDevice}
-            setup={list.data.setup}
-            onOpenChange={(open) => !open && setGuide(null)}
-          />
+          <>
+            <SetupGuide
+              device={hikGuide ? null : guideDevice}
+              setup={list.data.setup}
+              onOpenChange={closeGuide}
+            />
+            <HikSetupGuide
+              device={hikGuide ? guideDevice : null}
+              setup={list.data.setup}
+              credentials={hik && hik.deviceId === guideDevice?.id ? hik.credentials : null}
+              onCredentials={(deviceId, credentials) => setHik({ deviceId, credentials })}
+              onOpenChange={closeGuide}
+            />
+          </>
         )}
         <AddressesDialog
           device={live(addresses)}
@@ -184,8 +208,15 @@ function DevicesScreen() {
           <DeviceFormDialog
             device={editing === 'new' ? 'new' : (live(editing) ?? editing)}
             onOpenChange={(open) => !open && setEditing(null)}
-            // A device without ADMS has no setup to guide; its log is uploaded instead.
-            onCreated={(d) => deviceConnection(d) === 'ADMS' && setGuide(d)}
+            // A device without ADMS has no setup to guide; its log is uploaded instead. A new
+            // Hikvision terminal's guide shows its credentials, this once.
+            onCreated={({ hik: credentials, ...d }) => {
+              const connection = deviceConnection(d);
+              if (connection === 'HIKVISION' && credentials) {
+                setHik({ deviceId: d.id, credentials });
+              }
+              if (connection === 'ADMS' || connection === 'HIKVISION') setGuide(d);
+            }}
           />
         )}
       </div>
