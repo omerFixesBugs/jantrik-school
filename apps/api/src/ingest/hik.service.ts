@@ -347,13 +347,22 @@ export class HikService {
         direction: punchDirection(device.direction, event.state),
         flags,
       });
-      // A terminal that was online posts in real time: the event shows its clock error.
-      const sinceSeen =
-        device.previousSeenAt === null ? null : now.getTime() - device.previousSeenAt.getTime();
-      if (sinceSeen !== null && sinceSeen >= 0 && sinceSeen <= DEVICE_ONLINE_WINDOW_MS) {
-        const sample = Math.round(
-          (wallClockToUtc(deviceTime, timeZone).getTime() - now.getTime()) / 1000,
-        );
+      // A terminal that was online posts in real time: the event shows its clock error. Only an
+      // event newer than its previous call: it posts one event per request, so a backlog sent
+      // after a time offline comes seconds apart, each event older than the call before it, and
+      // would agree on an offset of hours. (A clock slower than the time since its previous call
+      // gives no sample either: NTP, a setup step, keeps it right; P2-10.7.)
+      const previous = device.previousSeenAt;
+      const eventAt = wallClockToUtc(deviceTime, timeZone);
+      const sinceSeen = previous === null ? null : now.getTime() - previous.getTime();
+      if (
+        previous !== null &&
+        sinceSeen !== null &&
+        sinceSeen >= 0 &&
+        sinceSeen <= DEVICE_ONLINE_WINDOW_MS &&
+        eventAt.getTime() > previous.getTime()
+      ) {
+        const sample = Math.round((eventAt.getTime() - now.getTime()) / 1000);
         ({ samples, offset } = nextClockOffset(samples, offset, sample));
       }
     }

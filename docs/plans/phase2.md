@@ -1881,6 +1881,14 @@ through Caddy (a deploy change), follows as its own PR.
   read in the institute's zone; `device_time` (the dedupe key) is its wall-clock time in that zone.
   The setup sets the terminal to GMT+6 with NTP on. The rules of devices.md → Time apply
   (`CLOCK_FUTURE`, `STALE`, the per-minute cap, `OUTSIDE_HOURS`).
+  **As built (10a, review round 1):** a clock sample only from an event newer than the terminal's
+  previous call (and that call at most 2 minutes ago). A terminal posts one event per request, so
+  a backlog after a time offline arrives seconds apart, each event older than the call before it:
+  three such samples would agree on an offset of hours and `CLOCK_CORRECTED` the rest of the
+  backlog and the live punches after it. Correction is kept (not alert-only): samples from live
+  events are sound, and it matches ZKTeco. The cost: a clock slower than the gap since the
+  previous call gives no sample, so one 2 minutes or more slow is never measured and raises no
+  CLOCK alert; NTP (a setup step) and the offset in `dateTime` keep the instant right.
 - **P2-10.8 Into the same pipeline.** Default: `device_brand` gains HIKVISION; a Hikvision device
   is an `attendance_devices` row (direction, gate) with no serial number and the key's hash. New
   functions `hik_resolve` and `hik_store_events`, like the `ingest_*` ones (owned by

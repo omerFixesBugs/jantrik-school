@@ -1396,8 +1396,12 @@ patterns already cover these. Nothing of a refusal is written to the database.
   institute's zone the `device_time` (the dedupe key); without one it is read in that zone. Then
   the ZKTeco rules (above, "Time", and "Punch flags and review"): an event before the registration
   day is skipped; `CLOCK_FUTURE`, `STALE`, `OUTSIDE_HOURS`, the per-minute cap and the clock
-  estimate (from events of a terminal seen in the last 2 minutes, so posted at once) as for a
-  ZKTeco punch.
+  estimate as for a ZKTeco punch. A clock sample comes only from an event of a terminal seen in
+  the last 2 minutes **and newer than its previous call**: a terminal posts one event per
+  request, so a backlog sent after a time offline comes seconds apart, each event older than the
+  call before it, and would otherwise agree on an offset of hours and "correct" every punch after
+  it. Known limit: a clock slower than the time since the previous call gives no sample, so one
+  2 minutes or more slow is never measured (no CLOCK alert); NTP, a setup step, keeps it right.
 - **Verify mode** (P2-10.20) from the minor code: card 4, face 15, fingerprint 1.
   **Direction** on a BOTH device from `attendanceStatus` (P2-10.4): check in, break in and
   overtime in → IN; check out, break out and overtime out → OUT; none → IN.
