@@ -147,9 +147,11 @@ three:
 `stored_files.bytes` / `admission_application_photos.bytes` as cells (they are the files under
 `files/`), `issued_documents.verify_code_hash` and `code_key_fp` (the public QR check's lookup
 hash and Jantrik's code key fingerprint), `institute_exports.key_id` (the fingerprint of
-Jantrik's export-file key, `EXPORT_FILES_KEY`), and `donation_receipt_counters.issued_xact` (an
-internal transaction id). Never exported by class: password hashes, sessions and refresh tokens
-(`PERSON`), the platform's secrets and the context key (`JANTRIK`).
+Jantrik's export-file key, `EXPORT_FILES_KEY`), `donation_receipt_counters.issued_xact` (an
+internal transaction id), and `website_publications.snapshot` (each published copy of the website,
+up to 4 MB; its content is already in the draft tables, P2-8c.34). Never exported by class:
+password hashes, sessions and refresh tokens (`PERSON`), the platform's secrets and the context
+key (`JANTRIK`).
 
 **A new column is exported automatically.** The export writes every column of a classified
 table except the excluded ones, so a column added later to an already classified table goes into
@@ -273,7 +275,8 @@ snapshot carries nothing the export would leave out (`recycle-bin-rls.test.ts`).
 deactivation changed (status, its time, roll numbers); the student's own rows stay in their tables
 and classes.
 
-**Classified with phase 2 item 8c** (26 Dec 2026, the website builder's first phase): `INSTITUTE`:
+**Classified with phase 2 item 8c** (26 and 27 Dec 2026, the website builder, phases 1, 2a and 2b):
+`INSTITUTE`:
 `website_settings` (the template, colours, menu and contact overrides; `map_url` and `social_links`
 were reviewed and kept: the institute's own public links, not secrets), `website_pages` (each
 page's texts and blocks), `website_posts` (the website's notices) and `website_gallery_items` (the
@@ -281,6 +284,14 @@ albums and captions). The pictures are stored files of kind `WEBSITE_IMAGE`, whi
 writes under `files/website-image/`. A page's picture block names a gallery item, so every picture
 on the site's pages is in that folder; the logo stays under `files/logo/`. Nothing of the site is
 public yet; a site going offline with the institute (P2-8c.10) comes with the public part (phase 3).
+Phase 2a added `website_people` (the people page: names, designations and an optional gallery
+picture; the table has no phone or e-mail column) and `website_own_pages` (the institute's own
+pages). Phase 2b added `website_publications`, the publish history: each publish and each "take
+offline", who and when, the size and the hash (`snapshot_hash` reviewed: a SHA-256 of the
+published copy, not a secret). The published copy itself (`snapshot`, up to 4 MB, hundreds of
+them) is left out (P2-8c.34): its content is the website's own text and settings, already
+exported from the draft tables, and a batch of them would break the export. Whether the export
+should also carry past published versions is the owner's decision.
 
 ## Delivery and storage (decision X-E)
 
