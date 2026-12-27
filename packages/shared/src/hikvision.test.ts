@@ -57,13 +57,18 @@ describe('parseHikEvent (JSON)', () => {
     expect(JSON.stringify(event)).not.toMatch(/Tasnim|0012345678|picture/);
   });
 
-  it('the allow-list: card 1 and 38, face 75, fingerprint 113; codes as numbers or digits', () => {
+  it('the allow-list: card 1, fingerprint 38, face 75; codes as numbers or digits', () => {
     expect(parseHikEvent(accessEvent({ subEventType: 1 }))).toMatchObject({ minor: 1, verify: 4 });
     expect(parseHikEvent(accessEvent({ subEventType: '38' }))).toMatchObject({
       minor: 38,
-      verify: 4,
+      verify: 1,
     });
-    expect(parseHikEvent(accessEvent({ subEventType: 113 }))).toMatchObject({ verify: 1 });
+    expect(parseHikEvent(accessEvent({ subEventType: 75 }))).toMatchObject({ verify: 15 });
+    // Not a known pass code (it may be a failure that still names the person): counted, dropped.
+    expect(parseHikEvent(accessEvent({ subEventType: 113 }))).toEqual({
+      kind: 'dropped',
+      code: '5/113',
+    });
     // The search API's names (major, minor) are read too.
     expect(
       parseHikEvent(
@@ -179,15 +184,15 @@ ${inner}
       time: { wallClock: '2026-12-28 07:45:10', offsetMinutes: 360 },
       minor: 38,
       state: 1,
-      verify: 4,
+      verify: 1,
     });
     // employeeNo alone, a prefixed namespace.
     expect(
       parseHikEvent(
-        xml(`<majorEventType>5</majorEventType><subEventType>113</subEventType>
+        xml(`<majorEventType>5</majorEventType><subEventType>75</subEventType>
 <isapi:employeeNo>9001</isapi:employeeNo>`),
       ),
-    ).toMatchObject({ deviceUserId: '9001', verify: 1, state: null });
+    ).toMatchObject({ deviceUserId: '9001', verify: 15, state: null });
   });
 
   it('drops other codes and reads heartbeats', () => {
