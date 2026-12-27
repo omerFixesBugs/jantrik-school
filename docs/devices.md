@@ -1355,11 +1355,15 @@ that fails answers):
    refusal (`AUTH_MALFORMED`);
 6. the nonce: unknown, expired or issued for another key, or an `nc` not above the last one
    accepted with it (a replay) → 401 with a fresh nonce and `stale=true`, not counted (read
-   only: the `nc` moves at 8);
+   only: the `nc` moves at 8); the same for a (nonce, `nc`, response) already seen: each is
+   reserved just before the database call (`ingest:hik-use:<hash>`, 2 minutes, only a hash of
+   the three), so two copies of one request sent at once reach the database once, and a forged
+   response with the same nonce and `nc` (another tuple) cannot block the real one;
 7. the untrusted budget's early check (as ZKTeco's, by key: `INGEST_PER_DEVICE_ALL_PER_MIN`);
 8. `ingest_hik_resolve`: an unknown key (`UNKNOWN`) and a wrong user name or response
    (`DIGEST`) get the same drained 401 with a fresh nonce; only a response it accepted raises
-   the nonce's `nc` (a request that lost the race for that `nc` is a replay, as at 6); the right
+   the nonce's `nc` (a request that lost the race for that `nc` is a replay, as at 6, and is
+   charged to the untrusted budget like any call from an untrusted address); the right
    password but the device switched off, the institute not active or attendance off get 403;
    all are counted;
 9. the untrusted budget, charged for an address the device does not trust;

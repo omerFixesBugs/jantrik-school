@@ -1943,7 +1943,10 @@ Decisions of the build (10a, 27 Dec 2026), after the owner's answers of 22 Dec:
   the database accepted the response, so a forged `nc` with a made-up response moves nothing; a
   repeated or lower `nc` gets 401 with a fresh nonce and `stale=true` and is **not** counted (a
   terminal that reuses an `nc` must not brake its address, and the institute's ZKTeco devices
-  behind the same NAT with it).
+  behind the same NAT with it). Each (nonce, `nc`, response) is reserved in Redis (`SET NX`, its
+  hash only, 2 minutes) just before the database call, so two copies of one request sent at once
+  reach the database (and its recording) once; the copy gets the same stale 401. A request that
+  passes the reservation but loses the raise is charged to the untrusted budget.
 - **P2-10.16 The order of checks** (the first that fails answers): (1) requests per address and
   (2) the brake on addresses with 30 refusals in 10 minutes (429, no database call), both shared
   with ZKTeco; (3) the key's form (22 base64url characters; else 404); (4) one key from one

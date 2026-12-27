@@ -85,6 +85,9 @@ describe('the receiver Redis user (deploy/redis/ingest-user.acl)', () => {
     expect(await asUser.zscore(nonceKey, `k:${id}`)).toBe('0');
     expect(await asUser.zadd(nonceKey, 'XX', 'GT', 'CH', 1, 'nc')).toBe(1);
     expect(await asUser.zadd(nonceKey, 'XX', 'GT', 'CH', 1, 'nc')).toBe(0);
+    // One (nonce, nc, response) reaches the database once: its hash reserved.
+    expect(await asUser.set(`ingest:hik-use:U${prefix}`, '1', 'EX', 120, 'NX')).toBe('OK');
+    expect(await asUser.set(`ingest:hik-use:U${prefix}`, '1', 'EX', 120, 'NX')).toBeNull();
     await limiter.hit({ key: `ingest-hik:${id}:${ip}`, limit: 10, windowSec: 60 });
     await limiter.hit({ key: `ingest-hik:${id}:untrusted`, limit: 10, windowSec: 60 });
     expect((await limiter.peek(`ingest-hik:${id}:untrusted`)).count).toBe(1);

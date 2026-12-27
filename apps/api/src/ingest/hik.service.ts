@@ -153,7 +153,8 @@ export class HikService {
    *    401, counted;
    * 6. the nonce: unknown, expired or another key's, or an `nc` not above the last one accepted
    *    with it (a replay, or a terminal reusing an nc) → 401 `stale` with a fresh nonce, not
-   *    counted (a terminal that reuses an nc must not get its address braked);
+   *    counted (a terminal that reuses an nc must not get its address braked); the same for a
+   *    (nonce, nc, response) already seen, reserved just before the database call;
    * 7. the untrusted budget's early check (as ZKTeco's: an address not remembered as trusted is
    *    refused before the database once the key's untrusted addresses spent their minute);
    * 8. ingest_hik_resolve: an unknown key and a wrong password both → the same 401, counted; only
@@ -217,6 +218,23 @@ export class HikService {
       }
     }
 
+    // Each (nonce, nc, response) reaches the database once: reserved before the call, so two
+    // copies of one request sent at once cannot both be recorded before one loses the raise below.
+    // A forged response with the same nonce and nc is another tuple and cannot block the real one.
+    // Only the tuple's hash is kept, never the response.
+    const use = createHash('sha256')
+      .update(`${auth.nonce}:${auth.nc}:${auth.response}`, 'utf8')
+      .digest('hex')
+      .slice(0, 32);
+    const reserved = await this.redis.set(
+      `ingest:hik-use:${use}`,
+      '1',
+      'EX',
+      HIK_NONCE_TTL_SEC,
+      'NX',
+    );
+    if (reserved !== 'OK') return { kind: 'challenge', key, stale: true };
+
     const [row] = await this.db.client.$queryRaw<ResolveRow[]>`
       SELECT accepted, refusal, time_zone, direction::text AS direction, clock_offset_sec,
              clock_samples, registered_on::text AS registered_on,
@@ -232,9 +250,20 @@ export class HikService {
     }
     // The response was right: only now does the nonce's nc move, strictly increasing and
     // atomically (XX never brings an expired nonce back, GT only raises, CH counts the raise). A
-    // request that lost the race for this nc is a replay: a fresh nonce, not counted.
+    // request that lost the race for this nc (another with a higher one came first) is a replay:
+    // a fresh nonce, not counted, but charged to the untrusted budget like any call from an
+    // address the device does not trust, so a race buys no free database calls.
     const raised = await this.redis.zadd(nonceKey, 'XX', 'GT', 'CH', auth.count, 'nc');
-    if (Number(raised) !== 1) return { kind: 'challenge', key, stale: true };
+    if (Number(raised) !== 1) {
+      if (row?.ip_trusted !== true) {
+        await this.limiter.hit({
+          key: untrustedKey,
+          limit: this.limits.untrustedPerDevice,
+          windowSec: 60,
+        });
+      }
+      return { kind: 'challenge', key, stale: true };
+    }
     if (refusal !== null || !row) {
       await this.recordRefusal(key, refusal ?? 'UNKNOWN', ip, now);
       return { kind: 'refused' };
