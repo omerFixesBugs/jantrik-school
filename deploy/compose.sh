@@ -12,7 +12,9 @@
 #   - no value holds CHANGE_ME or example.com;
 #   - every *_PASSWORD has at least 24 characters, only letters, digits and . _ ~ -, no example
 #     marker, and all differ; the secrets have no example marker;
-#   - none of its keys is also set in this shell (compose would take the shell's value instead).
+#   - none of its keys is also set in this shell (compose would take the shell's value instead);
+#   - DEVICE_HOST is a name of its own (not APP_DOMAIN or PLATFORM_DOMAIN), without a port or a
+#     path: Caddy serves it as a site, and would otherwise refuse to start (the app down too).
 here=$(cd "$(dirname "$0")" && pwd)
 env_file="${JANTRIK_ENV_FILE:-$here/.env.prod}"
 if [ ! -f "$env_file" ]; then
@@ -26,6 +28,9 @@ cr=$(printf '\r')
 tab=$(printf '\t')
 problems=""
 passwords=""
+app_domain=""
+platform_domain=""
+device_host=""
 add() {
   problems="$problems
   $1"
@@ -96,8 +101,25 @@ while IFS= read -r line || [ -n "$line" ]; do
     JWT_ACCESS_SECRET | OTP_PEPPER | PLATFORM_TOTP_KEY | PAYMENT_CREDENTIALS_KEY | DOCUMENT_CODE_KEY | EXPORT_FILES_KEY)
       if is_example "$value"; then add "$key is an example value"; fi
       ;;
+    APP_DOMAIN) app_domain=$value ;;
+    PLATFORM_DOMAIN) platform_domain=$value ;;
+    DEVICE_HOST) device_host=$value ;;
   esac
 done < "$env_file"
+# A host name as Caddy compares site names: lower case, without a trailing dot.
+host_name() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/\.$//'
+}
+# The device host is a Caddy site of its own (deploy/Caddyfile, Hikvision terminals on 443).
+case "$device_host" in
+  *:* | */*)
+    add "DEVICE_HOST must be a host name or an IPv4 address, without a port or a path: devices dial port 4080 and Caddy serves it on 443 (docs/deploy.md → Attendance devices)"
+    ;;
+esac
+device=$(host_name "$device_host")
+if [ -n "$device" ] && { [ "$device" = "$(host_name "$app_domain")" ] || [ "$device" = "$(host_name "$platform_domain")" ]; }; then
+  add "DEVICE_HOST must be a name of its own, not APP_DOMAIN or PLATFORM_DOMAIN: Caddy refuses two sites with one name and would not start, the app included (docs/deploy.md → Attendance devices)"
+fi
 # One per line: a password with a newline was refused above.
 if [ -n "$(printf '%s' "$passwords" | sort | uniq -d)" ]; then
   add "two *_PASSWORD values are the same: every password must differ"

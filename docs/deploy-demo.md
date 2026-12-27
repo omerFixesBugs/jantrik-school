@@ -68,7 +68,8 @@ a server of its own (decision SS-1), with these differences:
    - `APP_DOMAIN=demo.<domain>`;
    - `WEB_PUBLIC_URL=https://demo.<domain>`.
    - `PLATFORM_DOMAIN` and `DEVICE_HOST` are still required by the compose file: give them
-     names that are not served, e.g. `platform.demo.<domain>`.
+     names that are not served, each its own, e.g. `platform.demo.<domain>` and
+     `device.demo.<domain>` (`compose.sh` refuses a `DEVICE_HOST` equal to another domain).
    - Every secret is new: never reuse production's or staging's.
 4. **The demo override, as a link** (an upgrade that changes it then needs nothing):
    `ln -s demo/compose.demo.yml deploy/docker-compose.override.yml`. Then

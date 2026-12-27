@@ -117,8 +117,8 @@ Fill in every value of `deploy/.env.prod` (git-ignored, never commit it):
   expiry warnings). No domain for the API (§ 2). `DEVICE_HOST` is best a name of its own
   (`device.<your-domain>`): Caddy serves it on 443 for Hikvision terminals and Let's Encrypt
   certifies names, so with the server's IP instead, terminals have HTTP on 4080 only. Never the
-  same as `APP_DOMAIN` or `PLATFORM_DOMAIN`: Caddy refuses two sites with one name and would not
-  start at all (the app down too).
+  same as `APP_DOMAIN` or `PLATFORM_DOMAIN`, and no port or path: Caddy would refuse two sites with
+  one name, or bind that port, and the app would go down too. `compose.sh` refuses such a value.
 - **The device network** (optional): `DEVICE_PROXY_NET`, the first three numbers of the small
   network between Caddy and the receiver (default `172.29.80`, i.e. `172.29.80.0/29`). Set it
   only if that range clashes with a network on the server (§ 9).
@@ -156,8 +156,9 @@ Nothing starts with the example values:
   around `=`; compose would read some of those differently), a `CHANGE_ME` or `example.com`
   value, a `*_PASSWORD` shorter than 24 characters, with characters other than letters, digits
   and `. _ ~ -`, with an example marker (the list below) or equal to another password, a secret
-  with an example marker, and any of the file's keys also set in your shell (compose would take
-  the shell's value);
+  with an example marker, a `DEVICE_HOST` equal to `APP_DOMAIN` or `PLATFORM_DOMAIN` or with a
+  port or a path (§ 9), and any of the file's keys also set in your shell (compose would take the
+  shell's value);
 - `create-roles.sh` checks the superuser's and the roles' passwords again (step 7);
 - the API, the worker and the receiver refuse example secrets, an example or short Redis password
   and development settings (next section).
@@ -421,10 +422,11 @@ it never runs a destructive command. CI runs the same check on the production co
 
 **Upgrading to HTTPS for Hikvision terminals (phase 2 item 10b) needs no new line:**
 
-1. `DEVICE_HOST` must be a name of its own, never `APP_DOMAIN` or `PLATFORM_DOMAIN`: Caddy would
-   refuse to start and take the app down with it
-   (`grep -E '^(APP_DOMAIN|PLATFORM_DOMAIN|DEVICE_HOST)=' deploy/.env.prod`). An IP address still
-   works for HTTP on 4080; HTTPS needs a name with its A record (§ 2).
+1. `DEVICE_HOST` must be a name of its own, never `APP_DOMAIN` or `PLATFORM_DOMAIN`, with no port
+   or path: Caddy would refuse to start and take the app down with it. `deploy/compose.sh` refuses
+   such a value before any command (the running stack stays as it is): fix the settings file,
+   then upgrade. An IP address still works for HTTP on 4080; HTTPS needs a name with its A record
+   (§ 2).
 2. Check that `172.29.80.0/29` is free on the server, or set `DEVICE_PROXY_NET` (§ 9).
 3. If `deploy/docker-compose.override.yml` sets `INGEST_TRUST_PROXY` (a proxy of your own in front
    of port 4080), it replaces the compose file's value: make it
