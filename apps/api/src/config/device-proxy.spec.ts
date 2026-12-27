@@ -1,0 +1,143 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { ExpressAdapter } from '@nestjs/platform-express';
+import { describe, expect, it } from 'vitest';
+import { parseTrustProxy } from './env.js';
+import { trustsAnyClient } from './production-env.js';
+
+// 10b (docs/deploy.md → Attendance devices): Hikvision terminals reach the receiver over HTTPS
+// through Caddy, while port 4080 stays open to direct callers (ZKTeco devices, HTTP terminals).
+// The receiver must believe X-Forwarded-For from Caddy's own fixed address only: never a hop
+// count or a range a direct caller could come from (with Docker's userland proxy, a bridge
+// gateway's address).
+
+const root = path.resolve(import.meta.dirname, '../../../..');
+const compose = readFileSync(path.join(root, 'deploy/docker-compose.prod.yml'), 'utf8');
+const caddyfile = readFileSync(path.join(root, 'deploy/Caddyfile'), 'utf8');
+
+/** A YAML key's block at this indent: its own line and every deeper line (or blank) after it. */
+function yamlBlock(text: string, key: string, indent: number): string {
+  const lines = text.split('\n');
+  const start = lines.findIndex((l) => l === `${' '.repeat(indent)}${key}:`);
+  expect(start, `${key}: at indent ${indent}`).toBeGreaterThanOrEqual(0);
+  const body: string[] = [lines[start]!];
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() !== '' && line.search(/\S/) <= indent) break;
+    body.push(line);
+  }
+  return body.join('\n');
+}
+
+/** A Caddyfile site block, from its address line to its closing brace at the line start. */
+function caddySite(address: string): string {
+  const lines = caddyfile.split('\n');
+  const start = lines.indexOf(`${address} {`);
+  expect(start, address).toBeGreaterThanOrEqual(0);
+  const end = lines.indexOf('}', start);
+  return lines.slice(start, end + 1).join('\n');
+}
+
+/** The lines that are not comments. */
+const code = (text: string) =>
+  text
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('#'))
+    .join('\n');
+
+const NET = /\$\{DEVICE_PROXY_NET:-(\d{1,3}\.\d{1,3}\.\d{1,3})\}/g;
+const defaults = [...compose.matchAll(NET)].map((m) => m[1]!);
+const prefix = defaults[0]!;
+const net = (last: string) => `\${DEVICE_PROXY_NET:-${prefix}}.${last}`;
+
+const service = (name: string) => code(yamlBlock(yamlBlock(compose, 'services', 0), name, 2));
+const deviceSite = () => code(caddySite('{$DEVICE_HOST}'));
+
+/** Express's own trust function for a value, as the receiver sets it (ingest.bootstrap.ts). */
+function trustFor(value: string): (address: string) => boolean {
+  const app = new ExpressAdapter().getInstance<{
+    set(name: string, value: unknown): void;
+    get(name: string): (address: string, hop: number) => boolean;
+  }>();
+  app.set('trust proxy', parseTrustProxy(value));
+  const fn = app.get('trust proxy fn');
+  return (address) => fn(address, 0);
+}
+
+describe('the device host behind Caddy (10b): the receiver trusts exactly Caddy', () => {
+  it('one default for DEVICE_PROXY_NET everywhere', () => {
+    expect(defaults.length).toBeGreaterThanOrEqual(5);
+    expect(new Set(defaults)).toEqual(new Set([prefix]));
+  });
+
+  it("INGEST_TRUST_PROXY is Caddy's fixed address on the device-proxy network, nothing else", () => {
+    const trust = service('receiver').match(/^\s+INGEST_TRUST_PROXY: (.+)$/m)?.[1];
+    expect(trust).toBe(net('2'));
+    const caddy = service('caddy');
+    expect(caddy.match(/^\s+device-proxy:\n\s+ipv4_address: (.+)$/m)?.[1]).toBe(net('2'));
+    // Caddy stays on the default network too (the API and the web app).
+    expect(caddy).toMatch(/^\s+networks:\n\s+default: \{\}\n/m);
+  });
+
+  it('the network: internal, IPv4 only, and no container but Caddy can ever hold .2', () => {
+    const proxyNet = code(yamlBlock(yamlBlock(compose, 'networks', 0), 'device-proxy', 2));
+    expect(proxyNet).toMatch(/^\s+internal: true$/m);
+    expect(proxyNet).toMatch(/^\s+enable_ipv6: false$/m);
+    expect(proxyNet).toContain(`- subnet: ${net('0/29')}`);
+    expect(proxyNet).toContain(`gateway: ${net('1')}`);
+    // Docker hands other containers (the receiver) addresses from this range only: .4 to .6.
+    expect(proxyNet).toContain(`ip_range: ${net('4/30')}`);
+  });
+
+  it('Caddy dials the receiver by a name that exists only on the device-proxy network', () => {
+    const receiver = service('receiver');
+    expect(receiver).toMatch(/^\s+device-proxy:\n\s+aliases: \[device-receiver\]$/m);
+    expect(receiver).toMatch(/^\s+networks:\n\s+default: \{\}\n/m);
+    expect(code(compose).match(/device-receiver/g)).toHaveLength(1);
+    expect(deviceSite().match(/reverse_proxy .+/g)).toEqual(['reverse_proxy device-receiver:4080']);
+  });
+
+  it('the value passes the production check and trusts Caddy alone', () => {
+    const value = `${prefix}.2`;
+    expect(trustsAnyClient(value)).toBe(false);
+    const trusted = trustFor(value);
+    expect(trusted(value)).toBe(true);
+    expect(trusted(`::ffff:${value}`)).toBe(true);
+    for (const other of [
+      `${prefix}.1`, // the network's gateway (the userland proxy's address on it)
+      `${prefix}.4`, // the receiver's own range
+      '172.17.0.1', // docker0
+      '172.18.0.1', // a compose default network's gateway
+      '127.0.0.1',
+      '203.0.113.9', // a direct caller on port 4080
+      '2001:db8::9',
+    ]) {
+      expect(trusted(other), other).toBe(false);
+    }
+    // Why never a hop count: it trusts whoever connects, a direct caller's own X-Forwarded-For
+    // included.
+    expect(trustFor('1')('203.0.113.9')).toBe(true);
+  });
+});
+
+describe('the device host in the Caddyfile (10b)', () => {
+  it('only /hik/* goes to the receiver, its path untouched; anything else is 404', () => {
+    const site = deviceSite();
+    expect(site.match(/^\s+handle\b.*$/gm)?.map((l) => l.trim())).toEqual([
+      'handle /hik/* {',
+      'handle {',
+    ]);
+    // 10a checks the digest's uri against the request's own path: nothing may change it.
+    expect(site).not.toMatch(/\b(uri|rewrite|strip_prefix|handle_path)\b/);
+    expect(site).toMatch(/handle \{\n\s+respond 404\n\s+\}/);
+    // Above the receiver's own 2 MB cap (INGEST_MAX_DRAIN_BYTES), which answers 413 itself.
+    expect(site).toMatch(/request_body \{\n\s+max_size 4MB\n\s+\}/);
+  });
+
+  it('no HSTS or compression for terminals; no access log; no trusted proxies', () => {
+    expect(deviceSite()).not.toMatch(/import common|Strict-Transport-Security|encode/);
+    // The key is in the path.
+    expect(code(caddyfile)).not.toMatch(/^\s*log\b/m);
+    // Without trusted_proxies Caddy replaces any X-Forwarded-For a client sends.
+    expect(code(caddyfile)).not.toMatch(/trusted_proxies/);
+  });
+});
