@@ -53,15 +53,19 @@ export type DeviceKind = (typeof DEVICE_KINDS)[number];
 /**
  * How a device's punches reach Jantrik: ADMS (a terminal that calls the receiver: commands, sync
  * states, the setup guide, addresses and every alert), FILE (a terminal without ADMS, no serial
- * number: its log file is uploaded) or KIOSK (taps on the kiosk page; no serial number either, so
- * the kind, never a missing serial number, tells a kiosk from a file-import terminal).
+ * number: its log file is uploaded), KIOSK (taps on the kiosk page; no serial number either, so
+ * the kind, never a missing serial number, tells a kiosk from a file-import terminal) or
+ * HIKVISION (a Hikvision terminal posting its events to /hik/<key>, phase 2 item 10: addresses,
+ * a setup guide and alerts but no commands; no serial number, the brand tells it apart).
  */
-export type DeviceConnection = 'ADMS' | 'FILE' | 'KIOSK';
+export type DeviceConnection = 'ADMS' | 'FILE' | 'KIOSK' | 'HIKVISION';
 export function deviceConnection(d: {
   kind: DeviceKind;
+  brand: string;
   serialNo: string | null;
 }): DeviceConnection {
   if (d.kind === 'KIOSK') return 'KIOSK';
+  if (d.brand === 'HIKVISION') return 'HIKVISION';
   return d.serialNo === null ? 'FILE' : 'ADMS';
 }
 

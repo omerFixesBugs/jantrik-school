@@ -54,6 +54,28 @@ describe('createDeviceSchema', () => {
   });
 });
 
+describe('createDeviceSchema: a Hikvision terminal (item 10a)', () => {
+  const hik = { brand: 'HIKVISION', name: 'Face terminal', direction: 'BOTH' } as const;
+
+  it('needs no serial number, and refuses one', () => {
+    expect(createDeviceSchema.parse(hik)).toEqual({
+      kind: 'TERMINAL',
+      brand: 'HIKVISION',
+      serialNo: null,
+      name: 'Face terminal',
+      gate: null,
+      direction: 'BOTH',
+    });
+    expect(createDeviceSchema.parse({ ...hik, serialNo: null }).serialNo).toBeNull();
+    const refused = createDeviceSchema.safeParse({ ...hik, serialNo: 'ABC123456' });
+    expect(refused.error?.issues.map((i) => [i.path.join('.'), i.message])).toEqual([
+      ['serialNo', 'A Hikvision terminal has no serial number'],
+    ]);
+    // A kiosk has no brand at all.
+    expect(createDeviceSchema.safeParse({ ...hik, kind: 'KIOSK' }).success).toBe(false);
+  });
+});
+
 describe('updateDeviceSchema', () => {
   it('only what is sent changes; an empty gate clears it', () => {
     expect(updateDeviceSchema.parse({})).toEqual({});
