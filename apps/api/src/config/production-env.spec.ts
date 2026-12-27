@@ -13,6 +13,46 @@ import {
 // Every production rule (docs/deploy.md → Environment checks): refused in production, and the
 // same settings still accepted where development and the tests use them.
 
+/**
+ * INGEST_TRUST_PROXY values a direct caller on port 4080 could get past (10b: the port stays open
+ * beside Caddy): a hop count believes whoever connects, a range or a preset (uniquelocal holds
+ * Docker's 172.16/12 gateways) the userland proxy's address, `true` everyone.
+ */
+const NOT_EXACT_ADDRESSES = [
+  'true',
+  'TRUE',
+  'FALSE',
+  '0',
+  '1',
+  '2',
+  '0.0.0.0/0',
+  '::/0',
+  '172.16.0.0/12',
+  '172.29.80.2/32',
+  '172.29.80.0/29',
+  'loopback',
+  'linklocal',
+  'uniquelocal',
+  '172.29.80.2, uniquelocal',
+  '172.29.80.2,1',
+  '172.29.80.2,',
+  '',
+  ' ',
+  '172.29.80',
+  '172.29.80.256',
+  'fe80::1%eth0',
+  'caddy',
+];
+/** Exact addresses: Caddy's in the compose file, and one of another proxy after it. */
+const EXACT_ADDRESSES = [
+  'false',
+  '172.29.80.2',
+  '172.29.80.2,10.0.0.5',
+  '172.29.80.2, 10.0.0.5',
+  '::ffff:172.29.80.2',
+  '2001:db8::5',
+];
+
 /** A complete production API (and worker) environment. */
 const api = {
   NODE_ENV: 'production',
@@ -117,13 +157,22 @@ describe('production env: the API and the worker', () => {
   });
 
   it('refuses a trust proxy that believes every client (true, or a /0 range)', () => {
-    for (const key of ['TRUST_PROXY', 'INGEST_TRUST_PROXY']) {
-      for (const value of ['true', 'TRUE', '0.0.0.0/0', '10.0.0.1, ::/0']) {
-        expect(apiError({ ...api, [key]: value })).toMatch(new RegExp(`${key} must be false`));
-      }
-      for (const value of ['false', '1', '2', '10.0.0.2', '172.18.0.0/16', 'loopback']) {
-        expect(apiError({ ...api, [key]: value })).toBe('');
-      }
+    for (const value of ['true', 'TRUE', '0.0.0.0/0', '10.0.0.1, ::/0']) {
+      expect(apiError({ ...api, TRUST_PROXY: value })).toMatch(/TRUST_PROXY must be false/);
+    }
+    for (const value of ['false', '1', '2', '10.0.0.2', '172.18.0.0/16', 'loopback']) {
+      expect(apiError({ ...api, TRUST_PROXY: value })).toBe('');
+    }
+  });
+
+  it("INGEST_TRUST_PROXY: false or exact addresses only, as the receiver's own rule", () => {
+    for (const value of NOT_EXACT_ADDRESSES) {
+      expect(apiError({ ...api, INGEST_TRUST_PROXY: value }), value).toMatch(
+        /INGEST_TRUST_PROXY must be false or the exact addresses/,
+      );
+    }
+    for (const value of EXACT_ADDRESSES) {
+      expect(apiError({ ...api, INGEST_TRUST_PROXY: value }), value).toBe('');
     }
   });
 
@@ -649,14 +698,14 @@ describe('production env: online payments (sprint 1 P7a)', () => {
 });
 
 describe('production env: the device receiver', () => {
-  it('refuses a trust proxy that believes every client', () => {
-    for (const value of ['true', '::/0']) {
-      expect(receiverError({ ...receiver, INGEST_TRUST_PROXY: value })).toMatch(
-        /INGEST_TRUST_PROXY must be false/,
+  it('trusts false or exact addresses only: never a hop count, a range, a preset or true', () => {
+    for (const value of NOT_EXACT_ADDRESSES) {
+      expect(receiverError({ ...receiver, INGEST_TRUST_PROXY: value }), value).toMatch(
+        /INGEST_TRUST_PROXY must be false or the exact addresses/,
       );
     }
-    for (const value of ['false', '1', '10.0.0.2']) {
-      expect(receiverError({ ...receiver, INGEST_TRUST_PROXY: value })).toBe('');
+    for (const value of EXACT_ADDRESSES) {
+      expect(receiverError({ ...receiver, INGEST_TRUST_PROXY: value }), value).toBe('');
     }
   });
 

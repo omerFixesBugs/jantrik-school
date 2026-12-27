@@ -189,8 +189,8 @@ services:
     depends_on: *after-migrate
     logging: *logging
 
-  # The ZKTeco device receiver: its own process, login and variables only (requirement 4). Never
-  # give it the API's logins or secrets: it refuses to start with them.
+  # The device receiver (ZKTeco devices, Hikvision terminals): its own process, login and variables
+  # only (requirement 4). Never give it the API's logins or secrets: it refuses to start with them.
   receiver:
     build: *api-build
     image: jantrik-api:${IMAGE_TAG:-local}
@@ -203,13 +203,20 @@ services:
       REDIS_URL: redis://jantrik_ingest:${REDIS_INGEST_PASSWORD:?}@redis:6379
       QUEUE_PREFIX: ${QUEUE_PREFIX:-jantrik}
       INGEST_PORT: '4080'
-      # Devices connect directly, so every X-Forwarded-For is a client's own words: trust none.
-      # Only behind a proxy you run in front of port 4080 set its hop count or address, in
-      # deploy/docker-compose.override.yml (docs/deploy.md → Attendance devices).
-      INGEST_TRUST_PROXY: 'false'
-    # Plain HTTP, open to the schools' devices.
+      # Caddy's own address on the device-proxy network (below), and nothing else: Caddy passes
+      # Hikvision terminals' HTTPS requests on with the caller's address in X-Forwarded-For (any
+      # the caller sent replaced). Never a hop count, a preset or a range: port 4080 stays open to
+      # direct callers, whose X-Forwarded-For is their own words and who can appear with a bridge
+      # gateway's address (Docker's userland proxy). docs/deploy.md → Attendance devices.
+      INGEST_TRUST_PROXY: ${DEVICE_PROXY_NET:-172.29.80}.2
+    # Plain HTTP on 4080, open to the schools' devices.
     ports:
       - '${INGEST_BIND:-0.0.0.0}:${INGEST_HOST_PORT:-4080}:4080'
+    networks:
+      default: {}
+      device-proxy:
+        # Caddy's name for it, on this network only (deploy/Caddyfile → the device host).
+        aliases: [device-receiver]
     # Up when it answers HTTP: an unknown path is a plain 404 (no database, nothing logged).
     healthcheck:
       test:
@@ -252,11 +259,18 @@ services:
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?}
       PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:?}
+      # HTTPS for Hikvision terminals: /hik/* to the receiver (deploy/Caddyfile).
+      DEVICE_HOST: ${DEVICE_HOST:?}
       ACME_EMAIL: ${ACME_EMAIL:?}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    networks:
+      default: {}
+      device-proxy:
+        # Fixed: the one address the receiver trusts (INGEST_TRUST_PROXY).
+        ipv4_address: ${DEVICE_PROXY_NET:-172.29.80}.2
     depends_on:
       api:
         condition: service_healthy
@@ -289,6 +303,21 @@ services:
       postgres:
         condition: service_healthy
     logging: *logging
+
+networks:
+  # Caddy → the receiver only (Hikvision terminals over HTTPS; docs/deploy.md → Attendance
+  # devices). Internal: no way out through it. Its subnet is fixed so that Caddy's address is
+  # (.2, the one the receiver trusts); Docker hands any other container (the receiver) an address
+  # from .4 to .6 only, so none can take .2. DEVICE_PROXY_NET (optional: the first three numbers,
+  # default 172.29.80) moves it if 172.29.80.0/29 clashes with a network on the server.
+  device-proxy:
+    internal: true
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: ${DEVICE_PROXY_NET:-172.29.80}.0/29
+          ip_range: ${DEVICE_PROXY_NET:-172.29.80}.4/30
+          gateway: ${DEVICE_PROXY_NET:-172.29.80}.1
 
 volumes:
   postgres-data:

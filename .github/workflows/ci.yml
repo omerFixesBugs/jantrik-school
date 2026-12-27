@@ -268,19 +268,20 @@ jobs:
         env:
           NEXT_OUTPUT: standalone
 
-      # Caddy on the host network, its upstreams `api` and `web` pointed at this machine. HTTPS on
+      # Caddy on the host network, its upstreams `api`, `web` and `device-receiver` (the device
+      # receiver, inside the API here, on 4080 in this run) pointed at this machine. HTTPS on
       # 8443, not 443: the runner sometimes had 443 taken ("bind: address already in use", 23 and
       # 24 Dec 2026). The port rides in the domains (the production Caddyfile is unchanged), so
       # Caddy's redirects and the API's host rule (X-Forwarded-Host) carry it
-      # (playwright.config.ts → APP_URL).
+      # (playwright.config.ts → APP_URL). device.localhost: Hikvision terminals' HTTPS (10b).
       - name: Start Caddy with the production Caddyfile
         run: |
-          echo '127.0.0.1 app.localhost platform.localhost' | sudo tee -a /etc/hosts
+          echo '127.0.0.1 app.localhost platform.localhost device.localhost' | sudo tee -a /etc/hosts
           mkdir -p "$RUNNER_TEMP/caddy-data"
           docker run -d --name caddy --network host \
-            --add-host api:127.0.0.1 --add-host web:127.0.0.1 \
+            --add-host api:127.0.0.1 --add-host web:127.0.0.1 --add-host device-receiver:127.0.0.1 \
             -e APP_DOMAIN=app.localhost:8443 -e PLATFORM_DOMAIN=platform.localhost:8443 \
-            -e ACME_EMAIL=ci@example.com \
+            -e DEVICE_HOST=device.localhost:8443 -e ACME_EMAIL=ci@example.com \
             -v "$GITHUB_WORKSPACE/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
             -v "$RUNNER_TEMP/caddy-data:/data" \
             caddy:2-alpine

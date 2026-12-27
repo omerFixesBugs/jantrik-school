@@ -20,8 +20,9 @@ export const E2E_REDIS_URL = process.env['REDIS_URL_E2E'] ?? 'redis://localhost:
  * standalone server (as in the production image, no /api rewrite) behind the real
  * deploy/Caddyfile, with Caddy serving https://app.localhost:8443 and
  * https://platform.localhost:8443 from its own local CA, so the cookies are Secure as in
- * production (8443, not 443: the CI runner sometimes had 443 taken; ci.yml → Start Caddy). A few
- * specs and the probes (proxy-probes.spec.ts) run against it. Never run locally.
+ * production (8443, not 443: the CI runner sometimes had 443 taken; ci.yml → Start Caddy), and
+ * https://device.localhost:8443 in front of the device receiver (10b). A few specs and the probes
+ * (proxy-probes.spec.ts) run against it. Never run locally.
  */
 export const PROXY_RUN = process.env['E2E_PROXY'] === '1';
 /** The institute app's origin; the API is at `${APP_URL}/api`. */
@@ -122,8 +123,10 @@ export default defineConfig({
         DATABASE_LOGIN_URL: loginUrl(),
         DATABASE_INGEST_URL: ingestUrl(),
         INGEST_IN_PROCESS: 'true',
-        INGEST_PORT: '4280',
-        INGEST_PUBLIC_PORT: '4280',
+        // The proxy run: 4080, as in production, where Caddy's device host sends /hik/*
+        // (proxy-probes.spec.ts; ci.yml → Start Caddy).
+        INGEST_PORT: PROXY_RUN ? '4080' : '4280',
+        INGEST_PUBLIC_PORT: PROXY_RUN ? '4080' : '4280',
         INGEST_TRUST_PROXY: 'true',
         REDIS_URL: E2E_REDIS_URL,
         QUEUE_PREFIX: 'jantrik-e2e',

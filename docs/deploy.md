@@ -17,9 +17,9 @@ the repo's [`Dockerfile`](../Dockerfile):
 | `migrate`  | One shot: the migrations, then the institute types and templates                            | runs and exits before the apps start    |
 | `api`      | The API (`node dist/main.js`)                                                               | Caddy; `127.0.0.1:4000` on the server   |
 | `worker`   | The queue jobs (SMS, imports, fees, exams, devices): the API without HTTP                   | nothing (no port)                       |
-| `receiver` | The ZKTeco device receiver (`node dist/ingest-main.js`), its own login                      | the internet, port **4080**, plain HTTP |
+| `receiver` | The device receiver (`node dist/ingest-main.js`), its own login; behind Caddy for `/hik/*`  | the internet, port **4080**, plain HTTP |
 | `web`      | The Next.js app                                                                             | Caddy; `127.0.0.1:3000` on the server   |
-| `caddy`    | HTTPS for the web app and the platform area, each with the API under `/api` (Let's Encrypt) | the internet, ports **80** and **443**  |
+| `caddy`    | HTTPS for the web app, the platform area (API under `/api`), and the device host's `/hik/*` | the internet, ports **80** and **443**  |
 | `backup`   | `pg_dump` to a folder on the server; only when you run it (cron)                            | nothing                                 |
 
 Start order (Docker enforces it): `postgres` and `redis` healthy → `migrate` finished without an
@@ -46,11 +46,11 @@ Docker would hand every IPv6 visitor to the API as one address (the network's ga
 would all share one per-address rate limit. The device port is published on IPv4 only, so
 `device.` must never get an AAAA record. Enabling IPv6 end to end is a later step (below).
 
-| Name                     | For                                                        |
-| ------------------------ | ---------------------------------------------------------- |
-| `app.<your-domain>`      | the institute app (staff, guardians)                       |
-| `platform.<your-domain>` | Jantrik's own admins (`/platform`), on their own subdomain |
-| `device.<your-domain>`   | what attendance devices dial (port 4080). Or use the IP    |
+| Name                     | For                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------ |
+| `app.<your-domain>`      | the institute app (staff, guardians)                                                       |
+| `platform.<your-domain>` | Jantrik's own admins (`/platform`), on their own subdomain                                 |
+| `device.<your-domain>`   | what attendance devices dial: HTTP on 4080, and HTTPS on 443 for Hikvision terminals (§ 9) |
 
 No `api.` record: the API has no host of its own. Each web app reaches it on its own origin,
 under `/api` (`https://app.<your-domain>/api`, `https://platform.<your-domain>/api/platform/...`),
@@ -113,8 +113,15 @@ chmod 600 deploy/.env.prod
 
 Fill in every value of `deploy/.env.prod` (git-ignored, never commit it):
 
-- **Domains:** `APP_DOMAIN`, `PLATFORM_DOMAIN`, `DEVICE_HOST` (a domain or the server's fixed
-  IP), `ACME_EMAIL` (Let's Encrypt's expiry warnings). No domain for the API (§ 2).
+- **Domains:** `APP_DOMAIN`, `PLATFORM_DOMAIN`, `DEVICE_HOST`, `ACME_EMAIL` (Let's Encrypt's
+  expiry warnings). No domain for the API (§ 2). `DEVICE_HOST` is best a name of its own
+  (`device.<your-domain>`): Caddy serves it on 443 for Hikvision terminals and Let's Encrypt
+  certifies names, so with the server's IP instead, terminals have HTTP on 4080 only. Never the
+  same as `APP_DOMAIN` or `PLATFORM_DOMAIN`, and no port or path: Caddy would refuse two sites with
+  one name, or bind that port, and the app would go down too. `compose.sh` refuses such a value.
+- **The device network** (optional): `DEVICE_PROXY_NET`, the first three numbers of the small
+  network between Caddy and the receiver (default `172.29.80`, i.e. `172.29.80.0/29`). Set it
+  only if that range clashes with a network on the server (§ 9).
 - **Passwords** (Postgres superuser, the five roles, Redis's two users: `REDIS_PASSWORD` for the
   API and the worker, `REDIS_INGEST_PASSWORD` for the device receiver's own user):
   `openssl rand -hex 24` each, all different. Letters and digits only, because they go into
@@ -149,8 +156,9 @@ Nothing starts with the example values:
   around `=`; compose would read some of those differently), a `CHANGE_ME` or `example.com`
   value, a `*_PASSWORD` shorter than 24 characters, with characters other than letters, digits
   and `. _ ~ -`, with an example marker (the list below) or equal to another password, a secret
-  with an example marker, and any of the file's keys also set in your shell (compose would take
-  the shell's value);
+  with an example marker, a `DEVICE_HOST` equal to `APP_DOMAIN` or `PLATFORM_DOMAIN` or with a
+  port or a path (§ 9), and any of the file's keys also set in your shell (compose would take the
+  shell's value);
 - `create-roles.sh` checks the superuser's and the roles' passwords again (step 7);
 - the API, the worker and the receiver refuse example secrets, an example or short Redis password
   and development settings (next section).
@@ -171,7 +179,7 @@ The API and the worker refuse:
 | `COOKIE_SECURE` not `true`                                                                                                                                                                                   | the refresh cookie would travel over plain HTTP                                                                                                                                                          |
 | `DEV_LAN=true`                                                                                                                                                                                               | development only (a phone on the LAN: cookie without Secure, the platform on a LAN host)                                                                                                                 |
 | `JANTRIK_TEST_TODAY` set                                                                                                                                                                                     | tests only (a fixed "today")                                                                                                                                                                             |
-| `TRUST_PROXY` (or `INGEST_TRUST_PROXY`) `true` or a `/0` range                                                                                                                                               | Express would believe any client's `X-Forwarded-For`: anyone could pose as any address, or a new one per request past every per-address limit. Use a hop count (`1` behind Caddy) or the proxy's address |
+| `TRUST_PROXY` `true` or a `/0` range; `INGEST_TRUST_PROXY` other than `false` or exact addresses (as for the receiver, below)                                                                                | Express would believe any client's `X-Forwarded-For`: anyone could pose as any address, or a new one per request past every per-address limit. Use a hop count (`1` behind Caddy) or the proxy's address |
 | `TRUST_PROXY`, `REDIS_URL` or `PLATFORM_ORIGINS` not set                                                                                                                                                     | their defaults (no proxy; Redis on localhost; the platform on `http://localhost:3000`) suit a laptop. Behind Caddy, `TRUST_PROXY=false` would rate-limit everyone as one address                         |
 | `PLATFORM_ORIGINS` empty, or with an origin that is not https or is local                                                                                                                                    | `/platform/*` answers only the platform's own host and web origin (`PlatformAuthGuard`, deployment requirement 1)                                                                                        |
 | `INGEST_IN_PROCESS=true`                                                                                                                                                                                     | the receiver is its own process, without the API's logins (deployment requirement 4)                                                                                                                     |
@@ -194,7 +202,7 @@ The device receiver refuses:
 | Setting                                                                                                                                                                                              | Why                                                                                                                                       |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | any of `DATABASE_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_LOGIN_URL`, `DATABASE_MIGRATION_URL`, `JWT_ACCESS_SECRET`, `OTP_PEPPER`, `PLATFORM_TOTP_KEY`, `PAYMENT_CREDENTIALS_KEY` in its environment | it is open to the internet without a login: code run in it must find no login that can choose an institute and no key that signs sessions |
-| `INGEST_TRUST_PROXY` `true` or a `/0` range                                                                                                                                                          | a client could claim a school's trusted address and receive its commands                                                                  |
+| `INGEST_TRUST_PROXY` other than `false` or a comma list of exact addresses: a hop count, a range, a preset (`loopback`, `uniquelocal`) or `true`                                                     | port 4080 is open beside Caddy: a direct caller could claim a school's trusted address and receive its commands (§ 9)                     |
 | `DATABASE_INGEST_URL` as `jantrik_owner`, `postgres`, `jantrik_app`, `jantrik_platform_app` or `jantrik_login_app`                                                                                   | its own login only                                                                                                                        |
 | `REDIS_URL` not set, or with an example or short password                                                                                                                                            | as for the API                                                                                                                            |
 | `REDIS_URL` not logging in as `jantrik_ingest`                                                                                                                                                       | Redis's default user could queue jobs the worker trusts; `jantrik_ingest` reaches only the receiver's keys and queue (§ 10a)              |
@@ -308,17 +316,55 @@ same way.
 
 ## 9. Attendance devices
 
-- Devices dial `DEVICE_HOST` on port `INGEST_PUBLIC_PORT` (4080) over plain HTTP; the setup guide
-  in the app shows both ([devices.md](devices.md) → Setting up a device).
-- The receiver sees the devices' real addresses (no proxy), so every `X-Forwarded-For` it gets
-  is a client's own words: the compose file fixes `INGEST_TRUST_PROXY=false`. A hop count there
-  without a proxy would be as bad as `true` (anyone could claim a school's trusted address and
-  receive its device commands). Only if you run a TLS proxy or load balancer in front of port 4080
-  (for devices that support HTTPS) set its hop count or address, in
-  `deploy/docker-compose.override.yml`; never `true`.
+- **ZKTeco devices**, and Hikvision terminals that cannot do HTTPS, dial `DEVICE_HOST` on port
+  `INGEST_PUBLIC_PORT` (4080) over plain HTTP, straight to the receiver; the setup guide in the
+  app shows the host and the port ([devices.md](devices.md) → Setting up a device).
+- **Hikvision terminals with HTTPS** dial `https://<DEVICE_HOST>` on 443. Caddy, with a Let's
+  Encrypt certificate for that name, sends `/hik/*` on to the receiver with its path as sent (the
+  receiver checks the digest against it) and answers everything else itself with 404, so ZKTeco's
+  paths never work there. So the device host needs its A record (§ 2) and ports 80 and 443 (§ 3)
+  like the other two. Caddy gets its certificate at start; while the name's DNS is not ready,
+  Caddy keeps retrying without affecting the other sites. No HSTS and no compression on that host:
+  terminals are not browsers, and a browser would apply HSTS to port 4080 too. Caddy refuses
+  bodies over 4 MB there; the receiver's own limit is 2 MB.
+- **4080 is the only HTTP port for terminals.** Port 80 on the device host only answers Caddy's
+  automatic redirect to HTTPS (308): a terminal set to HTTP on port 80 has already sent its key in
+  clear by then, and is unlikely to follow the redirect. An explicit `http://` site answering 404
+  there would break CI's proxy run (its sites carry port 8443, and Caddy would then serve the device
+  host without TLS), so the redirect stays.
+- **Which address is the client's.** On 4080 the receiver sees each caller's own address, and an
+  `X-Forwarded-For` there is the caller's own words. Through Caddy the receiver sees Caddy, whose
+  `X-Forwarded-For` (replacing any the terminal sent) holds the terminal's address. So the
+  receiver believes `X-Forwarded-For` from **Caddy's own address only**: Caddy and the receiver
+  share a small internal network, `device-proxy` (`172.29.80.0/29`), on which Caddy always has
+  `172.29.80.2`, and the compose file sets `INGEST_TRUST_PROXY` to exactly that. Caddy dials the
+  receiver by a name that exists on that network only (`device-receiver`), so never from its
+  address on the default network, and Docker hands any other container on it an address from
+  `.4` to `.6`, so nothing else can hold `.2`.
+- **Why an exact address, never a hop count or a range:** with port 4080 open, a hop count (`1`)
+  would believe a direct caller's own `X-Forwarded-For`, so anyone could claim a school's trusted
+  address and receive its device commands; and with Docker's userland proxy, direct callers can
+  arrive with a bridge gateway's address (`172.x.0.1`), so a range such as Docker's private ones
+  would let them in too. In production the receiver refuses anything but `false` or exact
+  addresses (§ 6), and [`device-proxy.spec.ts`](../apps/api/src/config/device-proxy.spec.ts)
+  pins the compose file's value.
+- **If `172.29.80.0/29` clashes** with a network on the server (see `ip -4 route` and
+  `docker network inspect $(docker network ls -q) --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'`;
+  `up` fails with "Pool overlaps" when a Docker network already has it), set `DEVICE_PROXY_NET`
+  in the settings file to the first three numbers of a free range, e.g. `DEVICE_PROXY_NET=10.213.7`
+  (the network becomes `10.213.7.0/29`, Caddy `10.213.7.2`, and `INGEST_TRUST_PROXY` follows),
+  then `deploy/compose.sh up -d`. Keep clear of your provider's private networks too.
+- **Another proxy in front of port 4080** (a provider's load balancer): add its exact address to
+  `INGEST_TRUST_PROXY` after Caddy's, in `deploy/docker-compose.override.yml`
+  (`172.29.80.2,<its address>`); never a hop count, never `true`.
 - IPv4 only (DNS above).
 - Its health check asks for an unknown path and expects `404`: that proves it serves HTTP without
   touching the database or writing a log line.
+- **Check it** after a deploy: `curl -sI https://device.<your-domain>/` is Caddy's 404 with a
+  valid certificate, and `curl -s https://device.<your-domain>/hik/x` is the receiver's
+  `Not Found`. With a Hikvision terminal added (10a), one request sent through
+  `https://device.<your-domain>` from a laptop (`pnpm device:sim hik-heartbeat --url …`) puts the
+  laptop's public address in the device's address list, not `172.29.80.2`.
 
 ## 10. HTTPS and the platform subdomain
 
@@ -327,9 +373,10 @@ same way.
 The API has no site of its own (plan C): each web app reaches it on its own origin, under `/api`,
 and Caddy strips `/api`, so the API sees the same paths as before.
 
-- **Certificates** from Let's Encrypt, renewed by Caddy; HSTS on every site, `/api` answers
-  included: one `Strict-Transport-Security` header, Caddy's (`max-age=31536000`), which replaces
-  the API's own as the answer leaves (`header >…`), so a browser never sees two.
+- **Certificates** from Let's Encrypt, renewed by Caddy; HSTS on the app's and the platform's
+  sites, `/api` answers included: one `Strict-Transport-Security` header, Caddy's
+  (`max-age=31536000`), which replaces the API's own as the answer leaves (`header >…`), so a
+  browser never sees two.
 - **`app.`** serves the web app, and the API under `/api` (`/api/health`, `/api/auth/...`,
   `/api/public/...`). `/api/platform*` is 404 there: the platform's API never answers on the
   app's host (the API refuses it too: `PlatformAuthGuard` accepts only the platform's host). Any
@@ -338,17 +385,26 @@ and Caddy strips `/api`, so the API sees the same paths as before.
   platform's API (`/api/platform/*`; only `/api` is removed, the API sees `/platform/...`). `/`
   goes to `/platform`; everything else is Caddy's own 404, every other `/api` path included
   (never passed to the web app; deployment requirement 1).
+- **The device host** (`DEVICE_HOST`) serves only `/hik/*`, to the receiver, for Hikvision
+  terminals over HTTPS; everything else there is Caddy's own 404, without HSTS (§ 9).
 - Caddy replaces any `X-Forwarded-For` a client sends with the address it sees, so
   `TRUST_PROXY=1` gives the API each visitor's real address, and sets `X-Forwarded-Host` to the
   host the browser asked for: the platform's rule reads it.
-- No access log: verification codes and export tokens are in paths. Keep it that way.
+- **No path and no request header is ever logged:** no access log, and Caddy's own lines (an
+  upstream down, a timeout) drop the request's URI and all its headers (the global `log default`
+  filter). Paths hold verification codes, export tokens and the terminals' keys; headers the
+  admission status token (`X-Admission-Token`) and other paths (`Referer`, `Next-Url`). Keep it
+  that way: a `log` in a site, or a filter that keeps either, would write them to disk.
 - **The web app never has a page under `/api`**: Caddy sends that path to the API.
 
 **Another proxy (nginx, a provider's load balancer):** the same two sites; send `/api/*` to the
 API with `/api` removed (on `platform.` only `/api/platform/*`), answer 404 for `/api/platform*`
 on `app.`; overwrite `X-Forwarded-For` (nginx: `proxy_set_header X-Forwarded-For $remote_addr;`)
 and `X-Forwarded-Host` (`proxy_set_header X-Forwarded-Host $host;`), set `TRUST_PROXY` to the
-number of proxies, and leave port 4080 out of it.
+number of proxies, and leave port 4080 out of it. For Hikvision terminals' HTTPS, a third site
+for the device host that sends only `/hik/*` to the receiver's port, path unchanged, overwriting
+`X-Forwarded-For`, with `INGEST_TRUST_PROXY` set to that proxy's exact address as the receiver
+sees it (never a hop count: port 4080 stays open). Log no paths.
 
 ## 10a. Redis users
 
@@ -369,6 +425,20 @@ one of the user's own keys (gone after 5 s) and asks Redis's ACL (`ACL DRYRUN`) 
 it never runs a destructive command. CI runs the same check on the production compose file.
 
 ## 11. Upgrades
+
+**Upgrading to HTTPS for Hikvision terminals (phase 2 item 10b) needs no new line:**
+
+1. `DEVICE_HOST` must be a name of its own, never `APP_DOMAIN` or `PLATFORM_DOMAIN`, with no port
+   or path: Caddy would refuse to start and take the app down with it. `deploy/compose.sh` refuses
+   such a value before any command (the running stack stays as it is): fix the settings file,
+   then upgrade. An IP address still works for HTTP on 4080; HTTPS needs a name with its A record
+   (§ 2).
+2. Check that `172.29.80.0/29` is free on the server, or set `DEVICE_PROXY_NET` (§ 9).
+3. If `deploy/docker-compose.override.yml` sets `INGEST_TRUST_PROXY` (a proxy of your own in front
+   of port 4080), it replaces the compose file's value: make it
+   `172.29.80.2,<that proxy's address>`, or remove it.
+4. `deploy/compose.sh up -d` recreates `caddy` and `receiver` on the new network (a few seconds
+   without devices; they send again). Then check it as in § 9.
 
 **Upgrading to the API on the web's own origin (plan C) needs no new line**, and one less:
 
@@ -697,8 +767,9 @@ passwords and demo data).
 
 - **Health:** `https://app.<your-domain>/api/health` (200 with `"db":"up"`, 503 when the database is
   down) and `https://app.<your-domain>/login` (200). Point an external uptime checker at both,
-  and a TCP check at `device.<your-domain>:4080`. `deploy/compose.sh ps` shows Docker's own health
-  checks; Docker restarts a service that exits.
+  a TCP check at `device.<your-domain>:4080`, and an HTTPS check that
+  `https://device.<your-domain>/hik/x` answers 404 (the receiver, behind Caddy).
+  `deploy/compose.sh ps` shows Docker's own health checks; Docker restarts a service that exits.
 - **The exports' sweep** logs `Export sweep: <n> institutes, <n> files deleted, <n> failures`
   once a day (00:40 Asia/Dhaka) in the worker's log: alert when it is missing for two days or
   reports failures (files left on the export volume), and on `Export … failed: DISK_FULL` or
@@ -779,9 +850,12 @@ To use a provider's Postgres 16 instead of the `postgres` service:
 - [ ] The first platform admin enrolled their authenticator and stored the backup codes.
 - [ ] A device (or `pnpm device:sim` from a laptop: [devices.md](devices.md)) reaches
       `device.<domain>:4080`.
+- [ ] `https://device.<domain>/` is Caddy's 404 with a valid certificate, and
+      `https://device.<domain>/hik/x` the receiver's `Not Found` (§ 9).
 - [ ] `/srv/jantrik-backups` exists, owned by the deploy user; the backup cron job ran; a backup
       is copied off the server; the restore drill passed.
-- [ ] An uptime check watches the API, the app and port 4080; someone gets its alerts.
+- [ ] An uptime check watches the API, the app, port 4080 and the device host's HTTPS; someone
+      gets its alerts.
 
 ## What needs the owner
 

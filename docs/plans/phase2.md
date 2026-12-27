@@ -1919,6 +1919,34 @@ posted later; picture upload off; the URL length limit.
 - Sending people to terminals (ISAPI user setup, or ISUP) needs Jantrik to reach them or a second
   protocol. Default: not planned.
 
+**10b, HTTPS on 443 (27 Dec 2026; Tier C draft, the owner merges; with or before 10a):** deploy
+files, docs and tests only, no receiver code (docs/deploy.md → Attendance devices).
+
+- **P2-10b.1 The site.** Default: Caddy serves `DEVICE_HOST` on 443 with the same Let's Encrypt
+  setup and sends only `/hik/*` to the receiver, its path unchanged (10a checks the digest's `uri`
+  against it); anything else there is Caddy's own 404, so ZKTeco stays on HTTP 4080. Not
+  `(common)`: no HSTS (a browser would apply it to every port of the host, 4080 included) and no
+  compression (terminals post small bodies). A 4 MB body limit, above the receiver's own 2 MB (it
+  answers 413 itself). No access log (the key is in the path).
+- **P2-10b.2 The client's address.** Default: Caddy reaches the receiver over a network of their
+  own (`device-proxy`, internal, `172.29.80.0/29`) from a fixed address (`.2`), and
+  `INGEST_TRUST_PROXY` is exactly that address. Never a hop count, a preset or a range: port 4080
+  stays open to direct callers, whose `X-Forwarded-For` is their own words and who can appear
+  with a bridge gateway's address (Docker's userland proxy). Docker hands other containers `.4`
+  to `.6` only, so the receiver never holds `.2`; Caddy dials it by a name that exists on that
+  network only (`device-receiver`), so never from its address on the default network.
+- **P2-10b.3 The override.** Default: `DEVICE_PROXY_NET` (optional, the first three numbers,
+  default `172.29.80`) moves the network when it clashes with one on the server; no new required
+  line.
+- **P2-10b.4 CI.** Default: the proxy run's Caddy serves `device.localhost:8443` too, its receiver
+  listens on 4080 as in production, and a probe checks that `/hik/…` is the receiver's answer and
+  everything else Caddy's own 404 (true before and after 10a). A unit test pins the compose file's
+  trust to Caddy's address.
+- **P2-10b.5 Logs** (from the security review). Default: no access log, and Caddy's own lines (an
+  upstream down, a timeout) drop the request's URI and all its headers on every site (a global
+  `log default` filter): paths hold the terminals' keys, verification codes and export tokens;
+  headers the admission status token and other paths. Checked with `caddy:2-alpine` 2.11.9.
+
 **Sources** (fetched 20–21 Dec 2026):
 
 - **Hikvision T&A:** Hikvision, "Hikvision T&A integrate solution", HIK-League training, 26 May

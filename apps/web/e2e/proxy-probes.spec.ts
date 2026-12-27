@@ -11,12 +11,15 @@ import { DEMO, totpNow } from './helpers';
 // rewrite), serving https://app.localhost:8443 and https://platform.localhost:8443 from Caddy's
 // local CA (CI hands Node its root: NODE_EXTRA_CA_CERTS). These probe what the Caddyfile itself
 // decides (docs/plans/plan-c-same-origin.md → Tests): the API under /api, the platform's API never
-// on the app's host, the cookies' paths, no CORS, one HSTS header.
+// on the app's host, the cookies' paths, no CORS, one HSTS header; and the device host
+// (https://device.localhost:8443), which sends only /hik/* to the device receiver (10b).
 
 test.skip(!PROXY_RUN, 'Only behind Caddy (E2E_PROXY=1)');
 
 const APP = new URL(APP_URL).host;
 const PLATFORM = new URL(PLATFORM_URL).host;
+/** The device host (ci.yml → Start Caddy: DEVICE_HOST); its receiver listens on 4080 here. */
+const DEVICE = 'device.localhost:8443';
 
 interface Answer {
   status: number;
@@ -301,5 +304,36 @@ test.describe('Caddy in front (the proxy run)', () => {
       Cookie: cookie,
     });
     expect(onApp.status).toBe(404);
+  });
+
+  test("device.: /hik/* reaches the receiver; anything else is Caddy's own 404, without HSTS", async () => {
+    // The receiver answers /hik/x, whatever it says (an unknown route's `404 Not Found` before 10a;
+    // a key that cannot be one with 10a): never Caddy's own empty 404, never a 502 (Caddy could
+    // not reach it).
+    for (const rawPath of ['/hik/x', '/hik/x?y=1']) {
+      const hik = await probe(DEVICE, 'GET', rawPath);
+      expect(hik.status, rawPath).toBeLessThan(500);
+      expect(`${hik.status} ${hik.body}`, rawPath).not.toBe('404 ');
+      expect(hik.headers['content-type'], rawPath).toMatch(/^text\/plain/);
+    }
+    // ZKTeco devices dial plain HTTP on 4080, never this site; nor do the app's paths live here.
+    for (const [method, rawPath] of [
+      ['GET', '/'],
+      ['GET', '/hik'],
+      ['GET', '/iclock/cdata?SN=DEMO00000001'],
+      ['POST', '/iclock/cdata?SN=DEMO00000001&table=ATTLOG'],
+      ['GET', '/iclock/getrequest?SN=DEMO00000001'],
+      ['GET', '/health'],
+      ['GET', '/api/health'],
+      ['GET', '/login'],
+    ] as const) {
+      const res =
+        method === 'POST'
+          ? await probe(DEVICE, method, rawPath, { 'Content-Type': 'text/plain' }, 'x')
+          : await probe(DEVICE, method, rawPath);
+      expect(`${res.status} ${res.body.slice(0, 120)}`, `${method} ${rawPath}`).toBe('404 ');
+      // Not `common`: terminals are not browsers, and HSTS would cover port 4080 too.
+      expect(res.headers['strict-transport-security'], rawPath).toBeUndefined();
+    }
   });
 });

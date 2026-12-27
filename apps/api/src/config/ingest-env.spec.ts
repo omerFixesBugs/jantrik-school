@@ -40,14 +40,15 @@ describe('env: the stand-alone device receiver', () => {
     const env = ingestEnvSchema.parse({
       ...receiver,
       INGEST_PORT: '4280',
-      INGEST_TRUST_PROXY: '1',
+      // Production takes exact addresses only (Caddy's, docs/deploy.md → Attendance devices).
+      INGEST_TRUST_PROXY: '172.29.80.2',
       INGEST_PER_IP_PER_MIN: '600',
       JWT_ACCESS_SECRET: 'x'.repeat(40),
       DATABASE_URL: 'postgresql://jantrik_app:x@db/jantrik',
     });
     expect(env).toMatchObject({
       INGEST_PORT: 4280,
-      INGEST_TRUST_PROXY: '1',
+      INGEST_TRUST_PROXY: '172.29.80.2',
       INGEST_PER_IP_PER_MIN: 600,
     });
     expect(Object.keys(env)).not.toContain('JWT_ACCESS_SECRET');
