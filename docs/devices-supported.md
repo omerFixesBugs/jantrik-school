@@ -12,8 +12,9 @@ For institutes choosing a device, and for the sales team. How Jantrik uses devic
 - **A card reader on the office PC (planned):** a cheap USB card reader and a full-screen page.
   See [The USB reader for the card kiosk](#the-usb-reader-for-the-card-kiosk) and the plan,
   [phase2.md → Item 9](plans/phase2.md#item-9-card-punch-kiosk-usb-rfid-reader).
-- **Hikvision:** not supported yet; see the plan,
-  [phase2.md → Item 10](plans/phase2.md#item-10-hikvision-access-control-terminals-isapi-event-push).
+- **Hikvision face and card terminals, live (built, not yet tried on a terminal):** the terminal
+  posts each event to Jantrik (HTTP Listening, with a key and a password Jantrik makes). See
+  [Hikvision](#hikvision) below.
 
 **No real device has been tested with Jantrik yet** (devices.md: everything was built against a
 simulator). Until the first one is, every model below is "expected to work" from its maker's
@@ -162,7 +163,48 @@ card reader, for institutes that want cards without a ZKTeco device.
 
 ## Hikvision
 
-Hikvision face and card terminals are **not supported yet**. A plan to receive their events
-exists: [phase2.md → Item 10](plans/phase2.md#item-10-hikvision-access-control-terminals-isapi-event-push).
-Until it is built, a Hikvision terminal can only be used through a file, if it exports its events
-as CSV or Excel with the person's ID and the time.
+Hikvision face and card terminals (Hikvision's attendance slides list the DS-K1T671, DS-K1T673,
+DS-K1T341A, DS-K1T341B, DS-K1T343 and DS-K1A340; sources in
+[phase2.md → Item 10](plans/phase2.md#item-10-hikvision-access-control-terminals-isapi-event-push))
+can post each access event to Jantrik over the internet, as a ZKTeco device does with ADMS: no
+PC, no software and no fixed IP address at the institute. Hikvision calls it **HTTP Listening**
+(ISAPI). Built in phase 2, item 10a
+([devices.md → Hikvision terminals](devices.md#hikvision-terminals)); **no Hikvision terminal
+has been tried yet**, so everything here is "expected to work" from Hikvision's guide, one
+terminal's manual and third-party reports.
+
+- Jantrik gets who punched, when and how (face, card or fingerprint): entry, exit and absence SMS
+  work as with ZKTeco. Pictures, names and card numbers are never kept; the setup turns picture
+  upload off.
+- Jantrik sends nothing to a Hikvision terminal: people are added on the terminal (or with
+  Hikvision's software) with **Employee ID** = their Jantrik device ID, from the people screen or
+  its CSV.
+- The terminal needs **MD5 digest** authentication in its HTTP Listening settings (Jantrik makes
+  the user name and password); one that cannot do it is not supported.
+- HTTPS on port 443 where the terminal offers it (once Jantrik's server serves it), else plain HTTP
+  on Jantrik's device port.
+- Missed events: whether a terminal posts the events it kept while offline is checked on the
+  first one; if not, its USB export (CSV or Excel with the ID and the time) can be imported
+  ([From a file](#from-a-file-without-adms)).
+
+### Before buying a Hikvision terminal
+
+1. **HTTP Listening in the terminal's web menu** (Configuration → Network → Network Service →
+   HTTP(S) → HTTP Listening on a DS-K1T341A), with **JSON or XML** events and **MD5digest**
+   authentication: ask the seller for a photo of that page.
+2. **The firmware version**, written on the invoice.
+3. **The card type, if cards are used:** EM 125 kHz or Mifare 13.56 MHz, the cards the same type.
+4. **Capacity:** faces, cards, fingerprints and events above the institute's numbers (a
+   DS-K1T341A: 3,000 faces, cards and fingerprints and 150,000 events).
+5. **An Employee ID field that takes digits:** Jantrik's IDs are 3 to 9 digits, never starting
+   with 0.
+6. **Time zone and NTP settings** (GMT+6, time from the internet).
+7. **A network port (LAN) or Wi-Fi where it will hang**, with internet, and power.
+
+### Verify on the first terminal
+
+The checks when the first one arrives: [devices.md → Hikvision terminals → Verify on the first
+terminal](devices.md#verify-on-the-first-terminal). In short: the menu path and JSON or XML; that
+it answers Jantrik's digest challenge and takes the user name (10 characters), the password (16)
+and the URL (27); the event codes for face, card and fingerprint and the attendance status
+values; heartbeats; events missed while offline; picture upload off; HTTPS once served.
