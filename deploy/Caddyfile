@@ -10,16 +10,17 @@
 # verification codes, export tokens and the terminals' keys are in paths.
 {
 	email {$ACME_EMAIL}
-	# No access log (no `log` in any site), and Caddy's own log lines (an upstream down, a timeout,
-	# a body over its limit) never carry a path either: they would hold verification codes, export
-	# tokens and the terminals' keys. The request's URI is dropped, and so is its Referer (the page
-	# it came from: a path too). Caddy already hides the Authorization and Cookie headers.
+	# No access log (no `log` in any site), and Caddy's own log lines (an upstream down, a timeout)
+	# carry no path and no request header either: paths hold verification codes, export tokens and
+	# the terminals' keys, and headers the admission status token (X-Admission-Token), paths
+	# (Referer, Next-Url, Next-Router-State-Tree) and whatever is added later. The request's URI
+	# and all its headers are dropped from every line.
 	log default {
 		format filter {
 			wrap json
 			fields {
 				request>uri delete
-				request>headers>Referer delete
+				request>headers delete
 			}
 		}
 	}
