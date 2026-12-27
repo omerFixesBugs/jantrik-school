@@ -724,7 +724,7 @@ function PreviewBody({ body }: { body: RecycleBinPreviewBody }) {
 
 /**
  * What a student's restore did not bring back, one line each: the rolls given to someone else
- * meanwhile, and a class in the current year (adding them to one comes in a later PR).
+ * meanwhile, and a class in the current year (they are added to one from the profile).
  */
 function useRestoredWords() {
   const t = useTranslations('recycleBin');

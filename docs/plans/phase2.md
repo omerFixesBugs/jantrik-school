@@ -2047,7 +2047,8 @@ default, the decision wins.
   nothing they use disappears.
 - **7a, recycle bin (#168):** the 30-day limit holds for owners and admins too. Restoring a
   student checks the section's capacity: a warning that OWNER/ADMIN may override. "Add to year"
-  moves to its own later PR.
+  moves to its own later PR (built 27 Dec 2026: the student profile's "Add to <year>",
+  docs/recycle-bin.md).
 - **7b, support tickets (#169):** the platform admin's narrow read of stored screenshots is
   approved. Only the re-encoded copy of a screenshot is kept, never the original.
 - **7c, balance sheet and cash flow (#170):** the settings are audited only when they change.
