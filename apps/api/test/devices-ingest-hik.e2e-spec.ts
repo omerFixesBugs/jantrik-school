@@ -330,6 +330,52 @@ describe('Hikvision receiver', () => {
     expect(await refusalsFrom(ip)).toBe(0);
   });
 
+  it('two copies of one valid request at once: one reaches the database and stores, the other gets a new nonce, stale', async () => {
+    const t = await institute();
+    const dev = await addHik(t.id);
+    const ip = randomIp();
+    const term = terminal(dev, { forwardedFor: ip });
+    expect((await term.heartbeat()).status).toBe(200);
+    const auth = term.authorization('POST');
+    const event = term.eventBody('903', { at: at('07:59:00') });
+
+    // The first copy to reach ingest_hik_resolve waits there for the second (300 ms at most), so
+    // both would be past the nonce's read before either raised its nc.
+    const query = h.ingestDb.$queryRaw.bind(h.ingestDb);
+    const calls: string[] = [];
+    let release = () => {};
+    const second = new Promise<void>((resolve) => (release = resolve));
+    vi.spyOn(h.ingestDb, '$queryRaw').mockImplementation(((
+      sql: TemplateStringsArray,
+      ...values: unknown[]
+    ) => {
+      const text = sql.join('?');
+      const fn = /ingest_hik_\w+/.exec(text)?.[0] ?? 'other';
+      calls.push(fn);
+      if (fn !== 'ingest_hik_resolve') return query(sql, ...values);
+      if (calls.filter((c) => c === fn).length === 2) release();
+      return Promise.race([second, new Promise((r) => setTimeout(r, 300))]).then(() =>
+        query(sql, ...values),
+      );
+    }) as never);
+    const send = () =>
+      ingestHttp(h)
+        .post(term.path)
+        .set('X-Forwarded-For', ip)
+        .set('Authorization', auth)
+        .set('Content-Type', event.type)
+        .send(event.text);
+    const answers = await Promise.all([send(), send()]);
+    vi.restoreAllMocks();
+
+    expect(answers.map((r) => r.status).sort()).toEqual([200, 401]);
+    const refused = answers.find((r) => r.status === 401)!;
+    expect(refused.headers['www-authenticate']).toMatch(/, stale=true$/);
+    expect(calls).toEqual(['ingest_hik_resolve', 'ingest_hik_store_events']);
+    expect((await punchesOf(t.id, dev.id)).map((r) => r.deviceUserId)).toEqual(['903']);
+    expect(await refusalsFrom(ip)).toBe(0);
+  });
+
   it('a wrong key and a wrong password are answered alike and counted; only the log line tells them apart; nothing is written', async () => {
     const warn = vi.spyOn(Logger.prototype, 'warn');
     const t = await institute();
