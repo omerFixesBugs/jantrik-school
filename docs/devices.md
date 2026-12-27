@@ -154,8 +154,8 @@ who learns a registered serial number can post punches as that device. So:
 - commands, which carry names, go only to an address the device trusts.
 
 Nothing secret travels on the link: no tokens, and no names except the ones on the device's own
-screen. Devices that support HTTPS can use a TLS proxy in front of the receiver's port
-([decisions-pending.md](decisions-pending.md) → Deployment requirements).
+screen. Hikvision terminals can use HTTPS on 443 through Caddy (below, "HTTPS through Caddy");
+ZKTeco devices speak plain HTTP to the receiver's port.
 
 ### The receiver, its process and its database login
 
@@ -263,8 +263,9 @@ body limits follow. Counts are per minute unless shown, kept in Redis, and confi
   check; after `ingest_resolve` it is charged to the budget like any untrusted one, refused once
   the untrusted budget is spent, and it gets no commands.
 - **Behind a proxy**, `INGEST_TRUST_PROXY` decides which address is the client's (Express
-  `trust proxy`). Use a hop count (`1`) or the proxy's address, never `true`, unless the proxy
-  overwrites `X-Forwarded-For`: with `true` any client can claim any address, including a
+  `trust proxy`). Use the proxy's exact address (production: Caddy's, "HTTPS through Caddy"
+  below), never `true`, a hop count or a range while the port is also open to direct callers:
+  with those a direct caller can claim any address in `X-Forwarded-For`, including a
   school's trusted one. The default `false` is right when devices connect directly.
 
 ### Source addresses and trust
@@ -300,6 +301,25 @@ Every request records the address it came from against the device (`device_sourc
   automatically, and while the flood lasts that could be the attacker: check the address list
   afterwards and revoke anything that isn't the institute's. Protecting some rows from eviction
   was rejected: an attacker could pin 50 rows and recreate the "can never be recorded" problem.
+
+### HTTPS through Caddy (Hikvision terminals)
+
+In production Caddy serves the device host (`DEVICE_HOST`) on 443 with a Let's Encrypt
+certificate and sends only `/hik/*` on to the receiver, its path as sent (the digest is checked
+against it); anything else there, ZKTeco's `/iclock/*` included, is Caddy's own 404
+([deploy.md](deploy.md) → Attendance devices). ZKTeco devices, and terminals that cannot do
+HTTPS, keep plain HTTP on 4080, straight to the receiver.
+
+- **The source address** a request records, and that trust, the brake and the limits count, is
+  the terminal's own, from Caddy's `X-Forwarded-For`: Caddy replaces any the terminal sent, and
+  the receiver believes the header only on a connection from Caddy's fixed address on their own
+  network (`INGEST_TRUST_PROXY=172.29.80.2`). On 4080 the header is never believed, so a direct
+  caller cannot claim a school's trusted address.
+- **What HTTPS adds:** the key, the digest and the body are encrypted on the way, so nobody on the
+  path reads the key or swaps the body (`qop="auth"` does not sign the body). The certificate is a
+  public one, so a terminal that checks certificates accepts it.
+- Caddy refuses bodies over 4 MB; the receiver's own limits follow (above). No HSTS on that host,
+  and Caddy logs no path and no request header ([deploy.md](deploy.md) → HTTPS).
 
 ### Punch flags and review
 
@@ -1258,7 +1278,7 @@ from the one-off commands in [database.md](database.md) on an older volume.
 commands to its own user list and acknowledging them, punches, backlogs, a skewed clock, and
 biometric payloads with a sentinel. The API tests use it as a library; `pnpm device:sim` is its
 command line (it talks to `http://localhost:4080` unless `--url` says otherwise; the e2e receiver
-is on 4280). A fresh checkout needs `@jantrik/shared` built first: `pnpm build`, or start
+is on 4280, and on 4080 behind Caddy's device host in CI's proxy run). A fresh checkout needs `@jantrik/shared` built first: `pnpm build`, or start
 `pnpm dev` once.
 
 ```sh
