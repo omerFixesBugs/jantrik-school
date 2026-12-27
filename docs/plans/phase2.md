@@ -1939,6 +1939,11 @@ Decisions of the build (10a, 27 Dec 2026), after the owner's answers of 22 Dec:
   serve several requests in that time, each with a strictly greater `nc` (Redis `ZADD XX GT`, no
   script). An unknown, expired or other key's nonce gets 401 with `stale=true`; a repeated or
   lower `nc` gets 401 and counts as a refusal. No `.env` secret.
+  **As built (review round 1):** the `nc` is only read before the database call and raised once
+  the database accepted the response, so a forged `nc` with a made-up response moves nothing; a
+  repeated or lower `nc` gets 401 with a fresh nonce and `stale=true` and is **not** counted (a
+  terminal that reuses an `nc` must not brake its address, and the institute's ZKTeco devices
+  behind the same NAT with it).
 - **P2-10.16 The order of checks** (the first that fails answers): (1) requests per address and
   (2) the brake on addresses with 30 refusals in 10 minutes (429, no database call), both shared
   with ZKTeco; (3) the key's form (22 base64url characters; else 404); (4) one key from one

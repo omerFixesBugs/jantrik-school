@@ -187,7 +187,11 @@ without sending it. Details: below, "Hikvision terminals".
   database ([database.md](database.md) → Devices). The password is 16 random letters and digits,
   far beyond an offline search of a captured response.
 - **No replay.** A nonce lives 2 minutes, is bound to the key it was issued for, and each use must
-  raise its `nc` (Redis, no `.env` secret). A captured request cannot be sent again.
+  raise its `nc` (Redis, no `.env` secret). A captured request cannot be sent again. The `nc`
+  moves only once the database has accepted the response, so someone reading the traffic cannot
+  push it up with a made-up response and lock the terminal out of its nonce; a replay gets a
+  fresh nonce and is not counted, so a terminal that reuses an `nc` never gets its address (and
+  the institute's other devices behind it) braked.
 - **Not covered: the body.** `qop="auth"` signs the method and path, not the body: over plain HTTP
   (port 4080) someone on the network path who holds back the terminal's request can send its
   authorization once with another body. HTTPS on 443 (10b) closes this; the source-address trust
@@ -1349,19 +1353,23 @@ that fails answers):
    exchange starts so, and a terminal set to no authentication never gets further: P2-10.18); a
    malformed one (realm, qop, algorithm, uri, user name or nonce form): the same, counted as a
    refusal (`AUTH_MALFORMED`);
-6. the nonce: unknown, expired or issued for another key → 401 with `stale=true`, not counted;
-   an `nc` not above the last one used with it → 401, counted (`NONCE_REPLAY`);
+6. the nonce: unknown, expired or issued for another key, or an `nc` not above the last one
+   accepted with it (a replay) → 401 with a fresh nonce and `stale=true`, not counted (read
+   only: the `nc` moves at 8);
 7. the untrusted budget's early check (as ZKTeco's, by key: `INGEST_PER_DEVICE_ALL_PER_MIN`);
 8. `ingest_hik_resolve`: an unknown key (`UNKNOWN`) and a wrong user name or response
-   (`DIGEST`) get the same drained 401 with a fresh nonce; the right password but the device
-   switched off, the institute not active or attendance off get 403; all are counted;
+   (`DIGEST`) get the same drained 401 with a fresh nonce; only a response it accepted raises
+   the nonce's `nc` (a request that lost the race for that `nc` is a replay, as at 6); the right
+   password but the device switched off, the institute not active or attendance off get 403;
+   all are counted;
 9. the untrusted budget, charged for an address the device does not trust;
 10. the body (below).
 
 **Nonces** (P2-10.15): 128 random bits with each 401, kept 2 minutes in Redis as a sorted set
 `ingest:hik-nonce:<nonce>` with `k:<keyId>` (the key it was issued for) and `nc` (the highest
-`nc` used with it). A nonce may serve several requests, each with a strictly greater `nc`
-(`ZADD XX GT CH`: no script; `XX` never brings an expired nonce back).
+`nc` accepted with it). A nonce may serve several requests, each with a strictly greater `nc`:
+checked by reading before the database call, raised only after the database accepted the
+response (`ZADD XX GT CH`: no script; `XX` never brings an expired nonce back).
 
 **Answers** (P2-10.22), plain text as ZKTeco's: `200 OK`; 401 with
 `WWW-Authenticate: Digest realm="Jantrik", qop="auth", nonce="…", algorithm=MD5` (and

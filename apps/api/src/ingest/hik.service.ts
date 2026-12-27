@@ -151,13 +151,15 @@ export class HikService {
    * 4. one key from one address;
    * 5. the Authorization header: none → 401, not counted (every exchange starts so); malformed →
    *    401, counted;
-   * 6. the nonce: unknown, expired or another key's → 401 `stale`, not counted; an `nc` not above
-   *    the last one used with it → 401, counted (a replay);
+   * 6. the nonce: unknown, expired or another key's, or an `nc` not above the last one accepted
+   *    with it (a replay, or a terminal reusing an nc) → 401 `stale` with a fresh nonce, not
+   *    counted (a terminal that reuses an nc must not get its address braked);
    * 7. the untrusted budget's early check (as ZKTeco's: an address not remembered as trusted is
    *    refused before the database once the key's untrusted addresses spent their minute);
-   * 8. ingest_hik_resolve: an unknown key and a wrong password both → the same 401, counted; the
-   *    right password but the device switched off, the institute not active or attendance off →
-   *    403, counted;
+   * 8. ingest_hik_resolve: an unknown key and a wrong password both → the same 401, counted; only
+   *    a response the database accepted raises the nonce's `nc` (so a forged `nc` with a made-up
+   *    response moves nothing); the right password but the device switched off, the institute
+   *    not active or attendance off → 403, counted;
    * 9. the untrusted budget, charged for an address the device does not trust.
    * A wrong key and a wrong password are answered alike (status, headers, drain, one database
    * call each, counted the same), so an outsider cannot tell them apart.
@@ -200,12 +202,10 @@ export class HikService {
     if ((await this.redis.zscore(nonceKey, `k:${key.id}`)) === null) {
       return { kind: 'challenge', key, stale: true };
     }
-    // Strictly increasing per nonce, atomically: XX never creates the key (an expired nonce stays
-    // gone), GT only raises the score, CH counts the raise.
-    const raised = await this.redis.zadd(nonceKey, 'XX', 'GT', 'CH', auth.count, 'nc');
-    if (Number(raised) !== 1) {
-      await this.recordRefusal(key, 'NONCE_REPLAY', ip, now);
-      return { kind: 'challenge', key, stale: false };
+    // Only read here: the nc moves once the database has accepted the response (below).
+    const lastNc = await this.redis.zscore(nonceKey, 'nc');
+    if (lastNc !== null && auth.count <= Number(lastNc)) {
+      return { kind: 'challenge', key, stale: true };
     }
 
     const untrustedKey = `ingest-hik:${key.id}:untrusted`;
@@ -225,12 +225,19 @@ export class HikService {
       FROM ingest_hik_resolve(${key.hash}::text, ${auth.user}::text, ${auth.nonce}::text,
                               ${auth.nc}::text, ${auth.cnonce}::text, ${auth.ha2}::text,
                               ${auth.response}::text, ${ip}::inet, ${now}::timestamptz)`;
-    if (!row?.accepted) {
-      const reason = row?.refusal ?? 'UNKNOWN';
-      await this.recordRefusal(key, reason, ip, now);
-      return REFUSED_BY_DIGEST.has(reason)
-        ? { kind: 'challenge', key, stale: false }
-        : { kind: 'refused' };
+    const refusal = row?.accepted ? null : (row?.refusal ?? 'UNKNOWN');
+    if (refusal !== null && REFUSED_BY_DIGEST.has(refusal)) {
+      await this.recordRefusal(key, refusal, ip, now);
+      return { kind: 'challenge', key, stale: false };
+    }
+    // The response was right: only now does the nonce's nc move, strictly increasing and
+    // atomically (XX never brings an expired nonce back, GT only raises, CH counts the raise). A
+    // request that lost the race for this nc is a replay: a fresh nonce, not counted.
+    const raised = await this.redis.zadd(nonceKey, 'XX', 'GT', 'CH', auth.count, 'nc');
+    if (Number(raised) !== 1) return { kind: 'challenge', key, stale: true };
+    if (refusal !== null || !row) {
+      await this.recordRefusal(key, refusal ?? 'UNKNOWN', ip, now);
+      return { kind: 'refused' };
     }
     if (row.ip_trusted === true) {
       await this.redis.set(trustedKey, '1', 'EX', TRUSTED_CACHE_SEC);
