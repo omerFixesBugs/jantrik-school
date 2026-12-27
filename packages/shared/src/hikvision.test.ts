@@ -136,10 +136,22 @@ describe('parseHikEvent (JSON)', () => {
     expect(parseHikEvent(JSON.stringify({ eventType: 'videoloss', eventState: 'active' }))).toEqual(
       { kind: 'dropped', code: 'event:videoloss' },
     );
-    expect(parseHikEvent(JSON.stringify({ eventType: 'faceSnap' }))).toEqual({
+    // Only a known type is copied into what admins see, in its own spelling; any other word is
+    // `other`, so a sender cannot write its own words there.
+    expect(parseHikEvent(JSON.stringify({ eventType: 'vmd' }))).toEqual({
       kind: 'dropped',
-      code: 'event:faceSnap',
+      code: 'event:VMD',
     });
+    expect(parseHikEvent(JSON.stringify({ eventType: 'IDCardInfoEvent' }))).toEqual({
+      kind: 'dropped',
+      code: 'event:IDCardInfoEvent',
+    });
+    for (const word of ['faceSnap', 'Hello', 'CallAdmin']) {
+      expect(parseHikEvent(JSON.stringify({ eventType: word }))).toEqual({
+        kind: 'dropped',
+        code: 'event:other',
+      });
+    }
     expect(parseHikEvent(JSON.stringify({ eventType: 'a b<c>' }))).toEqual({
       kind: 'dropped',
       code: 'event:other',
