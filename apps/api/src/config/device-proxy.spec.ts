@@ -133,11 +133,33 @@ describe('the device host in the Caddyfile (10b)', () => {
     expect(site).toMatch(/request_body \{\n\s+max_size 4MB\n\s+\}/);
   });
 
-  it('no HSTS or compression for terminals; no access log; no trusted proxies', () => {
+  it('no HSTS or compression for terminals; no trusted proxies', () => {
     expect(deviceSite()).not.toMatch(/import common|Strict-Transport-Security|encode/);
-    // The key is in the path.
-    expect(code(caddyfile)).not.toMatch(/^\s*log\b/m);
     // Without trusted_proxies Caddy replaces any X-Forwarded-For a client sends.
     expect(code(caddyfile)).not.toMatch(/trusted_proxies/);
+  });
+});
+
+describe("Caddy's logs carry no path (the terminals' keys, verification codes, export tokens)", () => {
+  it('no access log in any site; its own lines (errors) drop the URI and the Referer', () => {
+    const lines = code(caddyfile).split('\n');
+    // The global options: the first block, before the snippet and the sites.
+    const global = lines.slice(0, lines.indexOf('}') + 1).join('\n');
+    expect(global.startsWith('{\n')).toBe(true);
+    expect(global).toContain(
+      [
+        '\tlog default {',
+        '\t\tformat filter {',
+        '\t\t\twrap json',
+        '\t\t\tfields {',
+        '\t\t\t\trequest>uri delete',
+        '\t\t\t\trequest>headers>Referer delete',
+        '\t\t\t}',
+        '\t\t}',
+        '\t}',
+      ].join('\n'),
+    );
+    // That is the only `log` anywhere: no site has an access log.
+    expect(code(caddyfile).match(/^\s*log\b.*$/gm)).toEqual(['\tlog default {']);
   });
 });
