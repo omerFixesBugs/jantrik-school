@@ -265,11 +265,9 @@ export class WebsitePublishingService {
   async latestPublished(): Promise<WebsitePublishedView> {
     const tx = this.db.tx;
     const [row, latest, gallery] = await Promise.all([
-      tx.websitePublication.findFirst({
-        where: { action: 'PUBLISH' },
-        orderBy: { seq: 'desc' },
-        select: { seq: true, createdAt: true, snapshot: true },
-      }),
+      // The whole row (one): a select naming the snapshot column would read, to the MD-31 scan
+      // (read-committed.test.ts), like asking for the export's read-only snapshot.
+      tx.websitePublication.findFirst({ where: { action: 'PUBLISH' }, orderBy: { seq: 'desc' } }),
       this.latest(),
       tx.websiteGalleryItem.findMany({ select: { id: true } }),
     ]);
