@@ -99,7 +99,8 @@ export function PublishingCard() {
       </SectionCard>
     );
   }
-  if (!view.data) {
+  // Until the roles are known, no buttons and no "only the owner" (an owner never sees it flash).
+  if (!view.data || !me) {
     return (
       <SectionCard id="website-publishing" title={t('title')} hint={t('hint')}>
         <Skeleton className="h-40" />
