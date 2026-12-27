@@ -28,6 +28,9 @@ import {
   updateWebsitePersonSchema,
   updateWebsitePictureSchema,
   updateWebsitePostSchema,
+  websitePublicationsQuerySchema,
+  websitePublishSchema,
+  websiteUnpublishSchema,
   websiteSettingsSchema,
   websiteUploadQuerySchema,
   type WebsiteGalleryView,
@@ -39,6 +42,9 @@ import {
   type WebsitePersonView,
   type WebsitePictureView,
   type WebsitePostView,
+  type WebsitePublicationsPage,
+  type WebsitePublishedView,
+  type WebsitePublishingView,
   type WebsiteSettingsView,
   type WebsiteSnapshot,
   type WebsiteStaffOption,
@@ -56,6 +62,7 @@ import { WebsiteGalleryService } from './website-gallery.service.js';
 import { WebsiteOwnPagesService } from './website-own-pages.service.js';
 import { WebsitePeopleService } from './website-people.service.js';
 import { WebsitePostsService } from './website-posts.service.js';
+import { WebsitePublishingService } from './website-publishing.service.js';
 import { WebsiteService } from './website.service.js';
 
 class SettingsDto extends zodDto(websiteSettingsSchema) {}
@@ -68,15 +75,19 @@ class CreatePersonDto extends zodDto(createWebsitePersonSchema) {}
 class UpdatePersonDto extends zodDto(updateWebsitePersonSchema) {}
 class CreateOwnPageDto extends zodDto(createWebsiteOwnPageSchema) {}
 class UpdateOwnPageDto extends zodDto(updateWebsiteOwnPageSchema) {}
+class PublishDto extends zodDto(websitePublishSchema) {}
+class UnpublishDto extends zodDto(websiteUnpublishSchema) {}
+class PublicationsQueryDto extends zodDto(websitePublicationsQuerySchema) {}
 
 const Id = (name = 'id') => Param(name, ParseUUIDPipe);
 const Kind = () => Param('kind', new ParseEnumPipe(WEBSITE_PAGE_KINDS));
 
 /**
- * The institute website builder, phases 1 and 2a (item 8c, docs/website.md): the editor (pages,
- * notices, the gallery, the people, the institute's own pages, settings) and the draft's snapshot
- * for the in-app preview. Module CORE, OWNER/ADMIN only (P2-8c.9, P2-8c.11). Nothing here is
- * public: publishing is 2b, the public read, its role and the hostnames phase 3 (Tier C).
+ * The institute website builder, phases 1, 2a and 2b (item 8c, docs/website.md): the editor
+ * (pages, notices, the gallery, the people, the institute's own pages, settings), the draft's
+ * snapshot for the in-app preview, and publishing (the OWNER only). Module CORE, OWNER/ADMIN
+ * (P2-8c.9, P2-8c.11). Nothing here is public: the public read, its role and the hostnames are
+ * phase 3 (Tier C).
  */
 @Controller('website')
 @RequireModule('CORE')
@@ -88,6 +99,7 @@ export class WebsiteController {
     private readonly gallery: WebsiteGalleryService,
     private readonly people: WebsitePeopleService,
     private readonly ownPages: WebsiteOwnPagesService,
+    private readonly publishing: WebsitePublishingService,
     @Inject(FILE_STORE) private readonly files: FileStore,
   ) {}
 
@@ -256,6 +268,40 @@ export class WebsiteController {
   removeOwnPage(@Id() id: string): Promise<void> {
     return this.ownPages.remove(id);
   }
+
+  // ─────────────────────────── Publishing (phase 2b) ───────────────────────────
+
+  /** The state, the latest publish and offline, the draft against it (OWNER and ADMIN read). */
+  @Get('publishing')
+  publishingState(): Promise<WebsitePublishingView> {
+    return this.publishing.view();
+  }
+
+  /** The draft as the published version (P2-8c.2): the OWNER only (P2-8c.9). Not public yet. */
+  @Post('publish')
+  @Roles('OWNER')
+  publish(@Body() dto: PublishDto): Promise<WebsitePublishingView> {
+    return this.publishing.publish(dto);
+  }
+
+  /** Take the site offline: the OWNER only (P2-8c.9). */
+  @Post('unpublish')
+  @Roles('OWNER')
+  unpublish(@Body() dto: UnpublishDto): Promise<WebsitePublishingView> {
+    return this.publishing.unpublish(dto);
+  }
+
+  /** The publish history, newest first (never a snapshot). */
+  @Get('publications')
+  publications(@Query() query: PublicationsQueryDto): Promise<WebsitePublicationsPage> {
+    return this.publishing.list(query);
+  }
+
+  /** The latest publish's snapshot, for the preview's published view (404: never published). */
+  @Get('publications/latest')
+  latestPublication(): Promise<WebsitePublishedView> {
+    return this.publishing.latestPublished();
+  }
 }
 
 @Module({
@@ -267,6 +313,7 @@ export class WebsiteController {
     WebsiteGalleryService,
     WebsitePeopleService,
     WebsiteOwnPagesService,
+    WebsitePublishingService,
   ],
 })
 export class WebsiteModule {}

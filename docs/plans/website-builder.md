@@ -98,15 +98,47 @@ people/:id`, `GET people/staff` (the active staff to add from: name and payroll 
   `/website/preview/p/<path>`. No sidebar entry: the website overview links them.
 - **Out of 2a:** publishing (2b), the "students by class and gender" block, results by roll.
 
-### 2b (later, another builder): publishing
+### 2b (branch `feat/website-publishing`): publishing
 
-`website_publications`: append-only (`SELECT, INSERT` only), the OWNER only (P2-8c.2, P2-8c.9):
-a publish is a row holding the whole `WebsiteSnapshot` (version 2: the people and own pages of 2a
-included), and "take offline" is its own row (a kind, no snapshot), so the site's state is the
-latest row and no existing table's grants change (the phase 1 plan's `published_version`,
-`published_at` and `offline_at` on `website_settings` would have needed new column grants: Tier
-C). The overview shows "published on a date" or "offline"; the public read of the latest row is
-phase 3.
+**Nothing becomes public.** Publishing records the version visitors will see once phase 3 turns
+the public address on; taking the site offline records that it must not be shown. The OWNER only
+(P2-8c.2, P2-8c.9). No grant, policy or column grant of an existing table changes: the state lives
+in the new table alone (the phase 1 plan's `published_*` columns on `website_settings` would have
+needed new column grants: Tier C).
+
+- **Table** (one migration `website_publications`; `tenant_id` NOT NULL, RLS enabled and forced,
+  wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)`, indexes leading with `tenant_id`, exit
+  class `INSTITUTE` with `snapshot_hash` reviewed and `snapshot` excluded (P2-8c.34), audit entity `website_publication`
+  NOT_YET_LISTED, isolation test in `website-rls.test.ts`, listed in `schema-safety.test.ts`):
+  `website_publications`: `seq` (1, 2, 3, … per institute), `action` (`website_publication_action`:
+  PUBLISH, OFFLINE), `snapshot` (jsonb), `snapshot_hash`, `snapshot_bytes`, `created_by_id`,
+  `created_at`. One unique index `(tenant_id, seq DESC)`: the uniqueness and phase 3's "latest
+  row" read. CHECKs: the three snapshot columns present iff PUBLISH; the hash 64 lower-case hex;
+  `seq` ≥ 1; `snapshot_bytes` 2 to 4 000 000. Grants `SELECT, INSERT` only (P2-8c.28).
+- **API** (`/website`, CORE; reading OWNER/ADMIN, writing OWNER only, an ADMIN gets 403):
+  `GET publishing` (the state NEVER, PUBLISHED or OFFLINE; `latestSeq`, 0 when none; the latest
+  PUBLISH's number, time, who and size; when it went offline and who; `draftChanged` and
+  `draftHash`; the draft's size against the cap; today's count against the daily cap);
+  `POST publish {expectedSeq, expectedDraftHash}` and `POST unpublish {expectedSeq}` under the
+  site lock (`lockSite`): 409 `STALE` (another latest row, or for a publish a draft changed since),
+  `NOTHING_TO_PUBLISH`, `NOT_PUBLISHED`, `PUBLISHES_TODAY_FULL`; 422 `SITE_TOO_BIG` (with the
+  size); each row audited (`website_publication`); `GET publications?page=` (newest first, 20 a
+  page; seq, action, who, when, bytes; never a snapshot); `GET publications/latest` (the latest
+  PUBLISH's snapshot for the preview, its pictures as the gallery has them now, P2-8c.32; 404 when
+  never published). `GET gallery` adds the ids of the pictures the live publication names.
+- **Web:** the `/website` overview's publishing card (the state in words, "the draft has changes
+  not yet published", the size, **Publish** and **Take offline** each with a confirm, the last few
+  publications, and plainly: no public address yet, P2-8c.33); an ADMIN sees the state and "only
+  the owner can publish", no buttons. The preview's draft/published switch (`?version=published`,
+  the same renderer). The gallery's delete confirm when the picture is published. No sidebar
+  entry, no shell change.
+- **Tests:** db (isolation, UPDATE and DELETE denied, the CHECKs, the unique `seq`, schema-safety,
+  exit tables); API e2e `website-publishing.e2e-spec.ts` (roles, STALE, NOTHING_TO_PUBLISH,
+  `draftChanged`, offline then publish again, NOT_PUBLISHED, no phones or student data, the daily
+  cap, audit rows, another institute's rows) and unit (the canonical hash, the size check); web
+  unit (the state text, what the buttons allow); Playwright `website-publishing.spec.ts` (390 px).
+- **Phase 3 reads** only the latest row by `seq`: PUBLISH, its snapshot; OFFLINE or none, "not
+  available". Through its own role and definer functions (Tier C), none of them here.
 
 ## Phase 3 (Tier C, the owner): going public
 
@@ -204,3 +236,62 @@ Results by roll stay off (asked in phase2.md).
   designations, the gallery picture's id, in order; no phone, e-mail or staff link) and the own
   pages among `pages` (kind `OWN`, path `p/<path>`, their id for the editor's link), and `menu`
   becomes the shown pages' paths in order ('' for home). 2b stores this shape; phase 3 reads it.
+
+## Decisions added in phase 2b (defaults; the owner confirms them with the PR)
+
+- **P2-8c.28 The publish state as append-only rows.** Default: `website_publications`, one row per
+  publish (PUBLISH, with the snapshot) and per "take offline" (OFFLINE, no snapshot), numbered
+  `seq` 1, 2, 3, … per institute. The state is the latest row: none, never published; PUBLISH,
+  published with that snapshot; OFFLINE, offline. `SELECT, INSERT` only: no row is changed or
+  deleted (P2-8c.2: past publications are kept; restoring one comes later). Both writes send the
+  `seq` they saw (`expectedSeq`, 0 for none) and run under the site lock, so two owners pressing at
+  once get one row and a 409 `STALE`. A publish also sends the draft's hash the owner's page showed
+  (`expectedDraftHash`): a draft changed since (an ADMIN's edit) is 409 `STALE`, never published
+  unseen.
+- **P2-8c.29 What a publication holds, and the size cap.** Default: the version 2 snapshot exactly
+  as `GET /website/preview` builds it (the same function), the SHA-256 of its canonical JSON (keys
+  sorted; the snapshot carries no time of its own and every list in it ends its order with the
+  id, so the same content always gives the same hash)
+  and that JSON's size in bytes. The cap: 4 MB of snapshot JSON (`WEBSITE_LIMITS.publicationBytes`
+  = 4 000 000 bytes, the CHECK the same; 422 `SITE_TOO_BIG` with the size). The worst case is
+  about 18 MB: 17 full pages (7 fixed, 10 own) × 90 000 bytes = 1.5 MB; 500 posts with
+  5000-character bodies in both languages ≈ 31 KB each = 15.5 MB; 200 people ≈ 0.3 MB; 300
+  pictures' names and captions ≈ 0.5 MB. A usual site is under 1 MB (pages 100–300 KB, 200
+  notices of about 600 Bangla characters ≈ 2 KB each). 4 MB holds every page full and still about
+  1.7 MB of notices (some 850 usual ones). Kept at 4 MB because phase 3 reads the whole latest
+  snapshot to draw a page. The overview shows the draft's size against the cap and, near or over
+  it, says to delete old website notices (the largest part) or shorten long pages.
+- **P2-8c.30 The daily cap.** Default: 30 rows (publish and take offline together) a day per
+  institute, by its own calendar day (`tenants.timezone`); the 31st is 409 `PUBLISHES_TODAY_FULL`
+  with `max`, as phase 1's caps. The rows are never deleted, so the cap also bounds the table.
+- **P2-8c.31 Nothing to publish.** Default: when the latest row is a PUBLISH with the draft's own
+  hash, 409 `NOTHING_TO_PUBLISH` and no row (the button is off and says why). After OFFLINE the same
+  content may be published again: that puts the site back. "The draft has changes not yet
+  published" (`draftChanged`) is the same comparison against the latest PUBLISH. "Take offline"
+  only while published (409 `NOT_PUBLISHED`).
+- **P2-8c.32 A picture deleted after publishing.** Default: a publication names its pictures by
+  their gallery id only (it never copies bytes). A picture deleted from the gallery is gone from the
+  published site at once (P2-8c.12: served only while the gallery has it and the latest publication
+  names it), so a guardian's request to remove a child's photo never waits for the next publish. The
+  gallery's delete confirm says so when the picture is in the live publication;
+  `GET publications/latest` leaves such pictures out, as phase 3 will. A caption changed after
+  publishing reaches the site with the next publish. The logo: a publication names the profile's
+  logo by its file id; the preview's published view shows a logo when the publication names one,
+  and draws the profile's current logo (the app's only logo route), so a logo changed or removed
+  after publishing shows as the current one, or as none; how phase 3 serves it is phase 3's.
+- **P2-8c.33 While there is no public address.** Default: the overview says plainly, in bn and en,
+  that the website has no public address yet and that what is published now is what visitors will
+  see once the address is turned on. The state in words: never published; published (version n,
+  on a date, by whom); offline since a date, by whom. An ADMIN sees all of it and "only the owner
+  can publish or take the site offline", with no buttons. The list of publications names who and
+  when, never the snapshot.
+- **P2-8c.34 The full export leaves the snapshots out.** Default: the institute's export
+  (`EXIT_TABLES`) writes every `website_publications` row (number, action, size, hash, who, when)
+  but excludes the `snapshot` column: each is up to 4 MB, republishing adds one a time (up to 30 a
+  day), and the export writes 1000 rows to one string, so a site of about 1 MB published a few
+  hundred times would make every export of that institute fail; a JSON cell of megabytes is no
+  use in a spreadsheet either. The published copies are the website's own text and settings,
+  already exported from the draft tables (`website_settings`, `website_pages`, `website_posts`,
+  `website_people`, `website_own_pages`, `website_gallery_items`). Whether the export should also
+  carry past published versions (as files, say) is the owner's call. Left as is: republishing after
+  taking the site offline stores the same snapshot again, within the daily cap.

@@ -1,7 +1,8 @@
 // The institute website builder (item 8c, docs/plans/website-builder.md): the pages, the blocks,
 // the limits, link safety and the draft's snapshot. Phase 1 is the editor and an in-app preview,
-// phase 2a adds the people page and the institute's own pages; nothing is public. The request schemas are in website-schema.ts, the templates in
-// website-templates.ts. No zod here: the site's renderer imports these.
+// phase 2a adds the people page and the institute's own pages, phase 2b publishing; nothing is
+// public. The request schemas are in website-schema.ts, the templates in website-templates.ts.
+// No zod here: the site's renderer imports these.
 
 import { isPlainText } from './documents/layout.js';
 import type { FileRef } from './files.js';
@@ -102,6 +103,15 @@ export const WEBSITE_LIMITS = {
    * adds a space after each `:` and `,`).
    */
   pageBytes: 90_000,
+  /**
+   * A publication's snapshot as canonical JSON, in UTF-8 bytes (phase 2b, P2-8c.29): 4 MB. The
+   * CHECK website_publications_snapshot_bytes says the same.
+   */
+  publicationBytes: 4_000_000,
+  /** Publish and take-offline rows a day per institute, its own calendar day (P2-8c.30). */
+  publicationsPerDay: 30,
+  /** GET /website/publications: entries a page (at most). */
+  publicationsPage: 50,
 } as const;
 
 /** The days a post may carry (the CHECK's range). */
@@ -309,6 +319,11 @@ export interface WebsiteGalleryView {
   pictures: WebsitePictureView[];
   /** P2-8c.12. */
   max: number;
+  /**
+   * The pictures the live publication names (phase 2b, P2-8c.32): deleting one takes it off the
+   * published site at once. Empty while never published or offline.
+   */
+  published: string[];
 }
 
 /** A person as the people page's editor sees them (phase 2a). Never a phone or an e-mail. */
@@ -447,6 +462,73 @@ export interface WebsiteSnapshot {
   people: WebsiteSnapshotPerson[];
   /** The admission button's target (P2-8c.8). */
   admissionPath: string;
+}
+
+/** What a publication row records (phase 2b, P2-8c.28): a publish, or taking the site offline. */
+export const WEBSITE_PUBLICATION_ACTIONS = ['PUBLISH', 'OFFLINE'] as const;
+export type WebsitePublicationAction = (typeof WEBSITE_PUBLICATION_ACTIONS)[number];
+
+/** The site's state: the latest publication row's (none: never published). */
+export type WebsitePublishingState = 'NEVER' | 'PUBLISHED' | 'OFFLINE';
+
+/** Who wrote a publication row (their names as the app shows people). */
+export interface WebsitePublicationBy {
+  name: string;
+  nameBn: string | null;
+}
+
+/** One row of the publish history, without its snapshot (GET /website/publications). */
+export interface WebsitePublicationEntry {
+  seq: number;
+  action: WebsitePublicationAction;
+  /** When (ISO time). */
+  at: string;
+  by: WebsitePublicationBy | null;
+  /** The snapshot's size (PUBLISH), else null. */
+  bytes: number | null;
+}
+
+/** GET /website/publications: newest first. */
+export interface WebsitePublicationsPage {
+  items: WebsitePublicationEntry[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+/**
+ * GET /website/publishing (P2-8c.28 to .33): the state, the latest publish and the latest
+ * take-offline, whether the draft differs from what was published, and the caps. Nothing is
+ * public yet: phase 3 will show the published snapshot at the site's address.
+ */
+export interface WebsitePublishingView {
+  state: WebsitePublishingState;
+  /** The latest row's number (0: none). POST publish and unpublish send it as `expectedSeq`. */
+  latestSeq: number;
+  /** The latest PUBLISH (still the version visitors get only while `state` is PUBLISHED). */
+  published: { seq: number; at: string; by: WebsitePublicationBy | null; bytes: number } | null;
+  /** The take-offline row when the site is OFFLINE, else null. */
+  offline: { seq: number; at: string; by: WebsitePublicationBy | null } | null;
+  /** The draft's snapshot differs from the latest PUBLISH's (true when never published). */
+  draftChanged: boolean;
+  /** The draft's SHA-256 now: POST publish sends it back as `expectedDraftHash`. */
+  draftHash: string;
+  /** The draft's snapshot size against WEBSITE_LIMITS.publicationBytes. */
+  draftBytes: number;
+  maxBytes: number;
+  /** Publish and take-offline rows today (the institute's day) against the daily cap. */
+  today: number;
+  maxPerDay: number;
+}
+
+/** GET /website/publications/latest: the latest PUBLISH, for the preview's "published" view. */
+export interface WebsitePublishedView {
+  seq: number;
+  at: string;
+  /** The site was taken offline after it (visitors would see nothing). */
+  offline: boolean;
+  /** Its pictures as the gallery has them now: a deleted one is gone at once (P2-8c.32). */
+  snapshot: WebsiteSnapshot;
 }
 
 /**

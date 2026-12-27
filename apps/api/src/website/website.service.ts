@@ -37,7 +37,8 @@ type FixedMenuKind = Exclude<WebsitePageKind, 'HOME'>;
 
 /**
  * A page after home in the menu's order (P2-8c.25): a fixed page or an own page, by place; on the
- * same place a fixed page first (in the kinds' order), then own pages by age.
+ * same place a fixed page first (in the kinds' order), then own pages by age, then by id (two
+ * made in the same millisecond keep one order).
  */
 type MenuItem<O extends OwnMenuRow = OwnMenuRow> =
   | { kind: FixedMenuKind; own: null; page: WebsitePage; sortOrder: number; inMenu: boolean }
@@ -81,7 +82,10 @@ function menuItems<O extends OwnMenuRow>(
     (a, b) =>
       a.sortOrder - b.sortOrder ||
       rank(a) - rank(b) ||
-      (a.own && b.own ? a.own.createdAt.getTime() - b.own.createdAt.getTime() : 0),
+      (a.own && b.own
+        ? a.own.createdAt.getTime() - b.own.createdAt.getTime() ||
+          (a.own.id < b.own.id ? -1 : a.own.id > b.own.id ? 1 : 0)
+        : 0),
   );
 }
 
@@ -493,7 +497,9 @@ export class WebsiteService {
       this.appearance.get(),
       tx.tenant.findFirstOrThrow({ select: { slug: true } }),
       tx.websitePost.findMany({
-        orderBy: [{ pinned: 'desc' }, { postedOn: 'desc' }, { createdAt: 'desc' }],
+        // Every order here ends with the id: the snapshot's hash must not move between two reads
+        // of the same draft (a false "changes not yet published", P2-8c.29).
+        orderBy: [{ pinned: 'desc' }, { postedOn: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
         select: {
           id: true,
           titleBn: true,
@@ -505,7 +511,7 @@ export class WebsiteService {
         },
       }),
       tx.websiteGalleryItem.findMany({
-        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
         select: {
           id: true,
           imageFileId: true,
@@ -515,10 +521,12 @@ export class WebsiteService {
           captionEn: true,
         },
       }),
-      tx.websiteOwnPage.findMany(),
+      tx.websiteOwnPage.findMany({
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      }),
       // Names, designations and a picture only: there is no phone or e-mail column (P2-8c.3).
       tx.websitePerson.findMany({
-        orderBy: [{ group: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
+        orderBy: [{ group: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
         select: {
           id: true,
           group: true,

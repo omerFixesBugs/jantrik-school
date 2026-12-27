@@ -126,6 +126,7 @@ describe('schema safety net', () => {
         'website_gallery_items',
         'website_people',
         'website_own_pages',
+        'website_publications',
         'staff_attendance_days',
         'stored_files',
         'stored_file_usage',

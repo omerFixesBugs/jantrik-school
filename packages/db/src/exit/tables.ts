@@ -444,6 +444,19 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // phone or e-mail column) and the institute's own pages.
   website_people: institute,
   website_own_pages: institute,
+  // Phase 2b: the publish history (each publish and each "take offline"; who, when, the size and
+  // the hash). The snapshots stay out (P2-8c.34): up to 4 MB each, hundreds of them.
+  website_publications: {
+    class: 'INSTITUTE',
+    exclude: {
+      snapshot:
+        "the published copy of the website's own text and settings, already exported from the draft tables (website_settings, website_pages, website_posts, website_people, website_own_pages, website_gallery_items)",
+    },
+    reviewed: {
+      snapshot_hash:
+        'the SHA-256 of the published snapshot (tells whether the draft changed since), not a secret',
+    },
+  },
 
   // ── Documents (P8) ──
   document_templates: {

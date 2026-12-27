@@ -39,7 +39,8 @@ import { albumsOf, pictureNumbers } from '@/lib/website/blocks';
 /**
  * The website's pictures (phase 2 item 8c, P2-8c.12): in albums, with captions, each a
  * WEBSITE_IMAGE file (WebP or JPEG within 1600 px and 250 KB), at most 300. Children's pictures
- * need their guardians' consent: the page says so above everything else (P2-8c.3).
+ * need their guardians' consent: the page says so above everything else (P2-8c.3). Deleting a
+ * published picture says it leaves the published site at once (phase 2b, P2-8c.32).
  */
 export default function WebsiteGalleryPage() {
   return (
@@ -63,6 +64,8 @@ function Gallery() {
   const [deleting, setDeleting] = useState<WebsitePictureView | null>(null);
   const pictures = gallery.data?.pictures ?? [];
   const max = gallery.data?.max ?? WEBSITE_LIMITS.pictures;
+  // In the live publication: deleting it takes it off the published site at once (P2-8c.32).
+  const deletingPublished = deleting !== null && gallery.data?.published.includes(deleting.id);
   const numbers = pictureNumbers(pictures);
   const upload = useMutation({
     mutationFn: (file: File) => {
@@ -211,7 +214,7 @@ function Gallery() {
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
         title={t('deleteTitle')}
-        body={t('deleteBody')}
+        body={deletingPublished ? `${t('deleteBody')} ${t('deletePublished')}` : t('deleteBody')}
         confirmLabel={tc('delete')}
         pending={remove.isPending}
         onConfirm={() => deleting && remove.mutate(deleting)}

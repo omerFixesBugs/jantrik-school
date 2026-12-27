@@ -23,12 +23,13 @@ import {
   useWebsiteError,
   useWebsiteQuery,
 } from '@/components/website/kit';
+import { PublishingCard } from '@/components/website/publishing-card';
 import type { Locale } from '@/i18n/config';
 
 /**
  * The website builder's overview (phase 2 item 8c, OWNER/ADMIN): its pages, people and own pages
- * (phase 2a), notices, gallery and settings, the preview, and in words that nothing is public yet
- * (going public is phase 3).
+ * (phase 2a), notices, gallery and settings, the preview, publishing (phase 2b: the OWNER's), and
+ * in words that there is no public address yet (going public is phase 3).
  */
 export default function WebsitePage() {
   return (
@@ -59,6 +60,7 @@ function Overview() {
           {t('openPreview')}
         </ButtonLink>
       </div>
+      <PublishingCard />
       <SectionCard id="website-pages" title={t('pagesTitle')} hint={t('pagesHint')}>
         {pages.error ? (
           <p className="text-destructive text-sm" role="alert">

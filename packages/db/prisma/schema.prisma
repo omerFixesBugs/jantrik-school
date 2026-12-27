@@ -870,6 +870,7 @@ model User {
   websitePeopleEdited   WebsitePerson[]      @relation("WebsitePersonUpdatedBy")
   websiteOwnPagesMade   WebsiteOwnPage[]     @relation("WebsiteOwnPageCreatedBy")
   websiteOwnPagesEdited WebsiteOwnPage[]     @relation("WebsiteOwnPageUpdatedBy")
+  websitePublications   WebsitePublication[]
 
   @@map("users")
 }
@@ -1166,6 +1167,7 @@ model Tenant {
   websiteGalleryItems WebsiteGalleryItem[]
   websitePeople       WebsitePerson[]
   websiteOwnPages     WebsiteOwnPage[]
+  websitePublications WebsitePublication[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -9820,4 +9822,40 @@ model WebsiteOwnPage {
   @@index([createdById])
   @@index([updatedById])
   @@map("website_own_pages")
+}
+
+/// What a publication row records (phase 2b, P2-8c.28): a publish or taking the site offline.
+enum WebsitePublicationAction {
+  PUBLISH
+  OFFLINE
+
+  @@map("website_publication_action")
+}
+
+/// The website's publish history (phase 2b, P2-8c.28): append-only, one row per publish (with the
+/// whole snapshot) or per "take offline" (none). The state is the latest row by `seq`. Nothing
+/// here is public: phase 3 reads the latest row through its own role (Tier C).
+model WebsitePublication {
+  id            String                   @id @default(uuid(7)) @db.Uuid
+  tenantId      String                   @map("tenant_id") @db.Uuid
+  /// 1, 2, 3, … per institute, under the site's lock.
+  seq           Int
+  action        WebsitePublicationAction
+  /// The version 2 `WebsiteSnapshot`, exactly as GET /website/preview builds it (PUBLISH only).
+  snapshot      Json?
+  /// SHA-256 (hex) of the snapshot's canonical JSON, keys sorted (PUBLISH only, P2-8c.29).
+  snapshotHash  String?                  @map("snapshot_hash")
+  /// That JSON's size in UTF-8 bytes, at most WEBSITE_LIMITS.publicationBytes (PUBLISH only).
+  snapshotBytes Int?                     @map("snapshot_bytes")
+  createdById   String                   @map("created_by_id") @db.Uuid
+  createdAt     DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User   @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  // One row per number; also the "latest row" read (phase 3).
+  @@unique([tenantId, seq(sort: Desc)])
+  @@index([createdById])
+  @@map("website_publications")
 }

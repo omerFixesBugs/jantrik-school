@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { findOrCreateUser, withTenant, type PrismaClient } from '../src/index.js';
+import { Prisma, findOrCreateUser, withTenant, type PrismaClient } from '../src/index.js';
 import { appClient, createTenant, randomPhone } from './helpers.js';
 
 // Item 8c, the institute website, phase 1 (docs/plans/website-builder.md): forced RLS on the four
@@ -728,5 +728,185 @@ describe('website RLS, phase 2a: people and own pages', () => {
         sortOrder: 10_000,
       }),
     ).resolves.toBeTruthy();
+  });
+});
+
+// Item 8c phase 2b (docs/plans/website-builder.md, P2-8c.28 to .33): the publish history. Forced
+// RLS in two institutes; append-only (no UPDATE or DELETE for the app); a PUBLISH holds the
+// snapshot, its hash and size, an OFFLINE none of them; one row per number per institute.
+describe('website RLS, phase 2b: publications', () => {
+  let app: PrismaClient;
+
+  interface Side3 {
+    tenantId: string;
+    userId: string;
+    publishId: string;
+  }
+  let a: Side3;
+  let b: Side3;
+
+  const HASH = 'a'.repeat(64);
+  const SNAPSHOT = { version: 2, pages: [], posts: [] };
+
+  const publication = (s: Pick<Side3, 'tenantId' | 'userId'>, over: Record<string, unknown> = {}) =>
+    withTenant(app, s.tenantId, (tx) =>
+      tx.websitePublication.create({
+        data: {
+          tenantId: s.tenantId,
+          seq: 1,
+          action: 'PUBLISH',
+          snapshot: SNAPSHOT,
+          snapshotHash: HASH,
+          snapshotBytes: 120,
+          createdById: s.userId,
+          ...over,
+        } as never,
+      }),
+    );
+
+  const side = async (): Promise<Side3> => {
+    const tenantId = (await createTenant(app)).id;
+    const userId = await withTenant(app, tenantId, async (tx) => {
+      const id = await findOrCreateUser(tx, randomPhone(), 'Owner');
+      await tx.membership.create({ data: { tenantId, userId: id, role: 'OWNER' } });
+      return id;
+    });
+    const row = await publication({ tenantId, userId });
+    return { tenantId, userId, publishId: row.id };
+  };
+
+  beforeAll(async () => {
+    app = appClient();
+    a = await side();
+    b = await side();
+  });
+
+  afterAll(async () => {
+    await app.$disconnect();
+  });
+
+  it("no context sees nothing; B sees none of A's publications and cannot write one into A", async () => {
+    expect(await app.websitePublication.findMany()).toEqual([]);
+    await withTenant(app, b.tenantId, async (tx) => {
+      expect(await tx.websitePublication.findMany({ where: { id: a.publishId } })).toEqual([]);
+      expect((await tx.websitePublication.findMany()).map((r) => r.id)).toEqual([b.publishId]);
+    });
+    await expect(
+      withTenant(app, b.tenantId, (tx) =>
+        tx.websitePublication.create({
+          data: {
+            tenantId: a.tenantId,
+            seq: 2,
+            action: 'OFFLINE',
+            createdById: b.userId,
+          },
+        }),
+      ),
+    ).rejects.toThrow(RLS);
+    // A's history is untouched: still its one row.
+    const rows = await withTenant(app, a.tenantId, (tx) => tx.websitePublication.findMany());
+    expect(rows.map((r) => [r.seq, r.action])).toEqual([[1, 'PUBLISH']]);
+  });
+
+  it('append-only: the app can neither change nor delete a publication, its own included', async () => {
+    const raw = (sql: string) => withTenant(app, a.tenantId, (tx) => tx.$executeRawUnsafe(sql));
+    for (const sql of [
+      `UPDATE website_publications SET action = 'OFFLINE' WHERE id = '${a.publishId}'`,
+      `UPDATE website_publications SET snapshot = '{}' WHERE id = '${a.publishId}'`,
+      `UPDATE website_publications SET seq = 9 WHERE id = '${a.publishId}'`,
+      `UPDATE website_publications SET created_at = now()`,
+      `DELETE FROM website_publications WHERE id = '${a.publishId}'`,
+      'DELETE FROM website_publications',
+    ]) {
+      await expect(raw(sql), sql).rejects.toThrow(DENIED);
+    }
+    // Another institute's row is not even reachable (and the grant refuses first anyway).
+    await expect(
+      withTenant(app, b.tenantId, (tx) =>
+        tx.$executeRawUnsafe(`DELETE FROM website_publications WHERE id = '${a.publishId}'`),
+      ),
+    ).rejects.toThrow(DENIED);
+  });
+
+  it('one row per number in an institute; the same number in another', async () => {
+    await expect(
+      publication(a, {
+        seq: 1,
+        action: 'OFFLINE',
+        snapshot: undefined,
+        snapshotHash: null,
+        snapshotBytes: null,
+      }),
+    ).rejects.toThrow(UNIQUE);
+    // B's numbers are its own: its seq 2 does not meet A's.
+    await expect(
+      publication(b, {
+        seq: 2,
+        action: 'OFFLINE',
+        snapshot: undefined,
+        snapshotHash: null,
+        snapshotBytes: null,
+      }),
+    ).resolves.toMatchObject({ seq: 2, action: 'OFFLINE', snapshot: null });
+    await expect(publication(a, { seq: 2 })).resolves.toMatchObject({ seq: 2 });
+    // The latest row by number, as phase 3 will read it.
+    const latest = await withTenant(app, b.tenantId, (tx) =>
+      tx.websitePublication.findFirst({ orderBy: { seq: 'desc' } }),
+    );
+    expect(latest).toMatchObject({ seq: 2, action: 'OFFLINE' });
+  });
+
+  it('the CHECKs', async () => {
+    const c = await side();
+    let seq = 10;
+    const offline = {
+      action: 'OFFLINE',
+      snapshot: undefined,
+      snapshotHash: null,
+      snapshotBytes: null,
+    };
+    const bad: [string, Record<string, unknown>, RegExp][] = [
+      ['a number below 1', { seq: 0 }, /website_publications_seq/],
+      ['a publish without its snapshot', { snapshot: undefined }, /website_publications_snapshot/],
+      [
+        // Prisma.JsonNull writes the jsonb value null (SQL NOT NULL): the CHECK's jsonb_typeof.
+        'a publish whose snapshot is JSON null',
+        { snapshot: Prisma.JsonNull },
+        /website_publications_snapshot/,
+      ],
+      ['a publish without its hash', { snapshotHash: null }, /website_publications_snapshot/],
+      ['a publish without its size', { snapshotBytes: null }, /website_publications_snapshot/],
+      [
+        'an offline with a snapshot',
+        { ...offline, snapshot: SNAPSHOT },
+        /website_publications_snapshot/,
+      ],
+      [
+        'an offline with a hash',
+        { ...offline, snapshotHash: HASH },
+        /website_publications_snapshot/,
+      ],
+      [
+        'an offline with a size',
+        { ...offline, snapshotBytes: 10 },
+        /website_publications_snapshot/,
+      ],
+      ['a snapshot that is a list', { snapshot: [] }, /website_publications_snapshot/],
+      [
+        'a hash in capitals',
+        { snapshotHash: 'A'.repeat(64) },
+        /website_publications_snapshot_hash/,
+      ],
+      ['a short hash', { snapshotHash: 'a'.repeat(63) }, /website_publications_snapshot_hash/],
+      ['a hash not hex', { snapshotHash: 'g'.repeat(64) }, /website_publications_snapshot_hash/],
+      ['a size over the cap', { snapshotBytes: 4_000_001 }, /website_publications_snapshot_bytes/],
+      ['a size of nothing', { snapshotBytes: 0 }, /website_publications_snapshot_bytes/],
+    ];
+    for (const [name, over, rule] of bad) {
+      await expect(publication(c, { seq: seq++, ...over }), name).rejects.toThrow(rule);
+    }
+    // What the API writes is taken: a publish at the cap, and an offline with nothing.
+    await expect(publication(c, { seq: seq++, snapshotBytes: 4_000_000 })).resolves.toBeTruthy();
+    await expect(publication(c, { seq: seq++, ...offline })).resolves.toBeTruthy();
   });
 });
