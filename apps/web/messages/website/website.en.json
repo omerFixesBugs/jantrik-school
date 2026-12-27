@@ -10,8 +10,8 @@
     "edit": "Edit",
     "delete": "Delete",
     "preview": "Preview",
-    "notPublicTitle": "Not published yet",
-    "notPublic": "This is still a draft: only the signed-in owner and admins see it. Opening the website to everyone comes later.",
+    "notPublicTitle": "No public address yet",
+    "notPublic": "The website has no public address yet: only the signed-in owner and admins can see it. What you publish now is what visitors will see once the address is turned on.",
     "kinds": {
       "HOME": "Home",
       "ABOUT": "About us",
@@ -44,7 +44,11 @@
     "PATH_TAKEN": "Another page already has this address; choose another.",
     "STAFF_ADDED": "This staff member is already on the website.",
     "STAFF_NOT_ACTIVE": "Only an active staff member can be added.",
-    "STAFF_NO_NAME": "This staff member’s profile has no name to copy."
+    "STAFF_NO_NAME": "This staff member’s profile has no name to copy.",
+    "NOTHING_TO_PUBLISH": "The draft is the same as the published version; there is nothing to publish.",
+    "NOT_PUBLISHED": "The website is not published now.",
+    "PUBLISHES_TODAY_FULL": "No more today: the website can be published or taken offline at most {max} times a day. Try again tomorrow.",
+    "SITE_TOO_BIG": "The website is too big to publish: delete old website notices or shorten long pages."
   },
   "overview": {
     "intro": "Arrange the pages' texts, the website's notices and its pictures here; the preview shows how it looks on a phone and a computer.",
@@ -176,7 +180,8 @@
     "deleteBody": "It no longer shows on any page that uses it.",
     "deleted": "The picture was deleted",
     "saved": "The picture's details were saved",
-    "picture": "{album}: picture {n}"
+    "picture": "{album}: picture {n}",
+    "deletePublished": "This picture is on the published website too: deleting it removes it from there at once, without publishing again."
   },
   "settings": {
     "templateTitle": "Template",
@@ -232,12 +237,18 @@
     "ownPage": "Own page"
   },
   "preview": {
-    "notice": "Only you see this: it is the draft's preview; the website is not published yet.",
+    "notice": "Only you see this: it is the draft’s preview. The website has no public address yet.",
     "view": "Width",
     "phone": "Phone (390 px)",
     "desktop": "Computer",
     "language": "Language",
-    "edit": "Edit this page"
+    "edit": "Edit this page",
+    "version": "Version",
+    "draft": "Draft",
+    "published": "Published",
+    "publishedNotice": "This is the published version {seq}, of {date}. Visitors will see it once the address is turned on.",
+    "offlineNotice": "The website is offline: visitors will see nothing, even once the address is on. This is the last published version {seq}, of {date}.",
+    "neverPublished": "The website has not been published yet. Publish it from the “Website” page."
   },
   "people": {
     "consentTitle": "Consent before a photo",
@@ -297,5 +308,40 @@
     "delete": "Delete this page",
     "back": "Your own pages",
     "pathSection": "Address and name"
+  },
+  "publishing": {
+    "title": "Publishing",
+    "hint": "Only the owner publishes the website or takes it offline.",
+    "states": {
+      "NEVER": "Never published",
+      "PUBLISHED": "Published",
+      "OFFLINE": "Offline"
+    },
+    "neverBody": "The website has not been published yet.",
+    "publishedBody": "Version {seq}: published on {date} at {time} by {name}.",
+    "offlineBody": "Taken offline on {date} at {time} by {name}. Visitors will see nothing until it is published again.",
+    "lastPublished": "Last published: version {seq}, {date}.",
+    "changed": "The draft has changes not yet published",
+    "upToDate": "The draft is the published version.",
+    "size": "Size: {size} MB of {max} MB",
+    "sizeNear": "Near the limit: delete old website notices or shorten long pages.",
+    "sizeOver": "Over the limit, so it cannot be published: delete old website notices or shorten long pages.",
+    "publish": "Publish",
+    "takeOffline": "Take offline",
+    "nothing": "Nothing new to publish.",
+    "todayFull": "No more publishing or taking offline today (at most {max} a day).",
+    "ownerOnly": "Only the owner can publish the website or take it offline.",
+    "publishTitle": "Publish the website?",
+    "publishBody": "The current draft becomes the published version. Visitors will see it once the address is turned on; until then nobody outside sees it.",
+    "offlineTitle": "Take the website offline?",
+    "offlineConfirmBody": "Visitors will see nothing of the website until you publish it again. The draft and the earlier versions are kept.",
+    "publishedToast": "The website is published",
+    "offlineToast": "The website is offline",
+    "historyTitle": "Earlier publications",
+    "entryPUBLISH": "Version {seq} published",
+    "entryOFFLINE": "Taken offline",
+    "entryMeta": "{date}, {time} · {name}",
+    "seePublished": "See the published version",
+    "someone": "Unknown"
   }
 }

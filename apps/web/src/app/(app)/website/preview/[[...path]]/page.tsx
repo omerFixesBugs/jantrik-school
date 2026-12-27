@@ -2,16 +2,19 @@
 
 import {
   accentOverrideVars,
+  formatCount,
+  formatDate,
   isHex,
   themeSlug,
   websitePageForPath,
+  type WebsitePublishedView,
   type WebsiteSnapshot,
   type WebsiteSnapshotPicture,
 } from '@jantrik/shared';
 import { PencilIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { createContext, Suspense, useContext, type CSSProperties, type ReactNode } from 'react';
 import { SegmentedControl } from '@/components/kit/segmented-control';
 import { PageGate } from '@/components/page-gate';
@@ -20,14 +23,18 @@ import { ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { BackLink, useWebsiteError, useWebsiteQuery } from '@/components/website/kit';
 import { SiteView, type SiteLang, type SiteParts } from '@/components/website/site/site-view';
+import type { Locale } from '@/i18n/config';
+import { ApiError } from '@/lib/api/errors';
 import { useAuthedImage } from '@/lib/authed-image';
 import { idPart } from '@/lib/documents/ids';
 import { useTheme } from '@/lib/theme';
+import { previewVersion, type PreviewVersion } from '@/lib/website/publishing';
 
 /**
  * The website as it will look (phase 2 item 8c), behind the login: the draft's snapshot drawn by
  * the site renderer, at 390 px or the full width, in Bangla or English (`?view=phone`,
- * `?lang=en`). Its links stay in the preview; its colours are the site's (P2-8c.15), in the app's
+ * `?lang=en`), or the latest published version (`?version=published`, phase 2b) by the same
+ * renderer. Its links stay in the preview; its colours are the site's (P2-8c.15), in the app's
  * own light or dark. Nothing here is public (phase 3).
  */
 export default function WebsitePreviewPage() {
@@ -42,10 +49,11 @@ export default function WebsitePreviewPage() {
 
 type View = 'wide' | 'phone';
 
-const query = (lang: SiteLang, view: View) => {
+const query = (lang: SiteLang, view: View, version: PreviewVersion) => {
   const p = new URLSearchParams();
   if (lang === 'en') p.set('lang', 'en');
   if (view === 'phone') p.set('view', 'phone');
+  if (version === 'published') p.set('version', 'published');
   const s = p.toString();
   return s ? `?${s}` : '';
 };
@@ -61,29 +69,45 @@ const decode = (part: string) => {
 function Preview() {
   const t = useTranslations('website.preview');
   const tc = useTranslations('website.common');
+  const locale = useLocale() as Locale;
   const params = useParams<{ path?: string[] }>();
   const search = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
   const { mode } = useTheme();
   const describe = useWebsiteError();
-  const site = useWebsiteQuery<WebsiteSnapshot>('/website/preview');
+  const version = previewVersion(search.get('version'));
+  const draft = useWebsiteQuery<WebsiteSnapshot>(version === 'draft' ? '/website/preview' : null);
+  const published = useWebsiteQuery<WebsitePublishedView>(
+    version === 'published' ? '/website/publications/latest' : null,
+  );
+  const site = version === 'draft' ? draft : published;
+  const data = version === 'draft' ? draft.data : published.data?.snapshot;
+  // Never published: said in words, not as an error.
+  const never =
+    version === 'published' &&
+    published.error instanceof ApiError &&
+    published.error.status === 404;
   const path = (params.path ?? []).map(decode);
   const lang: SiteLang = search.get('lang') === 'en' ? 'en' : 'bn';
   const view: View = search.get('view') === 'phone' ? 'phone' : 'wide';
   const at = websitePageForPath(path);
-  // The page shown (not a notice), for "edit this page": a fixed page by its kind, an own by id.
-  const shown = at && !at.postId ? site.data?.pages.find((p) => p.path === at.path) : undefined;
+  // The draft's page shown (not a notice), for "edit this page": a fixed page by its kind, an own
+  // page by its id.
+  const shown =
+    version === 'draft' && at && !at.postId
+      ? data?.pages.find((p) => p.path === at.path)
+      : undefined;
   const editHref = !shown
     ? null
     : shown.kind === 'OWN'
       ? shown.id && `/website/own-pages/${idPart(shown.id)}`
       : `/website/pages/${shown.kind}`;
-  const go = (l: SiteLang, v: View) =>
-    router.replace(`${pathname}${query(l, v)}`, { scroll: false });
+  const go = (l: SiteLang, v: View, ver: PreviewVersion) =>
+    router.replace(`${pathname}${query(l, v, ver)}`, { scroll: false });
   const parts: SiteParts = {
-    href: (p) => `/website/preview${p ? `/${p}` : ''}${query(lang, view)}`,
-    otherLanguageHref: `${pathname}${query(lang === 'bn' ? 'en' : 'bn', view)}`,
+    href: (p) => `/website/preview${p ? `/${p}` : ''}${query(lang, view, version)}`,
+    otherLanguageHref: `${pathname}${query(lang === 'bn' ? 'en' : 'bn', view, version)}`,
     Link,
     Picture: PreviewPicture,
     Logo: PreviewLogo,
@@ -100,12 +124,29 @@ function Preview() {
         )}
       </div>
       <Alert data-testid="website-not-public">
-        <AlertDescription>{t('notice')}</AlertDescription>
+        <AlertDescription>
+          {version === 'draft' || !published.data
+            ? t('notice')
+            : t(published.data.offline ? 'offlineNotice' : 'publishedNotice', {
+                seq: formatCount(published.data.seq, locale),
+                date: formatDate(published.data.at, locale),
+              })}
+        </AlertDescription>
       </Alert>
       <div className="flex flex-wrap items-center gap-3">
         <SegmentedControl
+          value={version}
+          onChange={(ver) => go(lang, view, ver)}
+          options={[
+            { value: 'draft', label: t('draft') },
+            { value: 'published', label: t('published') },
+          ]}
+          label={t('version')}
+          testId="website-preview-version"
+        />
+        <SegmentedControl
           value={view}
-          onChange={(v) => go(lang, v)}
+          onChange={(v) => go(lang, v, version)}
           options={[
             { value: 'phone', label: t('phone') },
             { value: 'wide', label: t('desktop') },
@@ -115,7 +156,7 @@ function Preview() {
         />
         <SegmentedControl
           value={lang}
-          onChange={(l) => go(l, view)}
+          onChange={(l) => go(l, view, version)}
           options={[
             { value: 'bn', label: 'বাংলা' },
             { value: 'en', label: 'English' },
@@ -124,21 +165,26 @@ function Preview() {
           testId="website-preview-lang"
         />
       </div>
-      {site.error ? (
+      {never ? (
+        <Alert data-testid="website-never-published">
+          <AlertDescription>{t('neverPublished')}</AlertDescription>
+        </Alert>
+      ) : site.error ? (
         <Alert variant="destructive">
           <AlertDescription>{describe(site.error)}</AlertDescription>
         </Alert>
-      ) : !site.data ? (
+      ) : !data ? (
         <Skeleton className="h-96 rounded-xl" />
       ) : (
         <div
           className={view === 'phone' ? 'mx-auto w-full max-w-[390px]' : 'w-full'}
           data-testid="website-frame"
           data-view={view}
+          data-version={version}
         >
-          <SiteTheme site={site.data} mode={mode}>
-            <LogoContext.Provider value={site.data.institute.logo?.id ?? null}>
-              <SiteView site={site.data} path={path} lang={lang} parts={parts} />
+          <SiteTheme site={data} mode={mode}>
+            <LogoContext.Provider value={data.institute.logo?.id ?? null}>
+              <SiteView site={data} path={path} lang={lang} parts={parts} />
             </LogoContext.Provider>
           </SiteTheme>
         </div>
