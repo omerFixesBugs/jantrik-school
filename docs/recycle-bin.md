@@ -142,9 +142,9 @@ while deactivated stay unmarked in the registers. **A student deactivated before
 back with no enrolment in the current year, which puts them in no register, device roster or due
 list of it (the dues need an enrolment), and their released roll goes back on the year it was
 taken from (now last year's). The preview and the answer name that year (`notEnrolledIn`, when they
-come back ACTIVE without a class in it). Adding them to a class of it from the profile ("Add to
-<year>", over the existing `POST /students/:id/enrolments`) is left for its own later Tier B PR (the
-owner's decision of 22 Dec 2026); until it is added to one they stay out of its registers and dues.
+come back ACTIVE without a class in it), and the profile's "Add to <year>" (`POST
+/students/:id/enrolments`, OWNER/ADMIN, the admission's checks) puts them in a class, section and
+roll of it; from then on they are in the registers and dues again.
 
 **Section capacity** (the owner's decision of 22 Dec 2026). A student coming back ACTIVE takes a
 seat again in the section of their enrolment in the current year (the restore changes no
@@ -239,7 +239,8 @@ read-only; the owner's decision of 22 Dec 2026: a full section's 409 `SECTION_FU
 numbers, over capacity too, the override restored and audited, a section with room or no capacity
 not asked, a teacher's override refused, two restores into one free seat),
 `apps/web/src/lib/recycle-bin.test.ts` (the links, the role helpers, no Restore after the last day,
-the `SECTION_FULL` numbers),
+the `SECTION_FULL` numbers), `apps/web/src/lib/student-enrol.test.ts` (the profile's "Add to
+<year>"),
 `apps/web/e2e/recycle-bin.spec.ts` (a question deleted and restored on a phone by the owner and by
 a teacher in "Items you deleted"), `apps/web/e2e/students.spec.ts` (a student deactivated and
 restored with the roll).
