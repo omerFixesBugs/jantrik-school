@@ -466,6 +466,53 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
     expect([a.body.template.id, b.body.template.id]).toEqual([designs[0]!.id, designs[0]!.id]);
   });
 
+  it('without templateId: a default that does not fit is passed over; with none that fits, the standard design is saved and made the default (MK-3)', async () => {
+    const x = await examsSchool(h);
+    const { exam: e, examClassId } = await publishedClass6(h, x);
+    const as = (path: string, body: object = {}) =>
+      http(h).post(path).set(bearer(x.tokens.admin)).send(body);
+    const created = async (body: object) =>
+      (await as('/documents/templates', body).expect(201)).body as DocumentTemplateDetail;
+    const small = await created({
+      kind: 'MARKSHEET',
+      page: 'A5',
+      orientation: 'PORTRAIT',
+      name: 'Small',
+    });
+    const fits = await created({ presetKey: 'marksheet-header-en' });
+    await as(`/documents/templates/${small.id}/default`).expect(200);
+    const issue = async (replace: boolean) =>
+      (
+        await as(`/exams/${e.id}/classes/${examClassId}/marksheets`, {
+          sectionId: x.sections.six,
+          replace,
+        }).expect(200)
+      ).body as MarksheetIssueResult;
+    const designs = () =>
+      withTenant(h.prisma, x.tenantId, (tx) =>
+        tx.documentTemplate.findMany({ where: { kind: 'MARKSHEET' } }),
+      );
+
+    // The default is A5: the first design that fits is used, and nothing is saved.
+    expect((await issue(false)).template.id).toBe(fits.id);
+    expect(await designs()).toHaveLength(2);
+
+    // The fitting one archived, none fits: the standard design is saved, made the default (the A5
+    // one demoted) and used.
+    await as(`/documents/templates/${fits.id}/archive`).expect(200);
+    const r = await issue(true);
+    const after = await designs();
+    expect(after).toHaveLength(3);
+    const standard = after.find((d) => d.id !== small.id && d.id !== fits.id)!;
+    expect(standard).toMatchObject({
+      sourcePresetKey: 'marksheet-header-bn',
+      isDefault: true,
+      archivedAt: null,
+    });
+    expect(after.find((d) => d.id === small.id)!.isDefault).toBe(false);
+    expect(r.template.id).toBe(standard.id);
+  });
+
   it('at most 100 students in one issue: 422 TOO_MANY with the count', async () => {
     const t = await createTenant(h, { modules: ['EXAMS'] });
     const owner = (await otpLogin(h, (await addMember(h, t.id, { roles: ['OWNER'] })).phone))
@@ -545,6 +592,14 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
       });
       return { examId: e.id, examClassId: examClass.id };
     });
+    // Without templateId and no design yet: refused, and no design is left saved (MK-3).
+    const none = await http(h)
+      .post(`/exams/${f.examId}/classes/${f.examClassId}/marksheets`)
+      .set(bearer(owner))
+      .send({ replace: false });
+    expect(none.status).toBe(422);
+    expect(none.body).toMatchObject({ code: 'TOO_MANY', count: 101 });
+    expect(await withTenant(h.prisma, t.id, (tx) => tx.documentTemplate.count())).toBe(0);
     const tpl = (
       await http(h)
         .post('/documents/templates')
