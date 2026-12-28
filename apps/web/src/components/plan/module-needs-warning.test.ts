@@ -15,9 +15,9 @@ vi.mock('next-intl', () => ({
       .join(',')})`,
 }));
 
-const render = (enabled: string[]) =>
+const render = (enabled: string[], inPackage?: string[]) =>
   renderToStaticMarkup(
-    createElement(ModuleNeedsWarning, { enabled, name: (m: string) => `name:${m}` }),
+    createElement(ModuleNeedsWarning, { enabled, inPackage, name: (m: string) => `name:${m}` }),
   );
 
 describe('the warning for a module that is not billed', () => {
@@ -41,5 +41,18 @@ describe('the warning for a module that is not billed', () => {
     const online = html.indexOf('module=name:ONLINE_PAYMENTS,needs=name:FEES');
     expect(crm).toBeGreaterThan(-1);
     expect(online).toBeGreaterThan(crm);
+  });
+
+  it('on a package plan, a module inside the package is billed by the package: it only does not work', () => {
+    // ONLINE_PAYMENTS inside the package, ADMISSION_CRM outside it; neither has its module on.
+    const html = render(['ONLINE_PAYMENTS', 'ADMISSION_CRM'], ['CORE', 'ONLINE_PAYMENTS']);
+    expect(html).toContain('data-testid="needs-ONLINE_PAYMENTS"');
+    expect(html).toContain('modules.needsInPackage(module=name:ONLINE_PAYMENTS,needs=name:FEES)');
+    expect(html).not.toContain('notBilledNeeds(module=name:ONLINE_PAYMENTS');
+    // Outside the package it is billed on its own: the owner's words stay.
+    expect(html).toContain('data-testid="not-billed-ADMISSION_CRM"');
+    expect(html).toContain(
+      'modules.notBilledNeeds(module=name:ADMISSION_CRM,needs=name:ADMISSION)',
+    );
   });
 });

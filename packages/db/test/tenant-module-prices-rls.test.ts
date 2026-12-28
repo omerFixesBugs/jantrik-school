@@ -29,7 +29,7 @@ describe('tenant_module_prices isolation', () => {
       platform,
       session.tokenHash,
       (tx) => tx.$executeRaw`SELECT platform_set_plan(${t.id}::uuid, 'Standard', 'PER_STUDENT',
-        ${prices}::jsonb, 0, 0, 'MONTHLY', 0, 10, NULL, NULL, NULL)`,
+        ${prices}::jsonb, 0, 0, NULL, NULL, 'MONTHLY', 0, 10, NULL, NULL, NULL)`,
     );
     return t;
   };

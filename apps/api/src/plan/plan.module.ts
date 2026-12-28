@@ -8,6 +8,7 @@ import {
   type IsoDate,
   type LockableModule,
   type ModuleTrialRequestView,
+  type PlanPackageView,
   type TrialStatus,
 } from '@jantrik/shared';
 import { AuditService } from '../audit/audit.module.js';
@@ -58,6 +59,27 @@ export class PlanService {
     if (tenant.status !== 'TRIAL' || !plan?.trialEndsOn) return { trial: null };
     const endsOn = isoDate(plan.trialEndsOn);
     return { trial: { endsOn, daysLeft: trialDaysLeft(todayIn(tenant.timezone), endsOn) } };
+  }
+
+  /**
+   * The institute's package while it pays by one (self-serve step 2c, SS-2c.8): its names and
+   * modules as copied when the plan was saved, read only. No price: the plan's prices are the
+   * platform's to show.
+   */
+  async package(): Promise<PlanPackageView> {
+    const plan = await this.db.tx.tenantSubscription.findFirst({
+      select: { pricing: true, packageNameBn: true, packageNameEn: true, packageModules: true },
+    });
+    if (plan?.pricing !== 'PACKAGE' || plan.packageNameBn === null || plan.packageNameEn === null) {
+      return { package: null };
+    }
+    return {
+      package: {
+        nameBn: plan.packageNameBn,
+        nameEn: plan.packageNameEn,
+        modules: plan.packageModules.filter(isLockableModule),
+      },
+    };
   }
 
   /**
@@ -151,6 +173,11 @@ export class PlanController {
   @Get('trial')
   trial(): Promise<TrialStatus> {
     return this.plan.trial();
+  }
+
+  @Get('package')
+  package(): Promise<PlanPackageView> {
+    return this.plan.package();
   }
 
   @Get('module-requests')

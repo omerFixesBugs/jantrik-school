@@ -69,17 +69,17 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 
 ## Build order, tiers and what must come first
 
-| Step | Part                                                                        | State on 28 Dec 2026                                                   | Tier                                                                          | Needs first                                         | Size         |
-| ---- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
-| 1    | Demo server (part 1)                                                        | Built ([deploy-demo.md](../deploy-demo.md)); the server is the owner's | C (merged)                                                                    | nothing                                             | done         |
-| –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                  | B (merged)                                                                    | nothing                                             | done         |
-| 2    | Module keys and prices (part 4a, backlog S3)                                | 2a merged (#208, 28 Dec 2026); 2b: draft #209, waits for the owner     | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
-| 3    | System actor (shared, below)                                                | Not built                                                              | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
-| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | Not built                                                              | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
-| 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | Not built                                                              | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
-| 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                              | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
-| 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                              | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
-| –    | "Start free trial" on Jantrik's website (SS-20)                             | Not built                                                              | none here if the website lives elsewhere; B if this repo gets a page          | the website and the domain                          | XS–S         |
+| Step | Part                                                                        | State on 28 Dec 2026                                                                                           | Tier                                                                          | Needs first                                         | Size         |
+| ---- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
+| 1    | Demo server (part 1)                                                        | Built ([deploy-demo.md](../deploy-demo.md)); the server is the owner's                                         | C (merged)                                                                    | nothing                                             | done         |
+| –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                                                          | B (merged)                                                                    | nothing                                             | done         |
+| 2    | Module keys and prices (part 4a, backlog S3)                                | 2a merged (#208, 28 Dec 2026); 2b: draft #209, waits for the owner; 2c: draft #211 (packages, stacked on #209) | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
+| 3    | System actor (shared, below)                                                | Not built                                                                                                      | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
+| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | Not built                                                                                                      | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
+| 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | Not built                                                                                                      | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
+| 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                                                                      | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
+| 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                                      | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
+| –    | "Start free trial" on Jantrik's website (SS-20)                             | Not built                                                                                                      | none here if the website lives elsewhere; B if this repo gets a page          | the website and the domain                          | XS–S         |
 
 **Tiers:** every PR of steps 2–7 is Tier C. Each is built as a draft and reviewed, then "ready:
 #N" goes to the owner, who merges it. Nothing in them is Tier B except a website page, if this
@@ -579,6 +579,130 @@ sets them, the demo seed sets none, and the tests bring their own.
     a module is on and the one it needs is off: on the platform's institute page (next to the
     plan's prices, and the module list's hint), on the plan form (the plan dialog and the new
     institute form) and on the institute's `/plan` page.
+
+### 4a as built: packages (2c)
+
+**Tier C draft (the owner merges), stacked on #209 (2b).** Money (the billing SQL), definer
+functions owned by `jantrik_platform`, new tables with their grants and RLS. A platform admin makes
+packages and can put an institute on one; the owner's own choice on `/billing` and
+`billing_subscribe` are steps 4b and 5, not here. **No price is written in code** (the owner, 28 Dec
+2026): the list starts empty, nothing is on sale, the demo seed adds none, and the tests bring their
+own.
+
+- **Database:** three migrations. The new enum values alone (`plan_pricing` + `PACKAGE`,
+  `invoice_line_kind` + `PACKAGE`); the tables and columns with their RLS, grants and CHECKs; the
+  platform functions (new ones, the plan's two redefined with new signatures, the old overloads
+  dropped, and `platform_generate_invoices` from 2b's definition).
+- **API:** `GET`, `POST /platform/packages`, `PUT /platform/packages/:id`,
+  `POST /platform/packages/:id/move` (platform session only); the plan's `PACKAGE` pricing;
+  `PUT /platform/settings/billing-models`; the institute's `GET /plan/package` (OWNER, ADMIN).
+- **Web:** a "Packages" page in the platform shell; the plan form's Package choice with "Use the
+  list package"; the settings' billing models; the invoice dialog's PACKAGE line; the institute
+  page's plan card; `/plan`'s package. In bn and en.
+
+**Decisions** (the owner's go-ahead of 28 Dec 2026; pre-approved defaults):
+
+- **SS-2c.1 The list of packages.** Default: `platform_packages` (names in bn and en, 1 to 60
+  characters; its modules; on sale, false at first; a sort order; who changed it last and when)
+  and `platform_package_bands` (the package; `up_to_students`, the band's highest active-student
+  count from 1 to 10,00,000, NULL for the open top band "and more"; `price_paisa`, a month, ৳0 to
+  ৳10,00,000). Global platform tables, as `platform_module_prices`: they are Jantrik's price list
+  and belong to no institute, so no `tenant_id` and no RLS; only `jantrik_platform` has rights
+  (packages SELECT, INSERT, UPDATE; bands SELECT, INSERT, DELETE, as a package's bands are replaced
+  whole when it is edited: the list, not billing history, and the audit keeps the old ones).
+  - The modules are a `module_key[]` column, not a join table: a package's modules are read,
+    copied to an institute and audited whole, never one by one, so one value keeps the copy one
+    assignment and the audit's old and new values plain lists; the enum keeps every key valid. A
+    CHECK refuses CORE (always included); the functions refuse duplicates and keep the list in
+    `module_key`'s order. A new `module_key` needs no package change: no package lists it until a
+    platform admin adds it.
+  - A package is never deleted: "off sale" hides it from new choices, and an institute on it
+    keeps its copy.
+- **SS-2c.2 Valid bands.** Default: checked by the package functions (and the request schema
+  first): 1 to 20 bands; the upper counts whole and strictly rising; exactly one open band, the
+  last; every price whole paisa from ৳0 to ৳10,00,000. Names trimmed, 1 to 60 characters; modules
+  known keys, never CORE, no duplicates (none is allowed: CORE only). Anything else is
+  `PLATFORM_BAD_PACKAGE` (422 `BAD_PACKAGE`). The form needs every band's price typed: a blank
+  field is an error, never ৳0, so a forgotten price makes no free band (0 typed is ৳0; the review
+  of 2c).
+- **SS-2c.3 Editing.** Default: a "Packages" page in the platform shell (`/platform/packages`, after
+  Billing): the settings page already holds three cards, and packages are a list with their own
+  dialogs. Create, edit (names, modules, bands, on sale) and the order (up and down). Definer
+  functions owned by `jantrik_platform`: `platform_list_packages`, `platform_create_package`
+  (audited `PACKAGE_CREATE`, the new values), `platform_update_package` (`PACKAGE_UPDATE`, the old
+  and new values; nothing changed, nothing written) and `platform_move_package` (one place up or
+  down; `PACKAGE_ORDER`, its old and new place; a move leaves `updatedAt` alone). An edit carries
+  the `updatedAt` its form loaded: a package changed meanwhile is 409 `STALE`, never overwritten.
+- **SS-2c.4 An institute on a package.** Default:
+  - `plan_pricing` + `PACKAGE`, beside `PER_STUDENT` and `FLAT`. The plan (both endpoints) takes
+    `packageId` and `packageListUpdatedAt` with any pricing; `PACKAGE` needs `packageId`. The
+    platform's plan form sends them on `PACKAGE` only, and `packageId: null` with another
+    pricing, which keeps the institute's copy as it is (below), ready for a switch back.
+  - The copy: the names and modules on `tenant_subscriptions` (`package_id`, `package_name_bn`,
+    `package_name_en`, `package_modules`), the bands in `tenant_package_bands`. The plan's one
+    row already holds the institute's pricing, the institute already reads it under RLS, and the
+    plan's audit (its before and after) then carries the package with no more code; a one-row
+    table would add a second RLS table for four columns. `tenant_package_bands` is a tenant table
+    (the full RLS checklist): the institute SELECTs its own; only the platform functions write
+    (`jantrik_platform` SELECT, INSERT, DELETE: a new copy replaces the old one whole); no DELETE
+    for the app.
+  - The copy is made in SQL from the list, never from the request: a package other than the
+    institute's current one must be on sale and is copied as the form showed it
+    (`packageListUpdatedAt` is the list package's `updatedAt`; changed meanwhile: 409 `STALE`).
+    The current package is kept as copied unless `packageListUpdatedAt` is sent ("Use the list
+    package", also when it is off sale): a later list change never touches an institute.
+    `packageId` null keeps the copy as it is (none stays none). `PACKAGE` pricing needs a package.
+  - The institute's module prices and minimum stay stored and are sent with every plan, so
+    switching back to per student keeps them; the package copy stays the same way.
+  - A new institute's package is checked before the institute is made
+    (`platform_check_package`, register's checks), and its row is held `FOR SHARE` in the
+    request's platform transaction until the plan is registered (the review of 2c): an edit or
+    move of it waits, so register cannot refuse it after provisioning has committed. No lock
+    order can deadlock: the check and register take only that share lock and the new
+    institute's row; a plan save takes its institute, then a package `FOR SHARE` (shares never
+    wait for each other); an edit or move takes only package rows and waits for no institute.
+- **SS-2c.5 Modules and the package.** Default: setting a package switches no module on or off
+  (step 5 will). The institute page's plan card and the plan form say "<module>: included in the
+  package but off" for each package module that is off. A module inside the package that is on
+  while its required module is off is paid for by the package's price, so SS-2b.10's warning
+  says only "<module> needs <required module>; it does not work until <required module> is on."
+  for it (in bn and en; the review of 2c); a module billed on its own keeps the owner's words. On
+  the institute page, the plan form and `/plan`.
+- **SS-2c.6 The billing SQL.** Default: `platform_generate_invoices` from 2b's definition; only the
+  `PACKAGE` pricing is added:
+  - the band from the active students counted when the invoice is made (as the MODULE lines'):
+    the first band whose upper count reaches them, else the open band;
+  - one `PACKAGE` line (sort 0: CORE, always included, is never a line next to it) with the
+    package's names, the band (`band_from_students`: 0, or the band below's upper count + 1;
+    `band_to_students`: its upper count, NULL for the open band), the active students and the
+    band's price; the amount is the price × the months;
+  - one MODULE line for each module that is on, not in the package and priced above 0, at the
+    institute's price per active student, in 2b's order; none for a module whose required module
+    is off (SS-2b.10; a required module inside the package counts as on only if it is on in
+    `tenant_modules`);
+  - no monthly minimum (as FLAT); yearly: 12 × the lines, then the existing discount;
+  - PER_STUDENT and FLAT word for word; an institute on PACKAGE without a band (not possible
+    through the functions) is skipped as `noPackage`.
+  - the institute's lock and its plan's read are two statements, as 2b's (SS-2b.6), the package's
+    names and modules among what is read. A run that waits for a save of package A → B bills B
+    whole: its name, its modules and its band (a db test holds the save open while the run
+    waits).
+  - **A band of ৳0 writes its PACKAGE line of ৳0:** it names the package the institute is on and
+    explains the MODULE lines beside it. A total of ৳0 still issues nothing (`free`, as before).
+- **SS-2c.7 Which models an owner may choose later.** Default: `platform_settings.billing_models`
+  (`MODULES`, `PACKAGES` or `BOTH`; `BOTH`, as SS-11 approved both), set on `/platform/settings`
+  and audited (`SETTINGS_BILLING_MODELS`, from and to). Nothing reads it until step 4b's
+  `/billing`; it never limits what a platform admin sets on a plan. `jantrik_app` cannot read it.
+- **SS-2c.8 Where it shows.** Default, in bn and en: the platform's invoice dialog (a PACKAGE line
+  names the package and its band: "Up to 200 active students", "201–500", "501 and more"); the
+  institute page's plan card (the package, its modules, its bands and prices, and the modules
+  billed outside it); the institute's `/plan` page (the package's name and modules, read only, no
+  price: billing is step 5).
+- **SS-2c.9 Deploy.** Default: written in deploy.md → Upgrades: `migrate` does not need the API
+  stopped for 2c on its own (nothing of the previous release reads the new values, and no
+  institute is on a package until the new release sets one); only a plan saved from the previous
+  release between `migrate` and the restart fails (its function is dropped). Deployed with 2b, 2b's
+  rule (stop first) covers it.
 
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 

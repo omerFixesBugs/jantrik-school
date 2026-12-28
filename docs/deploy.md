@@ -639,6 +639,21 @@ them only once every migration has run** (the steps above):
   CORE, ATTENDANCE, FEES and EXAMS prices were copied); a price of ৳0 no longer gets a line of
   ৳0.
 
+**Upgrading to packages** (self-serve step 2c, SS-2c.9; three migrations `20261228135519` to
+`20261228135700`) needs no new setting and no package: the list starts empty and nothing is on
+sale. **`migrate` does not need the API and the worker stopped for 2c on its own:**
+
+- **Why not:** nothing of the previous release reads the new columns or the new enum values
+  (`PACKAGE` pricing, the `PACKAGE` line kind), and no institute is on a package, nor has a
+  PACKAGE line, until the new release's plan form sets one. The previous release's invoice runs
+  keep working (`platform_generate_invoices` keeps PER_STUDENT and FLAT word for word).
+- **What fails in the window:** setting a plan or creating an institute from the previous
+  release between `migrate` and the restart, because `20261228135700_platform_packages` drops
+  `platform_set_plan` and `platform_register_institute` with their old arguments. Do neither
+  until the new release is up.
+- **Deployed together with 2b** (one release with both steps), 2b's rule above applies: stop the
+  API and the worker before `migrate`, start them once every migration has run.
+
 **Upgrading to the kiosk logins (phase 2 item 9c)** needs no new setting. Its migration makes the
 signed request context name its kind (a person, a job or a kiosk login: `v2:…`) and refuses the
 older `v1:…` one, so an API or worker of the previous release fails every transaction after

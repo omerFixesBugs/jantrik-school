@@ -11,10 +11,11 @@ import {
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeftIcon, ChevronRightIcon, ReceiptTextIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
+import dynamic from 'next/dynamic';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { Field, SectionCard, SelectField } from '@/components/form-kit';
-import { InvoiceDialog, InvoiceList } from '@/components/platform/billing-kit';
+import { InvoiceList } from '@/components/platform/billing-kit';
 import { usePlatformError } from '@/components/platform/institute-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -23,6 +24,13 @@ import { DateInput } from '@/components/date-input';
 import type { Locale } from '@/i18n/config';
 import { usePlatformToday } from '@/lib/platform/hooks';
 import { platformApi } from '@/lib/platform/platform-api';
+
+// Opened from the list: one invoice with its payment and void forms loads then, not with the page
+// (the page's first-load budget, perf/budget.json).
+const InvoiceDialog = dynamic(
+  () => import('@/components/platform/invoice-dialog').then((m) => m.InvoiceDialog),
+  { loading: () => null },
+);
 
 const PAGE_SIZE = 25;
 const SKIP_REASONS = [
@@ -33,6 +41,8 @@ const SKIP_REASONS = [
   'exists',
   'free',
   'tooLarge',
+  // Self-serve step 2c: PACKAGE pricing without a band to bill by.
+  'noPackage',
 ] as const;
 
 /** Billing: issue a month's invoices, then follow them up (payments, overdue, void). */

@@ -286,7 +286,16 @@ test.describe.serial('platform sign-in', () => {
     await expectClean(page, 'usage 360 bn');
     await page.goto('/platform/settings');
     await expect(page.getByTestId('sms-cost')).toHaveValue('0.25');
+    await expect(page.getByTestId('billing-models')).toBeVisible();
     await expectClean(page, 'settings 360 bn');
+    // Self-serve step 2c: the packages page. The list starts empty (no package is written in
+    // code); the new-package dialog opens.
+    await page.goto('/platform/packages');
+    await page.getByTestId('new-package').click();
+    await expect(page.getByTestId('package-dialog')).toBeVisible();
+    await expect(page.getByTestId('package-bands')).toBeVisible();
+    await expectClean(page, 'packages 360 bn');
+    await page.keyboard.press('Escape');
     ownerState = await ownerContext.storageState();
     await ownerContext.close();
     await context.close();

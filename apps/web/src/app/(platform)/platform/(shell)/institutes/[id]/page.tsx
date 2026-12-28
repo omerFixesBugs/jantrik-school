@@ -4,20 +4,18 @@ import {
   MODULE_NEEDS,
   PLATFORM_MODULES,
   PRICED_MODULES,
-  addMonths,
   formatBdPhone,
   formatCount,
   formatDate,
   formatMonth,
   formatTaka,
   normalizeBdPhone,
-  type IsoDate,
   type PlatformInstituteDetail,
   type PlatformInvoicePage,
   type PlatformInstituteOwner,
   type PlatformModule,
 } from '@jantrik/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   ActivityIcon,
   ArrowLeftIcon,
@@ -35,12 +33,12 @@ import {
   XCircleIcon,
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
-import { toast } from 'sonner';
-import { Field, SectionCard, SelectField, TextField } from '@/components/form-kit';
-import { InvoiceDialog, InvoiceList } from '@/components/platform/billing-kit';
+import { Field, SectionCard, TextField } from '@/components/form-kit';
+import { InvoiceList } from '@/components/platform/billing-kit';
 import { InstituteExitCard } from '@/components/platform/institute-exit-card';
 import { InstituteExportCard } from '@/components/platform/institute-export-card';
 import {
@@ -49,19 +47,35 @@ import {
   calendarDate,
   fieldErrorsOf,
   parseLimit,
+  useInstituteAction,
   usePlatformError,
 } from '@/components/platform/institute-kit';
 import { ModuleNeedsWarning } from '@/components/plan/module-needs-warning';
-import { PlanFields } from '@/components/platform/plan-fields';
+import {
+  PackageModulesOffWarning,
+  PackageSummary,
+  packageName,
+} from '@/components/platform/package-kit';
 import { FormDialog } from '@/components/setup/setup-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { DateInput } from '@/components/date-input';
 import type { Locale } from '@/i18n/config';
-import { usePlatformToday } from '@/lib/platform/hooks';
-import { newPlanForm, planFormOf, planFromForm, type PlanForm } from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
+
+// Opened only by "Set plan" / "Edit plan": its fields and their package choice load then, not
+// with the page (the page's first-load budget, perf/budget.json).
+const PlanDialog = dynamic(
+  () => import('@/components/platform/plan-dialog').then((m) => m.InstitutePlanDialog),
+  { loading: () => null },
+);
+
+// Opened from the list: one invoice with its payment and void forms loads then, not with the page
+// (the page's first-load budget, perf/budget.json).
+const InvoiceDialog = dynamic(
+  () => import('@/components/platform/invoice-dialog').then((m) => m.InvoiceDialog),
+  { loading: () => null },
+);
 
 const textareaClass =
   'min-h-24 w-full min-w-0 rounded-lg border border-input bg-card px-3 py-2 text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring aria-invalid:border-destructive dark:bg-input/30';
@@ -157,27 +171,6 @@ function BackLink() {
       {t('backToList')}
     </Link>
   );
-}
-
-/** A platform action on this institute: the response is the new detail. */
-function useInstituteAction<V>(
-  id: string,
-  request: (vars: V) => Promise<PlatformInstituteDetail>,
-  done: string,
-  onDone?: () => void,
-) {
-  const queryClient = useQueryClient();
-  const explain = usePlatformError();
-  return useMutation({
-    mutationFn: request,
-    onSuccess: (detail) => {
-      queryClient.setQueryData(['platform-institute', id], detail);
-      void queryClient.invalidateQueries({ queryKey: ['platform-institutes'] });
-      toast.success(done);
-      onDone?.();
-    },
-    onError: (e) => toast.error(explain(e)),
-  });
 }
 
 function Usage({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
@@ -563,6 +556,7 @@ const enabledModules = (d: PlatformInstituteDetail): string[] =>
 function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
   const t = useTranslations('platformInstitutes');
   const tModules = useTranslations('platformInstitutes.modules');
+  const tPackages = useTranslations('platformPackages');
   const [editing, setEditing] = useState(false);
   const s = d.subscription;
   const edit = (
@@ -571,9 +565,18 @@ function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
       {s?.planName ? t('editPlan') : t('setPlan')}
     </Button>
   );
-  const dialog = editing && <PlanDialog d={d} onClose={() => setEditing(false)} />;
-  // A module on without the module it needs is not billed (the owner, 28 Dec 2026, SS-2b.10).
-  const notBilled = <ModuleNeedsWarning enabled={enabledModules(d)} name={(m) => tModules(m)} />;
+  const dialog = editing && (
+    <PlanDialog d={d} modules={enabledModules(d)} onClose={() => setEditing(false)} />
+  );
+  // A module on without the module it needs is not billed (the owner, 28 Dec 2026, SS-2b.10);
+  // one inside the plan's package (CORE among them) is paid for by it, and only does not work.
+  const notBilled = (
+    <ModuleNeedsWarning
+      enabled={enabledModules(d)}
+      inPackage={s?.pricing === 'PACKAGE' && s.package ? ['CORE', ...s.package.modules] : undefined}
+      name={(m) => tModules(m)}
+    />
+  );
   if (!s || !s.planName) {
     return (
       <SectionCard id="institute-plan" title={t('planTitle')} actions={edit}>
@@ -583,21 +586,41 @@ function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
       </SectionCard>
     );
   }
+  const pkg = s.pricing === 'PACKAGE' ? s.package : null;
+  // A package plan (SS-2c.6): its band price, plus each module outside it priced above ৳0.
+  const outside = pkg
+    ? PRICED_MODULES.filter(
+        (m) => m !== 'CORE' && !pkg.modules.some((x) => x === m) && s.modulePrices[m] > 0,
+      )
+    : [];
   const rows: [string, string][] = [
     [t('planName'), s.planName],
     [t('pricing'), t(`pricing_${s.pricing}`)],
-    ...(s.pricing === 'FLAT'
-      ? ([[t('priceFlat'), formatTaka(s.flatPaisa, locale)]] as [string, string][])
-      : ([
-          // The modules with a price (SS-2b): CORE first; all at ৳0 is said once.
-          ...(PRICED_MODULES.some((m) => s.modulePrices[m] > 0)
-            ? PRICED_MODULES.filter((m) => s.modulePrices[m] > 0).map((m) => [
+    ...(pkg
+      ? ([
+          [tPackages('package'), packageName(pkg, locale)],
+          ...(outside.length > 0
+            ? outside.map((m) => [
                 t('pricePerStudent', { module: tModules(m) }),
                 formatTaka(s.modulePrices[m], locale),
               ])
-            : [[t('modulePrices'), t('allFree')]]),
-          [t('minimum'), s.minimumPaisa > 0 ? formatTaka(s.minimumPaisa, locale) : t('noMinimum')],
-        ] as [string, string][])),
+            : [[tPackages('modulesOutside'), tPackages('noneOutside')]]),
+        ] as [string, string][])
+      : s.pricing === 'FLAT'
+        ? ([[t('priceFlat'), formatTaka(s.flatPaisa, locale)]] as [string, string][])
+        : ([
+            // The modules with a price (SS-2b): CORE first; all at ৳0 is said once.
+            ...(PRICED_MODULES.some((m) => s.modulePrices[m] > 0)
+              ? PRICED_MODULES.filter((m) => s.modulePrices[m] > 0).map((m) => [
+                  t('pricePerStudent', { module: tModules(m) }),
+                  formatTaka(s.modulePrices[m], locale),
+                ])
+              : [[t('modulePrices'), t('allFree')]]),
+            [
+              t('minimum'),
+              s.minimumPaisa > 0 ? formatTaka(s.minimumPaisa, locale) : t('noMinimum'),
+            ],
+          ] as [string, string][])),
     [
       t('cycle'),
       s.cycle === 'YEARLY'
@@ -627,86 +650,12 @@ function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
           </div>
         ))}
       </dl>
+      {pkg && <PackageSummary pkg={pkg} locale={locale} testId="plan-card-package" />}
+      {/* Setting a package switches no module (SS-2c.5). */}
+      {pkg && <PackageModulesOffWarning included={pkg.modules} enabled={enabledModules(d)} />}
       {notBilled}
       {dialog}
     </SectionCard>
-  );
-}
-
-function PlanDialog({ d, onClose }: { d: PlatformInstituteDetail; onClose: () => void }) {
-  const today = usePlatformToday();
-  const t = useTranslations('platformInstitutes');
-  const locale = useLocale() as Locale;
-  const s = d.subscription;
-  const [plan, setPlan] = useState<PlanForm>(() => (s?.planName ? planFormOf(s) : newPlanForm()));
-  const [trialEndsOn, setTrialEndsOn] = useState<string>(s?.trialEndsOn ?? '');
-  const [billingStartsOn, setBillingStartsOn] = useState<string>(s?.billingStartsOn ?? '');
-  const [problems, setProblems] = useState<Set<string>>(new Set());
-  const thisMonth = today.slice(0, 7);
-  const months = Array.from({ length: 19 }, (_, i) => `${addMonths(thisMonth, i - 12)}-01`);
-  if (billingStartsOn && !months.includes(billingStartsOn)) months.unshift(billingStartsOn);
-  const save = useInstituteAction(
-    d.id,
-    (body: Record<string, unknown>) =>
-      platformApi<PlatformInstituteDetail>(`/platform/institutes/${d.id}/plan`, {
-        method: 'PUT',
-        json: body,
-      }),
-    t('planSaved'),
-    onClose,
-  );
-  const err = (path: string, message: string) => (problems.has(path) ? message : null);
-  const submit = () => {
-    const invalid = new Set<string>();
-    const built = planFromForm(plan, invalid);
-    setProblems(invalid);
-    if (invalid.size > 0) return;
-    save.mutate(
-      {
-        ...built,
-        trialEndsOn: (trialEndsOn || null) as IsoDate | null,
-        billingStartsOn: (billingStartsOn || null) as IsoDate | null,
-      },
-      {
-        // The body is flat (`modulePrices.CORE`); the fields are named `plan.modulePrices.CORE`.
-        onError: (e) =>
-          setProblems(
-            new Set(
-              [...fieldErrorsOf(e)].map((path) =>
-                path.startsWith('plan.') ? path : `plan.${path}`,
-              ),
-            ),
-          ),
-      },
-    );
-  };
-  return (
-    <FormDialog
-      open
-      onOpenChange={(open) => !open && onClose()}
-      title={t('editPlanTitle', { name: d.name })}
-      description={t('editPlanHint')}
-      submitLabel={t('savePlan')}
-      pending={save.isPending}
-      onSubmit={submit}
-      testId="plan-dialog"
-    >
-      <PlanFields form={plan} onChange={setPlan} err={err} modules={enabledModules(d)} />
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field id="plan-trial-ends" label={t('trialEndsOn')}>
-          <DateInput id="plan-trial-ends" value={trialEndsOn} onValueChange={setTrialEndsOn} />
-        </Field>
-        <SelectField
-          id="plan-billing-start"
-          label={t('billingStartsOn')}
-          hint={t('billingStartsHint')}
-          value={billingStartsOn}
-          onChange={setBillingStartsOn}
-          placeholder={t('notBilledYet')}
-          options={months.map((m) => ({ value: m, label: formatMonth(m.slice(0, 7), locale) }))}
-        />
-      </div>
-    </FormDialog>
   );
 }
 

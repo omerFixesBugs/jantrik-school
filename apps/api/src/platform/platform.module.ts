@@ -21,6 +21,7 @@ import { PlatformAuthService } from './platform-auth.service.js';
 import { PlatformBillingController, PlatformBillingService } from './platform-billing.js';
 import { PlatformDb } from './platform-db.js';
 import { PlatformInstitutesController, PlatformInstitutesService } from './platform-institutes.js';
+import { PlatformPackagesController, PlatformPackagesService } from './platform-packages.js';
 import { PlatformPrismaService } from './platform-prisma.service.js';
 import { PlatformSupportController, PlatformSupportService } from './platform-support.js';
 import { PlatformUsageController, PlatformUsageService } from './platform-usage.js';
@@ -113,6 +114,7 @@ export class PlatformController {
     PlatformController,
     PlatformInstitutesController,
     PlatformBillingController,
+    PlatformPackagesController,
     PlatformUsageController,
     PlatformSupportController,
   ],
@@ -122,6 +124,7 @@ export class PlatformController {
     PlatformPrismaService,
     PlatformInstitutesService,
     PlatformBillingService,
+    PlatformPackagesService,
     PlatformUsageService,
     PlatformSupportService,
   ],

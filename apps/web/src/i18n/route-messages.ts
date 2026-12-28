@@ -24,6 +24,8 @@ export const ROUTE_MESSAGES = {
     'platform',
     'platformBilling',
     'platformInstitutes',
+    // Self-serve step 2c: the packages page, the plan form's package, invoice lines and audit.
+    'platformPackages',
     'platformSettings',
     // Support tickets and the trial-request inbox (phase 2 item 7b).
     'platformSupport',

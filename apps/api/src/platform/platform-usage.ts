@@ -9,6 +9,7 @@ import {
   Req,
 } from '@nestjs/common';
 import {
+  platformBillingModelsSchema,
   platformModulePricesSchema,
   platformMonthlyMinimumSchema,
   platformSettingsSchema,
@@ -30,6 +31,7 @@ class UsageQueryDto extends zodDto(platformUsageQuerySchema) {}
 class SettingsDto extends zodDto(platformSettingsSchema) {}
 class ModulePricesDto extends zodDto(platformModulePricesSchema) {}
 class MonthlyMinimumDto extends zodDto(platformMonthlyMinimumSchema) {}
+class BillingModelsDto extends zodDto(platformBillingModelsSchema) {}
 
 interface RawSettings extends Omit<PlatformSettings, 'modulePrices'> {
   modulePrices: PlatformModulePrice[];
@@ -139,6 +141,17 @@ export class PlatformUsageService {
     return this.settings();
   }
 
+  /** Which ways an owner may pay (SS-2c.7), audited; nothing reads it before step 4b. */
+  async setBillingModels(
+    models: z.output<typeof platformBillingModelsSchema>['billingModels'],
+    ip: string,
+  ): Promise<PlatformSettings> {
+    await this.db.tx.$executeRaw`SELECT platform_set_billing_models(${models}, ${ip})`.catch(
+      platformDbError,
+    );
+    return this.settings();
+  }
+
   async setSmsCost(paisa: number, ip: string): Promise<PlatformSettings> {
     await this.db.tx.$executeRaw`SELECT platform_set_sms_cost(${paisa}::int, ${ip})`.catch(
       platformDbError,
@@ -180,5 +193,11 @@ export class PlatformUsageController {
     @Req() req: Request,
   ): Promise<PlatformSettings> {
     return this.usage.setMonthlyMinimum(dto.monthlyMinimumPaisa, req.ip ?? 'unknown');
+  }
+
+  /** Modules, packages or both (self-serve step 2c, SS-2c.7). */
+  @Put('settings/billing-models')
+  setBillingModels(@Body() dto: BillingModelsDto, @Req() req: Request): Promise<PlatformSettings> {
+    return this.usage.setBillingModels(dto.billingModels, req.ip ?? 'unknown');
   }
 }

@@ -1,8 +1,13 @@
 import {
   PRICED_MODULES,
+  type PlanPricing,
+  type PlatformModule,
   type PlatformModulePrice,
+  type PlatformPackage,
+  type PlatformPackageBand,
   type PlatformPlanInput,
   type PlatformSubscription,
+  type PlatformSubscriptionPackage,
   type PricedModule,
 } from '@jantrik/shared';
 
@@ -32,11 +37,18 @@ export function priceOf(raw: string): number | null {
 /** A plan as typed (taka amounts and numbers as text). */
 export interface PlanForm {
   planName: string;
-  pricing: 'PER_STUDENT' | 'FLAT';
+  pricing: PlanPricing;
   /** Per active student a month, for every module (CORE first): self-serve step 2b. */
   modulePrices: Record<PricedModule, string>;
   minimum: string;
   flat: string;
+  /** The package chosen (self-serve step 2c): a list package's id or the institute's own; null: none. */
+  packageId: string | null;
+  /**
+   * The list package's updatedAt when it is to be copied on save (a package other than the
+   * institute's, or "Use the list package"); null keeps the institute's copy as it is.
+   */
+  packageListUpdatedAt: string | null;
   cycle: 'MONTHLY' | 'YEARLY';
   yearlyDiscountPercent: string;
   dueDays: string;
@@ -51,6 +63,8 @@ export const newPlanForm = (): PlanForm => ({
   modulePrices: pricesAs(() => ''),
   minimum: '',
   flat: '',
+  packageId: null,
+  packageListUpdatedAt: null,
   cycle: 'MONTHLY',
   yearlyDiscountPercent: '0',
   dueDays: '10',
@@ -62,16 +76,27 @@ export const planFormOf = (s: PlatformSubscription): PlanForm => ({
   modulePrices: pricesAs((m) => paisaToTaka(s.modulePrices[m] ?? 0)),
   minimum: paisaToTaka(s.minimumPaisa),
   flat: paisaToTaka(s.flatPaisa),
+  packageId: s.package?.id ?? null,
+  packageListUpdatedAt: null,
   cycle: s.cycle,
   yearlyDiscountPercent: String(s.yearlyDiscountPercent),
   dueDays: String(s.dueDays),
 });
 
-/** The price fields of the pricing not chosen: kept and sent, but not on screen. */
+/**
+ * The price fields of the pricing not chosen: kept and sent, but not on screen. A package plan
+ * shows the module prices (a module outside the package is billed by them, SS-2c.6).
+ */
 export const hiddenPricePaths = (form: PlanForm): string[] =>
   form.pricing === 'FLAT'
     ? [...PRICED_MODULES.map((m) => `plan.modulePrices.${m}`), 'plan.minimumPaisa']
-    : ['plan.flatPaisa'];
+    : form.pricing === 'PACKAGE'
+      ? ['plan.minimumPaisa', 'plan.flatPaisa']
+      : ['plan.flatPaisa'];
+
+/** The pricing a hidden price field belongs to (to name it when one is not right). */
+export const pricingOfPath = (path: string): PlanPricing =>
+  path === 'plan.flatPaisa' ? 'FLAT' : 'PER_STUDENT';
 
 /**
  * The plan to send; adds the paths of fields that are not right (`plan.<field>`, the API's paths
@@ -98,12 +123,17 @@ export function planFromForm(form: PlanForm, invalid: Set<string>): PlatformPlan
   }
   const due = Number(form.dueDays);
   if (!Number.isInteger(due) || due < 1 || due > 90) invalid.add('plan.dueDays');
+  const onPackage = form.pricing === 'PACKAGE';
+  if (onPackage && !form.packageId) invalid.add('plan.packageId');
   return {
     planName: form.planName.trim(),
     pricing: form.pricing,
     modulePrices,
     minimumPaisa,
     flatPaisa,
+    // Another pricing keeps the institute's package as it is (SS-2c.4): nothing is copied.
+    packageId: onPackage ? form.packageId : null,
+    packageListUpdatedAt: onPackage ? form.packageListUpdatedAt : null,
     cycle: form.cycle,
     yearlyDiscountPercent: form.cycle === 'YEARLY' ? discount : 0,
     dueDays: due,
@@ -141,4 +171,100 @@ export function listPriceChanges(
     else if (paisa !== loaded[m]) changed[m] = paisa;
   }
   return { changed, invalid };
+}
+
+// ─────────────────────────── The plan's package (self-serve step 2c) ───────────────────────────
+
+/** A package as the plan form shows it: the list's, or the institute's copy. */
+export type PackageShown = Pick<
+  PlatformSubscriptionPackage,
+  'id' | 'nameBn' | 'nameEn' | 'bands'
+> & {
+  modules: readonly PlatformModule[];
+};
+
+/**
+ * The packages to choose from (SS-2c.4): those on sale, in the list's order, and the institute's
+ * own (`current`) when it is not among them (off sale since). `listed`: whether the list still has
+ * it (then "Use the list package" can copy it again).
+ */
+export function packageChoices(
+  list: readonly PlatformPackage[],
+  current: PlatformSubscriptionPackage | null,
+): { id: string; nameBn: string; nameEn: string; current: boolean; onSale: boolean }[] {
+  const onSale = list.filter((p) => p.onSale);
+  const choices = onSale.map((p) => ({
+    id: p.id,
+    nameBn: p.nameBn,
+    nameEn: p.nameEn,
+    current: p.id === current?.id,
+    onSale: true,
+  }));
+  if (current && !onSale.some((p) => p.id === current.id)) {
+    choices.unshift({ ...current, current: true, onSale: false });
+  }
+  return choices;
+}
+
+/**
+ * The form after a package is chosen: the institute's own keeps its copy (no list time); any
+ * other is copied from the list as the form shows it (its updatedAt, else 409 STALE on save).
+ */
+export function choosePackage(
+  form: PlanForm,
+  id: string | null,
+  list: readonly PlatformPackage[],
+  current: PlatformSubscriptionPackage | null,
+): PlanForm {
+  if (!id) return { ...form, packageId: null, packageListUpdatedAt: null };
+  if (id === current?.id) return { ...form, packageId: id, packageListUpdatedAt: null };
+  return {
+    ...form,
+    packageId: id,
+    packageListUpdatedAt: list.find((p) => p.id === id)?.updatedAt ?? null,
+  };
+}
+
+/** "Use the list package": the institute's own package copied again, as the list has it now. */
+export function withListPackage(form: PlanForm, list: readonly PlatformPackage[]): PlanForm {
+  const listed = list.find((p) => p.id === form.packageId);
+  return listed ? { ...form, packageListUpdatedAt: listed.updatedAt } : form;
+}
+
+/**
+ * The package the plan will have once saved: the list's when it is copied, else the institute's
+ * copy; null when none is chosen (or the list has not loaded yet).
+ */
+export function packageShown(
+  form: PlanForm,
+  list: readonly PlatformPackage[] | undefined,
+  current: PlatformSubscriptionPackage | null,
+): PackageShown | null {
+  if (!form.packageId) return null;
+  if (form.packageListUpdatedAt === null && form.packageId === current?.id) return current;
+  return list?.find((p) => p.id === form.packageId) ?? null;
+}
+
+/**
+ * The modules a plan's package covers, none billed apart (SS-2c.6): CORE, always included, then
+ * the package's own; none outside PACKAGE pricing. `shown`: the package the plan will have
+ * (`packageShown`), null before one is chosen.
+ */
+export function modulesInPackage(
+  form: PlanForm,
+  shown: Pick<PackageShown, 'modules'> | null,
+): ReadonlySet<string> {
+  if (form.pricing !== 'PACKAGE') return new Set();
+  return new Set<string>(['CORE', ...(shown?.modules ?? [])]);
+}
+
+/** A band's range: from (0 for the first band, else the band below's count + 1) to its count. */
+export function bandRanges(
+  bands: readonly PlatformPackageBand[],
+): { from: number; to: number | null; pricePaisa: number }[] {
+  return bands.map((b, i) => ({
+    from: i === 0 ? 0 : (bands[i - 1]!.upToStudents ?? 0) + 1,
+    to: b.upToStudents,
+    pricePaisa: b.pricePaisa,
+  }));
 }

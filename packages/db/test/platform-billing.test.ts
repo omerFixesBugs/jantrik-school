@@ -39,7 +39,10 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
 const month = (delta: number) => `${addMonths(todayIn('Asia/Dhaka').slice(0, 7), delta)}-01`;
 
 interface Plan {
-  pricing?: 'PER_STUDENT' | 'FLAT';
+  pricing?: 'PER_STUDENT' | 'FLAT' | 'PACKAGE';
+  /** Self-serve step 2c: a list package, and the updatedAt it was seen with (a copy is made). */
+  packageId?: string | null;
+  packageSeenAt?: string | null;
   core?: number;
   attendance?: number;
   fees?: number;
@@ -62,6 +65,20 @@ const pricesOf = (p: Plan): ModulePrices => ({
   FEES: p.fees ?? 700,
   ...p.prices,
 });
+/** A band of a package (self-serve step 2c): its highest active-student count (null: "and more"). */
+interface Band {
+  upToStudents: number | null;
+  pricePaisa: number;
+}
+interface ListedPackage {
+  id: string;
+  nameBn: string;
+  nameEn: string;
+  modules: ModuleKey[];
+  bands: Band[];
+  onSale: boolean;
+  updatedAt: string;
+}
 /** A line as the tests compare it: a MODULE line by its module, any other by its kind. */
 const nameOf = (l: { kind: string; moduleKey: string | null }) =>
   l.kind === 'MODULE' ? l.moduleKey : l.kind;
@@ -79,7 +96,8 @@ describe('platform billing', () => {
     tx.$executeRaw`SELECT platform_set_plan(${tenantId}::uuid,
       ${p.planName === undefined ? 'Standard' : p.planName}, ${p.pricing ?? 'PER_STUDENT'},
       ${JSON.stringify(pricesOf(p))}::jsonb, ${p.minimum ?? 0}::int,
-      ${p.flat ?? 0}::int, ${p.cycle ?? 'MONTHLY'}, ${p.discount ?? 0}::int,
+      ${p.flat ?? 0}::int, ${p.packageId ?? null}::uuid, ${p.packageSeenAt ?? null}::timestamptz,
+      ${p.cycle ?? 'MONTHLY'}, ${p.discount ?? 0}::int,
       ${p.dueDays ?? 10}::int, NULL,
       ${p.billingStartsOn === undefined ? month(-12) : p.billingStartsOn}::date, '127.0.0.1')`;
   const setPlan = (tenantId: string, p: Plan = {}) => asPlatform((tx) => planIn(tx, tenantId, p));
@@ -121,6 +139,78 @@ describe('platform billing', () => {
         'BKASH', 'TRX-1', ${paidOn}::date, NULL)`,
     );
 
+  /** A list package of the test's own: its id and the updatedAt a plan form would have shown. */
+  const listPackage = (opts: {
+    modules?: ModuleKey[];
+    bands: Band[];
+    onSale?: boolean;
+    nameEn?: string;
+  }) =>
+    asPlatform(async (tx) => {
+      const nameEn = opts.nameEn ?? `Package ${randomUUID().slice(0, 6)}`;
+      const [row] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT platform_create_package(${`${nameEn} (bn)`}, ${nameEn},
+          ${JSON.stringify(opts.modules ?? [])}::jsonb, ${JSON.stringify(opts.bands)}::jsonb,
+          ${opts.onSale ?? true}, NULL)::text AS id`;
+      return listed(tx, row!.id);
+    });
+  /** A package as the list shows it. */
+  const listed = async (tx: TenantTx, id: string) => {
+    const [row] = await tx.$queryRaw<{ v: ListedPackage[] }[]>`
+      SELECT platform_list_packages() AS v`;
+    return row!.v.find((p) => p.id === id)!;
+  };
+  const updatePackage = (pkg: ListedPackage, change: Partial<ListedPackage>) =>
+    asPlatform(async (tx) => {
+      const next = { ...pkg, ...change };
+      await tx.$executeRaw`SELECT platform_update_package(${pkg.id}::uuid, ${next.nameBn},
+        ${next.nameEn}, ${JSON.stringify(next.modules)}::jsonb, ${JSON.stringify(next.bands)}::jsonb,
+        ${next.onSale}, ${pkg.updatedAt}::timestamptz, NULL)`;
+      return listed(tx, pkg.id);
+    });
+  /** Puts the institute on the package, copied from the list as `pkg` shows it. */
+  const onPackage = (tenantId: string, pkg: ListedPackage, p: Plan = {}) =>
+    setPlan(tenantId, {
+      pricing: 'PACKAGE',
+      packageId: pkg.id,
+      packageSeenAt: pkg.updatedAt,
+      ...p,
+    });
+  /** Waits until another backend waits for `pid` (a lock it holds). */
+  const untilBlocking = async (pid: number) => {
+    for (let i = 0; ; i++) {
+      const [w] = await owner.$queryRaw<{ waiting: boolean }[]>`
+        SELECT EXISTS (SELECT 1 FROM pg_stat_activity a
+                        WHERE ${pid}::int = ANY (pg_blocking_pids(a.pid))) AS waiting`;
+      if (w!.waiting) return;
+      if (i > 200) throw new Error(`nothing ever waited for backend ${pid}`);
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+  /** A line as the PACKAGE tests compare it. */
+  const packageLine = (l: {
+    kind: string;
+    moduleKey: string | null;
+    activeStudents: number | null;
+    unitPaisa: number;
+    months: number;
+    amountPaisa: number;
+    packageNameEn: string | null;
+    bandFromStudents: number | null;
+    bandToStudents: number | null;
+  }) =>
+    l.kind === 'PACKAGE'
+      ? [
+          'PACKAGE',
+          l.packageNameEn,
+          [l.bandFromStudents, l.bandToStudents],
+          l.activeStudents,
+          l.unitPaisa,
+          l.months,
+          l.amountPaisa,
+        ]
+      : [nameOf(l), l.activeStudents, l.unitPaisa, l.months, l.amountPaisa];
+
   beforeAll(async () => {
     app = appClient();
     platform = platformClient();
@@ -135,7 +225,7 @@ describe('platform billing', () => {
   it('every billing function refuses without a platform session', async () => {
     const id = randomUUID();
     for (const sql of [
-      `SELECT platform_set_plan('${id}', 'x', 'FLAT', '{}', 0, 0, 'MONTHLY', 0, 10, NULL, NULL, NULL)`,
+      `SELECT platform_set_plan('${id}', 'x', 'FLAT', '{}', 0, 0, NULL, NULL, 'MONTHLY', 0, 10, NULL, NULL, NULL)`,
       `SELECT platform_generate_invoices('2026-01-01', NULL, NULL)`,
       `SELECT platform_record_payment('${id}', 1, 'CASH', NULL, '2026-01-01', NULL)`,
       `SELECT platform_void_invoice('${id}', 'reason', NULL)`,
@@ -455,8 +545,8 @@ describe('platform billing', () => {
     const call = (prices: unknown, minimum: number | null = 0) =>
       asPlatform(
         (tx) => tx.$executeRaw`SELECT platform_set_plan(${t.id}::uuid, 'Standard', 'PER_STUDENT',
-          ${JSON.stringify(prices)}::jsonb, ${minimum}::int, 0, 'MONTHLY', 0, 10, NULL, NULL,
-          NULL)`,
+          ${JSON.stringify(prices)}::jsonb, ${minimum}::int, 0, NULL, NULL, 'MONTHLY', 0, 10,
+          NULL, NULL, NULL)`,
       );
     const all = pricesOf({});
     const { HIFZ: _hifz, ...missing } = all;
@@ -727,5 +817,363 @@ describe('platform billing', () => {
         }),
       ),
     ).rejects.toThrow(DENIED);
+  });
+
+  // ─────────────── Self-serve step 2c: packages (SS-2c.6). The tests bring their own bands. ───────────────
+
+  it('PACKAGE: the band of the active students, at each band’s edge; one line naming it', async () => {
+    // Up to 2 students ৳100, up to 4 ৳150, 5 and more ৳200. ATTENDANCE is in the package.
+    const pkg = await listPackage({
+      modules: ['ATTENDANCE'],
+      bands: [
+        { upToStudents: 2, pricePaisa: 10_000 },
+        { upToStudents: 4, pricePaisa: 15_000 },
+        { upToStudents: null, pricePaisa: 20_000 },
+      ],
+    });
+    const counts = [0, 2, 3, 4, 5];
+    const schools = [];
+    for (const students of counts) {
+      const t = await school({ modules: ['ATTENDANCE'], students });
+      await onPackage(t.id, pkg);
+      schools.push(t);
+    }
+    await generate(month(-2));
+    const expected: [number, number | null, number][] = [
+      [0, 2, 10_000], // no student: the first band
+      [0, 2, 10_000], // exactly its upper count
+      [3, 4, 15_000], // one more: the next band
+      [3, 4, 15_000],
+      [5, null, 20_000], // one more than the last count: the open band
+    ];
+    for (const [i, t] of schools.entries()) {
+      const [inv] = await invoicesOf(t.id);
+      const [from, to, price] = expected[i]!;
+      // CORE (always included) and ATTENDANCE (in the package) have no line of their own.
+      expect(inv!.lines.map(packageLine), `${counts[i]} students`).toEqual([
+        ['PACKAGE', pkg.nameEn, [from, to], counts[i], price, 1, price],
+      ]);
+      expect(inv!.lines[0]).toMatchObject({
+        moduleKey: null,
+        sortOrder: 0,
+        packageNameBn: pkg.nameBn,
+      });
+      expect(inv!.totalPaisa).toBe(price);
+    }
+    // The platform's invoice names the package and its band.
+    const [open] = await invoicesOf(schools[4]!.id);
+    const [row] = await asPlatform(
+      (tx) => tx.$queryRaw<{ v: { lines: Record<string, unknown>[] } }[]>`
+        SELECT platform_get_invoice(${open!.id}::uuid) AS v`,
+    );
+    expect(row!.v.lines).toEqual([
+      expect.objectContaining({
+        kind: 'PACKAGE',
+        module: null,
+        activeStudents: 5,
+        unitPaisa: 20_000,
+        package: { nameBn: pkg.nameBn, nameEn: pkg.nameEn, fromStudents: 5, toStudents: null },
+      }),
+    ]);
+  });
+
+  it('PACKAGE with one open band: any number of students, from 0', async () => {
+    const pkg = await listPackage({ bands: [{ upToStudents: null, pricePaisa: 5000 }] });
+    const t = await school({ students: 3 });
+    await onPackage(t.id, pkg);
+    await generate(month(-2));
+    const [inv] = await invoicesOf(t.id);
+    expect(inv!.lines.map(packageLine)).toEqual([
+      ['PACKAGE', pkg.nameEn, [0, null], 3, 5000, 1, 5000],
+    ]);
+  });
+
+  it('PACKAGE: a module on outside the package has a MODULE line per student; one off or inside has none', async () => {
+    // In the package: ATTENDANCE and EXAMS (EXAMS off: included, not billed either way). On
+    // outside it: FEES ৳7 and HIFZ ৳3; LIBRARY ৳4 is priced but off; DIARY is on at ৳0.
+    const pkg = await listPackage({
+      modules: ['ATTENDANCE', 'EXAMS'],
+      bands: [{ upToStudents: null, pricePaisa: 10_000 }],
+    });
+    const t = await school({ modules: ['ATTENDANCE', 'FEES', 'HIFZ', 'DIARY'], students: 3 });
+    await onPackage(t.id, pkg, { prices: { HIFZ: 300, LIBRARY: 400, EXAMS: 900 } });
+    await generate(month(-2));
+    const [inv] = await invoicesOf(t.id);
+    expect(inv!.lines.map(packageLine)).toEqual([
+      ['PACKAGE', pkg.nameEn, [0, null], 3, 10_000, 1, 10_000],
+      ['FEES', 3, 700, 1, 2100],
+      ['HIFZ', 3, 300, 1, 900],
+    ]);
+    // In module_key's place, as in 2b.
+    expect(inv!.lines.map((l) => l.sortOrder)).toEqual([
+      0,
+      PRICED_MODULES.indexOf('FEES'),
+      PRICED_MODULES.indexOf('HIFZ'),
+    ]);
+    expect(inv!.totalPaisa).toBe(13_000);
+  });
+
+  // The owner, 28 Dec 2026 (SS-2b.10), beside a package too.
+  it('PACKAGE: a module outside it whose required module is off is not billed; one inside counts only when on', async () => {
+    // FEES is in the package; ONLINE_PAYMENTS (needs FEES) is outside it, on and priced.
+    const pkg = await listPackage({
+      modules: ['FEES'],
+      bands: [{ upToStudents: null, pricePaisa: 10_000 }],
+    });
+    const t = await school({ modules: ['ONLINE_PAYMENTS'], students: 2 });
+    await onPackage(t.id, pkg, { prices: { ONLINE_PAYMENTS: 200 } });
+    await generate(month(-3)); // FEES off: in the package, but off
+    await setModule(t.id, 'FEES', true);
+    await generate(month(-2));
+    const [off, on] = await invoicesOf(t.id);
+    expect(off!.lines.map(packageLine)).toEqual([
+      ['PACKAGE', pkg.nameEn, [0, null], 2, 10_000, 1, 10_000],
+    ]);
+    // FEES on: included in the package (no line of its own); ONLINE_PAYMENTS is billed.
+    expect(on!.lines.map(packageLine)).toEqual([
+      ['PACKAGE', pkg.nameEn, [0, null], 2, 10_000, 1, 10_000],
+      ['ONLINE_PAYMENTS', 2, 200, 1, 400],
+    ]);
+  });
+
+  it('PACKAGE has no monthly minimum', async () => {
+    const pkg = await listPackage({ bands: [{ upToStudents: null, pricePaisa: 1000 }] });
+    const t = await school({ students: 1 });
+    await onPackage(t.id, pkg, { minimum: 900_000 });
+    await generate(month(-2));
+    const [inv] = await invoicesOf(t.id);
+    expect(inv!.lines.map((l) => l.kind)).toEqual(['PACKAGE']);
+    expect(inv!.totalPaisa).toBe(1000);
+  });
+
+  it('PACKAGE yearly: 12 × (the PACKAGE and MODULE lines), then the discount', async () => {
+    // ৳100 a month for the band and FEES outside it, 1 student × ৳7: ৳107 a month, ৳1,284 a year,
+    // minus 10% (৳128.40) = ৳1,155.60.
+    const pkg = await listPackage({ bands: [{ upToStudents: null, pricePaisa: 10_000 }] });
+    const t = await school({ modules: ['FEES'], students: 1 });
+    await onPackage(t.id, pkg, { cycle: 'YEARLY', discount: 10, billingStartsOn: month(-4) });
+    await generate(month(-4));
+    const [inv] = await invoicesOf(t.id);
+    expect(
+      inv!.lines.map((l) => [nameOf(l), l.unitPaisa, l.months, l.amountPaisa, l.sortOrder]),
+    ).toEqual([
+      ['PACKAGE', 10_000, 12, 120_000, 0],
+      ['FEES', 700, 12, 8400, PRICED_MODULES.indexOf('FEES')],
+      ['DISCOUNT', 0, 12, -12_840, 901],
+    ]);
+    expect(inv!.totalPaisa).toBe(115_560);
+  });
+
+  it('PACKAGE past what an invoice can hold is skipped (tooLarge), not the whole run', async () => {
+    // The highest band price and FEES outside it at the highest price, 1 student, 12 months:
+    // ৳2,40,00,000, past an invoice's ৳2,14,74,836.47. The band alone (৳1,20,00,000) is fine.
+    const pkg = await listPackage({ bands: [{ upToStudents: null, pricePaisa: 100_000_000 }] });
+    const big = await school({ modules: ['FEES'], students: 1 });
+    await onPackage(big.id, pkg, {
+      fees: 100_000_000,
+      cycle: 'YEARLY',
+      billingStartsOn: month(-7),
+    });
+    const alone = await school({ students: 1 });
+    await onPackage(alone.id, pkg, { cycle: 'YEARLY', billingStartsOn: month(-7) });
+    const res = await generate(month(-7));
+    expect(res.skipped['tooLarge']).toBeGreaterThanOrEqual(1);
+    expect(await invoicesOf(big.id)).toEqual([]);
+    const [inv] = await invoicesOf(alone.id);
+    expect(inv!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([['PACKAGE', 1_200_000_000]]);
+  });
+
+  it('a band of ৳0 writes its PACKAGE line of ৳0 beside the modules; alone, nothing is issued', async () => {
+    // SS-2c.6: the line names the package the institute is on. A total of ৳0 issues nothing.
+    const pkg = await listPackage({ bands: [{ upToStudents: null, pricePaisa: 0 }] });
+    const withModule = await school({ modules: ['FEES'], students: 2 });
+    await onPackage(withModule.id, pkg);
+    const alone = await school({ students: 2 });
+    await onPackage(alone.id, pkg);
+    const res = await generate(month(-2));
+    const [inv] = await invoicesOf(withModule.id);
+    expect(inv!.lines.map(packageLine)).toEqual([
+      ['PACKAGE', pkg.nameEn, [0, null], 2, 0, 1, 0],
+      ['FEES', 2, 700, 1, 1400],
+    ]);
+    expect(inv!.totalPaisa).toBe(1400);
+    expect(await invoicesOf(alone.id)).toEqual([]);
+    expect(res.skipped['free']).toBeGreaterThanOrEqual(1);
+  });
+
+  it('a list change does not touch an institute: its copy stays until "Use the list package"', async () => {
+    const pkg = await listPackage({
+      modules: ['ATTENDANCE'],
+      bands: [
+        { upToStudents: 2, pricePaisa: 1000 },
+        { upToStudents: null, pricePaisa: 2000 },
+      ],
+    });
+    const t = await school({ modules: ['ATTENDANCE', 'FEES'], students: 1 });
+    await onPackage(t.id, pkg);
+    // The list changes: another name, FEES added, one band at ৳99.
+    const changed = await updatePackage(pkg, {
+      nameEn: `${pkg.nameEn} new`,
+      modules: ['ATTENDANCE', 'FEES'],
+      bands: [{ upToStudents: null, pricePaisa: 9900 }],
+    });
+    // The plan saved again for something else, the package kept (no time seen): the old copy.
+    await setPlan(t.id, { pricing: 'PACKAGE', packageId: pkg.id, dueDays: 20 });
+    await generate(month(-3));
+    const [before] = await invoicesOf(t.id);
+    expect(before!.lines.map(packageLine)).toEqual([
+      ['PACKAGE', pkg.nameEn, [0, 2], 1, 1000, 1, 1000],
+      ['FEES', 1, 700, 1, 700],
+    ]);
+    // "Use the list package" as the list shows it before it changed: stale.
+    await expect(onPackage(t.id, pkg)).rejects.toThrow(/PLATFORM_STALE/);
+    // As it shows it now: copied again.
+    await onPackage(t.id, changed);
+    await generate(month(-2));
+    const [, after] = await invoicesOf(t.id);
+    expect(after!.lines.map(packageLine)).toEqual([
+      ['PACKAGE', changed.nameEn, [0, null], 1, 9900, 1, 9900],
+    ]);
+    const bands = await withTenant(app, t.id, (tx) => tx.tenantPackageBand.findMany());
+    expect(bands.map((b) => [b.upToStudents, b.pricePaisa])).toEqual([[null, 9900]]);
+  });
+
+  it('a package saved while the run waits for the institute is billed whole: B’s name, modules and band', async () => {
+    // A: ATTENDANCE inside, ৳10. B: FEES inside, ৳50. Both on, one student. The save of A → B
+    // holds the institute while the run reaches it; the run waits, then must bill B alone
+    // (PACKAGE B ৳50 + ATTENDANCE outside it). A's name and modules read before the wait with B's
+    // band would give PACKAGE "A" ৳50 + FEES.
+    const a = await listPackage({
+      nameEn: `A ${randomUUID().slice(0, 6)}`,
+      modules: ['ATTENDANCE'],
+      bands: [{ upToStudents: null, pricePaisa: 1000 }],
+    });
+    const b = await listPackage({
+      nameEn: `B ${randomUUID().slice(0, 6)}`,
+      modules: ['FEES'],
+      bands: [{ upToStudents: null, pricePaisa: 5000 }],
+    });
+    const t = await school({ modules: ['ATTENDANCE', 'FEES'], students: 1 });
+    await onPackage(t.id, a);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let inSave!: (pid: number) => void;
+    const savePid = new Promise<number>((r) => (inSave = r));
+    const save = asPlatform(async (tx) => {
+      await planIn(tx, t.id, { pricing: 'PACKAGE', packageId: b.id, packageSeenAt: b.updatedAt });
+      const [me] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      inSave(me!.pid);
+      await gate;
+    });
+    const pid = await savePid;
+    const run = generate(month(-2));
+    await untilBlocking(pid);
+    release();
+    await save;
+    await run;
+    const [inv] = await invoicesOf(t.id);
+    expect(inv!.lines.map(packageLine)).toEqual([
+      ['PACKAGE', b.nameEn, [0, null], 1, 5000, 1, 5000],
+      ['ATTENDANCE', 1, 500, 1, 500],
+    ]);
+  });
+
+  it('the plan’s package: needed for PACKAGE, on sale and as seen when new; audited with the copy', async () => {
+    const pkg = await listPackage({
+      modules: ['FEES', 'ATTENDANCE'],
+      bands: [
+        { upToStudents: 100, pricePaisa: 5000 },
+        { upToStudents: null, pricePaisa: 8000 },
+      ],
+    });
+    const offSale = await listPackage({
+      bands: [{ upToStudents: null, pricePaisa: 1 }],
+      onSale: false,
+    });
+    const t = await school({ students: 1 });
+    await setPlan(t.id); // per student, no package
+    for (const bad of [
+      { pricing: 'PACKAGE' as const }, // no package
+      { packageSeenAt: pkg.updatedAt }, // a time without a package
+      { pricing: 'PACKAGE' as const, packageId: randomUUID(), packageSeenAt: pkg.updatedAt },
+      { pricing: 'PACKAGE' as const, packageId: offSale.id, packageSeenAt: offSale.updatedAt },
+      { pricing: 'PACKAGE' as const, packageId: pkg.id }, // new, but no time seen
+    ]) {
+      await expect(setPlan(t.id, bad)).rejects.toThrow(/PLATFORM_BAD_PACKAGE/);
+    }
+    await expect(
+      setPlan(t.id, {
+        pricing: 'PACKAGE',
+        packageId: pkg.id,
+        packageSeenAt: new Date(Date.parse(pkg.updatedAt) - 1000).toISOString(),
+      }),
+    ).rejects.toThrow(/PLATFORM_STALE/);
+    await onPackage(t.id, pkg);
+    const sub = await withTenant(app, t.id, (tx) => tx.tenantSubscription.findFirstOrThrow());
+    expect(sub).toMatchObject({
+      pricing: 'PACKAGE',
+      packageId: pkg.id,
+      packageNameBn: pkg.nameBn,
+      packageNameEn: pkg.nameEn,
+      // In module_key's order, whatever order they were given in.
+      packageModules: ['ATTENDANCE', 'FEES'],
+    });
+    const logs = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: t.id, action: 'INSTITUTE_PLAN' },
+      orderBy: { createdAt: 'asc' },
+    });
+    const details = logs.at(-1)!.details as Record<string, Record<string, unknown>>;
+    expect(details['before']).toMatchObject({ package_id: null, package_bands: [] });
+    expect(details['after']).toMatchObject({
+      pricing: 'PACKAGE',
+      package_id: pkg.id,
+      package_name_en: pkg.nameEn,
+      package_modules: ['ATTENDANCE', 'FEES'],
+      package_bands: [
+        { up_to_students: 100, price_paisa: 5000 },
+        { up_to_students: null, price_paisa: 8000 },
+      ],
+    });
+    // The list takes the package off sale: the institute keeps it, and may copy it again.
+    const gone = await updatePackage(pkg, { onSale: false });
+    await setPlan(t.id, { pricing: 'PACKAGE', packageId: pkg.id });
+    await onPackage(t.id, gone);
+    // Back to per student: the module prices were kept, and so is the copy (for a switch back).
+    await setPlan(t.id, { packageId: pkg.id });
+    const back = await withTenant(app, t.id, (tx) => tx.tenantSubscription.findFirstOrThrow());
+    expect(back).toMatchObject({ pricing: 'PER_STUDENT', packageId: pkg.id });
+    await generate(month(-2));
+    const [inv] = await invoicesOf(t.id);
+    expect(inv!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([['CORE', 1000]]);
+    // The list changes meanwhile; back to the package (its id, no list time): the copy as it was,
+    // although the package is off sale.
+    await updatePackage(gone, {
+      nameEn: `${gone.nameEn} new`,
+      bands: [{ upToStudents: null, pricePaisa: 1 }],
+    });
+    await setPlan(t.id, { pricing: 'PACKAGE', packageId: pkg.id });
+    const again = await withTenant(app, t.id, (tx) => tx.tenantSubscription.findFirstOrThrow());
+    expect(again).toMatchObject({
+      pricing: 'PACKAGE',
+      packageId: pkg.id,
+      packageNameEn: pkg.nameEn,
+      packageModules: ['ATTENDANCE', 'FEES'],
+    });
+    await generate(month(-1));
+    const [, next] = await invoicesOf(t.id);
+    expect(next!.lines.map(packageLine)).toEqual([
+      ['PACKAGE', pkg.nameEn, [0, 100], 1, 5000, 1, 5000],
+    ]);
+  });
+
+  it('an institute on PACKAGE without a band is skipped (noPackage), never invoiced', async () => {
+    const pkg = await listPackage({ bands: [{ upToStudents: null, pricePaisa: 1000 }] });
+    const t = await school({ students: 1 });
+    await onPackage(t.id, pkg);
+    // Not possible through the functions: the owner role removes the copy's bands.
+    await withTenant(owner, t.id, (tx) => tx.tenantPackageBand.deleteMany());
+    const res = await generate(month(-2));
+    expect(res.skipped['noPackage']).toBeGreaterThanOrEqual(1);
+    expect(await invoicesOf(t.id)).toEqual([]);
   });
 });

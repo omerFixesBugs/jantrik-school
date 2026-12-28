@@ -37,7 +37,8 @@ describe('platform institute functions', () => {
   const register = (tenantId: string, opts: { trialEndsOn?: string | null } = {}) =>
     asPlatform(
       (tx) => tx.$executeRaw`SELECT platform_register_institute(${tenantId}::uuid, 'Standard',
-        'PER_STUDENT', ${PRICES}::jsonb, 0, 0, 'MONTHLY', 0, 10, ${opts.trialEndsOn ?? null}::date,
+        'PER_STUDENT', ${PRICES}::jsonb, 0, 0, NULL, NULL, 'MONTHLY', 0, 10,
+        ${opts.trialEndsOn ?? null}::date,
         NULL, NULL, '{"by":"test"}'::jsonb, '127.0.0.1')`,
     );
   const setStatus = (tenantId: string, action: string, reason = 'testing the status') =>
@@ -170,7 +171,7 @@ describe('platform institute functions', () => {
       `SELECT platform_institute_options()`,
       `SELECT * FROM platform_list_institutes(NULL, NULL, NULL, NULL, NULL, NULL, 0, 10)`,
       `SELECT platform_get_institute('${id}')`,
-      `SELECT platform_register_institute('${id}', NULL, 'FLAT', '{}', 0, 0, 'MONTHLY', 0, 10, NULL, NULL, NULL, NULL, NULL)`,
+      `SELECT platform_register_institute('${id}', NULL, 'FLAT', '{}', 0, 0, NULL, NULL, 'MONTHLY', 0, 10, NULL, NULL, NULL, NULL, NULL)`,
       `SELECT platform_set_institute_status('${id}', 'SUSPEND', 'a reason', NULL)`,
       `SELECT platform_set_module('${id}', 'FEES', true, NULL)`,
       `SELECT platform_set_limits('${id}', NULL, NULL, NULL)`,
@@ -250,6 +251,9 @@ describe('platform institute functions', () => {
       // Self-serve step 2b (SS-2b.3): the institute's own prices, written by the plan functions.
       'tenant_module_prices',
       'tenant_modules',
+      // Self-serve step 2c (SS-2c.4): the institute's copy of its package's bands, written by the
+      // plan functions (tenant-package-bands-rls.test.ts).
+      'tenant_package_bands',
       'tenant_subscriptions',
     ]);
     expect(row!.support).toHaveLength(6);
@@ -359,8 +363,8 @@ describe('platform institute functions', () => {
     await expect(
       asPlatform(
         (tx) => tx.$executeRaw`SELECT platform_register_institute(${other.id}::uuid, 'Standard',
-          'PER_STUDENT', ${JSON.stringify(missing)}::jsonb, 0, 0, 'MONTHLY', 0, 10, NULL, NULL,
-          NULL, '{}'::jsonb, NULL)`,
+          'PER_STUDENT', ${JSON.stringify(missing)}::jsonb, 0, 0, NULL, NULL, 'MONTHLY', 0, 10,
+          NULL, NULL, NULL, '{}'::jsonb, NULL)`,
       ),
     ).rejects.toThrow(/PLATFORM_BAD_PRICES/);
     const logs = await owner.platformAuditLog.findMany({ where: { targetTenantId: t.id } });

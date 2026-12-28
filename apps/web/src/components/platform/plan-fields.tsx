@@ -1,25 +1,53 @@
 'use client';
 
-import { PRICED_MODULES, type PlatformSettings } from '@jantrik/shared';
-import { useQueryClient } from '@tanstack/react-query';
+import {
+  PLAN_PRICING_VALUES,
+  PRICED_MODULES,
+  type PlatformPackage,
+  type PlatformSettings,
+  type PlatformSubscriptionPackage,
+} from '@jantrik/shared';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ListRestartIcon } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { ChoiceChip, Field, TextField } from '@/components/form-kit';
+import { ChoiceChip, SelectField, TextField } from '@/components/form-kit';
 import { ModuleNeedsWarning } from '@/components/plan/module-needs-warning';
 import { usePlatformError } from '@/components/platform/institute-kit';
+import {
+  PackageModulesOffWarning,
+  PackageSummary,
+  packageName,
+} from '@/components/platform/package-kit';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { hiddenPricePaths, paisaToTaka, pricesAs, type PlanForm } from '@/lib/platform/plan-form';
+import { Skeleton } from '@/components/ui/skeleton';
+import type { Locale } from '@/i18n/config';
+import {
+  choosePackage,
+  hiddenPricePaths,
+  modulesInPackage,
+  packageChoices,
+  packageShown,
+  paisaToTaka,
+  pricesAs,
+  pricingOfPath,
+  withListPackage,
+  type PlanForm,
+} from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
+import { MoneyField } from '@/components/platform/taka-field';
 
-/** The plan's fields: name, pricing (per module or flat), cycle and discount, days to pay. */
+/**
+ * The plan's fields: name, pricing (per module, flat, or a package), cycle and discount, days to
+ * pay.
+ */
 export function PlanFields({
   form,
   onChange,
   err,
   modules,
+  current = null,
 }: {
   form: PlanForm;
   onChange: (form: PlanForm) => void;
@@ -31,9 +59,23 @@ export function PlanFields({
    * warning shows once.
    */
   modules?: readonly string[];
+  /** The institute's package as copied (self-serve step 2c); null: none (a new institute too). */
+  current?: PlatformSubscriptionPackage | null;
 }) {
   const t = useTranslations('platformInstitutes');
   const tModules = useTranslations('platformInstitutes.modules');
+  const tPackages = useTranslations('platformPackages');
+  const locale = useLocale() as Locale;
+  const onPackage = form.pricing === 'PACKAGE';
+  // The list on /platform/packages (SS-2c.3): read while the package pricing is chosen.
+  const packages = useQuery({
+    queryKey: ['platform-packages'],
+    queryFn: () => platformApi<PlatformPackage[]>('/platform/packages'),
+    enabled: onPackage,
+  });
+  const shown = packageShown(form, packages.data, current);
+  // CORE among them: never billed beside a package, so its price is not "outside" it.
+  const inPackage = modulesInPackage(form, shown);
   const explain = usePlatformError();
   const queryClient = useQueryClient();
   const [loading, setLoading] = useState(false);
@@ -73,7 +115,7 @@ export function PlanFields({
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-sm font-medium">{t('pricing')}</legend>
         <div className="flex flex-wrap gap-2">
-          {(['PER_STUDENT', 'FLAT'] as const).map((p) => (
+          {PLAN_PRICING_VALUES.map((p) => (
             <ChoiceChip
               key={p}
               type="radio"
@@ -86,20 +128,94 @@ export function PlanFields({
           ))}
         </div>
         {/* A price of the other pricing is kept and sent: one not right is said here. */}
-        {hiddenPricePaths(form).some((path) => err(path, '') !== null) && (
-          <p className="text-destructive text-sm" role="alert" data-testid="other-pricing-error">
-            {t('errorOtherPricing', {
-              pricing: t(form.pricing === 'FLAT' ? 'pricing_PER_STUDENT' : 'pricing_FLAT'),
-            })}
-          </p>
-        )}
+        {(() => {
+          const wrong = hiddenPricePaths(form).find((path) => err(path, '') !== null);
+          return (
+            wrong && (
+              <p
+                className="text-destructive text-sm"
+                role="alert"
+                data-testid="other-pricing-error"
+              >
+                {t('errorOtherPricing', { pricing: t(`pricing_${pricingOfPath(wrong)}`) })}
+              </p>
+            )
+          );
+        })()}
       </fieldset>
-      {form.pricing === 'PER_STUDENT' ? (
+      {onPackage && (
+        <fieldset className="flex flex-col gap-3" data-testid="plan-package">
+          <legend className="text-sm font-medium">{tPackages('package')}</legend>
+          {packages.isPending ? (
+            <Skeleton className="h-10" />
+          ) : packages.isError ? (
+            <p className="text-destructive text-sm" role="alert">
+              {explain(packages.error)}
+            </p>
+          ) : (
+            <>
+              <SelectField
+                id="plan-package"
+                label={tPackages('choosePackage')}
+                hint={tPackages('choosePackageHint')}
+                value={form.packageId ?? ''}
+                onChange={(id) => onChange(choosePackage(form, id || null, packages.data, current))}
+                placeholder={tPackages('noPackageChosen')}
+                error={err('plan.packageId', tPackages('errorChoosePackage'))}
+                options={packageChoices(packages.data, current).map((c) => ({
+                  value: c.id,
+                  label: c.current
+                    ? tPackages('currentChoice', { name: packageName(c, locale) })
+                    : packageName(c, locale),
+                }))}
+              />
+              {packages.data.every((p) => !p.onSale) && !current && (
+                <p className="text-muted-foreground text-sm" data-testid="no-packages-on-sale">
+                  {tPackages('noneOnSale')}
+                </p>
+              )}
+              {form.packageId !== null &&
+                form.packageId === current?.id &&
+                form.packageListUpdatedAt === null &&
+                packages.data.some((p) => p.id === current.id) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-muted-foreground max-w-prose text-sm">
+                      {tPackages('copyKeptHint')}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        onChange(withListPackage(form, packages.data));
+                        toast.success(tPackages('listPackageUsed'));
+                      }}
+                      data-testid="use-list-package"
+                    >
+                      <ListRestartIcon aria-hidden />
+                      {tPackages('useListPackage')}
+                    </Button>
+                  </div>
+                )}
+              {shown && <PackageSummary pkg={shown} locale={locale} testId="plan-package-shown" />}
+              {/* Setting a package switches no module (SS-2c.5). */}
+              {shown && modules && (
+                <PackageModulesOffWarning included={shown.modules} enabled={modules} />
+              )}
+            </>
+          )}
+        </fieldset>
+      )}
+      {form.pricing !== 'FLAT' ? (
         <>
           <fieldset className="flex flex-col gap-3" data-testid="plan-module-prices">
-            <legend className="text-sm font-medium">{t('modulePrices')}</legend>
+            <legend className="text-sm font-medium">
+              {onPackage ? tPackages('modulesOutside') : t('modulePrices')}
+            </legend>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-muted-foreground max-w-prose text-sm">{t('modulePricesHint')}</p>
+              <p className="text-muted-foreground max-w-prose text-sm">
+                {onPackage ? tPackages('modulesOutsideHint') : t('modulePricesHint')}
+              </p>
               <Button
                 type="button"
                 variant="outline"
@@ -118,6 +234,7 @@ export function PlanFields({
                   key={m}
                   id={`price-${m}`}
                   label={tModules(m)}
+                  hint={inPackage.has(m) ? tPackages('inPackage') : undefined}
                   value={form.modulePrices[m]}
                   onChange={(v) => set('modulePrices', { ...form.modulePrices, [m]: v })}
                   error={err(`plan.modulePrices.${m}`, t('errorMoney'))}
@@ -125,14 +242,16 @@ export function PlanFields({
               ))}
             </div>
           </fieldset>
-          <MoneyField
-            id="price-minimum"
-            label={t('minimum')}
-            hint={t('minimumHint')}
-            value={form.minimum}
-            onChange={(v) => set('minimum', v)}
-            error={err('plan.minimumPaisa', t('errorMoney'))}
-          />
+          {!onPackage && (
+            <MoneyField
+              id="price-minimum"
+              label={t('minimum')}
+              hint={t('minimumHint')}
+              value={form.minimum}
+              onChange={(v) => set('minimum', v)}
+              error={err('plan.minimumPaisa', t('errorMoney'))}
+            />
+          )}
         </>
       ) : (
         <MoneyField
@@ -143,8 +262,11 @@ export function PlanFields({
           error={err('plan.flatPaisa', t('errorMoney'))}
         />
       )}
-      {/* A module on without the module it needs is not billed (the owner, 28 Dec 2026). */}
-      {modules && <ModuleNeedsWarning enabled={modules} name={(m) => tModules(m)} />}
+      {/* A module on without the module it needs is not billed (the owner, 28 Dec 2026); one
+          inside the package is paid for by the package, and only does not work. */}
+      {modules && (
+        <ModuleNeedsWarning enabled={modules} inPackage={inPackage} name={(m) => tModules(m)} />
+      )}
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-sm font-medium">{t('cycle')}</legend>
         <div className="flex flex-wrap gap-2">
@@ -184,82 +306,5 @@ export function PlanFields({
         />
       </div>
     </>
-  );
-}
-
-/** A taka amount (up to 2 decimals). */
-export function MoneyField({
-  id,
-  label,
-  hint,
-  value,
-  onChange,
-  error,
-  testId,
-}: {
-  id: string;
-  label: string;
-  hint?: string;
-  value: string;
-  onChange: (v: string) => void;
-  error: string | null;
-  testId?: string;
-}) {
-  return (
-    <Field id={id} label={label} hint={hint} error={error}>
-      <TakaInput
-        id={id}
-        value={value}
-        onChange={onChange}
-        invalid={error !== null}
-        describedBy={[error ? `${id}-error` : hint ? `${id}-hint` : null]}
-        testId={testId}
-      />
-    </Field>
-  );
-}
-
-/** The input of a taka amount, with ৳ in front; labelled by its caller. */
-export function TakaInput({
-  id,
-  value,
-  onChange,
-  invalid,
-  describedBy = [],
-  label,
-  testId,
-}: {
-  id: string;
-  value: string;
-  onChange: (v: string) => void;
-  invalid: boolean;
-  describedBy?: (string | null)[];
-  /** An accessible name when there is no <label for={id}>. */
-  label?: string;
-  testId?: string;
-}) {
-  const described = describedBy.filter(Boolean).join(' ');
-  return (
-    <div className="relative">
-      <span
-        aria-hidden
-        className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
-      >
-        ৳
-      </span>
-      <Input
-        id={id}
-        className="pl-7"
-        inputMode="decimal"
-        dir="ltr"
-        placeholder="0"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        aria-label={label}
-        aria-invalid={invalid ? true : undefined}
-        aria-describedby={described || undefined}
-        data-testid={testId}
-      />
-    </div>
   );
 }

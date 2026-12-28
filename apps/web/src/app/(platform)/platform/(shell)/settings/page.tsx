@@ -1,13 +1,20 @@
 'use client';
 
-import { formatDate, formatTime, type PlatformSettings, type PricedModule } from '@jantrik/shared';
+import {
+  BILLING_MODELS_VALUES,
+  formatDate,
+  formatTime,
+  type BillingModels as BillingModelsValue,
+  type PlatformSettings,
+  type PricedModule,
+} from '@jantrik/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { SectionCard } from '@/components/form-kit';
+import { ChoiceChip, SectionCard } from '@/components/form-kit';
 import { usePlatformError } from '@/components/platform/institute-kit';
-import { MoneyField, TakaInput } from '@/components/platform/plan-fields';
+import { MoneyField, TakaInput } from '@/components/platform/taka-field';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -50,6 +57,7 @@ export default function PlatformSettingsPage() {
         <>
           <ModulePrices settings={q.data} />
           <MonthlyMinimum settings={q.data} />
+          <BillingModels settings={q.data} />
           <SmsCost settings={q.data} />
         </>
       )}
@@ -224,6 +232,63 @@ function MonthlyMinimum({ settings }: { settings: PlatformSettings }) {
           ? `${changedLine(settings.updatedBy, settings.updatedAt)} ${t('updatedShared')}`
           : t('notChangedYet')}
       </p>
+    </SectionCard>
+  );
+}
+
+/**
+ * Which ways an owner may pay on /billing (self-serve step 2c, SS-2c.7): by modules, by package or
+ * both. Audited; nothing reads it until the owner's billing page (step 4b).
+ */
+function BillingModels({ settings }: { settings: PlatformSettings }) {
+  const t = useTranslations('platformPackages');
+  const tSettings = useTranslations('platformSettings');
+  const [value, setValue] = useState<BillingModelsValue>(settings.billingModels);
+  const save = useSettingsSave(
+    '/platform/settings/billing-models',
+    (billingModels: BillingModelsValue) => ({ billingModels }),
+    t('billingModelsSaved'),
+    (next) => setValue(next.billingModels),
+  );
+  return (
+    <SectionCard
+      id="settings-billing-models"
+      title={t('billingModelsTitle')}
+      hint={t('billingModelsHint')}
+    >
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (value === settings.billingModels) toast.info(tSettings('noChanges'));
+          else save.mutate(value);
+        }}
+      >
+        <fieldset className="flex flex-col gap-2">
+          <legend className="sr-only">{t('billingModelsTitle')}</legend>
+          <div className="flex flex-wrap gap-2" data-testid="billing-models">
+            {BILLING_MODELS_VALUES.map((m) => (
+              <ChoiceChip
+                key={m}
+                type="radio"
+                name="billing-models"
+                checked={value === m}
+                onChange={() => setValue(m)}
+              >
+                {t(`billingModels_${m}`)}
+              </ChoiceChip>
+            ))}
+          </div>
+        </fieldset>
+        <Button
+          type="submit"
+          className="w-fit"
+          disabled={save.isPending}
+          data-testid="save-billing-models"
+        >
+          {tSettings('save')}
+        </Button>
+      </form>
     </SectionCard>
   );
 }

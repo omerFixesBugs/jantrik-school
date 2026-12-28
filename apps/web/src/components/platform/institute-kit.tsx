@@ -1,7 +1,13 @@
 'use client';
 
-import type { InstituteStatus, PlatformOwnerStatus } from '@jantrik/shared';
+import type {
+  InstituteStatus,
+  PlatformInstituteDetail,
+  PlatformOwnerStatus,
+} from '@jantrik/shared';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
+import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { ApiError } from '@/lib/api/errors';
 import { useErrorMessage } from '@/lib/hooks';
@@ -56,6 +62,7 @@ export function OwnerStatusBadge({ status }: { status: PlatformOwnerStatus }) {
 export function usePlatformError() {
   const t = useTranslations('platformInstitutes');
   const tBilling = useTranslations('platformBilling');
+  const tPackages = useTranslations('platformPackages');
   const describe = useErrorMessage();
   return (e: unknown): string => {
     if (e instanceof ApiError) {
@@ -83,6 +90,10 @@ export function usePlatformError() {
         BAD_MONTH: tBilling('errorMonth'),
         BAD_RATE: tBilling('errorRate'),
         BAD_PRICES: t('errorMoney'),
+        // Self-serve step 2c: a package refused, or changed by someone meanwhile.
+        BAD_PACKAGE: tPackages('errorBadPackage'),
+        BAD_BILLING_MODELS: tPackages('errorBillingModels'),
+        STALE: tPackages('errorStale'),
       };
       if (e.code && known[e.code]) return known[e.code]!;
       if (e.status === 400) return t('errorCheckForm');
@@ -115,4 +126,25 @@ export function parseLimit(value: string, min: number): number | null | undefine
   if (!/^\d{1,7}$/.test(v)) return undefined;
   const n = Number(v);
   return n >= min && n <= 1_000_000 ? n : undefined;
+}
+
+/** A platform action on this institute: the response is the new detail. */
+export function useInstituteAction<V>(
+  id: string,
+  request: (vars: V) => Promise<PlatformInstituteDetail>,
+  done: string,
+  onDone?: () => void,
+) {
+  const queryClient = useQueryClient();
+  const explain = usePlatformError();
+  return useMutation({
+    mutationFn: request,
+    onSuccess: (detail) => {
+      queryClient.setQueryData(['platform-institute', id], detail);
+      void queryClient.invalidateQueries({ queryKey: ['platform-institutes'] });
+      toast.success(done);
+      onDone?.();
+    },
+    onError: (e) => toast.error(explain(e)),
+  });
 }

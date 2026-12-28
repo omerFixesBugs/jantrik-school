@@ -1,7 +1,13 @@
 'use client';
 
-import { formatCount, LOCKABLE_MODULES, type MeContext } from '@jantrik/shared';
-import { CheckCircle2Icon } from 'lucide-react';
+import {
+  formatCount,
+  LOCKABLE_MODULES,
+  type MeContext,
+  type PlanPackageView,
+} from '@jantrik/shared';
+import { useQuery } from '@tanstack/react-query';
+import { CheckCircle2Icon, PackageIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { SectionCard, ToggleField } from '@/components/form-kit';
@@ -13,6 +19,7 @@ import { TrialBanner } from '@/components/trial-banner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useMeContext } from '@/lib/hooks';
 import { useModuleName } from '@/lib/plan';
 import { useHideChecklist, useSetupChecklistData } from '@/lib/setup-checklist-data';
@@ -30,6 +37,7 @@ export default function PlanPage() {
       {context && (
         <div className="flex flex-col gap-5">
           <TrialBanner link={false} className="" />
+          <PackageCard />
           <ModulesCard context={context} />
           <ChecklistCard owner={context.roles.includes('OWNER')} />
         </div>
@@ -38,10 +46,49 @@ export default function PlanPage() {
   );
 }
 
+/** The institute's package while it pays by one (GET /plan/package), else null. */
+function usePlanPackage(): PlanPackageView['package'] {
+  const { client, session } = useAuth();
+  const q = useQuery({
+    queryKey: ['plan-package', session?.tenant?.id],
+    queryFn: () => client.api<PlanPackageView>('/plan/package'),
+    enabled: Boolean(session?.tenant),
+  });
+  return q.data?.package ?? null;
+}
+
+/**
+ * The institute's package while it pays by one (self-serve step 2c, SS-2c.8): its name and the
+ * modules it includes, read only, as Jantrik set them on the plan. Nothing while it has none.
+ */
+function PackageCard() {
+  const t = useTranslations('plan');
+  const locale = useLocale() as Locale;
+  const moduleName = useModuleName();
+  const pkg = usePlanPackage();
+  if (!pkg) return null;
+  return (
+    <SectionCard id="plan-package" title={t('packageTitle')} hint={t('packageHint')}>
+      <div className="flex items-start gap-3" data-testid="plan-package">
+        <PackageIcon aria-hidden className="text-primary-ink mt-0.5 size-5 shrink-0" />
+        <div className="flex min-w-0 flex-col gap-1">
+          <p className="font-semibold">{locale === 'bn' ? pkg.nameBn : pkg.nameEn}</p>
+          <p className="text-muted-foreground text-sm">
+            {t('packageIncludes', {
+              modules: [t('core'), ...pkg.modules.map((m) => moduleName(m))].join(', '),
+            })}
+          </p>
+        </div>
+      </div>
+    </SectionCard>
+  );
+}
+
 function ModulesCard({ context }: { context: MeContext }) {
   const t = useTranslations('plan');
   const tModules = useTranslations('modules');
   const moduleName = useModuleName();
+  const pkg = usePlanPackage();
   const owner = context.roles.includes('OWNER');
   const on = LOCKABLE_MODULES.filter((m) => context.modules.includes(m));
   const off = LOCKABLE_MODULES.filter((m) => !context.modules.includes(m));
@@ -51,8 +98,13 @@ function ModulesCard({ context }: { context: MeContext }) {
       title={t('modulesTitle')}
       hint={owner ? t('modulesHintOwner') : t('modulesHintAdmin')}
     >
-      {/* A module on without the module it needs does nothing and is not billed (SS-2b.10). */}
-      <ModuleNeedsWarning enabled={context.modules} name={moduleName} />
+      {/* A module on without the module it needs does nothing and is not billed (SS-2b.10); one
+          inside the package is paid for by it, and only does nothing. */}
+      <ModuleNeedsWarning
+        enabled={context.modules}
+        inPackage={pkg ? ['CORE', ...pkg.modules] : undefined}
+        name={moduleName}
+      />
       <ul className="flex flex-col divide-y rounded-lg border" data-testid="module-list">
         <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3">
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">

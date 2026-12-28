@@ -10,6 +10,7 @@ import {
   LayoutDashboardIcon,
   LifeBuoyIcon,
   LogOutIcon,
+  PackageIcon,
   ReceiptTextIcon,
   SettingsIcon,
 } from 'lucide-react';
@@ -34,6 +35,8 @@ const NAV = [
   { href: '/platform', key: 'navOverview', icon: LayoutDashboardIcon },
   { href: '/platform/institutes', key: 'navInstitutes', icon: Building2Icon },
   { href: '/platform/billing', key: 'navBilling', icon: ReceiptTextIcon },
+  // Self-serve step 2c (SS-2c.3): the list's packages.
+  { href: '/platform/packages', key: 'navPackages', icon: PackageIcon },
   // Support tickets and the trial-request inbox (phase 2 item 7b): Support shows the OPEN count.
   { href: '/platform/support', key: 'navSupport', icon: LifeBuoyIcon },
   { href: '/platform/trial-requests', key: 'navTrialRequests', icon: BlocksIcon },

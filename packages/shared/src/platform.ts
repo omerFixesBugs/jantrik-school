@@ -177,23 +177,57 @@ const paisa = z.number().int().min(0).max(100_000_000);
 /** A price for every module, CORE included (SS-2b.3): a missing or unknown key is refused. */
 export const modulePricesSchema = z.record(z.enum(PRICED_MODULES), paisa);
 
-/**
- * Pricing in paisa. PER_STUDENT: per active student per month, per enabled module (CORE always),
- * and the least a month comes to (`minimumPaisa`, SS-2b.6). Every module's price and the minimum
- * are required, for a FLAT plan too (it keeps them for a switch back), and an unknown field is
- * refused: a platform tab on the build before step 2b sends `corePaisa`… and gets 400, never a
- * plan with every price at 0 (SS-2b.3).
- */
-export const platformPlanSchema = z.strictObject({
+export const PLAN_PRICING_VALUES = ['PER_STUDENT', 'FLAT', 'PACKAGE'] as const;
+export type PlanPricing = (typeof PLAN_PRICING_VALUES)[number];
+
+/** A list package's updatedAt as the list returned it (microseconds kept: never through a Date). */
+const seenAtSchema = z.iso.datetime({ offset: true });
+
+/** The plan's fields; the package rule is applied to each schema built from them. */
+const planFields = z.strictObject({
   planName: z.string().trim().min(1).max(60),
-  pricing: z.enum(['PER_STUDENT', 'FLAT']),
+  pricing: z.enum(PLAN_PRICING_VALUES),
   modulePrices: modulePricesSchema,
   minimumPaisa: paisa,
   flatPaisa: paisa.default(0),
+  /**
+   * The package (SS-2c.4): a list package's id. Null keeps the institute's package as it is (none
+   * stays none). The database copies the package from the list, never from the request.
+   */
+  packageId: z.uuid().nullable().default(null),
+  /**
+   * The list package's updatedAt as the form showed it: needed for a package other than the
+   * institute's current one, and for "Use the list package" (which copies the current one again).
+   * Changed meanwhile: 409 STALE. Null with the current package: its copy is kept.
+   */
+  packageListUpdatedAt: seenAtSchema.nullable().default(null),
   cycle: z.enum(['MONTHLY', 'YEARLY']).default('MONTHLY'),
   yearlyDiscountPercent: z.number().int().min(0).max(100).default(0),
   dueDays: z.number().int().min(1).max(90).default(10),
 });
+
+/** PACKAGE pricing needs a package; a list time needs a package (the database says the same). */
+const packageRule = (
+  plan: { pricing: PlanPricing; packageId: string | null; packageListUpdatedAt: string | null },
+  ctx: z.RefinementCtx,
+) => {
+  if (plan.pricing === 'PACKAGE' && plan.packageId === null) {
+    ctx.addIssue({ code: 'custom', path: ['packageId'], message: 'Choose a package' });
+  }
+  if (plan.packageListUpdatedAt !== null && plan.packageId === null) {
+    ctx.addIssue({ code: 'custom', path: ['packageListUpdatedAt'], message: 'No package' });
+  }
+};
+
+/**
+ * Pricing in paisa. PER_STUDENT: per active student per month, per enabled module (CORE always),
+ * and the least a month comes to (`minimumPaisa`, SS-2b.6). PACKAGE (SS-2c.6): the package's band
+ * price, plus the modules outside it per student, no minimum. Every module's price and the minimum
+ * are required, for a FLAT or PACKAGE plan too (it keeps them for a switch back), and an unknown
+ * field is refused: a platform tab on the build before step 2b sends `corePaisa`… and gets 400,
+ * never a plan with every price at 0 (SS-2b.3).
+ */
+export const platformPlanSchema = planFields.superRefine(packageRule);
 export type PlatformPlanInput = z.input<typeof platformPlanSchema>;
 
 /** PUT /platform/institutes/:id/limits. Null: no limit. */
@@ -315,14 +349,33 @@ export interface PlatformInstitutePage {
   pageSize: number;
 }
 
+/** A package's band: up to `upToStudents` active students (null: the open top band). */
+export interface PlatformPackageBand {
+  upToStudents: number | null;
+  pricePaisa: number;
+}
+
+/** The institute's copy of its package (SS-2c.4): as it was when the plan was saved. */
+export interface PlatformSubscriptionPackage {
+  /** The list package it was copied from (its later changes do not reach the copy). */
+  id: string;
+  nameBn: string;
+  nameEn: string;
+  modules: PlatformModule[];
+  /** The open band last. */
+  bands: PlatformPackageBand[];
+}
+
 export interface PlatformSubscription {
   planName: string | null;
-  pricing: 'PER_STUDENT' | 'FLAT';
+  pricing: PlanPricing;
   /** The institute's own price of every module (SS-2b.3); a module without a row is 0. */
   modulePrices: ModulePrices;
   /** PER_STUDENT: the least a month comes to (a MINIMUM line adds the difference). */
   minimumPaisa: number;
   flatPaisa: number;
+  /** The institute's package (kept when the pricing changes); null: none. */
+  package: PlatformSubscriptionPackage | null;
   cycle: 'MONTHLY' | 'YEARLY';
   yearlyDiscountPercent: number;
   dueDays: number;
@@ -368,13 +421,15 @@ export interface PlatformInstituteDetail {
 // ─────────────────────────── Billing (part 3) ───────────────────────────
 
 /** PUT /platform/institutes/:id/plan: the plan, its trial end and the first month invoiced. */
-export const platformSetPlanSchema = platformPlanSchema.extend({
-  trialEndsOn: isoDateSchema.nullable(),
-  /** The first day of a month, or null (not billed yet). */
-  billingStartsOn: isoDateSchema
-    .refine((d) => d.endsWith('-01'), 'The first day of a month')
-    .nullable(),
-});
+export const platformSetPlanSchema = planFields
+  .extend({
+    trialEndsOn: isoDateSchema.nullable(),
+    /** The first day of a month, or null (not billed yet). */
+    billingStartsOn: isoDateSchema
+      .refine((d) => d.endsWith('-01'), 'The first day of a month')
+      .nullable(),
+  })
+  .superRefine(packageRule);
 export type PlatformSetPlanInput = z.input<typeof platformSetPlanSchema>;
 
 export const INVOICE_STATUS_VALUES = ['ISSUED', 'PAID', 'VOID'] as const;
@@ -389,15 +444,26 @@ export const platformGenerateInvoicesSchema = z.object({
   issuedOn: isoDateSchema.nullable().default(null),
 });
 
+export const GENERATE_SKIP_REASONS = [
+  'trial',
+  'suspended',
+  'noPlan',
+  'notStarted',
+  'exists',
+  'free',
+  'tooLarge',
+  'noPackage',
+] as const;
+export type GenerateSkipReason = (typeof GENERATE_SKIP_REASONS)[number];
+
 export interface PlatformGenerateResult {
   created: number;
   /**
    * Why institutes got none: trial, suspended (or archived), noPlan, notStarted, exists (a live
-   * invoice already covers those months), free (nothing to pay), tooLarge (check the prices).
+   * invoice already covers those months), free (nothing to pay), tooLarge (check the prices),
+   * noPackage (PACKAGE pricing without a band to bill by).
    */
-  skipped: Partial<
-    Record<'trial' | 'suspended' | 'noPlan' | 'notStarted' | 'exists' | 'free' | 'tooLarge', number>
-  >;
+  skipped: Partial<Record<GenerateSkipReason, number>>;
 }
 
 /** GET /platform/invoices. */
@@ -454,12 +520,31 @@ export interface PlatformInvoicePage {
 export interface PlatformInvoiceLine {
   /**
    * MODULE: one module per active student (`module`); MINIMUM: up to the monthly minimum (since
-   * self-serve step 2b, SS-2b.5). CORE, ATTENDANCE, FEES and EXAMS: the module lines of invoices
-   * issued before.
+   * self-serve step 2b, SS-2b.5); PACKAGE: the package's band price (SS-2c.6). CORE, ATTENDANCE,
+   * FEES and EXAMS: the module lines of invoices issued before.
    */
-  kind: 'MODULE' | 'MINIMUM' | 'CORE' | 'ATTENDANCE' | 'FEES' | 'EXAMS' | 'FLAT' | 'DISCOUNT';
+  kind:
+    | 'MODULE'
+    | 'MINIMUM'
+    | 'PACKAGE'
+    | 'CORE'
+    | 'ATTENDANCE'
+    | 'FEES'
+    | 'EXAMS'
+    | 'FLAT'
+    | 'DISCOUNT';
   /** MODULE lines: which module; null otherwise. */
   module: PricedModule | null;
+  /**
+   * PACKAGE lines: the package's names and the band billed, from `fromStudents` (0 for the first
+   * band) to `toStudents` (null: the open top band); null otherwise.
+   */
+  package: {
+    nameBn: string;
+    nameEn: string;
+    fromStudents: number;
+    toStudents: number | null;
+  } | null;
   /** Per-student lines: the active students counted when the invoice was made. */
   activeStudents: number | null;
   unitPaisa: number;
@@ -507,6 +592,123 @@ export interface PlatformSettings {
   updatedBy: string | null;
   /** The list price of every module, CORE first (SS-2b.1). */
   modulePrices: PlatformModulePrice[];
+  /** Which ways an owner may pay on /billing (SS-2c.7); nothing reads it before step 4b. */
+  billingModels: BillingModels;
+}
+
+export const BILLING_MODELS_VALUES = ['MODULES', 'PACKAGES', 'BOTH'] as const;
+export type BillingModels = (typeof BILLING_MODELS_VALUES)[number];
+
+/** PUT /platform/settings/billing-models (SS-2c.7). */
+export const platformBillingModelsSchema = z.strictObject({
+  billingModels: z.enum(BILLING_MODELS_VALUES),
+});
+export type PlatformBillingModelsInput = z.input<typeof platformBillingModelsSchema>;
+
+// ─────────────────────────── Packages (self-serve step 2c) ───────────────────────────
+
+/** The most bands a package has (SS-2c.2). */
+export const PACKAGE_MAX_BANDS = 20;
+/** The largest upper count a band can have. */
+export const PACKAGE_MAX_STUDENTS = 1_000_000;
+
+const packageName = z.string().trim().min(1).max(60);
+
+/**
+ * A package's bands (SS-2c.2): 1 to 20, the upper counts strictly rising, exactly one open band
+ * (null), the last; every price whole paisa from ৳0 to ৳10,00,000. The database refuses the same
+ * with PLATFORM_BAD_PACKAGE.
+ */
+export const packageBandsSchema = z
+  .array(
+    z.strictObject({
+      upToStudents: z.number().int().min(1).max(PACKAGE_MAX_STUDENTS).nullable(),
+      pricePaisa: paisa,
+    }),
+  )
+  .min(1)
+  .max(PACKAGE_MAX_BANDS)
+  .superRefine((bands, ctx) => {
+    bands.forEach((band, i) => {
+      const last = i === bands.length - 1;
+      if (last !== (band.upToStudents === null)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [i, 'upToStudents'],
+          message: last ? 'The last band is open' : 'Only the last band is open',
+        });
+        return;
+      }
+      const before = i > 0 ? bands[i - 1]!.upToStudents : null;
+      if (band.upToStudents !== null && before !== null && band.upToStudents <= before) {
+        ctx.addIssue({ code: 'custom', path: [i, 'upToStudents'], message: 'Rising counts' });
+      }
+    });
+  });
+
+const packageFields = z.strictObject({
+  nameBn: packageName,
+  nameEn: packageName,
+  /** The modules it includes, CORE never (it is always on); empty is allowed. */
+  modules: z
+    .array(z.enum(PLATFORM_MODULES))
+    .max(PLATFORM_MODULES.length)
+    .refine((m) => new Set(m).size === m.length, 'Duplicate module'),
+  bands: packageBandsSchema,
+});
+
+/** POST /platform/packages: a new package, last in the list, off sale unless asked. */
+export const platformCreatePackageSchema = packageFields.extend({
+  onSale: z.boolean().default(false),
+});
+export type PlatformCreatePackageInput = z.input<typeof platformCreatePackageSchema>;
+
+/** PUT /platform/packages/:id: every field, and the updatedAt the form showed (else 409 STALE). */
+export const platformUpdatePackageSchema = packageFields.extend({
+  onSale: z.boolean(),
+  updatedAt: seenAtSchema,
+});
+export type PlatformUpdatePackageInput = z.input<typeof platformUpdatePackageSchema>;
+
+/** POST /platform/packages/:id/move: one place up or down the list. */
+export const platformMovePackageSchema = z.strictObject({ direction: z.enum(['UP', 'DOWN']) });
+export type PlatformMovePackageInput = z.input<typeof platformMovePackageSchema>;
+
+/** GET /platform/packages: every package, on sale or not, in the list's order. */
+export interface PlatformPackage {
+  id: string;
+  nameBn: string;
+  nameEn: string;
+  modules: PlatformModule[];
+  onSale: boolean;
+  sortOrder: number;
+  /** The open band last. */
+  bands: PlatformPackageBand[];
+  /** Institutes whose package was copied from this one. */
+  institutes: number;
+  createdAt: string;
+  /** Send it back on an edit (and with a plan that picks this package). */
+  updatedAt: string;
+  updatedBy: string | null;
+}
+
+/** The band a number of active students falls in (the open band when none is smaller). */
+export function packageBandFor<T extends PlatformPackageBand>(
+  bands: readonly T[],
+  students: number,
+): T | undefined {
+  return bands.find((b) => b.upToStudents === null || students <= b.upToStudents);
+}
+
+/**
+ * The package's modules that are off at the institute (SS-2c.5): setting a package switches no
+ * module, so each is named in a warning until someone switches it on. In the package's order.
+ */
+export function packageModulesOff<M extends string>(
+  included: readonly M[],
+  enabled: readonly string[],
+): M[] {
+  return included.filter((m) => !enabled.includes(m));
 }
 
 /** A module's list price: paisa per active student per month (SS-2b.1). */
