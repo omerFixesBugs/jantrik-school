@@ -51,6 +51,7 @@ import {
   parseLimit,
   usePlatformError,
 } from '@/components/platform/institute-kit';
+import { ModuleNeedsWarning } from '@/components/plan/module-needs-warning';
 import { PlanFields } from '@/components/platform/plan-fields';
 import { FormDialog } from '@/components/setup/setup-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -428,6 +429,7 @@ function InviteOwnerDialog({ id, onClose }: { id: string; onClose: () => void })
 function Modules({ d }: { d: PlatformInstituteDetail }) {
   const t = useTranslations('platformInstitutes');
   const tModules = useTranslations('platformInstitutes.modules');
+  const tNeeds = useTranslations('modules');
   const toggle = useInstituteAction(
     d.id,
     ({ module, enabled }: { module: PlatformModule; enabled: boolean }) =>
@@ -450,7 +452,7 @@ function Modules({ d }: { d: PlatformInstituteDetail }) {
         </li>
         {PLATFORM_MODULES.map((m) => {
           // A module that needs another (SS-2a.5): said next to the switch, and a warning while
-          // it is on without the other (allowed; it does nothing).
+          // it is on without the other (allowed; it does nothing and is not billed, SS-2b.10).
           const needs = MODULE_NEEDS[m];
           return (
             <li key={m} className="flex items-center justify-between gap-3 px-3 py-3">
@@ -462,7 +464,7 @@ function Modules({ d }: { d: PlatformInstituteDetail }) {
                       className="text-warning block text-sm font-normal"
                       data-testid={`needs-hint-${m}`}
                     >
-                      {t('needsMissing', { module: tModules(m), needs: tModules(needs) })}
+                      {tNeeds('notBilledNeeds', { module: tModules(m), needs: tModules(needs) })}
                     </span>
                   ) : (
                     <span className="text-muted-foreground block text-sm font-normal">
@@ -554,6 +556,10 @@ function Limits({ d }: { d: PlatformInstituteDetail }) {
   );
 }
 
+/** The modules switched on (CORE among them). */
+const enabledModules = (d: PlatformInstituteDetail): string[] =>
+  d.modules.filter((m) => m.enabled).map((m) => m.key);
+
 function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
   const t = useTranslations('platformInstitutes');
   const tModules = useTranslations('platformInstitutes.modules');
@@ -566,10 +572,13 @@ function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
     </Button>
   );
   const dialog = editing && <PlanDialog d={d} onClose={() => setEditing(false)} />;
+  // A module on without the module it needs is not billed (the owner, 28 Dec 2026, SS-2b.10).
+  const notBilled = <ModuleNeedsWarning enabled={enabledModules(d)} name={(m) => tModules(m)} />;
   if (!s || !s.planName) {
     return (
       <SectionCard id="institute-plan" title={t('planTitle')} actions={edit}>
         <p className="text-muted-foreground">{t('noPlanText')}</p>
+        {notBilled}
         {dialog}
       </SectionCard>
     );
@@ -618,6 +627,7 @@ function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
           </div>
         ))}
       </dl>
+      {notBilled}
       {dialog}
     </SectionCard>
   );
@@ -681,7 +691,7 @@ function PlanDialog({ d, onClose }: { d: PlatformInstituteDetail; onClose: () =>
       onSubmit={submit}
       testId="plan-dialog"
     >
-      <PlanFields form={plan} onChange={setPlan} err={err} />
+      <PlanFields form={plan} onChange={setPlan} err={err} modules={enabledModules(d)} />
       <div className="grid gap-3 sm:grid-cols-2">
         <Field id="plan-trial-ends" label={t('trialEndsOn')}>
           <DateInput id="plan-trial-ends" value={trialEndsOn} onValueChange={setTrialEndsOn} />

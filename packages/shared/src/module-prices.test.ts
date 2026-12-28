@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MODULE_NEEDS,
   PLATFORM_MODULES,
   PRICED_MODULES,
   modulePricesSchema,
+  modulesNotBilled,
   platformCreateInstituteSchema,
   platformModulePricesSchema,
   platformMonthlyMinimumSchema,
@@ -116,5 +118,20 @@ describe('module prices', () => {
       monthlyMinimumPaisa: 0,
     });
     expect(platformMonthlyMinimumSchema.safeParse({ monthlyMinimumPaisa: -1 }).success).toBe(false);
+  });
+
+  it('a module on while the module it needs is off is not billed (the owner, 28 Dec 2026)', () => {
+    expect(MODULE_NEEDS).toEqual({ ONLINE_PAYMENTS: 'FEES', ADMISSION_CRM: 'ADMISSION' });
+    expect(modulesNotBilled([])).toEqual([]);
+    expect(modulesNotBilled(['FEES', 'ONLINE_PAYMENTS', 'ADMISSION', 'ADMISSION_CRM'])).toEqual([]);
+    // The required module alone is fine; the one that needs it, alone, is not billed.
+    expect(modulesNotBilled(['FEES', 'ADMISSION'])).toEqual([]);
+    expect(modulesNotBilled(['ONLINE_PAYMENTS', 'ATTENDANCE', 'ADMISSION_CRM'])).toEqual([
+      { module: 'ADMISSION_CRM', needs: 'ADMISSION' },
+      { module: 'ONLINE_PAYMENTS', needs: 'FEES' },
+    ]);
+    expect(modulesNotBilled(['CORE', 'ADMISSION', 'ADMISSION_CRM', 'ONLINE_PAYMENTS'])).toEqual([
+      { module: 'ONLINE_PAYMENTS', needs: 'FEES' },
+    ]);
   });
 });

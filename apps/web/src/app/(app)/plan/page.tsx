@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { SectionCard, ToggleField } from '@/components/form-kit';
 import { Pill } from '@/components/kit/pill';
 import { PageGate } from '@/components/page-gate';
+import { ModuleNeedsWarning } from '@/components/plan/module-needs-warning';
 import { ModuleTrialAction } from '@/components/plan/module-trial';
 import { TrialBanner } from '@/components/trial-banner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -19,8 +20,8 @@ import { useHideChecklist, useSetupChecklistData } from '@/lib/setup-checklist-d
 /**
  * The institute's plan, for its owners and admins (phase 2 item 1, docs/plans/phase2.md → P2-1.6):
  * the trial's days left, every module with "on" or "not in your plan" (an owner asks Jantrik for a
- * trial), and whether the dashboard shows the setup checklist. No price and no payment: billing is
- * not built.
+ * trial), and whether the dashboard shows the setup checklist. A module on without the module it
+ * needs says it is not billed (SS-2b.10). No price and no payment: billing is not built.
  */
 export default function PlanPage() {
   const { data: context } = useMeContext();
@@ -50,6 +51,8 @@ function ModulesCard({ context }: { context: MeContext }) {
       title={t('modulesTitle')}
       hint={owner ? t('modulesHintOwner') : t('modulesHintAdmin')}
     >
+      {/* A module on without the module it needs does nothing and is not billed (SS-2b.10). */}
+      <ModuleNeedsWarning enabled={context.modules} name={moduleName} />
       <ul className="flex flex-col divide-y rounded-lg border" data-testid="module-list">
         <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3">
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">

@@ -16,7 +16,8 @@ export const ROUTE_MESSAGES = {
   platform: [
     'comingSoon',
     'dateInput',
-    // Reached through the setup kit's page gate (its locked-module page), never shown here.
+    // The setup kit's page gate (its locked-module page, never shown here), and the warning for
+    // a module on without the one it needs (SS-2b.10).
     'modules',
     'nav',
     'notAvailable',

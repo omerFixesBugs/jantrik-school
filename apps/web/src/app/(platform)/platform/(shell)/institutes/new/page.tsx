@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  MODULE_NEEDS,
   PLATFORM_MODULES,
   PLATFORM_NEW_INSTITUTE_MODULES,
   formatCount,
@@ -22,6 +21,7 @@ import { useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { ChoiceChip, Field, SectionCard, SelectField, TextField } from '@/components/form-kit';
 import { fieldErrorsOf, parseLimit, usePlatformError } from '@/components/platform/institute-kit';
+import { ModuleNeedsWarning } from '@/components/plan/module-needs-warning';
 import { PlanFields } from '@/components/platform/plan-fields';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -240,15 +240,9 @@ export default function NewInstitutePage() {
               ))}
             </div>
             <p className="text-muted-foreground text-sm">{t('modulesHint')}</p>
-            {/* A ticked module that needs one not ticked (SS-2a.5): allowed, and it does nothing. */}
-            {PLATFORM_MODULES.filter((m) => {
-              const needs = MODULE_NEEDS[m];
-              return needs && form.modules.includes(m) && !form.modules.includes(needs);
-            }).map((m) => (
-              <p key={m} className="text-warning text-sm" data-testid={`needs-hint-${m}`}>
-                {t('needsMissing', { module: tModules(m), needs: tModules(MODULE_NEEDS[m]!) })}
-              </p>
-            ))}
+            {/* A ticked module that needs one not ticked (SS-2a.5): allowed; it does nothing and
+                is not billed (SS-2b.10). */}
+            <ModuleNeedsWarning enabled={form.modules} name={(m) => tModules(m)} />
           </fieldset>
         </SectionCard>
 
@@ -285,7 +279,12 @@ export default function NewInstitutePage() {
         </SectionCard>
 
         <SectionCard id="new-institute-plan" title={t('planTitle')} hint={t('planHint')}>
-          <PlanFields form={form.plan} onChange={(plan) => set('plan', plan)} err={err} />
+          <PlanFields
+            form={form.plan}
+            onChange={(plan) => set('plan', plan)}
+            err={err}
+            modules={form.modules}
+          />
         </SectionCard>
 
         <SectionCard id="new-institute-limits" title={t('trialLimitsTitle')}>

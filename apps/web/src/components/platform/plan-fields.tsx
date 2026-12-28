@@ -7,6 +7,7 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { ChoiceChip, Field, TextField } from '@/components/form-kit';
+import { ModuleNeedsWarning } from '@/components/plan/module-needs-warning';
 import { usePlatformError } from '@/components/platform/institute-kit';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,11 +19,14 @@ export function PlanFields({
   form,
   onChange,
   err,
+  modules,
 }: {
   form: PlanForm;
   onChange: (form: PlanForm) => void;
   /** The message when `path` (e.g. `plan.dueDays`) is not right, else null. */
   err: (path: string, message: string) => string | null;
+  /** The institute's modules that are on (or ticked): a module without its required one warns. */
+  modules: readonly string[];
 }) {
   const t = useTranslations('platformInstitutes');
   const tModules = useTranslations('platformInstitutes.modules');
@@ -135,6 +139,8 @@ export function PlanFields({
           error={err('plan.flatPaisa', t('errorMoney'))}
         />
       )}
+      {/* A module on without the module it needs is not billed (the owner, 28 Dec 2026). */}
+      <ModuleNeedsWarning enabled={modules} name={(m) => tModules(m)} />
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-sm font-medium">{t('cycle')}</legend>
         <div className="flex flex-wrap gap-2">
