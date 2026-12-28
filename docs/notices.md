@@ -10,8 +10,10 @@ every role, guardians included; the sidebar has no Notices or SMS broadcasts ite
 badge); the pages show staff the locked-module page ("Notices and SMS broadcasts", one module) and a
 guardian "not available"; the dashboard has no notices card and no broadcast alerts; the website
 builder has no "copy from a notice" (`POST /website/posts/from-notice/:id` needs NOTICES); a diary
-entry has no "send as SMS" link. Nothing is deleted, and a broadcast already scheduled or sending
-finishes (its job has no module check).
+entry has no "send as SMS" link. Nothing is deleted. A scheduled broadcast does not send while
+NOTICES is off: when it comes due it waits, looking again every 15 minutes. On again within 3 hours
+of its time, it is sent; otherwise it expires as a late one does (nothing sent). The SMS of a
+broadcast already sent finish.
 
 ## Who sees a notice
 

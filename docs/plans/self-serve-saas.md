@@ -391,8 +391,10 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
     report tab; the guardian's "Pay online" and payment page.
 - **SS-2a.2 Existing institutes notice nothing.** Default: the backfill switches all four on for
   every institute not DELETED (only a missing row is written; audited as #176's).
-- **SS-2a.3 New institutes on `/platform/institutes/new`.** Default: the four are ticked, as they
-  were part of CORE and FEES until now. Self-serve sign-up (step 6) has its own starting sets.
+- **SS-2a.3 New institutes on `/platform/institutes/new`.** Default: admission, notices and
+  documents are ticked, as they were part of CORE until now. Online payments comes with Fees:
+  ticking Fees ticks it too (after the review: ticked alone, the untouched form warned that it
+  needs Fees). Self-serve sign-up (step 6) has its own starting sets.
 - **SS-2a.4 Public routes.** Default:
   - With `ADMISSION` off, the apply form answers as a closed admission does: no cycle on the form,
     and a code or a submission gets `ADMISSION_CLOSED`. `admission_public_form` leaves the cycles
@@ -427,7 +429,11 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
     papers use it; the recycle bin (none of the four's items are binned); the exit's read-only
     allow-list (export, password, support only); the help pages (their links open the
     locked-module page); the website's "Apply online" box (the form says closed); jobs already
-    queued (admission SMS, a scheduled broadcast, gateway confirmations) finish.
+    queued (admission SMS, gateway confirmations) finish.
+  - **A scheduled broadcast does not send while NOTICES is off** (after the review: its owner
+    could no longer cancel it). When it comes due it waits, looking again every 15 minutes. If
+    NOTICES is on again within 3 hours of its time, it is sent; otherwise the existing lateness
+    rule expires it (EXPIRED, nothing sent). SMS a broadcast already queued finish.
 - **SS-2a.7 No prices yet.** Default: the four join `UNPRICED_MODULES`; 2b replaces that list with
   price rows.
 - **SS-2a.8 Demo seed.** Default: all four on for every demo institute.
