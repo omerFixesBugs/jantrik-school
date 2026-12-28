@@ -177,7 +177,8 @@ describe('platform packages', () => {
       updatedBy: expect.any(String),
     });
     expect(listed.sortOrder).toBe(Math.max(...sortOrders));
-    expect(audit).toEqual([
+    // Other test files make packages too: only this one's entry.
+    expect(audit.filter((a) => a.id === listed.id)).toEqual([
       {
         id: listed.id,
         details: {
@@ -186,7 +187,10 @@ describe('platform packages', () => {
             name_en: 'Standard',
             modules: ['ATTENDANCE', 'FEES'],
             on_sale: false,
-            bands: BANDS.map((b) => ({ up_to_students: b.upToStudents, price_paisa: b.pricePaisa })),
+            bands: BANDS.map((b) => ({
+              up_to_students: b.upToStudents,
+              price_paisa: b.pricePaisa,
+            })),
           },
         },
       },
@@ -213,9 +217,7 @@ describe('platform packages', () => {
       [{ upToStudents: null }], // no price
       [{ pricePaisa: 100 }], // the open band's count left out
       [{ upToStudents: null, pricePaisa: 100, extra: 1 }], // an unknown key
-      Array.from({ length: 20 }, (_, i) => ({ upToStudents: i + 1, pricePaisa: 1 })).concat([
-        open,
-      ]), // 21 bands
+      Array.from({ length: 20 }, (_, i) => ({ upToStudents: i + 1, pricePaisa: 1 })).concat([open]), // 21 bands
       { upToStudents: null, pricePaisa: 0 }, // not a list
     ]) {
       await expect(rolledBack((tx) => create(tx, { bands }))).rejects.toThrow(
@@ -225,9 +227,10 @@ describe('platform packages', () => {
     // 20 bands are fine.
     await rolledBack((tx) =>
       create(tx, {
-        bands: Array.from({ length: 19 }, (_, i) => ({ upToStudents: i + 1, pricePaisa: 1 })).concat(
-          [open],
-        ),
+        bands: Array.from({ length: 19 }, (_, i) => ({
+          upToStudents: i + 1,
+          pricePaisa: 1,
+        })).concat([open]),
       }),
     );
   });
@@ -324,28 +327,37 @@ describe('platform packages', () => {
       await move(tx, a, 'DOWN'); // a is last: nothing
       const first = (await ids())[0]!;
       await move(tx, first, 'UP'); // already first: nothing
-      await expect(move(tx, a, 'LEFT')).rejects.toThrow(/PLATFORM_BAD_PACKAGE/);
       return {
         order: { start, swapped, a, b },
         audit: await auditOf(tx, 'PACKAGE_ORDER', since),
       };
-    }).catch((e: unknown) => {
-      throw e;
     });
-    const n = order.start.length;
-    expect(order.start.slice(-2)).toEqual([order.a, order.b]);
-    expect(order.swapped.slice(-2)).toEqual([order.b, order.a]);
-    expect(audit.map((x) => x.details).reverse()).toEqual(
-      n > 2
+    // Other test files may add packages meanwhile: places are read relative to a and b.
+    const at = order.start.indexOf(order.b);
+    expect(order.start[at - 1]).toBe(order.a);
+    expect(order.swapped.indexOf(order.b)).toBe(order.swapped.indexOf(order.a) - 1);
+    expect(
+      audit
+        .filter((x) => x.id === order.b || x.id === order.a)
+        .map((x) => x.details as { from: number; to: number })
+        // One transaction: the entries share a time, so they are put in order here.
+        .sort((x, y) => y.from - x.from),
+    ).toEqual(
+      at > 1
         ? [
-            { from: n - 1, to: n - 2 },
-            { from: n - 2, to: n - 3 },
+            { from: at, to: at - 1 },
+            { from: at - 1, to: at - 2 },
           ]
         : [{ from: 1, to: 0 }],
     );
     await expect(asPlatform((tx) => move(tx, randomUUID(), 'UP'))).rejects.toThrow(
       /PLATFORM_NOT_FOUND/,
     );
+    for (const direction of ['LEFT', 'up', '']) {
+      await expect(
+        rolledBack(async (tx) => move(tx, await create(tx, {}), direction)),
+      ).rejects.toThrow(/PLATFORM_BAD_PACKAGE/);
+    }
   });
 
   it('billing models: BOTH at first, set and audited, nothing else allowed', async () => {
@@ -356,8 +368,11 @@ describe('platform packages', () => {
     expect(col!.d).toBe("'BOTH'::billing_models");
     const { was, now, audit } = await rolledBack(async (tx) => {
       const settings = async () =>
-        (await tx.$queryRaw<{ v: { billingModels: string } }[]>`SELECT platform_get_settings() AS v`)[0]!
-          .v.billingModels;
+        (
+          await tx.$queryRaw<
+            { v: { billingModels: string } }[]
+          >`SELECT platform_get_settings() AS v`
+        )[0]!.v.billingModels;
       const before = await settings();
       await tx.$executeRaw`SELECT platform_set_billing_models('PACKAGES', '127.0.0.1')`;
       return {

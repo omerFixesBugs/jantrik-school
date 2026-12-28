@@ -306,7 +306,9 @@ DECLARE
   v_new jsonb;
   v_current uuid;
   v_copy boolean := false;
-  -- The list package being copied (all NULL when nothing is copied).
+  -- The package the plan row ends with: the institute's copy as it is (all NULL without one), or
+  -- the list package being copied. The row written carries it either way: a CHECK is tested on the
+  -- row an upsert proposes, before ON CONFLICT turns it into an update.
   v_pkg_id uuid;
   v_pkg_name_bn text;
   v_pkg_name_en text;
@@ -335,8 +337,9 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
   SELECT to_jsonb(s) - 'id' - 'tenant_id' - 'created_at' - 'updated_at' - 'student_limit'
          - 'sms_daily_cap' - 'core_paisa' - 'attendance_paisa' - 'fees_paisa' - 'exams_paisa',
-         s.package_id
-  INTO v_old, v_current FROM public.tenant_subscriptions s WHERE s.tenant_id = p_tenant_id
+         s.package_id, s.package_id, s.package_name_bn, s.package_name_en, s.package_modules
+  INTO v_old, v_current, v_pkg_id, v_pkg_name_bn, v_pkg_name_en, v_pkg_modules
+  FROM public.tenant_subscriptions s WHERE s.tenant_id = p_tenant_id
   FOR UPDATE;
   IF v_old IS NOT NULL THEN
     SELECT v_old || jsonb_build_object('module_prices',
@@ -379,10 +382,8 @@ BEGIN
     cycle = excluded.cycle, yearly_discount_percent = excluded.yearly_discount_percent,
     due_days = excluded.due_days, trial_ends_on = excluded.trial_ends_on,
     billing_starts_on = excluded.billing_starts_on,
-    package_id = CASE WHEN v_copy THEN excluded.package_id ELSE s.package_id END,
-    package_name_bn = CASE WHEN v_copy THEN excluded.package_name_bn ELSE s.package_name_bn END,
-    package_name_en = CASE WHEN v_copy THEN excluded.package_name_en ELSE s.package_name_en END,
-    package_modules = CASE WHEN v_copy THEN excluded.package_modules ELSE s.package_modules END,
+    package_id = excluded.package_id, package_name_bn = excluded.package_name_bn,
+    package_name_en = excluded.package_name_en, package_modules = excluded.package_modules,
     updated_at = now();
   INSERT INTO public.tenant_module_prices AS p (id, tenant_id, module_key, unit_paisa)
   SELECT gen_random_uuid(), p_tenant_id, e.key::public.module_key, e.value::int

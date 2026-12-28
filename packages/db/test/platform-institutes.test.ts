@@ -251,6 +251,9 @@ describe('platform institute functions', () => {
       // Self-serve step 2b (SS-2b.3): the institute's own prices, written by the plan functions.
       'tenant_module_prices',
       'tenant_modules',
+      // Self-serve step 2c (SS-2c.4): the institute's copy of its package's bands, written by the
+      // plan functions (tenant-package-bands-rls.test.ts).
+      'tenant_package_bands',
       'tenant_subscriptions',
     ]);
     expect(row!.support).toHaveLength(6);

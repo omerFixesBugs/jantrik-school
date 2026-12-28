@@ -31,6 +31,8 @@ describe('schema safety net', () => {
         'tenant_subscriptions',
         // Self-serve step 2b (SS-2b.3): the institute's own price of each module.
         'tenant_module_prices',
+        // Self-serve step 2c (SS-2c.4): the institute's copy of its package's bands.
+        'tenant_package_bands',
         'platform_invoices',
         'platform_invoice_lines',
         'platform_payments',
