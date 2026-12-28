@@ -3,6 +3,7 @@ import {
   PLATFORM_MODULES,
   PRICED_MODULES,
   modulePricesSchema,
+  platformCreateInstituteSchema,
   platformModulePricesSchema,
   platformMonthlyMinimumSchema,
   platformSetPlanSchema,
@@ -28,10 +29,52 @@ describe('module prices', () => {
     expect(Object.values(zero).every((p) => p === 0)).toBe(true);
   });
 
-  it('the plan: prices left out are all 0, and so is the minimum', () => {
-    const parsed = platformSetPlanSchema.parse(plan);
-    expect(parsed.modulePrices).toEqual(zeroModulePrices());
-    expect(parsed.minimumPaisa).toBe(0);
+  it('the plan: the prices and the minimum are required, for a flat plan too; the four fields before 2b are refused', () => {
+    // A platform tab still on the build before step 2b sends corePaisa…examsPaisa and no
+    // modulePrices: refused, never saved as every price at 0 (review round 1 of #209).
+    const prices = { ...zeroModulePrices(), CORE: 1000 };
+    const full = { ...plan, modulePrices: prices, minimumPaisa: 0 };
+    expect(platformSetPlanSchema.safeParse(full).success).toBe(true);
+    expect(platformSetPlanSchema.safeParse({ ...full, pricing: 'FLAT' }).success).toBe(true);
+    const { modulePrices: _prices, ...noPrices } = full;
+    const { minimumPaisa: _minimum, ...noMinimum } = full;
+    const old = { corePaisa: 1000, attendancePaisa: 500, feesPaisa: 0, examsPaisa: 0 };
+    for (const bad of [
+      plan,
+      noPrices,
+      noMinimum,
+      { ...noPrices, pricing: 'FLAT', flatPaisa: 500_000 },
+      { ...plan, ...old },
+      { ...full, ...old },
+      { ...full, corePaisa: 1000 },
+    ]) {
+      expect(platformSetPlanSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    // The new institute's plan says the same.
+    const institute = {
+      name: 'নতুন বিদ্যালয়',
+      slug: 'new-school',
+      instituteTypeKey: 'NCTB_SCHOOL_BN',
+      owner: { phone: '01712345678', name: 'Owner' },
+    };
+    const newPlan = { planName: 'Standard', pricing: 'PER_STUDENT' } as const;
+    expect(
+      platformCreateInstituteSchema.safeParse({
+        ...institute,
+        plan: { ...newPlan, modulePrices: prices, minimumPaisa: 0 },
+      }).success,
+    ).toBe(true);
+    for (const bad of [
+      newPlan,
+      { ...newPlan, minimumPaisa: 0 },
+      { ...newPlan, modulePrices: prices },
+      { ...newPlan, modulePrices: prices, minimumPaisa: 0, attendancePaisa: 500 },
+    ]) {
+      expect(
+        platformCreateInstituteSchema.safeParse({ ...institute, plan: bad }).success,
+        JSON.stringify(bad),
+      ).toBe(false);
+    }
   });
 
   it('the plan: a price for every module, whole paisa from ৳0 to ৳10,00,000', () => {
@@ -48,11 +91,15 @@ describe('module prices', () => {
       { ...prices, FEES: -1 },
       { ...prices, FEES: 100_000_001 },
     ]) {
-      expect(platformSetPlanSchema.safeParse({ ...plan, modulePrices: bad }).success).toBe(false);
+      expect(
+        platformSetPlanSchema.safeParse({ ...plan, modulePrices: bad, minimumPaisa: 0 }).success,
+      ).toBe(false);
     }
     expect(modulePricesSchema.safeParse(prices).success).toBe(true);
     for (const minimumPaisa of [-1, 100_000_001, 1.5]) {
-      expect(platformSetPlanSchema.safeParse({ ...plan, minimumPaisa }).success).toBe(false);
+      expect(
+        platformSetPlanSchema.safeParse({ ...plan, modulePrices: prices, minimumPaisa }).success,
+      ).toBe(false);
     }
   });
 
