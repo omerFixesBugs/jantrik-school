@@ -239,7 +239,8 @@ describe('platform packages', () => {
   it('a whole number written with a fraction (5.0) is that number, made and edited', async () => {
     // JSON as a client may send it (JSON.stringify would drop the ".0"): accepted as whole, so it
     // is stored as one, never a 500.
-    const bands = '[{"upToStudents": 5.0, "pricePaisa": 100.0}, {"upToStudents": null, "pricePaisa": 200.00}]';
+    const bands =
+      '[{"upToStudents": 5.0, "pricePaisa": 100.0}, {"upToStudents": null, "pricePaisa": 200.00}]';
     const stored = await rolledBack(async (tx) => {
       const [row] = await tx.$queryRaw<{ id: string }[]>`
         SELECT platform_create_package('ক', ${`Fraction ${randomUUID().slice(0, 6)}`},

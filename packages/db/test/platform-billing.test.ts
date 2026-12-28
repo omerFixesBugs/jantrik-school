@@ -980,9 +980,7 @@ describe('platform billing', () => {
     expect(res.skipped['tooLarge']).toBeGreaterThanOrEqual(1);
     expect(await invoicesOf(big.id)).toEqual([]);
     const [inv] = await invoicesOf(alone.id);
-    expect(inv!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([
-      ['PACKAGE', 1_200_000_000],
-    ]);
+    expect(inv!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([['PACKAGE', 1_200_000_000]]);
   });
 
   it('a band of ৳0 writes its PACKAGE line of ৳0 beside the modules; alone, nothing is issued', async () => {

@@ -583,9 +583,7 @@ function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
   const notBilled = (
     <ModuleNeedsWarning
       enabled={enabledModules(d)}
-      inPackage={
-        s?.pricing === 'PACKAGE' && s.package ? ['CORE', ...s.package.modules] : undefined
-      }
+      inPackage={s?.pricing === 'PACKAGE' && s.package ? ['CORE', ...s.package.modules] : undefined}
       name={(m) => tModules(m)}
     />
   );

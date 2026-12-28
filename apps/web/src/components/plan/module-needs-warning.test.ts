@@ -51,6 +51,8 @@ describe('the warning for a module that is not billed', () => {
     expect(html).not.toContain('notBilledNeeds(module=name:ONLINE_PAYMENTS');
     // Outside the package it is billed on its own: the owner's words stay.
     expect(html).toContain('data-testid="not-billed-ADMISSION_CRM"');
-    expect(html).toContain('modules.notBilledNeeds(module=name:ADMISSION_CRM,needs=name:ADMISSION)');
+    expect(html).toContain(
+      'modules.notBilledNeeds(module=name:ADMISSION_CRM,needs=name:ADMISSION)',
+    );
   });
 });
