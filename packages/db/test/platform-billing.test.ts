@@ -1588,6 +1588,40 @@ describe('platform billing', () => {
     expect(seen.afterButton).toEqual(['ISSUED']);
   });
 
+  interface ListedAudit {
+    id: string;
+    created_at: Date;
+    action: string;
+    actor: string;
+    admin_name: string | null;
+    target_tenant_id: string | null;
+  }
+  /**
+   * The audit entries written since this transaction began that `match` picks, as the platform's
+   * audit page reads them (platform_list_audit, newest first). Paged with the function's (time,
+   * id) cursor, never read from one page: a run writes a row for each institute it bills, all with
+   * the transaction's created_at and random ids, so past a page of them a row's place is random.
+   * (Review round 2 of #212: the due institutes each run of this file leaves pushed the test's row
+   * off the first page 3 times in 10.) Stops at the first row older than this transaction, so it
+   * sees every row of it; at most 50 pages.
+   */
+  const listedIn = async (tx: TenantTx, match: (r: ListedAudit) => boolean) => {
+    const [now] = await tx.$queryRaw<{ t: Date }[]>`SELECT now()::timestamptz(3) AS t`;
+    const started = now!.t.getTime();
+    const found: ListedAudit[] = [];
+    let cursor: ListedAudit | undefined;
+    for (let page = 0; page < 50; page++) {
+      const rows = await tx.$queryRaw<ListedAudit[]>`
+        SELECT id, created_at, action, actor, admin_name, target_tenant_id
+        FROM platform_list_audit(${cursor?.created_at ?? null}::timestamptz,
+          ${cursor?.id ?? null}::uuid, 200)`;
+      found.push(...rows.filter((r) => r.created_at.getTime() >= started && match(r)));
+      cursor = rows.at(-1);
+      if (!cursor || cursor.created_at.getTime() < started) return found;
+    }
+    throw new Error('50 pages of the audit list and still this transaction’s rows');
+  };
+
   it('a system run’s audit: SYSTEM, no admin, no ip, cause MONTHLY_INVOICES; the institute’s row says via system', async () => {
     const thisMonth = month(0);
     const since = new Date(Date.now() - 1000);
@@ -1604,13 +1638,11 @@ describe('platform billing', () => {
       const runs = await tx.platformAuditLog.findMany({
         where: { action: 'INVOICES_GENERATE', actor: 'SYSTEM', createdAt: { gte: since } },
       });
-      // As the platform's audit page reads it.
+      // As the platform's audit page reads it, paged (one page may not hold it).
       await sessionIn(tx);
-      const listed = await tx.$queryRaw<
-        { actor: string; admin_name: string | null; target_tenant_id: string }[]
-      >`
-        SELECT actor, admin_name, target_tenant_id FROM platform_list_audit(NULL, NULL, 200)
-        WHERE action = 'INVOICE_ISSUE' AND target_tenant_id = ${t.id}::uuid`;
+      const listed = (
+        await listedIn(tx, (r) => r.action === 'INVOICE_ISSUE' && r.target_tenant_id === t.id)
+      ).map(({ actor, admin_name, target_tenant_id }) => ({ actor, admin_name, target_tenant_id }));
       const own = await ownRows(tx, t.id, () =>
         tx.auditLog.findMany({ where: { entity: 'platform_invoice' } }),
       );
