@@ -478,8 +478,12 @@ sets them, the demo seed sets none, and the tests bring their own.
   platform functions write (SELECT, INSERT, UPDATE for `jantrik_platform`); no DELETE for anyone.
   `platform_set_plan` and `platform_register_institute` take a price for every module and the
   minimum (a missing or unknown key is refused), write every row, and audit the plan with the
-  prices and the minimum in place of the four columns. "Use the list prices" fills the form from
-  the list; the admin then saves. A later list change never touches an institute. Step 5's
+  prices and the minimum in place of the four columns. The API's plan (both endpoints) requires
+  `modulePrices` and `minimumPaisa`, for a FLAT plan too, and refuses any other field: a platform
+  tab still on the previous build sends `corePaisa`… and gets 400, never a plan of ৳0 prices
+  (review round 1). The plan form sends every price, the minimum and the flat price whichever
+  pricing is chosen, so switching a plan to flat and back keeps the per-student prices. "Use the
+  list prices" fills the form from the list; the admin then saves. A later list change never touches an institute. Step 5's
   `billing_subscribe` copies the list itself; not built here.
 - **SS-2b.4 Existing prices move to rows.** Default: a migration run as `jantrik_platform` copies
   `core_paisa`, `attendance_paisa`, `fees_paisa` and `exams_paisa` into `tenant_module_prices`

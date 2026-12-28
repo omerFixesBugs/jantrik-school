@@ -1655,6 +1655,7 @@
     "errorType": "Choose the institute type.",
     "errorPhone": "Not a Bangladeshi mobile number",
     "errorMoney": "An amount in taka from ৳0 to ৳10,00,000, e.g. 25 or 25.50",
+    "errorOtherPricing": "A price under “{pricing}” is not right. Choose it to correct the price.",
     "errorPercent": "0 to 100",
     "errorDueDays": "1 to 90 days",
     "errorLimit": "A whole number, or empty for no limit",

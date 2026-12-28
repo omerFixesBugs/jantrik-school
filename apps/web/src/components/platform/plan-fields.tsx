@@ -10,7 +10,7 @@ import { ChoiceChip, Field, TextField } from '@/components/form-kit';
 import { usePlatformError } from '@/components/platform/institute-kit';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { paisaToTaka, pricesAs, type PlanForm } from '@/lib/platform/plan-form';
+import { hiddenPricePaths, paisaToTaka, pricesAs, type PlanForm } from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
 
 /** The plan's fields: name, pricing (per module or flat), cycle and discount, days to pay. */
@@ -77,6 +77,14 @@ export function PlanFields({
             </ChoiceChip>
           ))}
         </div>
+        {/* A price of the other pricing is kept and sent: one not right is said here. */}
+        {hiddenPricePaths(form).some((path) => err(path, '') !== null) && (
+          <p className="text-destructive text-sm" role="alert" data-testid="other-pricing-error">
+            {t('errorOtherPricing', {
+              pricing: t(form.pricing === 'FLAT' ? 'pricing_PER_STUDENT' : 'pricing_FLAT'),
+            })}
+          </p>
+        )}
       </fieldset>
       {form.pricing === 'PER_STUDENT' ? (
         <>

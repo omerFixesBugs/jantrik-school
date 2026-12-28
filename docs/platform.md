@@ -301,11 +301,12 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   Audited on both sides. Changes apply to invoices issued afterwards.
   - **Prices as rows** (self-serve step 2b, [plans/self-serve-saas.md](plans/self-serve-saas.md)
     → 4a as built): `modulePrices` has a price for every module, CORE first (`PRICED_MODULES`),
-    whole paisa from ৳0 to ৳10,00,000; left out, all ৳0. They are the institute's
+    whole paisa from ৳0 to ৳10,00,000. They are the institute's
     `tenant_module_prices` rows (one per module, written by the plan and never by the
     institute, SS-2b.3); the audit's before and after show them as `module_prices`.
-    `minimumPaisa` is the monthly minimum (`tenant_subscriptions.minimum_paisa`, ৳0: none). A
-    flat plan has neither.
+    `minimumPaisa` is the monthly minimum (`tenant_subscriptions.minimum_paisa`, ৳0: none). Both
+    are required, for a flat plan too (it bills neither, and keeps them for a switch back), and
+    any other field is refused: a tab on the build before step 2b sends `corePaisa`… and gets 400.
   - **The list** (`/platform/settings`): a list price for every module
     (`PUT /platform/settings/module-prices {prices}`, only the ones that change, audited as
     `SETTINGS_MODULE_PRICES` with each module's old and new price; who changed each one and when

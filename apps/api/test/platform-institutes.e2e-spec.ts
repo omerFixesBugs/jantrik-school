@@ -351,7 +351,13 @@ describe('platform: institutes', () => {
     const one = await create({ name: `Alpha ${token}` });
     const two = await create({
       name: `Beta ${token}`,
-      plan: { planName: `Gold ${token}`, pricing: 'FLAT', flatPaisa: 500000 },
+      plan: {
+        planName: `Gold ${token}`,
+        pricing: 'FLAT',
+        flatPaisa: 500000,
+        modulePrices: zeroModulePrices(),
+        minimumPaisa: 0,
+      },
     });
     const page = (q: string) =>
       p()

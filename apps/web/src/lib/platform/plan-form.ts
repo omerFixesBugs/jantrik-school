@@ -66,10 +66,18 @@ export const planFormOf = (s: PlatformSubscription): PlanForm => ({
   dueDays: String(s.dueDays),
 });
 
+/** The price fields of the pricing not chosen: kept and sent, but not on screen. */
+export const hiddenPricePaths = (form: PlanForm): string[] =>
+  form.pricing === 'FLAT'
+    ? [...PRICED_MODULES.map((m) => `plan.modulePrices.${m}`), 'plan.minimumPaisa']
+    : ['plan.flatPaisa'];
+
 /**
  * The plan to send; adds the paths of fields that are not right (`plan.<field>`, the API's paths
- * too, e.g. `plan.modulePrices.CORE`) to `invalid`. A flat plan has no module prices and no
- * minimum: they are sent as 0, as before step 2b.
+ * too, e.g. `plan.modulePrices.CORE`) to `invalid`. Every module's price, the minimum and the flat
+ * price are sent whichever pricing is chosen (the API requires the prices and the minimum), so
+ * saving a flat plan keeps the per-student prices and the other way round (review round 1 of
+ * #209). A price of the pricing not chosen is checked too (`hiddenPricePaths`).
  */
 export function planFromForm(form: PlanForm, invalid: Set<string>): PlatformPlanInput {
   if (!form.planName.trim()) invalid.add('plan.planName');
@@ -78,15 +86,11 @@ export function planFromForm(form: PlanForm, invalid: Set<string>): PlatformPlan
     if (paisa === null) invalid.add(path);
     return paisa ?? 0;
   };
-  const prices =
-    form.pricing === 'FLAT'
-      ? { flatPaisa: price(form.flat, 'plan.flatPaisa') }
-      : {
-          modulePrices: Object.fromEntries(
-            PRICED_MODULES.map((m) => [m, price(form.modulePrices[m], `plan.modulePrices.${m}`)]),
-          ) as Record<PricedModule, number>,
-          minimumPaisa: price(form.minimum, 'plan.minimumPaisa'),
-        };
+  const modulePrices = Object.fromEntries(
+    PRICED_MODULES.map((m) => [m, price(form.modulePrices[m], `plan.modulePrices.${m}`)]),
+  ) as Record<PricedModule, number>;
+  const minimumPaisa = price(form.minimum, 'plan.minimumPaisa');
+  const flatPaisa = price(form.flat, 'plan.flatPaisa');
   const discount = Number(form.yearlyDiscountPercent);
   if (!Number.isInteger(discount) || discount < 0 || discount > 100) {
     invalid.add('plan.yearlyDiscountPercent');
@@ -96,7 +100,9 @@ export function planFromForm(form: PlanForm, invalid: Set<string>): PlatformPlan
   return {
     planName: form.planName.trim(),
     pricing: form.pricing,
-    ...prices,
+    modulePrices,
+    minimumPaisa,
+    flatPaisa,
     cycle: form.cycle,
     yearlyDiscountPercent: form.cycle === 'YEARLY' ? discount : 0,
     dueDays: due,

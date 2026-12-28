@@ -40,6 +40,7 @@ describe('onboarding wizard', () => {
           planName: 'Standard',
           pricing: 'PER_STUDENT',
           modulePrices: { ...zeroModulePrices(), CORE: 1000 },
+          minimumPaisa: 0,
         },
       })
       .expect(201);

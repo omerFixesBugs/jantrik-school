@@ -187,13 +187,16 @@ export const modulePricesSchema = z.record(z.enum(PRICED_MODULES), paisa);
 
 /**
  * Pricing in paisa. PER_STUDENT: per active student per month, per enabled module (CORE always),
- * and the least a month comes to (`minimumPaisa`, SS-2b.6). Prices left out are all 0.
+ * and the least a month comes to (`minimumPaisa`, SS-2b.6). Every module's price and the minimum
+ * are required, for a FLAT plan too (it keeps them for a switch back), and an unknown field is
+ * refused: a platform tab on the build before step 2b sends `corePaisa`… and gets 400, never a
+ * plan with every price at 0 (SS-2b.3).
  */
-export const platformPlanSchema = z.object({
+export const platformPlanSchema = z.strictObject({
   planName: z.string().trim().min(1).max(60),
   pricing: z.enum(['PER_STUDENT', 'FLAT']),
-  modulePrices: modulePricesSchema.default(zeroModulePrices),
-  minimumPaisa: paisa.default(0),
+  modulePrices: modulePricesSchema,
+  minimumPaisa: paisa,
   flatPaisa: paisa.default(0),
   cycle: z.enum(['MONTHLY', 'YEARLY']).default('MONTHLY'),
   yearlyDiscountPercent: z.number().int().min(0).max(100).default(0),
