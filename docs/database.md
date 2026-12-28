@@ -3137,7 +3137,10 @@ monthly invoice run. No table.
     cause `TRIAL_LAPSED` and the institute's `tenant_exit` CREATE entry (`via: system`). A quick
     look, then each institute locked `FOR NO KEY UPDATE` and read again in a separate statement
     (READ COMMITTED only: `PLATFORM_READ_COMMITTED` otherwise). Returns the lapsed institutes
-    (`lapsed`: `tenantId`, `accessEndsOn`). A definer owned by `jantrik_platform`, EXECUTE for
+    (`lapsed`: `tenantId`, `accessEndsOn`) and, for the job's move to read-only, every open
+    `TRIAL_LAPSED` exit not yet read-only, those among them (`pending`, the same fields; a plain
+    read with no lock, as `auth_archive_due_exit` decides the move), so a move lost after an
+    earlier run's commit is made by the next. A definer owned by `jantrik_platform`, EXECUTE for
     `jantrik_platform_app` only, `search_path` pinned; on `SYSTEM_PLATFORM` in
     `schema-safety.test.ts`.
   - `platform_set_trial_settings(days, sms_cap, ip)` (an admin's, `SETTINGS_TRIAL`;
@@ -3153,7 +3156,8 @@ monthly invoice run. No table.
     the policy allows; no system exit exists until the new job runs.
 - Tests: `trial-lapse.test.ts` (the marker's policy and grants; the settings, their ranges and
   audit; the kind CHECK; who lapses and who is skipped, a missed day, idempotency, the audit; the
-  lock and the read again against a plan save; no session, the platform login only, READ
+  unmoved lapses returned for the move (not a read-only, cancelled or admin's exit); the lock and
+  the read again against a plan save; no session, the platform login only, READ
   COMMITTED only; every eligible run rolled back), `exits.test.ts` (the owners' notice's `kind`),
   `schema-safety.test.ts` (`SYSTEM_PLATFORM`).
 

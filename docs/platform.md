@@ -605,20 +605,30 @@ is step 6; subscribing, paying and lifting are step 5.
   SMS a day, 0 to 100 (30 to start), saved together by `platform_set_trial_settings` and audited
   as `SETTINGS_TRIAL`. Table CHECKs hold the same ranges. Nothing reads them before step 6.
 - **The daily trial job** (`src/platform/platform-trials.ts`, queue `platform-trials`, 09:00
-  Asia/Dhaka; SS-4a.5): `PlatformTrialsService.run` calls `platform_system_lapse()` through
-  `PlatformSystemService` (no session, READ COMMITTED), then sends each lapsed institute the way
-  an admin's exit goes ([exit.md](exit.md) → Read-only): listed for the 00:05 sweep and moved to
-  read-only at once (`InstituteExitService.archiveIfDue`). It logs counts only. A move that fails
-  is retried by the sweep, the next sign-in or the platform's next look, as for an admin's exit.
+  Asia/Dhaka, three attempts a minute and then two apart; SS-4a.5): `PlatformTrialsService.run`
+  calls `platform_system_lapse()` through `PlatformSystemService` (no session, READ COMMITTED),
+  then sends every institute with an open `TRIAL_LAPSED` exit not yet read-only (the function's
+  `pending`: those it lapsed now and any an earlier run left) the way an admin's exit goes
+  ([exit.md](exit.md) → Read-only): listed for the 00:05 sweep and moved to read-only at once
+  (`InstituteExitService.archiveIfDue`), each step tried on its own. So a move that fails, or
+  never runs because the worker stopped after the lapse committed, is made by the next run (or a
+  retry of this one), and before that by the sweep (once listed) or the next sign-in, refresh or
+  switch of a member, as for an admin's exit. The job's own log lines carry counts only (lapsed,
+  re-driven, read-only, failures); the shared move logs the institute's id, as it does for an
+  admin's exit.
 - **`platform_system_lapse()`** (SS-4a.4): an institute lapses when it is self-serve, in TRIAL,
   its trial ended before today in its own time zone, and it has no open exit. A quick look finds
   them; each is then locked (`FOR NO KEY UPDATE`) and read again in a separate statement, so a
   plan save or exit that commits meanwhile is seen. Each gets a `TRIAL_LAPSED` exit with no
-  admin: access ends today (a missed day still lapses it today, never in the past), export until
-  30 days after, delete after the same day, the reason "The free trial ended on <date>.". It
-  writes a SYSTEM `INSTITUTE_EXIT_RECORDED` entry (cause `TRIAL_LAPSED`) and the institute's own
-  entry, and returns the lapsed institutes and their access day. A second run lapses nothing
-  new. A platform-made institute past its trial end stays in trial, as before (decision 6).
+  admin: access ends on the run's day, which is the day after the trial's end, or later after a
+  missed run (never in the past); export until 30 days after, delete after the same day, the
+  reason "The free trial ended on <date>.". It writes a SYSTEM `INSTITUTE_EXIT_RECORDED` entry
+  (cause `TRIAL_LAPSED`) and the institute's own entry. It returns the institutes it lapsed
+  (`lapsed`) and every open `TRIAL_LAPSED` exit not yet read-only, those among them (`pending`,
+  read as the move decides: not cancelled or purged, `archived_at` not set, the institute in
+  TRIAL, ACTIVE or SUSPENDED, its access ended), each with its access day. A second run lapses
+  nothing new. A platform-made institute past its trial end stays in trial, as before
+  (decision 6).
 - **On the platform:** the exit card says "Recorded by the system" with the kind ("Trial
   lapsed"); its history does too. Cancelling a lapsed trial's exit works as for any exit, but the
   next run lapses it again while `trial_ends_on` is past, so the cancel dialog says to move the

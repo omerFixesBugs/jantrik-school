@@ -514,10 +514,11 @@ institute, and the tests make their own.
     as the exit dates and the list's "trial ended" filter count it.
   - **Records** a `TRIAL_LAPSED` exit that takes nothing from the caller: `requested_by` NULL;
     the reason "The free trial ended on <date>." (the platform's card shows it; the owners never
-    see a reason); `access_ends_on` the day after `trial_ends_on` but never before today (a run
-    that missed days); `export_until` 30 days after (SS-10); `delete_after` the same day, the
-    first the exit's CHECK allows, as `platform_record_exit` defaults it. It meets that function's
-    rules: TRIAL only, one open exit (the partial unique index), the 30-day window.
+    see a reason); `access_ends_on` the run's day, which is the day after `trial_ends_on`, or
+    later after a missed run (never in the past); `export_until` 30 days after (SS-10);
+    `delete_after` the same day, the first the exit's CHECK allows, as `platform_record_exit`
+    defaults it. It meets that function's rules: TRIAL only, one open exit (the partial unique
+    index), the 30-day window.
   - **Audit:** for each institute a platform row `INSTITUTE_EXIT_RECORDED`, `actor = SYSTEM`,
     cause `TRIAL_LAPSED`, naming the institute (`target_tenant_id`) and its exit, with the kind and
     the dates; and the institute's own `tenant_exit` CREATE row, `via: system`, as an admin's exit
@@ -528,20 +529,34 @@ institute, and the tests make their own.
     institute row is locked (`FOR NO KEY UPDATE`, as `platform_record_exit` and a plan save take
     it), then read again in a separate statement, so a plan save or exit committed meanwhile
     counts (step 3's lesson).
-  - **Returns** `{lapsed: [{tenantId, accessEndsOn}]}`. Idempotent: the exit it records is open,
-    so a second run the same day (or any day) lapses nothing new.
-  - **The move to read-only** is an admin exit's, unchanged: the job lists each lapsed institute
-    for the 00:05 sweep (`InstituteExitService.track`) and, since its access ends today, makes the
-    move at once (`archiveIfDue`: the status, sessions, devices, kiosks, gateway, SMS, the
-    dropped queues), after the function's commit, as the platform route does for an exit ending
-    today. No new archive code. A move that fails is retried by the sweep, the next sign-in,
-    refresh or switch of any member, or the platform's next look, as for an admin's exit.
+  - **Returns** `{lapsed: [{tenantId, accessEndsOn}], pending: [...]}`. Idempotent: the exit it
+    records is open, so a second run the same day (or any day) lapses nothing new. `pending` is
+    every open `TRIAL_LAPSED` exit not yet read-only, those lapsed now among them (review of #213,
+    SF1), read as the move decides (`auth_archive_due_exit`, `archiveIfDue`): not cancelled or
+    purged, `archived_at` not set, the institute in TRIAL, ACTIVE or SUSPENDED, its access ended
+    by its own today. A plain read with no lock; the move locks and checks again. One function
+    rather than a second read: the set is read in the transaction that just wrote the lapses, so
+    nothing can fall between two transactions, and no second definer needs its grants, owner,
+    pinned path and `SYSTEM_PLATFORM` entry.
+  - **The move to read-only** is an admin exit's, unchanged: after the function's commit, the job
+    lists each institute in `pending` for the 00:05 sweep (`InstituteExitService.track`) and,
+    since its access has ended, makes the move at once (`archiveIfDue`: the status, sessions,
+    devices, kiosks, gateway, SMS, the dropped queues), as the platform route does for an exit
+    ending today. No new archive code. The listing and the move are tried apart, so either
+    failing still tries the other. A move that fails, or never runs because the worker stopped
+    after the commit (a lapse is recorded once: its exit is open), is made by the next run or a
+    retry; before that by the sweep (once listed) or the next sign-in, refresh or switch of any
+    member, as for an admin's exit.
 - **SS-4a.5 The daily trial job.** Default: queue `platform-trials` (`KEPT_QUEUES`: its one job
   names no institute), scheduler `trial-daily`, `0 9 * * *` Asia/Dhaka, upserted by id (one for
   all instances), built like the exit sweep, in `src/platform`. It runs `platform_system_lapse()`
   through `PlatformSystemService` (its own transaction on the platform login, no session), then
-  the move for each lapsed institute. Its log line carries counts only. 4b adds the reminders to
-  the same job.
+  the move for each institute in its `pending` (SS-4a.4). A failed run is tried twice more, a
+  minute and then two minutes later (`attempts: 3`, exponential backoff; review of #213): the run
+  is idempotent, and a retry also makes the moves of a lapse that committed before the failure.
+  The job's own log lines carry counts only (lapsed, re-driven, read-only, failures); the shared
+  move logs the institute's id, as it does for an admin's exit. 4b adds the reminders to the same
+  job.
   - Default, owner to confirm: **at 09:00 a trial is usable until 09:00 on the day after its last
     day** (up to 9 hours more), since nothing makes the exit before the job runs. The brief's
     time is kept (4b's reminders go out at 09:00 with it); an earlier run (say 00:10) would close
