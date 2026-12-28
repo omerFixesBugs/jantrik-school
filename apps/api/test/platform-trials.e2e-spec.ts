@@ -31,8 +31,9 @@ import { ownerClient, platform, platformAdminCookie } from './support/platform.j
 // platform-made institute past its trial end is left as it is, and a second run changes nothing.
 //
 // The real clock: the database counts the institute's day, so the trial ends two days before
-// today in Dhaka. Only this file's institutes are checked; the job may also lapse a self-serve
-// institute an earlier run of this file left eligible (none is left: each is lapsed here).
+// today in Dhaka. Only this file's institutes are checked. CI runs the db tests beside these, and
+// their runs lock every institute they find: the self-serve one is parked (its trial in the
+// future, which a run's quick look skips without a lock) until just before this file's run.
 
 const PASSWORD = 'Trial-Owner-Pass-2027!';
 
@@ -120,12 +121,13 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
     cookie = await platformAdminCookie(h);
     trials = h.app.get(PlatformTrialsService);
 
-    // Each made platform-first with its trial already ended: the job skips a platform institute,
-    // so nothing is eligible until this file marks it.
+    // Both made by the platform, as today. The one marked self-serve below is parked (its trial
+    // ends in 10 days) until its run; the job skips the other, a platform institute, whatever
+    // its trial end.
     const t = await createTenant(h, { status: 'TRIAL' });
     const owner = await addMember(h, t.id, { roles: ['OWNER'], password: PASSWORD });
     const teacher = await addMember(h, t.id, { roles: ['TEACHER'] });
-    await plan(t.id, addDays(today(), -2));
+    await plan(t.id, addDays(today(), 10));
     selfServe = {
       id: t.id,
       slug: t.slug,
@@ -155,6 +157,8 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
   });
 
   it('lapses the self-serve trial: a TRIAL_LAPSED exit from the system, read-only today', async () => {
+    // Its trial ended two days ago (an admin's plan save), then at once the day's run.
+    await plan(selfServe.id, addDays(today(), -2));
     const run = await trials.run();
     expect(run.lapsed).toBeGreaterThanOrEqual(1);
     expect(run.readOnly).toBeGreaterThanOrEqual(1);
@@ -188,9 +192,10 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
     const logs = await platformLogs(selfServe.id);
     expect(logs.map((l) => [l.action, l.actor])).toEqual([
       ['INSTITUTE_PLAN', 'ADMIN'],
+      ['INSTITUTE_PLAN', 'ADMIN'],
       ['INSTITUTE_EXIT_RECORDED', 'SYSTEM'],
     ]);
-    expect(logs[1]).toMatchObject({
+    expect(logs[2]).toMatchObject({
       adminId: null,
       ip: null,
       entity: 'tenant_exit',

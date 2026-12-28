@@ -614,9 +614,14 @@ describe('self-serve step 4a: the trial lapse', () => {
       return lapseIn(tx);
     });
     const pid = await runner;
+    // Waiting for the save: on it, or on another file's committed run (the API's trial e2e, run
+    // beside these in CI) that itself waits for the save, holding an institute this run reaches
+    // first. Either way this run reads the trial only after the save commits.
     for (let i = 0; ; i++) {
       const [w] = await owner.$queryRaw<{ waiting: boolean }[]>`
-        SELECT ${savePid}::int = ANY (pg_blocking_pids(${pid}::int)) AS waiting`;
+        SELECT ${savePid}::int = ANY (pg_blocking_pids(${pid}::int))
+          OR EXISTS (SELECT 1 FROM unnest(pg_blocking_pids(${pid}::int)) AS b(p)
+                     WHERE ${savePid}::int = ANY (pg_blocking_pids(b.p))) AS waiting`;
       if (w!.waiting) break;
       if (i > 200) throw new Error('the run never waited for the plan save');
       await new Promise((r) => setTimeout(r, 25));
