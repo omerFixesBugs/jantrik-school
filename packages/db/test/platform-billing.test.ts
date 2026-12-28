@@ -1203,6 +1203,12 @@ describe('platform billing', () => {
     return row!.v;
   };
   const systemRun = () => platform.$transaction((tx) => systemIn(tx as unknown as TenantTx));
+  /** The admin's button in the caller's transaction, whose platform session is set. */
+  const buttonIn = async (tx: TenantTx, m: string) => {
+    const [row] = await tx.$queryRaw<{ v: { created: number; skipped: Record<string, number> } }[]>`
+      SELECT platform_generate_invoices(${m}::date, NULL, '127.0.0.1') AS v`;
+    return row!.v;
+  };
   /** An institute's invoices of `m` as the platform reads them (a session's transaction). */
   const invoicesIn = async (tx: TenantTx, tenantId: string, m: string) => {
     const rows = await tx.$queryRaw<{ id: string }[]>`
@@ -1320,6 +1326,41 @@ describe('platform billing', () => {
         platformAdminId: session.adminId,
       },
     ]);
+  });
+
+  // SS-3.3 (the review of #212): an admin who voids a month (a waiver, a wrong price) decides
+  // whether it is billed again. A system run (a retry, a catch-up run, a later caller) skips it as
+  // `voided`; only the button bills it again.
+  it('the system run never bills again a month an admin voided; the button does', async () => {
+    const thisMonth = month(0);
+    const x = await school({ modules: ['ATTENDANCE'], students: 1 });
+    await setPlan(x.id);
+    // One platform transaction, rolled back: nothing of this month is kept.
+    const seen = await rolledBack(platform, async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.platform_session', ${session.tokenHash}, true)`;
+      const xMonth = () => tx.$queryRaw<{ id: string; status: string }[]>`
+        SELECT id, status FROM platform_list_invoices(${x.id}::uuid, NULL, NULL, ${thisMonth}::date,
+          0, 10)`;
+      // 1. The admin issues X's month, then voids it.
+      await buttonIn(tx, thisMonth);
+      const [issued] = await xMonth();
+      const before = await systemIn(tx); // every due institute's month is invoiced now
+      await tx.$executeRaw`SELECT platform_void_invoice(${issued!.id}::uuid, 'waived this month',
+        NULL)`;
+      // 2. The system run creates nothing for X, and counts it as voided.
+      const after = await systemIn(tx);
+      const afterSystem = (await xMonth()).map((i) => i.status);
+      // 3. The admin's button bills X's month again.
+      const again = await buttonIn(tx, thisMonth);
+      const afterButton = (await xMonth()).map((i) => i.status).sort();
+      return { before, after, afterSystem, again, afterButton };
+    });
+    expect(seen.before.skipped['exists']).toBeGreaterThanOrEqual(1);
+    expect(seen.afterSystem).toEqual(['VOID']);
+    expect(seen.after.skipped['voided']).toBe((seen.before.skipped['voided'] ?? 0) + 1);
+    expect(seen.again.created).toBeGreaterThanOrEqual(1);
+    expect(seen.again.skipped).not.toHaveProperty('voided'); // the button never skips as voided
+    expect(seen.afterButton).toEqual(['ISSUED', 'VOID']);
   });
 
   it('a system run’s audit: SYSTEM, no admin, no ip, cause MONTHLY_INVOICES; the institute’s row says via system', async () => {
