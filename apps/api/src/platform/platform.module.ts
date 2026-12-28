@@ -24,6 +24,7 @@ import { PlatformInstitutesController, PlatformInstitutesService } from './platf
 import { PlatformPackagesController, PlatformPackagesService } from './platform-packages.js';
 import { PlatformPrismaService } from './platform-prisma.service.js';
 import { PlatformSupportController, PlatformSupportService } from './platform-support.js';
+import { PlatformSystemService } from './platform-system.js';
 import { PlatformUsageController, PlatformUsageService } from './platform-usage.js';
 import { PLATFORM_COOKIE, PLATFORM_COOKIE_PATH, PLATFORM_MAX_SEC } from './platform.constants.js';
 
@@ -127,6 +128,8 @@ export class PlatformController {
     PlatformPackagesService,
     PlatformUsageService,
     PlatformSupportService,
+    // The system functions (self-serve step 3): no route; step 5's monthly job calls it.
+    PlatformSystemService,
   ],
   // The global PlatformAuthGuard and PlatformContextInterceptor (registered in AppModule) need it.
   exports: [PlatformDb, PlatformPrismaService],

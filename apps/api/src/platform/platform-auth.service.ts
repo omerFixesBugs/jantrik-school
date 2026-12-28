@@ -20,6 +20,7 @@ import {
   normalizeBdPhone,
   toAsciiDigits,
   todayIn,
+  type PlatformActor,
   type PlatformAdminInfo,
   type PlatformAuditEntry,
   type PlatformLoginResponse,
@@ -283,7 +284,7 @@ export class PlatformAuthService {
       {
         id: string;
         created_at: Date;
-        actor: 'ADMIN' | 'CLI';
+        actor: PlatformActor;
         admin_name: string | null;
         action: string;
         target_tenant_id: string | null;

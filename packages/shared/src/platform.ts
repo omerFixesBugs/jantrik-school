@@ -60,10 +60,26 @@ export const platformAuditQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
+/**
+ * Who wrote a platform audit entry (`platform_actor`, in its order): a signed-in admin, the server
+ * command (`pnpm platform:admin`), or a system function acting for no admin (self-serve step 3,
+ * SS-3.1: no admin, no ip, and `details.cause` says why).
+ */
+export const PLATFORM_ACTORS = ['ADMIN', 'CLI', 'SYSTEM'] as const;
+export type PlatformActor = (typeof PLATFORM_ACTORS)[number];
+
+/**
+ * Why a system function acted (a SYSTEM entry's `details.cause`). MONTHLY_INVOICES:
+ * `platform_system_generate_invoices` (step 5's monthly job). Each later system function adds its
+ * own (SS-3.7).
+ */
+export const PLATFORM_SYSTEM_CAUSES = ['MONTHLY_INVOICES'] as const;
+export type PlatformSystemCause = (typeof PLATFORM_SYSTEM_CAUSES)[number];
+
 export interface PlatformAuditEntry {
   id: string;
   createdAt: string;
-  actor: 'ADMIN' | 'CLI';
+  actor: PlatformActor;
   adminName: string | null;
   action: string;
   targetTenantId: string | null;
