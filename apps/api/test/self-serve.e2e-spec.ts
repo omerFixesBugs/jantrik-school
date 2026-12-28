@@ -255,7 +255,10 @@ describe('self-serve UX', () => {
         .body as ModuleTrialRequestView[];
 
     it('an owner asks once per module; nothing is switched on; audited', async () => {
-      const { tenantId, tokens } = await institute({ modules: ['ATTENDANCE'] }, ['OWNER', 'ADMIN']);
+      const { tenantId, tokens } = await institute({ modules: ['ATTENDANCE'], bare: true }, [
+        'OWNER',
+        'ADMIN',
+      ]);
       const made = (await ask(tokens['OWNER']!, { module: 'HIFZ' }).expect(201))
         .body as ModuleTrialRequestView;
       expect(made).toEqual({
