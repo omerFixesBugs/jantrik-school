@@ -4,11 +4,13 @@ import {
   formatDocumentSerial,
   marksheetData,
   type DocumentData,
+  type DocumentTemplateItem,
   type MarksheetIssueInput,
   type MarksheetIssueResult,
   type PrintTemplate,
 } from '@jantrik/shared';
 import { apiError } from '../common/api-error.js';
+import { RequestContext } from '../common/request-context.js';
 import { ExamDocumentsReader } from '../exams/exam-documents-reader.js';
 import { Db } from '../tenancy/db.service.js';
 import { DocumentDataService } from './document-data.service.js';
@@ -23,9 +25,10 @@ import { TemplatesService } from './templates.service.js';
  *
  * One transaction, in this order: the exam and its class FOR SHARE (the exams module's lock order;
  * publish takes the class FOR UPDATE, so an issue and a publish take turns and an issue never mixes
- * two versions; 422 NOT_PUBLISHED); the template (a live MARKSHEET one on A4 portrait); the cards
- * through ExamDocumentsReader (the documents module never reads exam tables); at most 100 (422
- * TOO_MANY); the students' rows FOR NO KEY UPDATE in id order (two issues for one student take
+ * two versions; 422 NOT_PUBLISHED); the cards through ExamDocumentsReader (the documents module
+ * never reads exam tables); at most 100 (422 TOO_MANY); the template (a live MARKSHEET one on A4
+ * portrait; without `templateId`, the institute's own, else the standard one saved first: MK-3);
+ * the students' rows FOR NO KEY UPDATE in id order (two issues for one student take
  * turns; NO KEY, as the TC's, so a fee payment's key-share checks never wait on it); the live
  * marksheets of this exam (skipped, or revoked as REPLACED with `replace`); the issue.
  */
@@ -33,6 +36,7 @@ import { TemplatesService } from './templates.service.js';
 export class MarksheetIssueService {
   constructor(
     private readonly db: Db,
+    private readonly context: RequestContext,
     private readonly templates: TemplatesService,
     private readonly data: DocumentDataService,
     private readonly issued: IssuedDocumentsService,
@@ -45,18 +49,23 @@ export class MarksheetIssueService {
     input: MarksheetIssueInput,
   ): Promise<MarksheetIssueResult> {
     await this.exams.lockPublishedClass(examId, examClassId);
-    const template = await this.templates.forPrint(input.templateId, 'MARKSHEET');
-    if (!isMarksheetPage(template)) {
-      throw apiError(422, 'TEMPLATE_PAGE', 'A marksheet prints on A4 portrait', {
-        page: template.page,
-        orientation: template.orientation,
-      });
-    }
     const report = await this.exams.publishedCards(examClassId, input.sectionId);
     if (report.cards.length > ISSUE_MAX) {
       throw apiError(422, 'TOO_MANY', `At most ${ISSUE_MAX} students per issue`, {
         count: report.cards.length,
         max: ISSUE_MAX,
+      });
+    }
+    // After the count (review of MK-3): an issue refused for its size never saves the standard
+    // design, nor spends a slot of the templates' create throttle.
+    const template = await this.templates.forPrint(
+      input.templateId ?? (await this.designFor()),
+      'MARKSHEET',
+    );
+    if (!isMarksheetPage(template)) {
+      throw apiError(422, 'TEMPLATE_PAGE', 'A marksheet prints on A4 portrait', {
+        page: template.page,
+        orientation: template.orientation,
       });
     }
     const ids = report.cards.map((c) => c.student.id);
@@ -161,6 +170,37 @@ export class MarksheetIssueService {
       template: printTemplate,
       papers,
     };
+  }
+
+  /**
+   * The designs a marksheet may print with (MK-2): the live MARKSHEET templates on A4 portrait, in
+   * the templates' own order (the default first, then by name).
+   */
+  async designs(): Promise<DocumentTemplateItem[]> {
+    return (await this.templates.list({ kind: 'MARKSHEET', archived: false })).filter(
+      isMarksheetPage,
+    );
+  }
+
+  /**
+   * The design an issue without `templateId` prints with (MK-3): the default if it fits, else the
+   * first that fits (as the page picks); with none, the standard preset in the institute's
+   * language is saved as its design through the templates' own create (version 1, the audit and
+   * the throttle as for any) and made the default. The institute's lock, taken before looking,
+   * makes a second issue at once wait and then find the design the first saved.
+   */
+  private async designFor(): Promise<string> {
+    await this.db.tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtext('marksheet-design:' || (SELECT app_current_tenant_id())::text))`;
+    const [fits] = await this.designs();
+    if (fits) return fits.id;
+    const { defaultLocale } = await this.db.tx.tenant.findFirstOrThrow({
+      where: { id: this.context.requireTenantId() },
+      select: { defaultLocale: true },
+    });
+    const saved = await this.templates.create({ presetKey: `marksheet-header-${defaultLocale}` });
+    await this.templates.makeDefault(saved.id);
+    return saved.id;
   }
 
   /** The students' rows in id order, FOR NO KEY UPDATE (the TC's lock, P9b-x1). */

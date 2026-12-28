@@ -471,7 +471,7 @@
       "CORE": "Students, guardians, staff, classes, the class routine, staff leave, the website and the setup.",
       "ATTENDANCE": "Daily attendance by class or period, absent SMS to guardians, and attendance reports.",
       "FEES": "Fee heads, monthly dues, the collection counter, receipts and fee reports.",
-      "EXAMS": "Exams, marks entry, grading, results and report cards.",
+      "EXAMS": "Exams, marks entry, grading, results, report cards and issued marksheets.",
       "HIFZ": "Each student's daily lessons, the paras memorised and the Hifz register.",
       "DONATIONS": "Lillah, zakat and donation funds, donors, receipts and statements.",
       "BOARDING": "Rooms and seats, meal plans, monthly boarding dues and the bazar ledger.",
@@ -485,7 +485,7 @@
       "ASSETS": "The institute's furniture and equipment with QR labels: where each is, its condition, problems and service.",
       "ADMISSION": "Admission cycles and seats, the online apply form, applications, the admission test, the merit list and admitting the chosen.",
       "NOTICES": "The notice board for staff and guardians, and SMS broadcasts to guardians, classes or staff.",
-      "DOCUMENTS": "ID cards, transfer certificates, testimonials and marksheets from your own templates, a register of every paper with a QR code to verify it, and guardians' requests.",
+      "DOCUMENTS": "ID cards, transfer certificates and testimonials from your own templates, your own marksheet design, a register of every paper with a QR code to verify it, and guardians' requests.",
       "ONLINE_PAYMENTS": "Guardians pay fees online through SSLCommerz (bKash, Nagad, cards); each payment is checked with the gateway and receipted by itself. Needs Fees."
     }
   },

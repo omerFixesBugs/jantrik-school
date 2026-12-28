@@ -3,9 +3,11 @@ import { withTenant } from '@jantrik/db';
 import {
   type AdmissionCycleView,
   type DocumentTemplateDetail,
+  type DocumentTemplateItem,
   type FeeSummary,
   type IssuedDocumentPage,
   type IssuedDocumentPrint,
+  type MarksheetIssueResult,
   type MeContext,
   type ModuleTrialRequestView,
   type PlatformInstituteDetail,
@@ -14,6 +16,8 @@ import {
 import type { Test } from 'supertest';
 import { ReconcileService } from '../src/payments/reconcile.service.js';
 import { admissionCycle, admissionSchool, type AdmissionSchool } from './support/admission.js';
+import { publishedClass6 } from './support/exam-marks.js';
+import { examsSchool } from './support/exams.js';
 import { startFakeSslcommerz, type FakeSslcommerz } from './support/fake-sslcommerz.js';
 import {
   addMember,
@@ -53,7 +57,8 @@ type Route = [Method, string, object?];
  * module guard's refusal (403 "Module not enabled"); on, they work, and nothing was deleted. The
  * public routes keep what was promised (SS-2a.4): an issued paper stays verifiable with DOCUMENTS
  * off, and money paid at the gateway still posts with ONLINE_PAYMENTS off (the apply form's own
- * rule is tested in admission-public.e2e-spec.ts). ONLINE_PAYMENTS needs FEES (SS-2a.5).
+ * rule is tested in admission-public.e2e-spec.ts). ONLINE_PAYMENTS needs FEES (SS-2a.5). Issuing
+ * marksheets needs EXAMS only (the owner's decision of 28 Dec 2026, MK-1 to MK-5).
  */
 describe('module keys: ADMISSION, NOTICES, DOCUMENTS and ONLINE_PAYMENTS', () => {
   let h: Harness;
@@ -220,7 +225,7 @@ describe('module keys: ADMISSION, NOTICES, DOCUMENTS and ONLINE_PAYMENTS', () =>
     expect(copy.status).toBe(404);
   });
 
-  it('DOCUMENTS: off refuses every documents route, the guardian’s requests and issuing marksheets; the print photos and the public verification keep working', async () => {
+  it('DOCUMENTS: off refuses every documents route and the guardian’s requests; the print photos and the public verification keep working', async () => {
     const owner = s.tokens.owner;
     const child = s.students[0]!.id;
     const template = (
@@ -272,8 +277,6 @@ describe('module keys: ADMISSION, NOTICES, DOCUMENTS and ONLINE_PAYMENTS', () =>
       ['get', `/documents/requests/${id()}`],
       ['post', `/documents/requests/${id()}/approve`, {}],
       ['post', `/documents/requests/${id()}/reject`, {}],
-      // Issuing an exam's marksheets is a document (EXAMS stays on).
-      ['post', `/exams/${id()}/classes/${id()}/marksheets`, {}],
     ]);
     await expectOff(s.tokens.guardian, [
       ['get', `/me/children/${child}/document-requests`],
@@ -297,6 +300,91 @@ describe('module keys: ADMISSION, NOTICES, DOCUMENTS and ONLINE_PAYMENTS', () =>
       .body as IssuedDocumentPage;
     expect(issued.items.map((d) => d.id)).toEqual([card.id]);
     await call(s.tokens.guardian, 'get', `/me/children/${child}/document-requests`).expect(200);
+  });
+
+  it('marksheets need EXAMS only (MK-1 to MK-5): with DOCUMENTS off the designs read and an issue saves the standard design once; EXAMS off refuses both', async () => {
+    const x = await examsSchool(h);
+    const admin = x.tokens.admin;
+    const { exam, examClassId } = await publishedClass6(h, x);
+    const marksheets = `/exams/${exam.id}/classes/${examClassId}/marksheets`;
+    const issue = async (body: object) =>
+      (await call(admin, 'post', marksheets, body).expect(200)).body as MarksheetIssueResult;
+    const designs = async () =>
+      (await call(admin, 'get', '/exams/marksheets/designs').expect(200))
+        .body as DocumentTemplateItem[];
+    const saved = () =>
+      withTenant(h.prisma, x.tenantId, (tx) =>
+        tx.documentTemplate.findMany({ where: { kind: 'MARKSHEET' } }),
+      );
+
+    await switchModule(x.tenantId, 'DOCUMENTS', false);
+    expect(await modulesOf(admin)).not.toContain('DOCUMENTS');
+    // The designs, read under exams (MK-2): none saved yet. OWNER and ADMIN only.
+    expect(await designs()).toEqual([]);
+    await call(x.tokens.owner, 'get', '/exams/marksheets/designs').expect(200);
+    await call(x.tokens.teacher, 'get', '/exams/marksheets/designs').expect(403);
+    // Editing designs and the register stay DOCUMENTS (MK-5).
+    await expectOff(admin, [
+      ['get', '/documents/templates?kind=MARKSHEET'],
+      ['post', '/documents/templates', { presetKey: 'marksheet-header-bn' }],
+      ['get', '/documents/issued?kind=MARKSHEET'],
+    ]);
+
+    // No design saved and no templateId (MK-3): the standard design is saved through the
+    // templates' own create (version 1, audited), made the default, and the issue uses it.
+    const first = await issue({ sectionId: x.sections.six, replace: false });
+    expect(first.issued).toHaveLength(3);
+    const [design, ...more] = await saved();
+    expect(more).toEqual([]);
+    expect(design).toMatchObject({
+      sourcePresetKey: 'marksheet-header-bn',
+      locale: 'bn',
+      page: 'A4',
+      orientation: 'PORTRAIT',
+      isDefault: true,
+      version: 1,
+      archivedAt: null,
+    });
+    expect(first.template).toMatchObject({ id: design!.id, version: 1, kind: 'MARKSHEET' });
+    const history = await withTenant(h.prisma, x.tenantId, async (tx) => ({
+      versions: await tx.documentTemplateVersion.count({ where: { templateId: design!.id } }),
+      // One transaction, one timestamp: in the order of their actions (CREATE, then UPDATE).
+      audits: (
+        await tx.auditLog.findMany({
+          where: { entity: 'document_template', entityId: design!.id },
+          orderBy: { action: 'asc' },
+        })
+      ).map((a) => [a.action, a.newValues]),
+    }));
+    expect(history.versions).toBe(1);
+    expect(history.audits).toEqual([
+      ['CREATE', expect.objectContaining({ source: { preset: 'marksheet-header-bn' } })],
+      ['UPDATE', { isDefault: true }],
+    ]);
+    expect((await designs()).map((d) => [d.id, d.isDefault])).toEqual([[design!.id, true]]);
+
+    // A second issue uses it: no second design.
+    const second = await issue({ sectionId: x.sections.sixB, replace: false });
+    expect(second.issued).toHaveLength(1);
+    expect(second.template.id).toBe(design!.id);
+    // Without the register's reissue (DOCUMENTS), "replace" issues a marksheet again (MK-5).
+    const again = await issue({ sectionId: x.sections.six, replace: true });
+    expect(again.replaced).toHaveLength(3);
+    expect(again.issued).toHaveLength(3);
+    expect(again.template.id).toBe(design!.id);
+    expect(await saved()).toHaveLength(1);
+
+    // EXAMS off: the designs and the issue refuse, DOCUMENTS or not.
+    await switchModule(x.tenantId, 'EXAMS', false);
+    await expectOff(admin, [
+      ['get', '/exams/marksheets/designs'],
+      ['post', marksheets, { replace: false }],
+    ]);
+    await switchModule(x.tenantId, 'DOCUMENTS', true);
+    await expectOff(admin, [
+      ['get', '/exams/marksheets/designs'],
+      ['post', marksheets, { replace: false }],
+    ]);
   });
 
   it('ONLINE_PAYMENTS: off refuses every online-payment route and hides the dashboard’s count and the guardian’s button; money paid at the gateway still posts', async () => {
