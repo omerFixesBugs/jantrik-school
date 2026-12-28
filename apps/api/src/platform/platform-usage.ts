@@ -9,9 +9,12 @@ import {
   Req,
 } from '@nestjs/common';
 import {
+  platformModulePricesSchema,
+  platformMonthlyMinimumSchema,
   platformSettingsSchema,
   platformUsageQuerySchema,
   todayIn,
+  type PlatformModulePrice,
   type PlatformSettings,
   type PlatformSmsTotals,
   type PlatformUsage,
@@ -25,6 +28,12 @@ import { PlatformDb, platformDbError } from './platform-db.js';
 
 class UsageQueryDto extends zodDto(platformUsageQuerySchema) {}
 class SettingsDto extends zodDto(platformSettingsSchema) {}
+class ModulePricesDto extends zodDto(platformModulePricesSchema) {}
+class MonthlyMinimumDto extends zodDto(platformMonthlyMinimumSchema) {}
+
+interface RawSettings extends Omit<PlatformSettings, 'modulePrices'> {
+  modulePrices: PlatformModulePrice[];
+}
 
 interface RawUsage {
   month: string;
@@ -52,7 +61,8 @@ interface UsageRow {
 /**
  * What the platform costs to run (part 4): SMS sent by institutes and as login codes, at the
  * rate each was sent at, per month and per institute. Counts and costs only, never an SMS text or
- * a phone number. The rate itself is a platform setting (audited).
+ * a phone number. The rate itself is a platform setting (audited), as are the list price of every
+ * module and the monthly minimum (self-serve step 2b, SS-2b.1, SS-2b.2).
  */
 @Injectable()
 export class PlatformUsageService {
@@ -95,12 +105,38 @@ export class PlatformUsageService {
   }
 
   async settings(): Promise<PlatformSettings> {
-    const [row] = await this.db.tx.$queryRaw<
-      { v: { smsCostPerSegmentPaisa: number; updatedAt: string; updatedBy: string | null } }[]
-    >`SELECT platform_get_settings() AS v`;
+    const [row] = await this.db.tx.$queryRaw<{ v: RawSettings | null }[]>`
+      SELECT platform_get_settings() AS v`;
     const v = row?.v;
     if (!v) throw new InternalServerErrorException('The platform settings row is missing');
-    return { ...v, updatedAt: new Date(v.updatedAt).toISOString() };
+    return {
+      ...v,
+      updatedAt: new Date(v.updatedAt).toISOString(),
+      modulePrices: v.modulePrices.map((p) => ({
+        ...p,
+        updatedAt: p.updatedAt ? new Date(p.updatedAt).toISOString() : null,
+      })),
+    };
+  }
+
+  /** List prices (SS-2b.1): any modules at once; only a change is written and audited. */
+  async setModulePrices(
+    prices: z.output<typeof platformModulePricesSchema>['prices'],
+    ip: string,
+  ): Promise<PlatformSettings> {
+    await this.db.tx.$executeRaw`
+      SELECT platform_set_module_prices(${JSON.stringify(prices)}::jsonb, ${ip})`.catch(
+      platformDbError,
+    );
+    return this.settings();
+  }
+
+  /** The list's monthly minimum (SS-2b.2), audited. */
+  async setMonthlyMinimum(paisa: number, ip: string): Promise<PlatformSettings> {
+    await this.db.tx.$executeRaw`SELECT platform_set_monthly_minimum(${paisa}::int, ${ip})`.catch(
+      platformDbError,
+    );
+    return this.settings();
   }
 
   async setSmsCost(paisa: number, ip: string): Promise<PlatformSettings> {
@@ -129,5 +165,20 @@ export class PlatformUsageController {
   @Put('settings')
   setSettings(@Body() dto: SettingsDto, @Req() req: Request): Promise<PlatformSettings> {
     return this.usage.setSmsCost(dto.smsCostPerSegmentPaisa, req.ip ?? 'unknown');
+  }
+
+  /** The list price of any modules (self-serve step 2b, SS-2b.1). */
+  @Put('settings/module-prices')
+  setModulePrices(@Body() dto: ModulePricesDto, @Req() req: Request): Promise<PlatformSettings> {
+    return this.usage.setModulePrices(dto.prices, req.ip ?? 'unknown');
+  }
+
+  /** The list's monthly minimum (SS-2b.2). */
+  @Put('settings/monthly-minimum')
+  setMonthlyMinimum(
+    @Body() dto: MonthlyMinimumDto,
+    @Req() req: Request,
+  ): Promise<PlatformSettings> {
+    return this.usage.setMonthlyMinimum(dto.monthlyMinimumPaisa, req.ip ?? 'unknown');
   }
 }
