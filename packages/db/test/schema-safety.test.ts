@@ -844,6 +844,13 @@ describe('schema safety net', () => {
     'platform_audit_login_failure',
     'platform_session_admin',
   ];
+  // Self-serve step 3 (SS-3.4): the system functions act for no admin (sign-up, the trial and
+  // invoice jobs), so they need no session either. Each does one fixed thing and takes no price,
+  // status or module list from its caller; each is pinned here with its parameters, as
+  // pg_get_function_arguments prints them. A later step adds its own (SS-3.7).
+  const SYSTEM_PLATFORM: Record<string, string> = {
+    platform_system_generate_invoices: '',
+  };
 
   it('every platform function is owned by jantrik_platform and (after login) needs a session', async () => {
     const rows = await app.$queryRaw<
@@ -860,9 +867,69 @@ describe('schema safety net', () => {
     expect(rows.filter((r) => r.owner !== 'jantrik_platform')).toEqual([]);
     expect(rows.filter((r) => !r.temp_last)).toEqual([]);
     const needSession = rows.filter(
-      (r) => r.fn !== 'app_current_platform_admin_id' && !PRE_SESSION_PLATFORM.includes(r.fn),
+      (r) =>
+        r.fn !== 'app_current_platform_admin_id' &&
+        !PRE_SESSION_PLATFORM.includes(r.fn) &&
+        !(r.fn in SYSTEM_PLATFORM),
     );
     expect(needSession.filter((r) => !r.scoped)).toEqual([]);
+  });
+
+  // By name, so a platform_system_* function cannot slip past "needs a session" unlisted, and the
+  // list holds nothing else; and by what each is: a definer owned by jantrik_platform, pinned, run
+  // by the platform login only, never asking for a session, with exactly its parameters.
+  it('the system functions are exactly SYSTEM_PLATFORM: definers of jantrik_platform, for the platform login only, with no session', async () => {
+    const rows = await app.$queryRaw<
+      {
+        fn: string;
+        definer: boolean;
+        owner: string;
+        temp_last: boolean;
+        args: string;
+        runners: string[];
+        public_exec: boolean;
+        session: boolean;
+      }[]
+    >`
+      SELECT p.proname::text AS fn, p.prosecdef AS definer, r.rolname::text AS owner,
+             'search_path=pg_catalog, public, pg_temp' = ANY(p.proconfig) AS temp_last,
+             pg_get_function_arguments(p.oid) AS args,
+             ARRAY(SELECT l FROM unnest(${RUNTIME_LOGINS}::text[]) AS l
+                   WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners,
+             COALESCE(EXISTS (SELECT 1 FROM aclexplode(p.proacl) a
+                              WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'), true)
+               AS public_exec,
+             p.prosrc LIKE '%app_current_platform_admin_id%' AS session
+      FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+      WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'platform\\_system\\_%'
+      ORDER BY 1`;
+    expect(rows).toEqual(
+      Object.entries(SYSTEM_PLATFORM)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([fn, args]) => ({
+          fn,
+          definer: true,
+          owner: 'jantrik_platform',
+          temp_last: true,
+          args,
+          runners: ['jantrik_platform_app'],
+          public_exec: false,
+          session: false,
+        })),
+    );
+    // The billing SQL they share with the button (SS-3.2) runs as its caller: no definer, pinned,
+    // and only jantrik_platform (inside those functions) may run it; no runtime login.
+    const [helper] = await app.$queryRaw<
+      { definer: boolean; temp_last: boolean; runners: string[]; platform: boolean }[]
+    >`
+      SELECT p.prosecdef AS definer,
+             'search_path=pg_catalog, public, pg_temp' = ANY(p.proconfig) AS temp_last,
+             ARRAY(SELECT l FROM unnest(${RUNTIME_LOGINS}::text[]) AS l
+                   WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners,
+             has_function_privilege('jantrik_platform', p.oid, 'EXECUTE') AS platform
+      FROM pg_proc p
+      WHERE p.oid = 'generate_invoices(date, date, text, uuid, platform_actor, text)'::regprocedure`;
+    expect(helper).toEqual({ definer: false, temp_last: true, runners: [], platform: true });
   });
 
   // Phase 2 item 7b (Tier C): the support and trial-request functions are platform functions like

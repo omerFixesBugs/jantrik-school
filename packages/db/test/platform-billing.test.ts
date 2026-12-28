@@ -31,6 +31,7 @@ import {
 // No price is written in code: these are the tests' own.
 
 const DENIED = /permission denied/i;
+const ROLLBACK = new Error('rolled back on purpose');
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 /**
  * The first day of the month `delta` months from this month in Asia/Dhaka, as the platform
@@ -1175,5 +1176,264 @@ describe('platform billing', () => {
     const res = await generate(month(-2));
     expect(res.skipped['noPackage']).toBeGreaterThanOrEqual(1);
     expect(await invoicesOf(t.id)).toEqual([]);
+  });
+
+  // ─────────────────────────── The system run (self-serve step 3) ───────────────────────────
+  // SS-3.2, SS-3.3: platform_system_generate_invoices() is the button's billing as SYSTEM: this
+  // month in Asia/Dhaka, issued today, cause MONTHLY_INVOICES, with no session. These tests are
+  // the file's only runs of this month: no other test invoices it.
+
+  /** One platform transaction, always rolled back; returns what `fn` returned. */
+  const rolledBack = async <T>(client: PrismaClient, fn: (tx: TenantTx) => Promise<T>) => {
+    let result: { value: T } | undefined;
+    await client
+      .$transaction(async (tx) => {
+        result = { value: await fn(tx as unknown as TenantTx) };
+        throw ROLLBACK;
+      })
+      .catch((error: unknown) => {
+        if (error !== ROLLBACK) throw error;
+      });
+    return result!.value;
+  };
+  /** The system run as the platform module makes it: its own transaction, no platform session. */
+  const systemIn = async (tx: TenantTx) => {
+    const [row] = await tx.$queryRaw<{ v: { created: number; skipped: Record<string, number> } }[]>`
+      SELECT platform_system_generate_invoices() AS v`;
+    return row!.v;
+  };
+  const systemRun = () => platform.$transaction((tx) => systemIn(tx as unknown as TenantTx));
+  /** An institute's invoices of `m` as the platform reads them (a session's transaction). */
+  const invoicesIn = async (tx: TenantTx, tenantId: string, m: string) => {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM platform_list_invoices(${tenantId}::uuid, NULL, NULL, ${m}::date, 0, 10)`;
+    const out: Record<string, unknown>[] = [];
+    for (const r of rows) {
+      const [row] = await tx.$queryRaw<{ v: Record<string, unknown> }[]>`
+        SELECT platform_get_invoice(${r.id}::uuid) AS v`;
+      // Everything an invoice says but its own id.
+      const { id: _id, ...rest } = row!.v;
+      out.push(rest);
+    }
+    return out;
+  };
+
+  it('the system run bills exactly what the admin’s button bills, for every pricing, issued today', async () => {
+    const thisMonth = month(0);
+    // Per student below its minimum (a MINIMUM line); flat; yearly with a discount; a package
+    // with a module outside it; a module on whose required module is off; and two not due.
+    const minimum = await school({ modules: ['ATTENDANCE'], students: 3 });
+    await setPlan(minimum.id, { minimum: 10_000 });
+    const flat = await school({ students: 2 });
+    await setPlan(flat.id, { pricing: 'FLAT', flat: 25_000 });
+    const yearly = await school({ modules: ['ATTENDANCE', 'FEES'], students: 2 });
+    await setPlan(yearly.id, { cycle: 'YEARLY', discount: 10 });
+    const pkg = await listPackage({
+      modules: ['ATTENDANCE'],
+      bands: [
+        { upToStudents: 1, pricePaisa: 2000 },
+        { upToStudents: null, pricePaisa: 5000 },
+      ],
+    });
+    const onPkg = await school({ modules: ['ATTENDANCE', 'FEES'], students: 2 });
+    await onPackage(onPkg.id, pkg);
+    const needs = await school({ modules: ['ONLINE_PAYMENTS'], students: 1 });
+    await setPlan(needs.id, { prices: { ONLINE_PAYMENTS: 400 } });
+    const trial = await school({ status: 'TRIAL', students: 1 });
+    await setPlan(trial.id);
+    const later = await school({ students: 1 });
+    await setPlan(later.id, { billingStartsOn: month(1) });
+    const all = [minimum, flat, yearly, onPkg, needs, trial, later].map((t) => t.id);
+
+    // The button's run, rolled back, then the system run, kept.
+    const byAdmin = await rolledBack(platform, async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.platform_session', ${session.tokenHash}, true)`;
+      await tx.$queryRaw`SELECT platform_generate_invoices(${thisMonth}::date, NULL, '127.0.0.1')`;
+      const out: Record<string, unknown>[][] = [];
+      for (const id of all) out.push(await invoicesIn(tx, id, thisMonth));
+      return out;
+    });
+    await systemRun();
+    const bySystem = await asPlatform(async (tx) => {
+      const out: Record<string, unknown>[][] = [];
+      for (const id of all) out.push(await invoicesIn(tx, id, thisMonth));
+      return out;
+    });
+
+    expect(bySystem).toEqual(byAdmin);
+    expect(bySystem.map((list) => list.length)).toEqual([1, 1, 1, 1, 1, 0, 0]);
+    const today = todayIn('Asia/Dhaka');
+    for (const [inv] of bySystem.slice(0, 5)) {
+      expect(inv).toMatchObject({ periodStart: thisMonth, issuedOn: today, status: 'ISSUED' });
+    }
+    // What each pricing came to (the button's rules, SS-2b.6, SS-2c.6).
+    const [[m], [f], [y], [k], [n]] = bySystem as { totalPaisa: number; lines: unknown[] }[][];
+    expect(m!.totalPaisa).toBe(10_000); // 3 × (৳10 + ৳5) = ৳45, up to the ৳100 minimum
+    expect(f!.totalPaisa).toBe(25_000);
+    expect(y!.totalPaisa).toBe(Math.round(12 * 2 * (1000 + 500 + 700) * 0.9));
+    expect(k!.totalPaisa).toBe(5000 + 2 * 700); // the open band, plus FEES outside the package
+    expect(n!.totalPaisa).toBe(1000); // CORE only: ONLINE_PAYMENTS needs FEES
+  });
+
+  it('the system run and the button are idempotent with each other: neither invoices a month twice', async () => {
+    const thisMonth = month(0);
+    const first = await school({ modules: ['ATTENDANCE'], students: 2 });
+    await setPlan(first.id);
+    await systemRun();
+    expect((await systemRun()).skipped['exists']).toBeGreaterThanOrEqual(1); // a second run
+    expect((await generate(thisMonth)).skipped['exists']).toBeGreaterThanOrEqual(1); // the button
+    const [one, ...none] = await invoicesOf(first.id);
+    expect(none).toEqual([]);
+    expect(iso(one!.periodStart)).toBe(thisMonth);
+
+    // The other way round: the button first, then the system run.
+    const second = await school({ modules: ['ATTENDANCE'], students: 2 });
+    await setPlan(second.id);
+    await generate(thisMonth);
+    await systemRun();
+    expect(await invoicesOf(second.id)).toHaveLength(1);
+    const issued = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: { in: [first.id, second.id] }, action: 'INVOICE_ISSUE' },
+    });
+    expect(issued.map((l) => [l.targetTenantId, l.actor]).sort()).toEqual(
+      [
+        [first.id, 'SYSTEM'],
+        [second.id, 'ADMIN'],
+      ].sort(),
+    );
+    // The button's rows are as before step 3: the admin, the ip, no cause; the institute's own row
+    // names the admin.
+    const admin = issued.find((l) => l.actor === 'ADMIN')!;
+    expect(admin).toMatchObject({ adminId: session.adminId, ip: '127.0.0.1' });
+    expect(admin.details).not.toHaveProperty('cause');
+    const own = await withTenant(app, second.id, (tx) =>
+      tx.auditLog.findMany({ where: { entity: 'platform_invoice' } }),
+    );
+    expect(own.map((l) => l.newValues)).toEqual([
+      {
+        periodStart: thisMonth,
+        totalPaisa: 3000,
+        issuedOn: todayIn('Asia/Dhaka'),
+        via: 'platform',
+        platformAdminId: session.adminId,
+      },
+    ]);
+  });
+
+  it('a system run’s audit: SYSTEM, no admin, no ip, cause MONTHLY_INVOICES; the institute’s row says via system', async () => {
+    const thisMonth = month(0);
+    const since = new Date(Date.now() - 1000);
+    const t = await school({ modules: ['ATTENDANCE'], students: 1 });
+    await setPlan(t.id);
+    const res = await systemRun();
+    expect(res.created).toBeGreaterThanOrEqual(1);
+    const today = todayIn('Asia/Dhaka');
+    const issue = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: t.id, action: 'INVOICE_ISSUE' },
+    });
+    expect(issue).toEqual([
+      expect.objectContaining({
+        actor: 'SYSTEM',
+        adminId: null,
+        ip: null,
+        entity: 'platform_invoice',
+        details: {
+          periodStart: thisMonth,
+          totalPaisa: 1500,
+          issuedOn: today,
+          activeStudents: 1,
+          cause: 'MONTHLY_INVOICES',
+        },
+      }),
+    ]);
+    // The run's own row: the month, no date given (today in each institute's timezone), the counts.
+    const runs = await owner.platformAuditLog.findMany({
+      where: { action: 'INVOICES_GENERATE', actor: 'SYSTEM', createdAt: { gte: since } },
+    });
+    expect(runs.length).toBeGreaterThanOrEqual(1);
+    for (const r of runs) {
+      expect(r).toMatchObject({ adminId: null, ip: null, targetTenantId: null });
+      expect(r.details).toMatchObject({
+        month: thisMonth,
+        issuedOn: null,
+        cause: 'MONTHLY_INVOICES',
+      });
+    }
+    expect(
+      runs.find((r) => (r.details as { created: number }).created === res.created),
+    ).toBeDefined();
+    // The institute's own log: via system, and no admin.
+    const own = await withTenant(app, t.id, (tx) =>
+      tx.auditLog.findMany({ where: { entity: 'platform_invoice' } }),
+    );
+    expect(own).toEqual([
+      expect.objectContaining({
+        action: 'CREATE',
+        actorUserId: null,
+        newValues: { periodStart: thisMonth, totalPaisa: 1500, issuedOn: today, via: 'system' },
+      }),
+    ]);
+    // As the platform's audit page reads it.
+    const listed = await asPlatform(
+      (tx) => tx.$queryRaw<
+        { actor: string; admin_name: string | null; target_tenant_id: string }[]
+      >`
+        SELECT actor, admin_name, target_tenant_id FROM platform_list_audit(NULL, NULL, 200)
+        WHERE action = 'INVOICE_ISSUE' AND target_tenant_id = ${t.id}::uuid`,
+    );
+    expect(listed).toEqual([{ actor: 'SYSTEM', admin_name: null, target_tenant_id: t.id }]);
+  });
+
+  it('the system run needs no session, but only the platform login may run it; the button still needs one', async () => {
+    // No platform session in the transaction (rolled back: nothing kept).
+    const res = await rolledBack(platform, async (tx) => {
+      const [none] = await tx.$queryRaw<{ s: string | null }[]>`
+        SELECT current_setting('app.platform_session', true) AS s`;
+      expect(none!.s ?? '').toBe('');
+      return systemIn(tx);
+    });
+    expect(res).toEqual({ created: expect.any(Number), skipped: expect.any(Object) });
+    // The rest of the API (jantrik_app) cannot run it, nor the helper behind both.
+    await expect(app.$queryRaw`SELECT platform_system_generate_invoices()`).rejects.toThrow(DENIED);
+    const helper = (client: PrismaClient) =>
+      client.$queryRaw`SELECT generate_invoices(${month(0)}::date, NULL, NULL, NULL, 'SYSTEM',
+        'MONTHLY_INVOICES')`;
+    await expect(helper(app)).rejects.toThrow(DENIED);
+    await expect(helper(platform)).rejects.toThrow(DENIED);
+    // The button refuses without a session, this month too.
+    await expect(
+      platform.$queryRaw`SELECT platform_generate_invoices(${month(0)}::date, NULL, NULL)`,
+    ).rejects.toThrow(/platform session required/);
+  });
+
+  it('the helper runs only for jantrik_platform, and refuses an actor that does not fit', async () => {
+    const [grants] = await owner.$queryRaw<{ who: string[] }[]>`
+      SELECT ARRAY(SELECT r FROM unnest(ARRAY['public', 'jantrik_app', 'jantrik_platform',
+                                              'jantrik_platform_app', 'jantrik_login_app',
+                                              'jantrik_ingest_app']) AS r
+                   WHERE has_function_privilege(r,
+                     'generate_invoices(date, date, text, uuid, platform_actor, text)', 'EXECUTE')
+                   ORDER BY 1) AS who`;
+    expect(grants!.who).toEqual(['jantrik_platform']);
+    // As its owner (the migration's role), rolled back: refused before anything is read.
+    const admin = session.adminId;
+    for (const [adminId, actor, ip, cause] of [
+      [null, 'ADMIN', '127.0.0.1', null], // ADMIN without an admin
+      [admin, 'ADMIN', '127.0.0.1', 'MONTHLY_INVOICES'], // ADMIN with a cause
+      [admin, 'SYSTEM', null, 'MONTHLY_INVOICES'], // SYSTEM with an admin
+      [null, 'SYSTEM', '127.0.0.1', 'MONTHLY_INVOICES'], // SYSTEM with an ip
+      [null, 'SYSTEM', null, null], // SYSTEM without a cause
+      [admin, 'CLI', null, null], // not an actor of the billing
+    ] as const) {
+      await expect(
+        rolledBack(
+          owner,
+          (tx) =>
+            tx.$queryRaw`SELECT generate_invoices(${month(0)}::date, NULL, ${ip}, ${adminId}::uuid,
+            ${actor}::platform_actor, ${cause})`,
+        ),
+        `${actor} ${adminId ? 'admin' : '-'} ${ip ?? '-'} ${cause ?? '-'}`,
+      ).rejects.toThrow(/PLATFORM_BAD_ACTOR/);
+    }
   });
 });
