@@ -367,6 +367,29 @@ describe('platform billing', () => {
     expect(inv!.totalPaisa).toBe(32_400);
   });
 
+  it('yearly with an unbilled module: neither its line nor the minimum counts it, 12 months over', async () => {
+    // 1 student: CORE ৳10 a month, and ONLINE_PAYMENTS ৳50 on without FEES (not billed). The
+    // minimum ৳30 adds ৳20 a month. A year: 120 + 240 = ৳360, minus 10% = ৳324, as without it.
+    const t = await school({ modules: ['ONLINE_PAYMENTS'], students: 1 });
+    await setPlan(t.id, {
+      attendance: 0,
+      fees: 700,
+      prices: { ONLINE_PAYMENTS: 5000 },
+      minimum: 3000,
+      cycle: 'YEARLY',
+      discount: 10,
+      billingStartsOn: month(-4),
+    });
+    await generate(month(-4));
+    const [inv] = await invoicesOf(t.id);
+    expect(inv!.lines.map((l) => [nameOf(l), l.unitPaisa, l.months, l.amountPaisa])).toEqual([
+      ['CORE', 1000, 12, 12_000],
+      ['MINIMUM', 2000, 12, 24_000],
+      ['DISCOUNT', 0, 12, -3600],
+    ]);
+    expect(inv!.totalPaisa).toBe(32_400);
+  });
+
   it('the old price columns are not read: rows only (SS-2b.4)', async () => {
     const t = await school({ modules: ['ATTENDANCE'], students: 1 });
     await setPlan(t.id);
