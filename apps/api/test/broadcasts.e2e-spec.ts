@@ -568,9 +568,16 @@ describe('SMS broadcasts', () => {
   });
 
   it('SS-2a.6: with NOTICES off a due broadcast sends nothing and waits; still off 3 hours later, it expires', async () => {
-    const p = platform(h, await platformAdminCookie(h));
+    const admins = platform(h, await platformAdminCookie(h));
     const notices = (enabled: boolean) =>
-      p.put(`/platform/institutes/${tenantId}/modules/NOTICES`).send({ enabled }).expect(200);
+      admins.put(`/platform/institutes/${tenantId}/modules/NOTICES`).send({ enabled }).expect(200);
+    // From the database: with NOTICES off the broadcast routes answer 403 (SS-2a.1).
+    const rowStatus = async (id: string) =>
+      (
+        await withTenant(h.prisma, tenantId, (tx) =>
+          tx.smsBroadcast.findUniqueOrThrow({ where: { id }, select: { status: true } }),
+        )
+      ).status;
     clock.set(dhaka('2026-11-27T09:00:00'));
     const back = await create({ body: 'Module back on', recipients: 'STAFF' });
     const gone = await create({ body: 'Module stays off', recipients: 'STAFF' });
@@ -589,7 +596,7 @@ describe('SMS broadcasts', () => {
         const waiting = await processor().send({ tenantId, broadcastId: b.id });
         expect(waiting.kind, b.id).toBe('LATER');
         expect(await logsOf(b.id)).toEqual([]);
-        expect(await statusOf(b.id)).toBe('SCHEDULED');
+        expect(await rowStatus(b.id)).toBe('SCHEDULED');
       }
       // Still off more than 3 hours after its time: expired, never sent.
       clock.set(dhaka('2026-11-27T13:05:00'));
@@ -597,6 +604,7 @@ describe('SMS broadcasts', () => {
         kind: 'EXPIRED',
       });
       expect(await logsOf(gone.id)).toEqual([]);
+      expect(await rowStatus(gone.id)).toBe('EXPIRED');
     } finally {
       await notices(true);
     }

@@ -610,8 +610,9 @@ export class BroadcastsService implements OnModuleInit {
 
   /**
    * The send job's transaction (acting as the scheduling admin): the row under FOR UPDATE; stop
-   * unless SCHEDULED; cancel when the admin lost the role (S19); wait out quiet hours (and an
-   * early run); resolve the audience now; queue every SMS or none (S18).
+   * unless SCHEDULED; cancel when the admin lost the role (S19); wait while NOTICES is off
+   * (SS-2a.6); wait out quiet hours (and an early run); resolve the audience now; queue every SMS
+   * or none (S18).
    */
   async sendDue(
     id: string,
