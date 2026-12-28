@@ -236,6 +236,31 @@ describe('platform packages', () => {
     );
   });
 
+  it('a whole number written with a fraction (5.0) is that number, made and edited', async () => {
+    // JSON as a client may send it (JSON.stringify would drop the ".0"): accepted as whole, so it
+    // is stored as one, never a 500.
+    const bands = '[{"upToStudents": 5.0, "pricePaisa": 100.0}, {"upToStudents": null, "pricePaisa": 200.00}]';
+    const stored = await rolledBack(async (tx) => {
+      const [row] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT platform_create_package('ক', ${`Fraction ${randomUUID().slice(0, 6)}`},
+          '[]'::jsonb, ${bands}::jsonb, false, NULL)::text AS id`;
+      const made = (await list(tx)).find((p) => p.id === row!.id)!;
+      await tx.$executeRaw`SELECT platform_update_package(${made.id}::uuid, ${made.nameBn},
+        ${made.nameEn}, '["FEES"]'::jsonb,
+        '[{"upToStudents": 7.0, "pricePaisa": 300.0}, {"upToStudents": null, "pricePaisa": 400.0}]'::jsonb,
+        false, ${made.updatedAt}::timestamptz, NULL)`;
+      return { made, edited: (await list(tx)).find((p) => p.id === row!.id)! };
+    });
+    expect(stored.made.bands).toEqual([
+      { upToStudents: 5, pricePaisa: 100 },
+      { upToStudents: null, pricePaisa: 200 },
+    ]);
+    expect(stored.edited.bands).toEqual([
+      { upToStudents: 7, pricePaisa: 300 },
+      { upToStudents: null, pricePaisa: 400 },
+    ]);
+  });
+
   it('valid names and modules only: never CORE, no duplicate or unknown key', async () => {
     for (const input of [
       { nameBn: '' },

@@ -165,8 +165,11 @@ BEGIN
   VALUES (v_id, btrim(p_name_bn), btrim(p_name_en), public.package_modules_of(p_modules),
           p_on_sale, (SELECT coalesce(max(sort_order) + 1, 0) FROM public.platform_packages),
           now(), v_admin);
+  -- Through numeric: package_input_ok accepts a whole number written as 5.0, which int's input
+  -- refuses (22P02, the review of 2c).
   INSERT INTO public.platform_package_bands (id, package_id, up_to_students, price_paisa)
-  SELECT gen_random_uuid(), v_id, (b ->> 'upToStudents')::int, (b ->> 'pricePaisa')::int
+  SELECT gen_random_uuid(), v_id, (b ->> 'upToStudents')::numeric::int,
+         (b ->> 'pricePaisa')::numeric::int
   FROM jsonb_array_elements(p_bands) b;
   INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, entity, entity_id, details,
                                           ip)
@@ -202,8 +205,9 @@ BEGIN
   v_new := jsonb_build_object(
     'name_bn', btrim(p_name_bn), 'name_en', btrim(p_name_en),
     'modules', to_jsonb(public.package_modules_of(p_modules)), 'on_sale', p_on_sale,
-    'bands', (SELECT jsonb_agg(jsonb_build_object('up_to_students', (b ->> 'upToStudents')::int,
-                                                  'price_paisa', (b ->> 'pricePaisa')::int)
+    'bands', (SELECT jsonb_agg(jsonb_build_object(
+                                 'up_to_students', (b ->> 'upToStudents')::numeric::int,
+                                 'price_paisa', (b ->> 'pricePaisa')::numeric::int)
                                ORDER BY n)
               FROM jsonb_array_elements(p_bands) WITH ORDINALITY AS x (b, n)));
   IF v_new = v_old THEN RETURN; END IF;
@@ -215,7 +219,8 @@ BEGIN
   IF v_new -> 'bands' <> v_old -> 'bands' THEN
     DELETE FROM public.platform_package_bands WHERE package_id = p_id;
     INSERT INTO public.platform_package_bands (id, package_id, up_to_students, price_paisa)
-    SELECT gen_random_uuid(), p_id, (b ->> 'upToStudents')::int, (b ->> 'pricePaisa')::int
+    SELECT gen_random_uuid(), p_id, (b ->> 'upToStudents')::numeric::int,
+           (b ->> 'pricePaisa')::numeric::int
     FROM jsonb_array_elements(p_bands) b;
   END IF;
   INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, entity, entity_id, details,
