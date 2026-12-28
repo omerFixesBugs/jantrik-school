@@ -932,6 +932,24 @@ describe('schema safety net', () => {
     expect(helper).toEqual({ definer: false, temp_last: true, runners: [], platform: true });
   });
 
+  // The review of #212: only convention keeps other functions off the billing helper. Any
+  // function jantrik_platform owns may run it, with any actor it likes, so its callers are pinned
+  // here by what their bodies say (any schema, any case, quoted or not; the helper's own body is
+  // left out). A third caller fails until it is added here, in a reviewed migration.
+  it('only platform_generate_invoices and platform_system_generate_invoices call the billing helper', async () => {
+    const callers = await app.$queryRaw<{ fn: string }[]>`
+      SELECT n.nspname || '.' || p.proname AS fn
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+        AND p.prosrc ~* '\\mgenerate_invoices"?\\s*\\('
+        AND p.oid <> 'generate_invoices(date, date, text, uuid, platform_actor, text)'::regprocedure
+      ORDER BY 1`;
+    expect(callers.map((r) => r.fn)).toEqual([
+      'public.platform_generate_invoices',
+      'public.platform_system_generate_invoices',
+    ]);
+  });
+
   // Phase 2 item 7b (Tier C): the support and trial-request functions are platform functions like
   // the others (so the checks above and below cover them); pinned here by name, so a later
   // migration cannot drop one into another owner or past the session check unnoticed.
