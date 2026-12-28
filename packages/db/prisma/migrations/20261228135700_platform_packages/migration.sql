@@ -7,8 +7,9 @@
 --     in module_key's order. Invoker helpers (no table read), EXECUTE for jantrik_platform only, as
 --     module_needs().
 --   * platform_list_packages, platform_create_package, platform_update_package and
---     platform_order_packages (SS-2c.1 to SS-2c.3): the list, audited as PACKAGE_CREATE,
---     PACKAGE_UPDATE (the old and new values; nothing changed, nothing written) and PACKAGE_ORDER.
+--     platform_move_package (SS-2c.1 to SS-2c.3): the list, audited as PACKAGE_CREATE,
+--     PACKAGE_UPDATE (the old and new values; nothing changed, nothing written) and PACKAGE_ORDER
+--     (one place up or down).
 --   * platform_set_plan and platform_register_institute (SS-2c.4): + the package (`p_package_id`,
 --     `p_package_seen_at`). New signatures: the old overloads are dropped first, by their owner.
 --     The package is copied in SQL from the list, never from the request.
@@ -221,33 +222,38 @@ BEGIN
           jsonb_build_object('before', v_old, 'after', v_new), p_ip);
 END $$;
 
--- The list's order (SS-2c.3): every package exactly once, first to last. Audited as PACKAGE_ORDER
--- with the old and new order; the same order: nothing written. A package's updatedAt stays (an
--- edit open meanwhile is not made stale by a move).
-CREATE FUNCTION platform_order_packages(p_ids uuid[], p_ip text) RETURNS void
+-- The list's order (SS-2c.3): a package moves one place up or down. The places are renumbered
+-- 0, 1, 2… in the list's order (two packages made at once may share one). Audited as PACKAGE_ORDER
+-- with its old and new place; at the top (up) or the bottom (down), nothing is written. A
+-- package's updatedAt stays: an edit open meanwhile is not made stale by a move.
+CREATE FUNCTION platform_move_package(p_id uuid, p_direction text, p_ip text) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   v_admin uuid := public.app_current_platform_admin_id();
-  v_old uuid[];
+  v_ids uuid[];
+  v_from int;
+  v_to int;
 BEGIN
-  -- Every row locked, in id order: two admins' moves apply one after the other.
-  PERFORM 1 FROM public.platform_packages ORDER BY id FOR UPDATE;
-  IF p_ids IS NULL OR array_position(p_ids, NULL) IS NOT NULL
-     OR cardinality(p_ids) <> (SELECT count(*) FROM public.platform_packages)
-     OR cardinality(p_ids) <> (SELECT count(DISTINCT x) FROM unnest(p_ids) x)
-     OR EXISTS (SELECT 1 FROM unnest(p_ids) x
-                WHERE NOT EXISTS (SELECT 1 FROM public.platform_packages p WHERE p.id = x)) THEN
+  IF p_direction IS NULL OR p_direction NOT IN ('UP', 'DOWN') THEN
     RAISE EXCEPTION 'PLATFORM_BAD_PACKAGE';
   END IF;
-  SELECT coalesce(array_agg(id ORDER BY sort_order, created_at, id), '{}') INTO v_old
+  -- Every row locked, in id order: two admins' moves apply one after the other.
+  PERFORM 1 FROM public.platform_packages ORDER BY id FOR UPDATE;
+  SELECT array_agg(id ORDER BY sort_order, created_at, id) INTO v_ids
   FROM public.platform_packages;
-  IF v_old = p_ids THEN RETURN; END IF;
+  v_from := array_position(v_ids, p_id);
+  IF v_from IS NULL THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
+  v_to := v_from + CASE WHEN p_direction = 'UP' THEN -1 ELSE 1 END;
+  IF v_to < 1 OR v_to > cardinality(v_ids) THEN RETURN; END IF;
+  v_ids[v_from] := v_ids[v_to];
+  v_ids[v_to] := p_id;
   UPDATE public.platform_packages p SET sort_order = o.n - 1
-  FROM unnest(p_ids) WITH ORDINALITY AS o (id, n)
+  FROM unnest(v_ids) WITH ORDINALITY AS o (id, n)
   WHERE p.id = o.id AND p.sort_order <> o.n - 1;
-  INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, entity, details, ip)
-  VALUES (gen_random_uuid(), v_admin, 'ADMIN', 'PACKAGE_ORDER', 'platform_packages',
-          jsonb_build_object('from', to_jsonb(v_old), 'to', to_jsonb(p_ids)), p_ip);
+  INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, entity, entity_id, details,
+                                          ip)
+  VALUES (gen_random_uuid(), v_admin, 'ADMIN', 'PACKAGE_ORDER', 'platform_package', p_id::text,
+          jsonb_build_object('from', v_from - 1, 'to', v_to - 1), p_ip);
 END $$;
 
 -- Which models an owner may choose on /billing (SS-2c.7): MODULES, PACKAGES or BOTH. Audited, as
@@ -504,7 +510,7 @@ BEGIN
     'platform_list_packages()',
     'platform_create_package(text, text, jsonb, jsonb, boolean, text)',
     'platform_update_package(uuid, text, text, jsonb, jsonb, boolean, timestamp with time zone, text)',
-    'platform_order_packages(uuid[], text)',
+    'platform_move_package(uuid, text, text)',
     'platform_set_billing_models(text, text)'
   ] LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', f);

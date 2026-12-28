@@ -144,7 +144,7 @@ ALTER TABLE "platform_invoice_lines"
 -- ─────────────────────────── The list: grants ───────────────────────────
 REVOKE ALL ON platform_packages, platform_package_bands FROM PUBLIC;
 -- Only the platform functions read and write them (platform_list_packages, platform_create_package,
--- platform_update_package, platform_order_packages; the plan's functions copy from them). A package
+-- platform_update_package, platform_move_package; the plan's functions copy from them). A package
 -- is never deleted; a package's bands are replaced whole.
 GRANT SELECT, INSERT, UPDATE ON platform_packages TO jantrik_platform;
 GRANT SELECT, INSERT, DELETE ON platform_package_bands TO jantrik_platform;

@@ -588,7 +588,7 @@ own.
   platform functions (new ones, the plan's two redefined with new signatures, the old overloads
   dropped, and `platform_generate_invoices` from 2b's definition).
 - **API:** `GET`, `POST /platform/packages`, `PUT /platform/packages/:id`,
-  `PUT /platform/packages/order` (platform session only); the plan's `PACKAGE` pricing;
+  `POST /platform/packages/:id/move` (platform session only); the plan's `PACKAGE` pricing;
   `PUT /platform/settings/billing-models`; the institute's `GET /plan/package` (OWNER, ADMIN).
 - **Web:** a "Packages" page in the platform shell; the plan form's Package choice with "Use the
   list package"; the settings' billing models; the invoice dialog's PACKAGE line; the institute
@@ -622,9 +622,9 @@ own.
   dialogs. Create, edit (names, modules, bands, on sale) and the order (up and down). Definer
   functions owned by `jantrik_platform`: `platform_list_packages`, `platform_create_package`
   (audited `PACKAGE_CREATE`, the new values), `platform_update_package` (`PACKAGE_UPDATE`, the old
-  and new values; nothing changed, nothing written) and `platform_order_packages` (`PACKAGE_ORDER`,
-  the old and new order; every package exactly once). An edit carries the `updatedAt` its form
-  loaded: a package changed meanwhile is 409 `STALE`, never overwritten.
+  and new values; nothing changed, nothing written) and `platform_move_package` (one place up or
+  down; `PACKAGE_ORDER`, its old and new place; a move leaves `updatedAt` alone). An edit carries
+  the `updatedAt` its form loaded: a package changed meanwhile is 409 `STALE`, never overwritten.
 - **SS-2c.4 An institute on a package.** Default:
   - `plan_pricing` + `PACKAGE`, beside `PER_STUDENT` and `FLAT`. The plan (both endpoints) takes
     `packageId` and `packageListUpdatedAt`, sent whichever pricing is chosen (as the prices are).
