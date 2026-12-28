@@ -73,7 +73,7 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 | ---- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
 | 1    | Demo server (part 1)                                                        | Built ([deploy-demo.md](../deploy-demo.md)); the server is the owner's | C (merged)                                                                    | nothing                                             | done         |
 | –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                  | B (merged)                                                                    | nothing                                             | done         |
-| 2    | Module keys and prices (part 4a, backlog S3)                                | Not built                                                              | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
+| 2    | Module keys and prices (part 4a, backlog S3)                                | Building 2a, 28 Dec 2026                                               | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
 | 3    | System actor (shared, below)                                                | Not built                                                              | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
 | 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | Not built                                                              | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
 | 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | Not built                                                              | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
@@ -348,6 +348,81 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
     and nothing on sale. No price is written in code (the owner, 28 Dec 2026).
 - **Built in three PRs, in this order:** 2a, the new module keys; 2b, module prices as rows and the
   monthly minimum, set by a platform admin; 2c, packages.
+
+### 4a as built: the module keys (2a)
+
+**Tier C draft (the owner merges).** The phase 2 keys' pattern (#176, phase2.md → Module keys,
+P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLINE_PAYMENTS`.
+
+- **Database:** one migration adds the four values and nothing else; a second redefines
+  `platform_set_module` from #176's definition with the four added to its list; a third, run as
+  `jantrik_platform`, switches the four on for every institute (a copy of
+  `20261222064700_module_keys_on_for_existing`). A fourth lets the public apply form see the
+  `ADMISSION` switch (SS-2a.4). No table; the RLS checklist does not apply.
+- **API:** the routes move from `@RequireModule('CORE')` (and `'FEES'`) to their keys.
+  `@RequireModule` takes several keys, all needed. `ACCESS_CACHE_GENERATION` goes to 4, as in
+  #176: the backfill cannot bump the modules cache, and a list cached before it would lock the four.
+- **Web:** nav items, page gates, `/plan` and the locked-module page; the platform's module lists.
+
+**Decisions** (the owner's go-ahead of 28 Dec 2026; pre-approved defaults):
+
+- **SS-2a.1 What moves.** Default:
+  - `ADMISSION`: cycles, applications, admission tests, merit and offers, result SMS (the three
+    controllers of `admission.module.ts`) and the public apply form. The leads stay
+    `ADMISSION_CRM`. Pages: `/admission/*` but the leads; the dashboard's "applications to
+    review" row.
+  - `NOTICES`: `/notices/*` and `/broadcasts/*`. Pages: notices, SMS broadcasts; the dashboard's
+    notices card and broadcast alerts; the sidebar's unread badge.
+  - `DOCUMENTS`: `/documents/*` (templates, print data, TC and testimonials, the register, ID
+    cards, requests) and the guardian's `/me/children/:id/document-requests`. Pages:
+    `/documents/*`, the guardian's `/children/:id/documents`; a student's documents card; the
+    guardian child card's documents line.
+  - `ONLINE_PAYMENTS`: starting a checkout and the guardian's payment pages
+    (`/me/children/:id/fees/online-payments*`), the gateway account
+    (`/fees/online-payments/account*`), the review list (`/fees/online-payments*`) and the online
+    report (`/fees/reports/online-payments*`). Pages: the fees "Online" tab, its setup tab and
+    report tab; the guardian's "Pay online" and payment page.
+- **SS-2a.2 Existing institutes notice nothing.** Default: the backfill switches all four on for
+  every institute not DELETED (only a missing row is written; audited as #176's).
+- **SS-2a.3 New institutes on `/platform/institutes/new`.** Default: the four are ticked, as they
+  were part of CORE and FEES until now. Self-serve sign-up (step 6) has its own starting sets.
+- **SS-2a.4 Public routes.** Default:
+  - With `ADMISSION` off, the apply form answers as a closed admission does: no cycle on the form,
+    and a code or a submission gets `ADMISSION_CLOSED`. The status page keeps working, as it does
+    with no cycle open. `admission_public_form` (a definer function owned by
+    `jantrik_admission`) leaves the cycles out; for that `jantrik_admission` gets SELECT on three
+    columns of `tenant_modules`, as `jantrik_ingest` has (`20261029000000_devices`). No request
+    opens an institute's transaction (P3-C stands).
+  - Document verification (`/v/<code>`) keeps working with `DOCUMENTS` off: an issued
+    certificate stays verifiable.
+  - Gateway signals (IPN, return, cancel) and the reconciliation keep working with
+    `ONLINE_PAYMENTS` off: money already paid posts. A payment sent to review waits for the module.
+- **SS-2a.5 `ONLINE_PAYMENTS` needs `FEES`.** Default: its routes require both. The platform form
+  and institute page say so next to the switch; on without FEES is allowed and does nothing.
+- **SS-2a.6 Other modules that read these hide that part.** Default, each one touched:
+  - the CRM (`ADMISSION_CRM`) needs `ADMISSION` too: its forms read admission's classes and
+    cycles, and converting makes an application. Its routes and pages require both;
+  - the website's "copy from a notice" (`POST /website/posts/from-notice/:id` needs NOTICES; the
+    picker is hidden without it);
+  - the diary's "send as SMS" link (hidden without NOTICES);
+  - exams' marksheets: issuing needs DOCUMENTS too (its designs and serials are the register's).
+    The results page hides the links, and the page shows the locked-module page;
+  - the fees summary's count of online payments to check is 0 without ONLINE_PAYMENTS (the
+    dashboard card and the fees tab badge); a guardian sees no "Pay online" and no payment in
+    progress;
+  - the dashboard's notices card, broadcast alerts and admissions row; the guardian child card's
+    documents line; a student's documents card.
+  - Unchanged: the print photos route (`POST /documents/photos`) stays CORE, as exams' printed
+    papers use it; the recycle bin (none of the four's items are binned); the exit's read-only
+    allow-list (export, password, support only); the help pages (their links open the
+    locked-module page); the website's "Apply online" box (the form says closed); jobs already
+    queued (admission SMS, a scheduled broadcast, gateway confirmations) finish.
+- **SS-2a.7 No prices yet.** Default: the four join `UNPRICED_MODULES`; 2b replaces that list with
+  price rows.
+- **SS-2a.8 Demo seed.** Default: all four on for every demo institute.
+- **SS-2a.9 Names.** Default: Admission, Documents as in the sidebar; "Notices and SMS broadcasts"
+  and "Online payments" have names of their own (one module has two sidebar items; the other has
+  none), the same on `/plan`, the locked page and the platform.
 
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 
