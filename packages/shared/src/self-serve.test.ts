@@ -3,6 +3,7 @@ import {
   MODULE_NEEDS,
   PLATFORM_MODULES,
   PLATFORM_NEW_INSTITUTE_MODULES,
+  tickNewInstituteModule,
   UNPRICED_MODULES,
 } from './platform.js';
 import {
@@ -71,8 +72,22 @@ describe('modules not in the plan', () => {
       'ADMISSION',
       'NOTICES',
       'DOCUMENTS',
-      'ONLINE_PAYMENTS',
     ]);
+  });
+
+  it('on the new-institute form, ticking FEES ticks ONLINE_PAYMENTS too; unticking removes one (SS-2a.3)', () => {
+    const start = [...PLATFORM_NEW_INSTITUTE_MODULES];
+    // The untouched form names no module that needs another it lacks.
+    for (const m of start) {
+      const needs = MODULE_NEEDS[m];
+      if (needs) expect(start).toContain(needs);
+    }
+    const fees = tickNewInstituteModule(start, 'FEES', true);
+    expect(fees).toEqual([...start, 'FEES', 'ONLINE_PAYMENTS']);
+    expect(tickNewInstituteModule(fees, 'FEES', true)).toEqual(fees);
+    expect(tickNewInstituteModule(fees, 'ONLINE_PAYMENTS', false)).toEqual([...start, 'FEES']);
+    expect(tickNewInstituteModule(fees, 'FEES', false)).toEqual([...start, 'ONLINE_PAYMENTS']);
+    expect(tickNewInstituteModule(start, 'EXAMS', true)).toEqual([...start, 'EXAMS']);
   });
 
   it('are the platform switches: every module but CORE (TRANSPORT since #165, P2-MK.5)', () => {

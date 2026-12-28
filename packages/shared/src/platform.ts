@@ -133,15 +133,28 @@ export const MODULE_NEEDS: Readonly<Partial<Record<PlatformModule, PlatformModul
 };
 /**
  * The modules a new institute on the platform's form starts with ticked (SS-2a.3): ATTENDANCE as
- * before, and the four that were part of CORE and FEES until self-serve step 2a.
+ * before, and the three that were part of CORE until self-serve step 2a. ONLINE_PAYMENTS was part
+ * of FEES, so it comes with FEES (`tickNewInstituteModule`) instead of being ticked alone.
  */
 export const PLATFORM_NEW_INSTITUTE_MODULES: readonly PlatformModule[] = [
   'ATTENDANCE',
   'ADMISSION',
   'NOTICES',
   'DOCUMENTS',
-  'ONLINE_PAYMENTS',
 ];
+/**
+ * A tick on the new-institute form (SS-2a.3): ticking FEES ticks ONLINE_PAYMENTS too, as FEES
+ * included online payments until step 2a. Unticking removes only the module itself.
+ */
+export function tickNewInstituteModule(
+  modules: readonly PlatformModule[],
+  module: PlatformModule,
+  on: boolean,
+): PlatformModule[] {
+  if (!on) return modules.filter((m) => m !== module);
+  const add: PlatformModule[] = module === 'FEES' ? ['FEES', 'ONLINE_PAYMENTS'] : [module];
+  return [...new Set([...modules, ...add])];
+}
 export const INSTITUTE_STATUS_VALUES = [
   'TRIAL',
   'ACTIVE',

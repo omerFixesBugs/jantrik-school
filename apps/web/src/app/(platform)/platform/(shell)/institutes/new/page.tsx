@@ -8,6 +8,7 @@ import {
   formatCount,
   instituteSlugSchema,
   normalizeBdPhone,
+  tickNewInstituteModule,
   type IsoDate,
   type PlatformCreateInstituteInput,
   type PlatformInstituteOptions,
@@ -237,9 +238,7 @@ export default function NewInstitutePage() {
                   type="checkbox"
                   name={`module-${m}`}
                   checked={form.modules.includes(m)}
-                  onChange={(on) =>
-                    set('modules', on ? [...form.modules, m] : form.modules.filter((x) => x !== m))
-                  }
+                  onChange={(on) => set('modules', tickNewInstituteModule(form.modules, m, on))}
                 >
                   {tModules(m)}
                 </ChoiceChip>
