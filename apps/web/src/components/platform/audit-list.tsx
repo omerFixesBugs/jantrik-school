@@ -1,9 +1,11 @@
 'use client';
 
 import {
+  BILLING_MODELS_VALUES,
   PLATFORM_MODULES,
   PRICED_MODULES,
   formatBdPhone,
+  formatCount,
   formatDate,
   formatTaka,
   formatTime,
@@ -42,6 +44,11 @@ const KNOWN_ACTIONS = new Set([
   // Self-serve step 2b: the list prices and the monthly minimum.
   'SETTINGS_MODULE_PRICES',
   'SETTINGS_MONTHLY_MINIMUM',
+  // Self-serve step 2c: the list's packages and the billing models.
+  'PACKAGE_CREATE',
+  'PACKAGE_UPDATE',
+  'PACKAGE_ORDER',
+  'SETTINGS_BILLING_MODELS',
   // Support tickets and the trial-request inbox (phase 2 item 7b).
   'SUPPORT_REPLY',
   'SUPPORT_STATUS',
@@ -50,6 +57,7 @@ const KNOWN_ACTIONS = new Set([
   'SUPPORT_SCREENSHOT_VIEW',
 ]);
 const MODULES = new Set<string>(PLATFORM_MODULES);
+const BILLING_MODELS = new Set<string>(BILLING_MODELS_VALUES);
 const PRICED = new Set<string>(PRICED_MODULES);
 const isPrices = (v: unknown): v is Record<string, number> =>
   typeof v === 'object' &&
@@ -89,6 +97,34 @@ export function AuditList({ entries }: { entries: PlatformAuditEntry[] }) {
     ) {
       const from = typeof d['from'] === 'number' ? formatTaka(d['from'], locale) : '—';
       return `${from} → ${formatTaka(d['to'], locale)}`;
+    }
+    if (e.action === 'PACKAGE_CREATE' || e.action === 'PACKAGE_UPDATE') {
+      // {after: {name_bn, name_en, …}}: the package's name as it is after the change.
+      const after = d['after'];
+      if (typeof after === 'object' && after !== null) {
+        const a = after as Record<string, unknown>;
+        const name = locale === 'bn' ? a['name_bn'] : a['name_en'];
+        if (typeof name === 'string') return name;
+      }
+    }
+    if (
+      e.action === 'PACKAGE_ORDER' &&
+      typeof d['from'] === 'number' &&
+      typeof d['to'] === 'number'
+    ) {
+      return t('auditPackageOrder', {
+        from: formatCount(d['from'] + 1, locale),
+        to: formatCount(d['to'] + 1, locale),
+      });
+    }
+    if (
+      e.action === 'SETTINGS_BILLING_MODELS' &&
+      typeof d['from'] === 'string' &&
+      typeof d['to'] === 'string' &&
+      BILLING_MODELS.has(d['from']) &&
+      BILLING_MODELS.has(d['to'])
+    ) {
+      return `${t(`billingModels_${d['from']}`)} → ${t(`billingModels_${d['to']}`)}`;
     }
     if (typeof d['module'] === 'string' && MODULES.has(d['module'])) return tModules(d['module']);
     if (typeof d['phone'] === 'string') return formatBdPhone(d['phone']);

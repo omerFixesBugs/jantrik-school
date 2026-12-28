@@ -20,6 +20,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { ChoiceChip, Field, TextField } from '@/components/form-kit';
 import { calendarDate, usePlatformError } from '@/components/platform/institute-kit';
+import { packageName, useBandText } from '@/components/platform/package-kit';
 import { MoneyField } from '@/components/platform/plan-fields';
 import { takaToPaisa } from '@/lib/platform/plan-form';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -296,15 +297,30 @@ function InvoiceLines({
 }) {
   const t = useTranslations('platformBilling');
   const tModules = useTranslations('platformInstitutes.modules');
+  const band = useBandText();
   return (
     <dl className="flex flex-col divide-y rounded-lg border text-sm" data-testid="invoice-lines">
       {inv.lines.map((l, n) => (
         <div key={n} className="flex items-baseline justify-between gap-3 px-3 py-2">
           <dt className="flex min-w-0 flex-col">
             <span className="font-medium">
-              {l.kind === 'MODULE' && l.module ? tModules(l.module) : t(`line_${l.kind}`)}
+              {l.kind === 'PACKAGE' && l.package
+                ? t('linePackage', { name: packageName(l.package, locale) })
+                : l.kind === 'MODULE' && l.module
+                  ? tModules(l.module)
+                  : t(`line_${l.kind}`)}
             </span>
-            {l.activeStudents !== null ? (
+            {l.kind === 'PACKAGE' && l.package ? (
+              // The band billed, the students counted when it was issued, the price × months.
+              <span className="text-muted-foreground" data-testid="package-line-detail">
+                {t('lineDetailPackage', {
+                  band: band(l.package.fromStudents, l.package.toStudents, locale),
+                  students: formatCount(l.activeStudents ?? 0, locale),
+                  unit: formatTaka(l.unitPaisa, locale),
+                  months: l.months,
+                })}
+              </span>
+            ) : l.activeStudents !== null ? (
               <span className="text-muted-foreground">
                 {t('lineDetail', {
                   students: formatCount(l.activeStudents, locale),

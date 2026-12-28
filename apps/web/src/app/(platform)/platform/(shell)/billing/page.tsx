@@ -33,6 +33,8 @@ const SKIP_REASONS = [
   'exists',
   'free',
   'tooLarge',
+  // Self-serve step 2c: PACKAGE pricing without a band to bill by.
+  'noPackage',
 ] as const;
 
 /** Billing: issue a month's invoices, then follow them up (payments, overdue, void). */

@@ -52,6 +52,11 @@ import {
   usePlatformError,
 } from '@/components/platform/institute-kit';
 import { ModuleNeedsWarning } from '@/components/plan/module-needs-warning';
+import {
+  PackageModulesOffWarning,
+  PackageSummary,
+  packageName,
+} from '@/components/platform/package-kit';
 import { PlanFields } from '@/components/platform/plan-fields';
 import { FormDialog } from '@/components/setup/setup-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -563,6 +568,7 @@ const enabledModules = (d: PlatformInstituteDetail): string[] =>
 function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
   const t = useTranslations('platformInstitutes');
   const tModules = useTranslations('platformInstitutes.modules');
+  const tPackages = useTranslations('platformPackages');
   const [editing, setEditing] = useState(false);
   const s = d.subscription;
   const edit = (
@@ -583,21 +589,41 @@ function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
       </SectionCard>
     );
   }
+  const pkg = s.pricing === 'PACKAGE' ? s.package : null;
+  // A package plan (SS-2c.6): its band price, plus each module outside it priced above ৳0.
+  const outside = pkg
+    ? PRICED_MODULES.filter(
+        (m) => m !== 'CORE' && !pkg.modules.some((x) => x === m) && s.modulePrices[m] > 0,
+      )
+    : [];
   const rows: [string, string][] = [
     [t('planName'), s.planName],
     [t('pricing'), t(`pricing_${s.pricing}`)],
-    ...(s.pricing === 'FLAT'
-      ? ([[t('priceFlat'), formatTaka(s.flatPaisa, locale)]] as [string, string][])
-      : ([
-          // The modules with a price (SS-2b): CORE first; all at ৳0 is said once.
-          ...(PRICED_MODULES.some((m) => s.modulePrices[m] > 0)
-            ? PRICED_MODULES.filter((m) => s.modulePrices[m] > 0).map((m) => [
+    ...(pkg
+      ? ([
+          [tPackages('package'), packageName(pkg, locale)],
+          ...(outside.length > 0
+            ? outside.map((m) => [
                 t('pricePerStudent', { module: tModules(m) }),
                 formatTaka(s.modulePrices[m], locale),
               ])
-            : [[t('modulePrices'), t('allFree')]]),
-          [t('minimum'), s.minimumPaisa > 0 ? formatTaka(s.minimumPaisa, locale) : t('noMinimum')],
-        ] as [string, string][])),
+            : [[tPackages('modulesOutside'), tPackages('noneOutside')]]),
+        ] as [string, string][])
+      : s.pricing === 'FLAT'
+        ? ([[t('priceFlat'), formatTaka(s.flatPaisa, locale)]] as [string, string][])
+        : ([
+            // The modules with a price (SS-2b): CORE first; all at ৳0 is said once.
+            ...(PRICED_MODULES.some((m) => s.modulePrices[m] > 0)
+              ? PRICED_MODULES.filter((m) => s.modulePrices[m] > 0).map((m) => [
+                  t('pricePerStudent', { module: tModules(m) }),
+                  formatTaka(s.modulePrices[m], locale),
+                ])
+              : [[t('modulePrices'), t('allFree')]]),
+            [
+              t('minimum'),
+              s.minimumPaisa > 0 ? formatTaka(s.minimumPaisa, locale) : t('noMinimum'),
+            ],
+          ] as [string, string][])),
     [
       t('cycle'),
       s.cycle === 'YEARLY'
@@ -627,6 +653,9 @@ function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
           </div>
         ))}
       </dl>
+      {pkg && <PackageSummary pkg={pkg} locale={locale} testId="plan-card-package" />}
+      {/* Setting a package switches no module (SS-2c.5). */}
+      {pkg && <PackageModulesOffWarning included={pkg.modules} enabled={enabledModules(d)} />}
       {notBilled}
       {dialog}
     </SectionCard>
@@ -691,7 +720,13 @@ function PlanDialog({ d, onClose }: { d: PlatformInstituteDetail; onClose: () =>
       onSubmit={submit}
       testId="plan-dialog"
     >
-      <PlanFields form={plan} onChange={setPlan} err={err} modules={enabledModules(d)} />
+      <PlanFields
+        form={plan}
+        onChange={setPlan}
+        err={err}
+        modules={enabledModules(d)}
+        current={s?.package ?? null}
+      />
       <div className="grid gap-3 sm:grid-cols-2">
         <Field id="plan-trial-ends" label={t('trialEndsOn')}>
           <DateInput id="plan-trial-ends" value={trialEndsOn} onValueChange={setTrialEndsOn} />

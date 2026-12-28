@@ -56,6 +56,7 @@ export function OwnerStatusBadge({ status }: { status: PlatformOwnerStatus }) {
 export function usePlatformError() {
   const t = useTranslations('platformInstitutes');
   const tBilling = useTranslations('platformBilling');
+  const tPackages = useTranslations('platformPackages');
   const describe = useErrorMessage();
   return (e: unknown): string => {
     if (e instanceof ApiError) {
@@ -83,6 +84,10 @@ export function usePlatformError() {
         BAD_MONTH: tBilling('errorMonth'),
         BAD_RATE: tBilling('errorRate'),
         BAD_PRICES: t('errorMoney'),
+        // Self-serve step 2c: a package refused, or changed by someone meanwhile.
+        BAD_PACKAGE: tPackages('errorBadPackage'),
+        BAD_BILLING_MODELS: tPackages('errorBillingModels'),
+        STALE: tPackages('errorStale'),
       };
       if (e.code && known[e.code]) return known[e.code]!;
       if (e.status === 400) return t('errorCheckForm');
