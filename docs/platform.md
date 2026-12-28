@@ -262,7 +262,7 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   Two need another (`MODULE_NEEDS`, SS-2a.5, SS-2a.6): ONLINE_PAYMENTS needs FEES, and
   ADMISSION_CRM needs ADMISSION. Their routes and pages require both; the institute page says
   "Needs …" next to the switch, and warns while one is on without the other (allowed; it does
-  nothing until the other is on). The new-institute form starts with ATTENDANCE, ADMISSION,
+  nothing and is not billed until the other is on, SS-2b.10). The new-institute form starts with ATTENDANCE, ADMISSION,
   NOTICES and DOCUMENTS ticked (`PLATFORM_NEW_INSTITUTE_MODULES`, SS-2a.3); ticking FEES ticks
   ONLINE_PAYMENTS too (`tickNewInstituteModule`), as FEES included online payments before 2a. An institute made before them has no row for them;
   switching one on creates it (`platform_set_module` upserts). The modules cache is
@@ -336,7 +336,12 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   - **Amounts** (integer paisa): per student = active students now × the institute's price of
     each module that is on (CORE always), one MODULE line per module whose price is above ৳0, in
     the modules' order (CORE first); if those come to less than the institute's monthly minimum,
-    a MINIMUM line adds the difference (with no active students too: SS-2b.6). Flat = the flat
+    a MINIMUM line adds the difference (with no active students too: SS-2b.6). A module on while
+    the module it needs is off (`MODULE_NEEDS`: Online payments needs Fees, Admission enquiries
+    needs Admission) does nothing and is not billed, and does not count towards the minimum (the
+    owner, 28 Dec 2026, SS-2b.10; `module_needs()` in the database). The institute page, the plan
+    form and the institute's `/plan` page warn: "<module> is on but needs <required module>; it is
+    not billed and does not work until <required module> is on." Flat = the flat
     price, no minimum. Yearly = 12 × that, minus the discount (a DISCOUNT line, last). A total of
     0 issues nothing. Invoices issued before step 2b keep their CORE, ATTENDANCE, FEES and EXAMS
     lines; an institute that existed before it gets the same amounts on its next invoice, as

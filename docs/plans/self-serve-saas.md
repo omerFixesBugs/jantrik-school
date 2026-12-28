@@ -411,7 +411,8 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
   - Gateway signals (IPN, return, cancel) and the reconciliation keep working with
     `ONLINE_PAYMENTS` off: money already paid posts. A payment sent to review waits for the module.
 - **SS-2a.5 `ONLINE_PAYMENTS` needs `FEES`.** Default: its routes require both. The platform form
-  and institute page say so next to the switch; on without FEES is allowed and does nothing.
+  and institute page say so next to the switch; on without FEES is allowed, does nothing and is
+  not billed (SS-2b.10).
 - **SS-2a.6 Other modules that read these hide that part.** Default, each one touched:
   - the CRM (`ADMISSION_CRM`) needs `ADMISSION` too: its forms read admission's classes and
     cycles, and converting makes an application. Its routes and pages require both;
@@ -513,7 +514,22 @@ sets them, the demo seed sets none, and the tests bring their own.
   "Monthly minimum", in bn and en, on the platform's invoice dialog. The owner's billing notice
   shows only what is overdue (no lines), so it is unchanged.
 - **SS-2b.9 Deploy.** Default: as 2a, the API and worker stop before `migrate` (the previous
-  release cannot read the new enum values, and the old plan functions are dropped).
+  release cannot read the new enum values, and the old plan functions are dropped), and start
+  only once every migration has run: the generator reads only the new rows, which the last one
+  fills (deploy.md → Upgrades, review round 1).
+- **SS-2b.10 A module whose required module is off is not billed.** The owner's decision of 28 Dec
+  2026, verbatim: "a module whose required module is off is NOT billed (e.g. Online payments
+  without Fees costs nothing). Show a warning on the plan/billing screens: "<module> is on but
+  needs <required module>; it is not billed and does not work until <required module> is on."" As
+  built:
+  - `platform_generate_invoices` writes no MODULE line for a module that is on while the module
+    it needs (`MODULE_NEEDS`: ONLINE_PAYMENTS needs FEES, ADMISSION_CRM needs ADMISSION) is off,
+    so it does not count towards the monthly minimum either. The pairs are one IMMUTABLE function,
+    `module_needs()`, in the unmerged 2b migration; a db test pins it against `MODULE_NEEDS`.
+  - The warning, in the owner's words in bn and en with the module labels, shows only while such
+    a module is on and the one it needs is off: on the platform's institute page (next to the
+    plan's prices, and the module list's hint), on the plan form (the plan dialog and the new
+    institute form) and on the institute's `/plan` page.
 
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 
