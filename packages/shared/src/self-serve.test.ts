@@ -3,8 +3,8 @@ import {
   MODULE_NEEDS,
   PLATFORM_MODULES,
   PLATFORM_NEW_INSTITUTE_MODULES,
+  PRICED_MODULES,
   tickNewInstituteModule,
-  UNPRICED_MODULES,
 } from './platform.js';
 import {
   LOCKABLE_MODULES,
@@ -93,7 +93,7 @@ describe('modules not in the plan', () => {
   it('are the platform switches: every module but CORE (TRANSPORT since #165, P2-MK.5)', () => {
     expect([...LOCKABLE_MODULES]).toEqual([...PLATFORM_MODULES]);
     // The four keys of the owner's decision of 20 Dec 2026, and self-serve step 2a's (SS-2a):
-    // switches, free until step 2b prices them.
+    // switches, with a price since step 2b (SS-2b.7).
     const keys = [
       'ADMISSION_CRM',
       'LIBRARY',
@@ -104,7 +104,7 @@ describe('modules not in the plan', () => {
       'DOCUMENTS',
       'ONLINE_PAYMENTS',
     ];
-    for (const list of [PLATFORM_MODULES, UNPRICED_MODULES]) {
+    for (const list of [PLATFORM_MODULES, PRICED_MODULES]) {
       expect(list).toEqual(expect.arrayContaining(keys));
     }
     expect(isLockableModule('HIFZ')).toBe(true);
