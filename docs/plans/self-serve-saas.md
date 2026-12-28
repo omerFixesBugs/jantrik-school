@@ -208,8 +208,15 @@ step 5 adds the monthly job.
   - **A voided invoice (reviews 1 and 2 of #212).** An admin who voids an invoice (a waiver, a
     wrong price) decides when that institute is billed again.
     - A VOID invoice holds the system run off that institute, for the periods it covered, **until
-      an admin bills the institute again**. Once any live invoice of the institute is created
-      after the void's `voided_at`, that void no longer counts.
+      an admin bills the institute again**. Once a live invoice issued by an admin (the button)
+      after the void's `voided_at` exists, that void no longer counts.
+    - An invoice the system run issued never lifts a hold. Say an admin issues February early with
+      the button, then voids it. The 1 January run then issues January, a live invoice created
+      after the void, but the 1 February run still skips the institute. The database reads who
+      issued an invoice from its `INVOICE_ISSUE` audit row, which is written with the invoice
+      (the platform audit log is append-only). That row has the invoice's `created_at` and names
+      the institute, so the audit log's `(target_tenant_id, created_at)` index finds it: no
+      column, no new index.
     - So voiding, then pressing the button once (for any month), puts the institute back on the
       system run. Without that, a voided year is never billed again by the system, and a retry, a
       catch-up run or a later caller never undoes a waiver.
