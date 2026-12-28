@@ -272,6 +272,16 @@ describe('platform: packages', () => {
     const d = (await p().get(`/platform/institutes/${has.id}`).expect(200))
       .body as PlatformInstituteDetail;
     expect(d.subscription).toMatchObject({ pricing: 'PER_STUDENT', package: { id: pkg.id } });
+    // The list changes meanwhile; back to the package (its id, no list time): the copy as it was,
+    // although the package is off sale.
+    await edit(off, { bands: [{ upToStudents: null, pricePaisa: 1 }] }).expect(200);
+    await setPlan(has.id, { packageId: pkg.id }).expect(200);
+    const again = (await p().get(`/platform/institutes/${has.id}`).expect(200))
+      .body as PlatformInstituteDetail;
+    expect(again.subscription).toMatchObject({
+      pricing: 'PACKAGE',
+      package: { id: pkg.id, nameEn: pkg.nameEn, modules: ['ATTENDANCE', 'FEES'], bands: BANDS },
+    });
   });
 
   it('a new institute on a package: copied when it is made; a package refused makes no institute', async () => {

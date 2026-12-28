@@ -1126,6 +1126,25 @@ describe('platform billing', () => {
     await generate(month(-2));
     const [inv] = await invoicesOf(t.id);
     expect(inv!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([['CORE', 1000]]);
+    // The list changes meanwhile; back to the package (its id, no list time): the copy as it was,
+    // although the package is off sale.
+    await updatePackage(gone, {
+      nameEn: `${gone.nameEn} new`,
+      bands: [{ upToStudents: null, pricePaisa: 1 }],
+    });
+    await setPlan(t.id, { pricing: 'PACKAGE', packageId: pkg.id });
+    const again = await withTenant(app, t.id, (tx) => tx.tenantSubscription.findFirstOrThrow());
+    expect(again).toMatchObject({
+      pricing: 'PACKAGE',
+      packageId: pkg.id,
+      packageNameEn: pkg.nameEn,
+      packageModules: ['ATTENDANCE', 'FEES'],
+    });
+    await generate(month(-1));
+    const [, next] = await invoicesOf(t.id);
+    expect(next!.lines.map(packageLine)).toEqual([
+      ['PACKAGE', pkg.nameEn, [0, 100], 1, 5000, 1, 5000],
+    ]);
   });
 
   it('an institute on PACKAGE without a band is skipped (noPackage), never invoiced', async () => {
