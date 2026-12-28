@@ -3085,24 +3085,31 @@ monthly invoice run. No table.
   row has no admin, no ip, and a cause in `details.cause`: capitals, digits and underscores;
   NULL never passes). `generate_invoices(p_month, p_issued_on, p_ip, p_admin, p_actor, p_cause)`:
   `platform_generate_invoices`' body from `20261228135700`, word for word but the actor, the
-  audit lines and one skip for SYSTEM alone (`voided`: a month an admin voided, with no live
-  invoice, is billed again only by the button; the migration's header gives the `diff` to check
-  it); an invoker helper (no
-  `SECURITY DEFINER`), pinned, owned by the migration's role as `package_snapshot` is, EXECUTE for
-  `jantrik_platform` only; it refuses an actor that does not fit (`PLATFORM_BAD_ACTOR`: ADMIN
-  needs an admin and no cause, SYSTEM no admin, no ip and a cause). `platform_generate_invoices`
-  is replaced in place by its owner (same signature, grants and session check) and calls it as
-  ADMIN. New: `platform_system_generate_invoices()`, no parameters and no session (this month in
+  audit lines, a READ COMMITTED check and one skip for SYSTEM alone (the migration's header gives
+  the `diff` to check it). The skip is `voided`: a VOID invoice over the months holds the
+  institute until a live invoice issued by an admin (its `INVOICE_ISSUE` audit row says ADMIN)
+  is created after the void, found through the audit log's `(target_tenant_id, created_at)`
+  index; the system run's `INVOICES_GENERATE` row names the held institutes
+  (`details.voidedTenants`). An invoker helper (no `SECURITY DEFINER`), pinned, owned by the
+  migration's role as `package_snapshot` is, EXECUTE for `jantrik_platform` only. It refuses an
+  actor that does not fit (`PLATFORM_BAD_ACTOR`: ADMIN needs an admin and no cause, SYSTEM no
+  admin, no ip and a cause) and a transaction that is not READ COMMITTED
+  (`PLATFORM_READ_COMMITTED`, left unmapped by `platformDbError`: a logged 500).
+  `platform_generate_invoices` is replaced in place by its owner (same signature, grants and
+  session check) and calls it as ADMIN. New: `platform_system_generate_invoices()`, no parameters and no session (this month in
   Asia/Dhaka, issued today, as SYSTEM with cause `MONTHLY_INVOICES`), a definer owned by
   `jantrik_platform`, EXECUTE for `jantrik_platform_app` only, granted before `OWNER TO`,
   `search_path` pinned. The previous release keeps working through `migrate`: nothing it calls
   changes its arguments or results, and no SYSTEM row exists until step 5's job.
 - Tests: `platform-billing.test.ts` (the system run bills as the button for every pricing, the two
-  are idempotent with each other, it never bills again a voided month but the button does, the
-  SYSTEM audit rows and the institute's `via`, who may run it, the helper's actor check; every
-  system run there is rolled back, so none bills this month for the shared database's
-  institutes), `platform-functions.test.ts` (the CHECK; `PLATFORM_ACTORS` against the enum),
-  `schema-safety.test.ts` (`SYSTEM_PLATFORM`, the helper, and its only two callers).
+  are idempotent with each other, a void holds the system run off until the button bills the
+  institute again and an invoice of the system's never lifts it, the run's audit names the held
+  institutes, the SYSTEM audit rows and the institute's `via`, who may run it, the helper's actor
+  check and its READ COMMITTED check; every run of this month there is rolled back, so none bills
+  this month for the shared database's institutes, and the audit list is read page by page),
+  `platform-functions.test.ts` (the CHECK; `PLATFORM_ACTORS` against the enum),
+  `schema-safety.test.ts` (`SYSTEM_PLATFORM`, the helper, and its only two callers, found by
+  their body's text or, for a SQL-standard body, by their dependency on the helper).
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 

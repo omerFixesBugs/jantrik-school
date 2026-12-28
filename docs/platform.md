@@ -141,9 +141,9 @@ enforced only by code).
     other level is refused before the function runs, MD-31); it logs counts only. Today there is
     one:
     - `platform_system_generate_invoices()`: this month's invoices, as the admin's button (below,
-      "Subscriptions and billing"), except that it never bills again a month an admin voided;
-      cause `MONTHLY_INVOICES`. Step 5's monthly job calls it; until then nothing does (no route,
-      no job).
+      "Subscriptions and billing"). One difference: a voided invoice holds an institute off it
+      until an admin's button bills that institute again. Its cause is `MONTHLY_INVOICES`. Step
+      5's monthly job calls it; until then nothing does (no route, no job).
 
     The others come with the steps that define their rules (SS-3.7): `platform_system_lapse` and
     `platform_system_lift` (step 4), `platform_system_register_institute` (step 6),
@@ -231,8 +231,10 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     only, never asks for a session, and takes exactly the parameters listed (none for
     `platform_system_generate_invoices`). The billing helper they share with the button
     (`generate_invoices`) runs as its caller, and only `jantrik_platform` may run it. Only
-    `platform_generate_invoices` and `platform_system_generate_invoices` call it: a third
-    function whose body calls `generate_invoices(` fails the test (the review of #212).
+    `platform_generate_invoices` and `platform_system_generate_invoices` call it. A third
+    function whose body calls `generate_invoices(` fails the test, and so does one with a
+    SQL-standard body (`BEGIN ATOMIC`, `RETURN`) that depends on the helper (reviews 1 and 2 of
+    #212).
   - These are the only definer functions allowed to take an id parameter.
 
 ## Institutes (part 2)
@@ -401,9 +403,11 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   month not covered yet (a skipped month, e.g. no students yet, only moves the year), and changing
   the cycle or the first month never bills a month twice. Skipped otherwise, and counted by reason
   (trial, suspended or archived, no plan, not started, already invoiced, nothing to pay, amount too
-  large, a package plan without bands, and for the system run only a month an admin voided); one
-  mispriced institute does not stop the others. An institute that may be invoiced is
-  locked and re-read while it is checked and invoiced.
+  large, a package plan without bands, and for the system run only an institute a void holds).
+  One mispriced institute does not stop the others. An institute that may be invoiced is locked
+  and re-read while it is checked and invoiced, which is right only at READ COMMITTED: the run
+  refuses any other level (`PLATFORM_READ_COMMITTED`, a logged 500; the API's transactions are
+  READ COMMITTED).
   - **Amounts** (integer paisa): per student = active students now × the institute's price of
     each module that is on (CORE always), one MODULE line per module whose price is above ৳0, in
     the modules' order (CORE first); if those come to less than the institute's monthly minimum,
@@ -432,17 +436,27 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     institute's own entry says `via: system` instead of the admin's id. Both share one SQL
     (`generate_invoices`, an invoker helper), so they bill alike and are idempotent with each
     other: whichever runs first issues the month, the other finds it invoiced. One difference
-    (the review of #212): the system run never bills again a month an admin voided. An
-    institute whose month has a VOID invoice and no live one is skipped as `voided`, so a retry,
-    a catch-up run or a later caller cannot undo a waiver; only the admin's button bills that
-    month again. Step 5's monthly job (the 1st at 06:00 Dhaka) calls it; the button keeps
-    working.
+    (reviews 1 and 2 of #212): a VOID invoice holds the system run off its institute, for the
+    periods it covered, until an admin bills that institute again.
+    - The hold ends once a live invoice issued by an admin (the button, for any month) after the
+      void's `voided_at` exists. An invoice the system run issued never ends it: an early
+      February invoice voided in December still holds February after the system run issues
+      January. Who issued an invoice is read from its `INVOICE_ISSUE` audit row.
+    - The hold applies when the void overlaps the new invoice's range (as for "already
+      invoiced"), so a voided year holds every month of it, also after a move to monthly.
+    - A held institute is skipped as `voided`, and the run's `INVOICES_GENERATE` audit entry
+      names those institutes (`details.voidedTenants`), so an admin can see which wait.
+    - So a retry, a catch-up run or a later caller cannot undo a waiver, and voiding then pressing
+      the button once puts the institute back on the system run.
+
+    Step 5's monthly job (the 1st at 06:00 Dhaka) calls it; the button keeps working.
 - **Payments** (`POST /platform/invoices/:id/payments`): cash, bKash or bank, with an optional
   reference and the date paid (not in the future). Never more than is left; the invoice is PAID
   once payments reach its total. Recorded by the signed-in admin, append-only.
 - **Void** (`POST /platform/invoices/:id/void`, a reason required): only an unpaid invoice with
-  no payments. The period can then be invoiced again, by the admin's button only: the system run
-  never bills a voided month again (`voided`, SS-3.3).
+  no payments. The period can then be invoiced again by the admin's button. The system run
+  leaves the institute alone for the periods the void covered until an admin bills that
+  institute again: one button run, for any month, after the void (`voided`, SS-3.3).
 - **Overdue** = ISSUED and past its due date (computed). The institute list can filter on it and
   shows the amount; the detail and the billing page show it. No automatic suspension.
 - **The owner's notice:** `GET /me/billing-notice` (institute API, OWNER only) reads the
@@ -698,7 +712,9 @@ the institute's screenshots (below).
 A SYSTEM entry (self-serve step 3, SS-3.1) has no admin and no ip, and says why in
 `details.cause` (a CHECK, `platform_audit_logs_system_actor`, holds every SYSTEM row to that). The
 audit page shows it as "System" with the cause as a label ("Monthly invoices"), as it shows the
-CLI's as the server command. An admin's entries are as before.
+CLI's as the server command. A system run's `INVOICES_GENERATE` entry also lists, in
+`details.voidedTenants`, the ids of the institutes it skipped because a void holds them (SS-3.3);
+the page shows the entry as before. An admin's entries are as before.
 
 Platform actions on institutes (part 2 onwards): a change made by a platform function (status,
 modules, limits, an exit: `INSTITUTE_EXIT_RECORDED`, `INSTITUTE_EXIT_CANCELLED`; support:
