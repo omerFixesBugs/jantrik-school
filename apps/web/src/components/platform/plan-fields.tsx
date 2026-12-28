@@ -27,6 +27,7 @@ import type { Locale } from '@/i18n/config';
 import {
   choosePackage,
   hiddenPricePaths,
+  modulesInPackage,
   packageChoices,
   packageShown,
   paisaToTaka,
@@ -73,7 +74,8 @@ export function PlanFields({
     enabled: onPackage,
   });
   const shown = packageShown(form, packages.data, current);
-  const inPackage = new Set<string>(onPackage && shown ? shown.modules : []);
+  // CORE among them: never billed beside a package, so its price is not "outside" it.
+  const inPackage = modulesInPackage(form, shown);
   const explain = usePlatformError();
   const queryClient = useQueryClient();
   const [loading, setLoading] = useState(false);

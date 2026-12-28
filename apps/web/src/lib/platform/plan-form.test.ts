@@ -16,6 +16,7 @@ import {
   listPriceChanges,
   listPriceInputs,
   listPricesLoaded,
+  modulesInPackage,
   newPlanForm,
   planFormOf,
   planFromForm,
@@ -212,6 +213,18 @@ describe('the plan’s package', () => {
     expect(send(perStudent).success).toBe(true);
     const plan = planFromForm(chosen, new Set());
     expect(send({ ...plan, packageId: '8d0f3c1e-6a59-4b8e-9d65-2f4a5b6c7d8e' }).success).toBe(true);
+  });
+
+  it('a package plan covers CORE and the package’s modules: none of them is billed apart', () => {
+    // CORE is always in a package (SS-2c.6), so its price is never billed beside one.
+    expect([...modulesInPackage(onPackage, copy)]).toEqual(['CORE', 'FEES']);
+    // No package chosen yet: CORE still.
+    expect([...modulesInPackage({ ...newPlanForm(), pricing: 'PACKAGE' }, null)]).toEqual([
+      'CORE',
+    ]);
+    // Per student or flat: no package, everything is billed by its own price.
+    expect([...modulesInPackage({ ...onPackage, pricing: 'PER_STUDENT' }, copy)]).toEqual([]);
+    expect([...modulesInPackage({ ...onPackage, pricing: 'FLAT' }, copy)]).toEqual([]);
   });
 
   it('band ranges: from 0, then the band below’s count + 1; the open band last', () => {

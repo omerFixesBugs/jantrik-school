@@ -245,6 +245,19 @@ export function packageShown(
   return list?.find((p) => p.id === form.packageId) ?? null;
 }
 
+/**
+ * The modules a plan's package covers, none billed apart (SS-2c.6): CORE, always included, then
+ * the package's own; none outside PACKAGE pricing. `shown`: the package the plan will have
+ * (`packageShown`), null before one is chosen.
+ */
+export function modulesInPackage(
+  form: PlanForm,
+  shown: Pick<PackageShown, 'modules'> | null,
+): ReadonlySet<string> {
+  if (form.pricing !== 'PACKAGE') return new Set();
+  return new Set<string>(['CORE', ...(shown?.modules ?? [])]);
+}
+
 /** A band's range: from (0 for the first band, else the band below's count + 1) to its count. */
 export function bandRanges(
   bands: readonly PlatformPackageBand[],
