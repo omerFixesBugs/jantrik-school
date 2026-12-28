@@ -40,6 +40,16 @@ enum TenantStatus {
   @@map("tenant_status")
 }
 
+/// How an institute came to Jantrik (self-serve step 4a, SS-4a.1): created by the platform (every
+/// institute before self-serve sign-up), or signed up from the website (step 6). The trial's rules
+/// (the automatic lapse, SS-9) hold only for SELF_SERVE (SS-15).
+enum TenantOrigin {
+  PLATFORM
+  SELF_SERVE
+
+  @@map("tenant_origin")
+}
+
 enum Locale {
   bn
   en
@@ -902,6 +912,9 @@ model Tenant {
   suspendedAt     DateTime?     @map("suspended_at") @db.Timestamptz(3)
   createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// The self-serve marker (SS-4a.1): no login role sets it in 4a (jantrik_app's INSERT is a
+  /// column grant without it); step 6's sign-up does.
+  origin          TenantOrigin  @default(PLATFORM)
 
   instituteType    InstituteType     @relation(fields: [instituteTypeId], references: [id], onDelete: Restrict)
   modules          TenantModule[]
@@ -3106,18 +3119,32 @@ model PlatformAdmin {
   @@map("platform_admins")
 }
 
+/// Who recorded an exit (self-serve step 4a, SS-4a.3): a platform admin, or the system when a
+/// self-serve trial lapsed (`platform_system_lapse`) or, from step 5, an invoice stayed unpaid.
+/// A system exit has no `requested_by` (CHECK tenant_exits_requester).
+enum ExitKind {
+  ADMIN
+  TRIAL_LAPSED
+  UNPAID
+
+  @@map("exit_kind")
+}
+
 /// An institute's exit (docs/exit.md → The exit lifecycle; plan: institute-exit-export-delete.md):
-/// one row per exit, recorded by a platform admin with the slug typed and a reason. A platform
-/// table: Jantrik's, not a tenant table (no `tenant_id`, no RLS; grants only), kept with the
-/// tombstone after the purge. At most one exit per institute that is not cancelled.
+/// one row per exit, recorded by a platform admin with the slug typed and a reason, or by the
+/// system (`kind`, self-serve step 4a). A platform table: Jantrik's, not a tenant table (no
+/// `tenant_id`, no RLS; grants only), kept with the tombstone after the purge. At most one exit per
+/// institute that is not cancelled.
 model TenantExit {
   id                    String        @id @default(uuid(7)) @db.Uuid
   /// The institute leaving (not `tenant_id`: this is not a tenant table, like
   /// platform_audit_logs.target_tenant_id).
   instituteId           String        @map("institute_id") @db.Uuid
   requestedAt           DateTime      @default(now()) @map("requested_at") @db.Timestamptz(3)
-  requestedById         String        @map("requested_by") @db.Uuid
+  /// The admin who recorded it; NULL exactly for a system exit (`kind` other than ADMIN).
+  requestedById         String?       @map("requested_by") @db.Uuid
   reason                String
+  kind                  ExitKind      @default(ADMIN)
   /// From this day the institute is read-only (ARCHIVED): only its owners sign in.
   accessEndsOn          DateTime      @map("access_ends_on") @db.Date
   /// The owners may export until this day (at least 30 days after access ends, X-L).
@@ -3140,7 +3167,7 @@ model TenantExit {
   updatedAt             DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   institute   Tenant         @relation(fields: [instituteId], references: [id], onDelete: Restrict)
-  requestedBy PlatformAdmin  @relation("TenantExitRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  requestedBy PlatformAdmin? @relation("TenantExitRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
   cancelledBy PlatformAdmin? @relation("TenantExitCancelledBy", fields: [cancelledById], references: [id], onDelete: Restrict)
   deletedBy   PlatformAdmin? @relation("TenantExitDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
 
@@ -3533,6 +3560,12 @@ model PlatformSettings {
   /// Which models an owner may choose on /billing (self-serve step 2c, SS-2c.7). Nothing reads it
   /// until step 4b.
   billingModels          BillingModels @default(BOTH) @map("billing_models")
+  /// A self-serve trial's length in days (self-serve step 4a, SS-4a.2; SS-7: 7 to 60). Nothing
+  /// reads it until step 6's sign-up.
+  trialDays              Int           @default(15) @map("trial_days")
+  /// A self-serve trial's SMS a day (SS-4a.2; SS-8: 0 to 100), copied into the new institute's
+  /// `sms_daily_cap` by step 6's sign-up. Nothing reads it before then.
+  trialSmsDailyCap       Int           @default(30) @map("trial_sms_daily_cap")
   updatedAt              DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   updatedById            String?       @map("updated_by_id") @db.Uuid
 
