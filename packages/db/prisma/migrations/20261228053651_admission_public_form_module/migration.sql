@@ -3,7 +3,7 @@
 -- The API then refuses a code for the form and a submission with ADMISSION_CLOSED, as it does
 -- when no cycle is open (docs/admission.md → The public form); the status page keeps working, as
 -- it does then (admission_lookup is unchanged). admission_submit refuses too, on its own
--- (20261228053661_admission_submit_module): a phone token issued before the switch still works.
+-- (20261228053700_admission_submit_module): a phone token issued before the switch still works.
 --
 -- The public routes never open an institute's transaction (P3-C), so the check is the function's
 -- own: jantrik_admission, its owner, may now read three columns of tenant_modules, through a

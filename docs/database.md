@@ -2931,7 +2931,7 @@ as #176 did for the four above. No table or column; one grant and one policy for
   grant), and `admission_public_form` (CREATE OR REPLACE under `SET ROLE jantrik_admission`,
   `CREATE` on `public` granted back for the migration only) lists no cycle while `ADMISSION` is
   off: the form answers as a closed admission.
-- `20261228053661_admission_submit_module` (SS-2a.4, the security review of the first draft):
+- `20261228053700_admission_submit_module` (SS-2a.4, the security review of the first draft):
   `admission_submit` from its definition in `20261117110100`, word for word but one check after
   the institute is found: no enabled `ADMISSION` row, `CLOSED`, nothing written. A phone token
   issued before the switch cannot submit. Same ownership dance; `search_path` and grants as they
