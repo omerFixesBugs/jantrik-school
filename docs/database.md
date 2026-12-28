@@ -3306,7 +3306,9 @@ opens (`packages/db/src/tenancy/isolation.ts`):
   fails closed.
 - **Every bare `$transaction`** of a client `createPrismaClient` makes also states READ COMMITTED
   (the client's `transactionOptions`): the refresh-token lookup, the SMS rate read, the health
-  check, the platform CLI and the seeds.
+  check, the platform CLI, the seeds, and the platform's system run (`PlatformSystemService`,
+  self-serve step 3), which locks and then reads, so it also reads `transaction_isolation` back
+  and refuses any other level before its function runs, as `withPlatformSession` does.
 - **Every connection starts at READ COMMITTED:** `createPrismaClient` sends
   `-c default_transaction_isolation=read\ committed` as the connection's start-up `options`,
   after the options the connection would have had: the connection string's own, else `PGOPTIONS`

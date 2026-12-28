@@ -137,7 +137,9 @@ enforced only by code).
     no price, status or module list (or, so far, anything) from its caller, and writes its audit
     entries as `actor = SYSTEM` with no admin, no ip and its cause in `details.cause`. The API runs
     them through `PlatformSystemService` (`src/platform/platform-system.ts`), each in its own
-    transaction on the platform login with no session set; it logs counts only. Today there is one:
+    transaction on the platform login with no session set, READ COMMITTED and read back (any
+    other level is refused before the function runs, MD-31); it logs counts only. Today there is
+    one:
     - `platform_system_generate_invoices()`: this month's invoices, as the admin's button (below,
       "Subscriptions and billing"), except that it never bills again a month an admin voided;
       cause `MONTHLY_INVOICES`. Step 5's monthly job calls it; until then nothing does (no route,
