@@ -287,6 +287,9 @@ test.describe.serial('platform sign-in', () => {
     await page.goto('/platform/settings');
     await expect(page.getByTestId('sms-cost')).toHaveValue('0.25');
     await expect(page.getByTestId('billing-models')).toBeVisible();
+    // Self-serve step 4a: a self-serve trial's length and SMS a day (the defaults).
+    await expect(page.getByTestId('trial-days')).toHaveValue('15');
+    await expect(page.getByTestId('trial-sms')).toHaveValue('30');
     await expectClean(page, 'settings 360 bn');
     // Self-serve step 2c: the packages page. The list starts empty (no package is written in
     // code); the new-package dialog opens.

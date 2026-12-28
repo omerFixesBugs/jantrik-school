@@ -396,10 +396,13 @@ of the worker, ZIP size, and how long the snapshot holds back vacuum.
 ## The exit lifecycle (X2.1)
 
 Rule for all of X2 (the owner's): **a platform admin only, the institute's link name typed to
-confirm, a waiting period, nothing removed before it ends.**
+confirm, a waiting period, nothing removed before it ends.** One exception since self-serve step
+4a: the system records a lapsed self-serve trial's exit (below, "Kinds"); nothing is removed
+before its waiting period ends either.
 
-- **`tenant_exits`** (one row per exit; decision X-A): the institute (`institute_id`), when and by
-  which platform admin it was recorded (`requested_at`, `requested_by`), the reason, the three
+- **`tenant_exits`** (one row per exit; decision X-A): the institute (`institute_id`), its
+  `kind` (below), when and by which platform admin it was recorded (`requested_at`,
+  `requested_by`: none for a system exit), the reason, the three
   dates, when read-only started and the status it came from (`archived_at`, `previous_status`,
   `previous_suspended_from`, `previous_suspended_at`: the `suspended_from` pattern), the cancel
   (`cancelled_at`, `cancelled_by`, `cancel_reason`), and the purge's columns for X2b
@@ -427,13 +430,27 @@ confirm, a waiting period, nothing removed before it ends.**
   ordinary admin action). Audited in both logs (`INSTITUTE_EXIT_CANCELLED`). 409 `NO_OPEN_EXIT`
   without one, `EXIT_PURGED` after the purge.
 - **The platform's view** (`GET /platform/institutes/:id/exits`, `platform_institute_exits`): the
-  last 10 exits with their dates, state, who and why.
+  last 10 exits with their kind, dates, state, who and why (`requestedBy` null: the system).
+- **Kinds** (`tenant_exits.kind`, self-serve step 4a, SS-4a.3): `ADMIN`, an admin's exit as
+  above; `TRIAL_LAPSED`, recorded by the system for a self-serve trial that ended
+  (`platform_system_lapse`, the daily trial job at 09:00 Asia/Dhaka: [platform.md](platform.md) →
+  "Self-serve trials: the lapse"); `UNPAID`, kept for step 5's unpaid subscriptions (nothing
+  records it yet). A CHECK holds `requested_by` to the kind: an admin for `ADMIN`, none for the
+  others. A system exit's access ends on the day it is recorded (export 30 days after, delete
+  after the same day), so the job moves the institute to read-only at once, by the same path as
+  an admin's exit (below). It is audited as `actor = SYSTEM`, cause `TRIAL_LAPSED`, in the
+  platform's log and in the institute's (no actor, `via: system`). The platform shows "Recorded
+  by the system" and the kind. Cancelling one is as for any exit; while the trial's end date is
+  still past, the next run records a new one, so the admin moves `trial_ends_on` first (the
+  cancel dialog says so; SS-4a.6).
 - **The owners' notice:** `GET /me/exit-notice` (OWNER) reads the institute's open exit through
-  `auth_my_institute_exit()` (its dates and whether read-only started; never the reason or who
-  recorded it). The dashboard shows it to owners in Bangla and English: before access ends "Jantrik
-  will close this institute's access on …" with the export window and the deletion date; from then
-  on "read-only since …". `GET /me/context` has `readOnly`, and every page of a read-only
-  institute shows a strip with a link to the data export.
+  `auth_my_institute_exit()` (its dates, its kind and whether read-only started; never the
+  reason or who recorded it). The dashboard shows it to owners in Bangla and English: before
+  access ends "Jantrik will close this institute's access on …" with the export window and the
+  deletion date; from then on "read-only since …"; a lapsed trial "The free trial has ended: …
+  read-only from …". `GET /me/context` has `readOnly` and `readOnlyKind` (the open exit's kind
+  while read-only), and every page of a read-only institute shows a strip with a link to the data
+  export (a lapsed trial's says the free trial ended).
 
 ## Read-only (X2.2)
 
