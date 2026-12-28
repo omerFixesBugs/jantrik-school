@@ -75,7 +75,7 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 | –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                                       | B (merged)                                                                    | nothing                                             | done         |
 | 2    | Module keys and prices (part 4a, backlog S3)                                | 2a merged (#208, 28 Dec 2026); 2b merged (#209, 28 Dec 2026); 2c merged (#211, 28 Dec 2026) | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
 | 3    | System actor (shared, below)                                                | Merged (#212, 28 Dec 2026)                                                                  | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
-| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | Building 4a (the lapse, below); 4b (reminders, `trial_set_modules`) after it                | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
+| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a built (the lapse, below; Tier C draft); 4b (reminders, `trial_set_modules`) after it     | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
 | 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | Not built                                                                                   | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
 | 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                                                   | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
 | 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                   | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
@@ -476,7 +476,8 @@ institute, and the tests make their own.
     default, so it would refuse every new institute.) `jantrik_platform` gets no UPDATE on it.
     Step 6's `platform_system_register_institute` sets it (`PLATFORM` → `SELF_SERVE`, once), with
     the grant it needs, in its own migration.
-  - The platform's list and institute page show "Self-serve" (bn: সেলফ-সার্ভ) beside the status.
+  - The platform's list and institute page show "Self-serve" (bn: নিজে সাইন আপ) beside the
+    status.
 - **SS-4a.2 The trial settings.** Default: `platform_settings.trial_days` (15; any value from 7 to
   60, SS-7) and `trial_sms_daily_cap` (30, SS-8). Both set on `/platform/settings` in one form
   (`PUT /platform/settings/trial`, `platform_set_trial_settings`), audited as `SETTINGS_TRIAL`
@@ -559,11 +560,12 @@ institute, and the tests make their own.
   carries the marker and its open exit's kind and delete date ("Trial lapsed" beside the status).
   Step 6 adds "self-serve, no plan" and "signed up today".
 - **SS-4a.9 Deploy.** Default: `migrate` does not need the API stopped. The previous release
-  creates institutes with the same columns (allowed by the column grant), reads exits through
+  creates `PLATFORM` institutes (which the policy allows), reads exits through
   `platform_institute_exits` and `auth_my_institute_exit` (same signatures and columns, plus the
   kind), lists institutes through the same call (the new parameter has a default), and its
   database client never reads the new columns. No exit without a requester exists until the new
-  release's job runs. No deploy.md paragraph.
+  release's job runs. The two functions dropped and made again (the list, the owners' exit
+  reader) are made again in the same migration, right after the drop. No deploy.md paragraph.
 
 ## Part 4. The subscription
 
