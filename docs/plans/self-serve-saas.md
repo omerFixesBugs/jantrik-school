@@ -368,8 +368,9 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
 - **Web:** nav items, page gates, `/plan` and the locked-module page; the platform's module lists.
   A nav item may need modules besides its own (`needs`: the CRM's follow-ups need ADMISSION), and
   a page may need more than its item (`PageGate needs`: the fees area's online pages need
-  ONLINE_PAYMENTS, exams' marksheets DOCUMENTS); a missing one hides the item and shows the
-  locked-module page.
+  ONLINE_PAYMENTS); a missing one hides the item and shows the locked-module page. Exams'
+  marksheets needed DOCUMENTS at first; they need EXAMS only since the owner's decision of 28 Dec
+  2026 (below).
 
 **Decisions** (the owner's go-ahead of 28 Dec 2026; pre-approved defaults):
 
@@ -421,8 +422,11 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
   - the website's "copy from a notice" (`POST /website/posts/from-notice/:id` needs NOTICES; the
     picker is hidden without it);
   - the diary's "send as SMS" link (hidden without NOTICES);
-  - exams' marksheets: issuing needs DOCUMENTS too (its designs and serials are the register's).
-    The results page hides the links, and the page shows the locked-module page;
+  - exams' marksheets: built first as needing DOCUMENTS too; **as built after the owner's decision
+    of 28 Dec 2026 (MK-1 to MK-5 below), they need EXAMS only.** The issue route and
+    `GET /exams/marksheets/designs` are EXAMS; with no design saved, an issue saves the standard
+    one and makes it the default; the page and the results' links show with EXAMS alone, the
+    Documents and register links only with DOCUMENTS on;
   - the fees summary's count of online payments to check is 0 without ONLINE_PAYMENTS (the
     dashboard card and the fees tab badge); a guardian sees no "Pay online" and no payment in
     progress;
@@ -453,10 +457,11 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
    - **MK-1 The issue route needs EXAMS only.** Default:
      `POST /exams/:id/classes/:examClassId/marksheets` is `@RequireModule('EXAMS')`, still
      OWNER and ADMIN.
-   - **MK-2 The designs, read under exams.** Default: `GET /exams/marksheet-designs` (EXAMS,
+   - **MK-2 The designs, read under exams.** Default: `GET /exams/marksheets/designs` (EXAMS,
      OWNER and ADMIN, read only), on the same controller. It returns the live MARKSHEET
      templates on A4 portrait, in the order the page showed them (the default first), through
-     `TemplatesService.list`.
+     `TemplatesService.list`. As built: two segments, because `GET /exams/:id`, which the exams
+     module registers first, took `/exams/marksheet-designs` for an exam's id (400).
    - **MK-3 The standard design when there is none.** Default: `templateId` is optional. Left
      out, the issue uses the default MARKSHEET design if it fits, else the first that fits. With
      none, it first saves the standard preset (`marksheet-header-<the institute's language>`) as
