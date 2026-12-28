@@ -1516,6 +1516,74 @@ describe('platform billing', () => {
     expect(Object.keys(admin!.details).sort()).toEqual(['created', 'issuedOn', 'month', 'skipped']);
   });
 
+  // SS-3.3, review round 2 of #212 (the coordinator's correction): only an invoice an admin issued
+  // (the button) after the void lifts its hold, never one the system run issued. The case: an
+  // admin issues next month's invoice early and voids it; the 1st's system run issues this month
+  // (a live invoice after the void, the system's); next month's system run must still skip it.
+  // Here the voided month is month(-2), standing for next month: a committed button run of next
+  // month would bill it for every due institute of the shared database. A system run of month(-2)
+  // is the helper called as the system function calls it, for that month.
+  it('only an invoice the button issued after the void lifts its hold, never one the system run issued', async () => {
+    const thisMonth = month(0);
+    const voidedMonth = month(-2);
+    const x = await school({ modules: ['ATTENDANCE'], students: 1 });
+    // One committed platform transaction: X's month(-2) issued by the button and voided, then X's
+    // billing moved to next month, so a run another test file commits meanwhile skips X.
+    await asPlatform(async (tx) => {
+      await planIn(tx, x.id, { billingStartsOn: voidedMonth });
+      await buttonIn(tx, voidedMonth);
+      const [inv] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM platform_list_invoices(${x.id}::uuid, NULL, NULL, NULL, 0, 10)`;
+      await tx.$executeRaw`SELECT platform_void_invoice(${inv!.id}::uuid, 'issued early by mistake',
+        NULL)`;
+      await planIn(tx, x.id, { billingStartsOn: month(1) });
+    });
+    // On the owner login as jantrik_platform (it reads the stored rows), rolled back.
+    const seen = await rolledBack(owner, async (tx) => {
+      await asPlatformRole(tx);
+      await sessionIn(tx);
+      await planIn(tx, x.id); // due again (billing from month(-12)); a plan save is no invoice
+      const xLive = async (m: string) =>
+        (
+          await tx.platformInvoice.findMany({
+            where: { tenantId: x.id, status: { not: 'VOID' }, periodStart: new Date(m) },
+          })
+        ).map((i) => i.status);
+      // 1. This month's system run issues X's month: a live invoice after the void, the system's.
+      await systemIn(tx);
+      const issued = (
+        await tx.platformAuditLog.findMany({
+          where: { targetTenantId: x.id, action: 'INVOICE_ISSUE' },
+        })
+      )
+        .map((l) => [(l.details as { periodStart: string }).periodStart, l.actor])
+        .sort();
+      // 2. The system run of the voided month: still held.
+      const [run] = await tx.$queryRaw<
+        { v: { created: number; skipped: Record<string, number> } }[]
+      >`
+        SELECT generate_invoices(${voidedMonth}::date, NULL, NULL, NULL, 'SYSTEM',
+          'MONTHLY_INVOICES') AS v`;
+      const afterSystem = await xLive(voidedMonth);
+      const row = (await runRowsIn(tx)).find(
+        (r) => r.actor === 'SYSTEM' && r.details['month'] === voidedMonth,
+      );
+      // 3. The admin's button bills it.
+      await buttonIn(tx, voidedMonth);
+      return { issued, run: run!.v, afterSystem, row, afterButton: await xLive(voidedMonth) };
+    });
+    expect(seen.issued).toEqual(
+      [
+        [voidedMonth, 'ADMIN'],
+        [thisMonth, 'SYSTEM'],
+      ].sort(),
+    );
+    expect(seen.run.skipped['voided']).toBeGreaterThanOrEqual(1);
+    expect(seen.afterSystem).toEqual([]);
+    expect(seen.row?.details['voidedTenants']).toContain(x.id);
+    expect(seen.afterButton).toEqual(['ISSUED']);
+  });
+
   it('a system run’s audit: SYSTEM, no admin, no ip, cause MONTHLY_INVOICES; the institute’s row says via system', async () => {
     const thisMonth = month(0);
     const since = new Date(Date.now() - 1000);
