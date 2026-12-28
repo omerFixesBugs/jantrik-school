@@ -469,13 +469,13 @@ institute, and the tests make their own.
   `PLATFORM` (the default: every existing row and every institute the platform creates) and
   `SELF_SERVE`. On `tenants`, not on the plan row: part 2 shows "self-serve, no plan" for a
   sign-up that stopped part-way, which has no `tenant_subscriptions` row.
-  - Default, owner to confirm: **no login role can set it in 4a.** `jantrik_app` had UPDATE on
-    `tenants` revoked already (part 2 of the platform); its INSERT becomes a column grant of the
-    eleven existing columns, so it can create an institute (always `PLATFORM`) but never name
-    `origin`. `jantrik_platform` gets no UPDATE on it. Step 6's
-    `platform_system_register_institute` sets it (`PLATFORM` → `SELF_SERVE`, once), with the grant
-    it needs, in its own migration. A later column of `tenants` must join `jantrik_app`'s column
-    grant to be insertable (it fails closed: the provisioning test fails until it does).
+  - Default, owner to confirm: **no login role can set `SELF_SERVE` in 4a.** `jantrik_app` had
+    UPDATE on `tenants` revoked already (part 2 of the platform), and a restrictive policy
+    (`app_insert_platform_origin`) lets it insert only `PLATFORM` institutes. (A column grant
+    without `origin` was tried first: the app's database client names every column that has a
+    default, so it would refuse every new institute.) `jantrik_platform` gets no UPDATE on it.
+    Step 6's `platform_system_register_institute` sets it (`PLATFORM` → `SELF_SERVE`, once), with
+    the grant it needs, in its own migration.
   - The platform's list and institute page show "Self-serve" (bn: সেলফ-সার্ভ) beside the status.
 - **SS-4a.2 The trial settings.** Default: `platform_settings.trial_days` (15; any value from 7 to
   60, SS-7) and `trial_sms_daily_cap` (30, SS-8). Both set on `/platform/settings` in one form

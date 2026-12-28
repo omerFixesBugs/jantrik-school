@@ -850,6 +850,8 @@ describe('schema safety net', () => {
   // pg_get_function_arguments prints them. A later step adds its own (SS-3.7).
   const SYSTEM_PLATFORM: Record<string, string> = {
     platform_system_generate_invoices: '',
+    // Self-serve step 4a (SS-4a.4): the trial lapse, for the daily trial job.
+    platform_system_lapse: '',
   };
 
   it('every platform function is owned by jantrik_platform and (after login) needs a session', async () => {

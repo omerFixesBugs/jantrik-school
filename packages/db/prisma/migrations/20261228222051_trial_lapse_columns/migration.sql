@@ -4,9 +4,10 @@
 --   * tenants.origin (SS-4a.1): PLATFORM (the default: every existing row, every institute the
 --     platform creates) or SELF_SERVE (step 6's sign-up). On tenants, not on the plan row: a
 --     sign-up that stopped part-way has no tenant_subscriptions row and is still self-serve.
---     No login role can set it here: jantrik_app had UPDATE on tenants revoked already
---     (20261022000000), and its INSERT becomes a column grant of the eleven existing columns
---     (it creates institutes, always PLATFORM); jantrik_platform gets no UPDATE of it. Step 6's
+--     No login role can set SELF_SERVE here: jantrik_app had UPDATE on tenants revoked already
+--     (20261022000000), and a restrictive policy lets it insert only PLATFORM (it creates
+--     institutes; its client names every column with a default, so a column grant without
+--     origin would refuse every insert); jantrik_platform gets no UPDATE of it. Step 6's
 --     platform_system_register_institute sets it, with the grant it needs, in its own migration.
 --   * platform_settings.trial_days (15, from 7 to 60: SS-7) and trial_sms_daily_cap (30, from 0 to
 --     100: SS-8) (SS-4a.2). Nothing reads them until step 6.
@@ -45,14 +46,11 @@ ALTER TABLE "platform_settings"
   ADD CONSTRAINT platform_settings_trial_sms_daily_cap
     CHECK (trial_sms_daily_cap BETWEEN 0 AND 100);
 
--- ─────────────────────────── Grants ───────────────────────────
--- jantrik_app creates institutes (InstituteProvisioning, the seed) with the columns it had, and
--- never names origin (SS-4a.1). A later column of tenants must be added here to be insertable:
--- the provisioning tests fail until it is (fails closed).
-REVOKE INSERT ON "tenants" FROM jantrik_app;
-GRANT INSERT (id, slug, name, institute_type_id, status, timezone, default_locale,
-              suspended_from, suspended_at, created_at, updated_at)
-  ON "tenants" TO jantrik_app;
+-- ─────────────────────────── Policies and grants ───────────────────────────
+-- jantrik_app creates institutes (InstituteProvisioning, the seed), always PLATFORM (SS-4a.1).
+-- Restrictive, so no permissive policy can widen it; it has no UPDATE on tenants at all.
+CREATE POLICY app_insert_platform_origin ON "tenants" AS RESTRICTIVE FOR INSERT TO jantrik_app
+  WITH CHECK (origin = 'PLATFORM');
 
 -- The owners' notice and strip say who closed the institute (SS-4a.3): the kind, never the
 -- requester or the reason.
