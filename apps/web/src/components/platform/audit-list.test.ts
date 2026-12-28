@@ -49,6 +49,29 @@ describe('the platform audit list: who acted', () => {
     expect(html).not.toContain('—');
   });
 
+  // Review round 2 of #212: a system run's entry also lists the institutes a void holds
+  // (`details.voidedTenants`, ids). The entry renders as before: the list is not shown as a detail.
+  it('a system run that names the institutes a void holds renders as before', () => {
+    const html = render(
+      entry({
+        actor: 'SYSTEM',
+        adminName: null,
+        ip: null,
+        details: {
+          month: '2026-12-01',
+          created: 3,
+          skipped: { voided: 1 },
+          cause: 'MONTHLY_INVOICES',
+          voidedTenants: ['00000000-0000-4000-8000-0000000000aa'],
+        },
+      }),
+    );
+    expect(actorOf(html)).toContain('platform.actorSystem');
+    expect(html).toContain('platform.cause_MONTHLY_INVOICES');
+    expect(html).toContain('platform.action_INVOICES_GENERATE');
+    expect(html).not.toContain('00000000-0000-4000-8000-0000000000aa');
+  });
+
   it('an unknown cause shows as its key', () => {
     const html = render(
       entry({ actor: 'SYSTEM', adminName: null, ip: null, details: { cause: 'TRIAL_LAPSED' } }),
