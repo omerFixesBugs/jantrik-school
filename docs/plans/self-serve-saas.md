@@ -73,7 +73,7 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 | ---- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
 | 1    | Demo server (part 1)                                                        | Built ([deploy-demo.md](../deploy-demo.md)); the server is the owner's | C (merged)                                                                    | nothing                                             | done         |
 | –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                  | B (merged)                                                                    | nothing                                             | done         |
-| 2    | Module keys and prices (part 4a, backlog S3)                                | Building 2a, 28 Dec 2026                                               | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
+| 2    | Module keys and prices (part 4a, backlog S3)                                | Building 2b, 28 Dec 2026 (2a: #208, waits for the owner)               | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
 | 3    | System actor (shared, below)                                                | Not built                                                              | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
 | 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | Not built                                                              | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
 | 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | Not built                                                              | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
@@ -440,6 +440,76 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
 - **SS-2a.9 Names.** Default: Admission, Documents as in the sidebar; "Notices and SMS broadcasts"
   and "Online payments" have names of their own (one module has two sidebar items; the other has
   none), the same on `/plan`, the locked page and the platform.
+
+### 4a as built: prices and the minimum (2b)
+
+**Tier C draft (the owner merges), stacked on #208 (2a).** Money (the billing SQL), definer
+functions and a migration run as `jantrik_platform`. Packages are 2c. **No price is written in
+code** (the owner, 28 Dec 2026): every list price and the minimum start at 0, a platform admin
+sets them, the demo seed sets none, and the tests bring their own.
+
+- **Database:** four migrations. The new `invoice_line_kind` values alone; the tables and columns
+  with their RLS, grants and the list's rows of 0; the platform functions redefined as
+  `jantrik_platform` (pinned `search_path`, REVOKE/GRANT before `OWNER TO`, the old overloads
+  dropped); the copy of the old prices, run as `jantrik_platform`.
+- **API:** the plan (`PUT /platform/institutes/:id/plan`) and a new institute
+  (`POST /platform/institutes`) take `modulePrices` (every module, CORE included) and
+  `minimumPaisa` instead of the four price fields. `GET /platform/settings` adds the list and the minimum;
+  `PUT /platform/settings/module-prices` and `PUT /platform/settings/monthly-minimum` set them.
+- **Web:** `/platform/settings` gets the price table and the minimum; the plan form a price for
+  every module, the minimum and "Use the list prices"; invoices name a MODULE line by its module
+  and a MINIMUM line "Monthly minimum", in bn and en.
+
+**Decisions** (the owner's go-ahead of 28 Dec 2026; pre-approved defaults):
+
+- **SS-2b.1 List prices.** Default: `platform_module_prices`, one row per `module_key` (CORE
+  included): paisa per active student per month (0 to ৳10,00,000, as the plan's prices), who
+  changed it and when. A global platform table, as `platform_settings`: no `tenant_id`, no RLS,
+  rights for `jantrik_platform` only (SELECT, INSERT, UPDATE). The migration writes a row of 0 for
+  every key; a missing row counts as 0. Set on `/platform/settings`, any subset at once, audited
+  as `SETTINGS_MODULE_PRICES` with the old and new price of each one changed (nothing changed:
+  nothing written).
+- **SS-2b.2 The list minimum.** Default: `platform_settings.monthly_minimum_paisa`, 0, same range,
+  set on the same page, audited as `SETTINGS_MONTHLY_MINIMUM` (from, to). The settings row's
+  "last changed" covers the SMS rate and the minimum; each price row has its own.
+- **SS-2b.3 The institute's own prices.** Default: `tenant_module_prices`
+  (`tenant_id, module_key, unit_paisa`), one row per module, and `tenant_subscriptions.minimum_paisa` (0). A tenant table:
+  the full RLS checklist; the institute may SELECT its own, as `tenant_subscriptions`; only the
+  platform functions write (SELECT, INSERT, UPDATE for `jantrik_platform`); no DELETE for anyone.
+  `platform_set_plan` and `platform_register_institute` take a price for every module and the
+  minimum (a missing or unknown key is refused), write every row, and audit the plan with the
+  prices and the minimum in place of the four columns. "Use the list prices" fills the form from
+  the list; the admin then saves. A later list change never touches an institute. Step 5's
+  `billing_subscribe` copies the list itself; not built here.
+- **SS-2b.4 Existing prices move to rows.** Default: a migration run as `jantrik_platform` copies
+  `core_paisa`, `attendance_paisa`, `fees_paisa` and `exams_paisa` into `tenant_module_prices`
+  for every subscription (only a missing row is written, as #176's backfill). Not audited: no
+  amount changes, and the old columns keep theirs to compare. The old columns stay, unread and
+  unwritten, and are dropped one release later (backlog.md).
+- **SS-2b.5 Invoice lines.** Default: `invoice_line_kind` + `MODULE` and `MINIMUM`, and
+  `platform_invoice_lines.module_key` (nullable), set exactly when the kind is MODULE (a CHECK).
+  The old kinds stay for old invoices.
+- **SS-2b.6 The billing SQL.** Default: `platform_generate_invoices` from its latest definition
+  (`20261023020000`); only the per-student lines and the minimum change:
+  - one MODULE line per enabled module (CORE always) whose institute price is above 0 (0 means
+    free: no line), in the order of `module_key` (CORE first, then `PLATFORM_MODULES`' order; a
+    test pins that the two agree), so a new module needs no billing migration;
+  - if the month's module total is below the institute's minimum, a MINIMUM line adds the
+    difference. With no active students that is the whole minimum: an institute that should pay
+    nothing has its minimum at 0;
+  - yearly: 12 × (the modules and the minimum line), then the existing discount;
+  - FLAT plans are unchanged (no minimum);
+  - the lines' `sort_order`: a MODULE line its key's place (0 to 18 today), MINIMUM 900 and
+    DISCOUNT 901 (it was 9, which more than ten modules would pass); everything else (skips,
+    locks, idempotency, audit) word for word.
+- **SS-2b.7 `UNPRICED_MODULES` goes.** Default: the platform pages show a price field for every
+  module; the "not priced yet" hints go. HIFZ and the other formerly free modules are billed once
+  an institute's price is above 0.
+- **SS-2b.8 Invoice line names.** Default: a MODULE line shows the module's name, a MINIMUM line
+  "Monthly minimum", in bn and en, on the platform's invoice dialog. The owner's billing notice
+  shows only what is overdue (no lines), so it is unchanged.
+- **SS-2b.9 Deploy.** Default: as 2a, the API and worker stop before `migrate` (the previous
+  release cannot read the new enum values, and the old plan functions are dropped).
 
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 
