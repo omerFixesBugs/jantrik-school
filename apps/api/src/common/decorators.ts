@@ -14,8 +14,14 @@ export const Public = () => SetMetadata(IS_PUBLIC, true);
 /** Caller needs at least one of these roles in the selected tenant (checked on every request). */
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES, roles);
 
-/** Route belongs to a product module that must be enabled for the tenant. */
-export const RequireModule = (moduleKey: ModuleKey) => SetMetadata(REQUIRED_MODULE, moduleKey);
+/**
+ * Route belongs to a product module that must be enabled for the tenant. With several keys, every
+ * one must be enabled: a module that does nothing without another (ONLINE_PAYMENTS needs FEES,
+ * the admission CRM needs ADMISSION; self-serve 2a, SS-2a.5, SS-2a.6). A handler's own keys
+ * replace its controller's.
+ */
+export const RequireModule = (...moduleKeys: [ModuleKey, ...ModuleKey[]]) =>
+  SetMetadata(REQUIRED_MODULE, moduleKeys);
 
 export const DEMO_LOCKED_ROUTE = 'jantrik:demoLocked';
 /**

@@ -18,6 +18,7 @@ import {
 } from '@jantrik/shared';
 import { DelayedError, type Job } from 'bullmq';
 import { DemoLocked, RequireModule, Roles } from '../common/decorators.js';
+import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
 import type { Env } from '../config/env.js';
 import { FeeOnlineHooks } from '../fees/fee-online-hooks.js';
@@ -53,15 +54,17 @@ import { ReviewService } from './review.service.js';
 import { SettleService } from './settle.service.js';
 import { SslcommerzProvider } from './sslcommerz/sslcommerz.provider.js';
 import { isInstituteClosed } from '../tenancy/tenant-job-runner.service.js';
+import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 
 class SslcommerzCredentialsDto extends zodDto(sslcommerzCredentialsSchema) {}
 
 /**
  * The institute's SSLCommerz account (docs/payments.md → Gateway accounts): the OWNER only (where
- * money goes), and only with the fee module on.
+ * money goes), and only with the fee and online payment modules on (FEES alone until self-serve
+ * step 2a; ONLINE_PAYMENTS needs FEES, SS-2a.5).
  */
 @Controller('fees/online-payments/account')
-@RequireModule('FEES')
+@RequireModule('FEES', 'ONLINE_PAYMENTS')
 @Roles('OWNER')
 export class GatewayAccountController {
   constructor(private readonly accounts: GatewayAccountService) {}
@@ -216,21 +219,37 @@ export class PaymentsModule implements OnModuleInit {
     private readonly settle: SettleService,
     private readonly reconcile: ReconcileService,
     private readonly review: ReviewService,
+    private readonly access: TenantAccessService,
+    private readonly context: RequestContext,
   ) {}
+
+  /**
+   * The request's institute has the ONLINE_PAYMENTS module on (self-serve 2a; FEES is the fee
+   * pages' own guard): without it the fee pages offer no online payment and count none to check
+   * (SS-2a.6), as its routes refuse them.
+   */
+  private async onlineOn(): Promise<boolean> {
+    const modules = await this.access.getEnabledModules(this.context.requireTenantId());
+    return modules.includes('ONLINE_PAYMENTS');
+  }
 
   /**
    * The module's part in fees (FeeOnlineHooks), registered once at start: the counter's "online
    * payment in progress", the guardian's "pay online", a gateway receipt's online part, and a
-   * void sending the intent back to review.
+   * void sending the intent back to review. The guardian's "pay online" and the count to check
+   * need ONLINE_PAYMENTS; the rest is about money already paid and stays.
    */
   onModuleInit(): void {
     this.hooks.register({
       pendingDueIds: (studentId) => this.checkout.pendingDueIds(studentId),
-      guardianOnline: (studentId) => this.checkout.guardianOnline(studentId),
+      guardianOnline: async (studentId) =>
+        (await this.onlineOn())
+          ? this.checkout.guardianOnline(studentId)
+          : { available: false, inProgress: null },
       receiptOnline: (intentId) => this.settle.receiptOnline(intentId),
       gatewayVoided: (payment) => this.settle.gatewayVoided(payment),
       nightly: (tenantId) => this.reconcile.requeueTenant(tenantId),
-      toReviewCount: () => this.review.count(),
+      toReviewCount: async () => ((await this.onlineOn()) ? this.review.count() : 0),
       chargesOf: (intentIds) => this.settle.chargesOf(intentIds),
     });
   }

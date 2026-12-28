@@ -26,8 +26,11 @@ const CACHE_TTL_SEC = 300;
  * cached before it (without the four) would lock those pages for up to CACHE_TTL_SEC after the
  * new API starts. (The previous release cannot read those rows at all, so its API and worker stop
  * before `migrate`: docs/deploy.md → Upgrades.)
+ * Generation 4 (self-serve step 2a, 28 Dec 2026): the same for ADMISSION, NOTICES, DOCUMENTS and
+ * ONLINE_PAYMENTS, which `20261228053641_module_keys_self_serve_on_for_existing` turns on; a list
+ * cached before it would lock admission, notices, documents and online payments.
  */
-export const ACCESS_CACHE_GENERATION = 3;
+export const ACCESS_CACHE_GENERATION = 4;
 /** The institute's modules-cache version, bumped after the platform switches a module. */
 export const modulesVersionKey = (tenantId: string) => `tenant:${tenantId}:modules:ver`;
 export const modulesKey = (tenantId: string, version: string) =>

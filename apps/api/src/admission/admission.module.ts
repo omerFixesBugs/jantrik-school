@@ -105,9 +105,12 @@ class ResultSmsDto extends zodDto(admissionResultSmsSchema) {}
 const Id = () => Param('id', ParseUUIDPipe);
 const WRITERS = ['OWNER', 'ADMIN'] as const;
 
-/** Admission cycles and their classes (sprint 1 P3a, docs/admission.md). */
+/**
+ * Admission cycles and their classes (sprint 1 P3a, docs/admission.md). Module ADMISSION, as the
+ * whole of admission but the leads (CORE until self-serve step 2a, SS-2a.1).
+ */
 @Controller('admission')
-@RequireModule('CORE')
+@RequireModule('ADMISSION')
 @Roles('OWNER', 'ADMIN')
 export class AdmissionCyclesController {
   constructor(private readonly cycles: AdmissionCyclesService) {}
@@ -158,7 +161,7 @@ export class AdmissionCyclesController {
 
 /** Applications: the list, staff entry, edits, status, photo and approval (OWNER/ADMIN). */
 @Controller('admission')
-@RequireModule('CORE')
+@RequireModule('ADMISSION')
 @Roles('OWNER', 'ADMIN')
 export class AdmissionApplicationsController {
   constructor(
@@ -266,7 +269,7 @@ export class AdmissionApplicationsController {
  * OWNER/ADMIN only (P4-L).
  */
 @Controller('admission')
-@RequireModule('CORE')
+@RequireModule('ADMISSION')
 @Roles('OWNER', 'ADMIN')
 export class AdmissionTestController {
   constructor(
