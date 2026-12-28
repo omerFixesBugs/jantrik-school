@@ -1,11 +1,17 @@
 # Self-serve SaaS: demo server, sign-up, trial, subscription (a plan for the owner)
 
 **Status:** approved by the owner on 13 Dec 2026, and updated for the owner's brief of 28 Dec
-2026 (below). Part 1, the demo server, is built. Steps 2–7 are not, and wait for the owner's
-go-ahead. Every PR of steps 2–7 is Tier C (auth, the platform, money, exits, new `.env` lines):
-built as a draft, reviewed, and merged by the owner. The decisions at the end are settled except
-those marked open. The legal drafts (Terms, custody agreement) are updated for public sign-up in
-the step that builds sign-up.
+2026 (below). Part 1, the demo server, is built. **The owner gave the go-ahead for steps 2–7 on 28
+Dec 2026**, and answered every open decision. They are built in plan order. Every PR of steps 2–7
+is Tier C (auth, the platform, money, exits, new `.env` lines): built as a draft, reviewed, and
+merged by the owner. The next step may be built on top of one that waits, but only one at a time
+is brought to "ready", in order. No real SMS, bKash or SSLCommerz: sandbox or fakes only. The
+legal drafts (Terms, custody agreement) are updated for public sign-up in the step that builds
+sign-up.
+
+**Prices (the owner, 28 Dec 2026):** not decided yet, and **no price is written in code**. Every
+list price starts at 0. A platform admin sets and edits the module prices and the monthly minimum
+on `/platform/settings`.
 
 **Today:** Jantrik creates every institute itself ([platform.md](../platform.md), part 2). There is
 no public sign-up ([auth.md](../auth.md), Terms 3.1). A trial never ends by itself (decision 6). A
@@ -56,9 +62,9 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
   instead of every module, and the choice carries over to `/billing`.
 - **Monthly only** for self-serve institutes (SS-19). Yearly stays for plans a platform admin
   sets.
-- **The first invoice** (SS-13, open). With a 15-day trial, the 13 Dec rule ("the rest of the
-  trial's last month is free") could almost double the trial. The new default bills the rest of
-  that month by days, then the 1st of each month.
+- **The first invoice** (SS-13, the owner's choice of 28 Dec). With a 15-day trial, the 13 Dec
+  rule ("the rest of the trial's last month is free") could almost double the trial. So the rest
+  of that month is billed by days, then the 1st of each month.
 - **Sign-up starts from Jantrik's website** (SS-20). That needs a website and the domain.
 
 ## Build order, tiers and what must come first
@@ -87,8 +93,8 @@ In total that is about 45–55 build days, plus the reviews.
 
 **Before the build starts:**
 
-1. **The go-ahead,** and answers to the open decisions SS-13, SS-17, SS-18 and SS-20 (the table at
-   the end gives each default).
+1. **The go-ahead,** and answers to the open decisions SS-13, SS-17, SS-18 and SS-20. **Given on
+   28 Dec 2026:** go ahead, and all four defaults.
 
 **Before sign-up opens** (step 6 cannot go live without these):
 
@@ -339,7 +345,9 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
   - Which models an owner may choose on `/billing` (per module, packages, or both) is a platform
     setting. The existing `FLAT` plan stays for custom deals set by a platform admin.
   - The owner sets the real prices, bands and bundles later; the build ships with all prices at 0
-    and nothing on sale.
+    and nothing on sale. No price is written in code (the owner, 28 Dec 2026).
+- **Built in three PRs, in this order:** 2a, the new module keys; 2b, module prices as rows and the
+  monthly minimum, set by a platform admin; 2c, packages.
 
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 
@@ -355,12 +363,12 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
     read-only, see 4c. It audits both sides.
   - It is the only way an institute changes its own modules. `jantrik_app` still has no UPDATE on
     `tenant_modules` or `tenants`.
-- **Months (SS-13, open):** calendar months, as today.
-  - **Default (28 Dec 2026):** the day after the trial ends, a first invoice for the rest of that
+- **Months (SS-13):** calendar months, as today.
+  - **The owner's choice (28 Dec 2026):** the day after the trial ends, a first invoice for the rest of that
     month, by days (each line × days left ÷ days in the month). From then on, the usual invoice on
     the 1st. This is the only proration in billing.
-  - **The 13 Dec rule** invoices first the month after the trial ends; the rest of the trial's last
-    month is free. It needs no proration code, but it can add up to about 30 free days to a 15-day
+  - **The 13 Dec rule, not used:** it invoiced first the month after the trial ends; the rest of the trial's last
+    month was free. It needed no proration code, but it could add up to about 30 free days to a 15-day
     trial.
 - **Later changes (SS-14):**
   - Adding a module takes effect at once and is billed from the next invoice.
@@ -435,7 +443,8 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
 ## Decisions (settled 13 Dec 2026, updated 28 Dec 2026)
 
 "Owner" marks the owner's own answer; "default" marks a default the owner accepted. "Open" marks a
-default proposed on 28 Dec 2026 that waits for the owner's answer.
+default proposed on 28 Dec 2026 that waits for the owner's answer; the owner accepted all four
+the same day.
 
 | #     | Decision                        | Settled                                                                                                                                                                                                        | By            |
 | ----- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
@@ -451,11 +460,11 @@ default proposed on 28 Dec 2026 that waits for the owner's answer.
 | SS-10 | The export window after a lapse | 30 days after a trial, 60 for a paying customer; deletion stays manual (X-F)                                                                                                                                   | default       |
 | SS-11 | The pricing model               | Both: per-student-per-module rates with a monthly minimum, and packages (bundles of modules) priced by student-count band; real prices set later                                                               | owner         |
 | SS-12 | Where prices are stored         | Rows (list prices copied to the institute when it subscribes)                                                                                                                                                  | owner         |
-| SS-13 | The first invoice               | Default: the rest of the month the trial ends in, by days, then the 1st of each month. Alternative: the next calendar month (the rest free, up to about 30 extra days)                                         | open          |
+| SS-13 | The first invoice               | The rest of the month the trial ends in, by days, then the 1st of each month                                                                                                                                   | owner, 28 Dec |
 | SS-14 | Changing modules                | Add now (billed from the next invoice); remove now, with no refund                                                                                                                                             | default       |
 | SS-15 | Institutes the platform created | Keep today's rules (decision 6; no automatic read-only)                                                                                                                                                        | default       |
 | SS-16 | Grace after the due date        | 15 days with reminders, then read-only (a bKash claim waiting adds 3 days)                                                                                                                                     | owner         |
-| SS-17 | Modules at sign-up              | Picked by the person signing up. CORE always on; the type ticks a starting set, a platform setting (default: Attendance, Fees and Exams for every type, plus Hifz, Donations and Boarding for a Qawmi madrasa) | open          |
-| SS-18 | Modules during the trial        | Only the picked ones are on; the owner switches any module on or off on `/plan`, free, until the trial ends                                                                                                    | open          |
+| SS-17 | Modules at sign-up              | Picked by the person signing up. CORE always on; the type ticks a starting set, a platform setting (default: Attendance, Fees and Exams for every type, plus Hifz, Donations and Boarding for a Qawmi madrasa) | owner, 28 Dec |
+| SS-18 | Modules during the trial        | Only the picked ones are on; the owner switches any module on or off on `/plan`, free, until the trial ends                                                                                                    | owner, 28 Dec |
 | SS-19 | Billing cycle for self-serve    | Monthly only; yearly stays for plans a platform admin sets                                                                                                                                                     | owner, 28 Dec |
-| SS-20 | Where sign-up starts            | A "Start free trial" button on Jantrik's website opens `/start` on the app host; the link can carry the type (`/start?type=…`)                                                                                 | open          |
+| SS-20 | Where sign-up starts            | A "Start free trial" button on Jantrik's website opens `/start` on the app host; the link can carry the type (`/start?type=…`)                                                                                 | owner, 28 Dec |
