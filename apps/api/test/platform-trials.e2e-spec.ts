@@ -72,8 +72,10 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
   const markSelfServe = async (id: string) => {
     const owner = ownerClient();
     try {
-      await withTenant(owner, id, (tx) =>
-        tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${id}::uuid`,
+      await withTenant(
+        owner,
+        id,
+        (tx) => tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${id}::uuid`,
       );
     } finally {
       await owner.$disconnect();
@@ -248,6 +250,22 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
       .set(bearer(token))
       .send({ password: PASSWORD })
       .expect(202);
+    // Made while read-only (waited for: the app's close would cut the export short).
+    const list = async () =>
+      (await http(h).get('/institute/exports').set(bearer(token)).expect(200)).body as {
+        exports: { id: string; status: string }[];
+      };
+    const done = await vi.waitFor(
+      async () => {
+        const found = (await list()).exports.find(
+          (e) => e.status !== 'QUEUED' && e.status !== 'RUNNING',
+        );
+        if (!found) throw new Error('not done yet');
+        return found;
+      },
+      { timeout: 25_000, interval: 200 },
+    );
+    expect(done.status).toBe('READY');
     await refresh(selfServe.ownerLogin.refresh).expect(200);
   });
 
