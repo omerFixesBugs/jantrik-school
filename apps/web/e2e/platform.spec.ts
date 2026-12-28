@@ -83,7 +83,8 @@ test.describe.serial('platform sign-in', () => {
     await page.getByTestId('owner-name').fill('Nasima Akter');
     await page.getByLabel('বাংলায় নাম (ঐচ্ছিক)').fill('নাসিমা আক্তার');
     await page.getByTestId('owner-phone').fill(toBanglaDigits(OWNER_PHONE)); // Bangla keyboard
-    await page.getByLabel('মূল অংশ, প্রতি শিক্ষার্থী মাসে').fill('10');
+    // Each module's price is labelled by its name (SS-2b): Core, ৳10 a student.
+    await page.getByLabel('মূল অংশ', { exact: true }).fill('10');
     await page.getByTestId('create-institute').tap();
     await expect(page).toHaveURL(/\/platform\/institutes\/[0-9a-f-]{36}$/);
     institutePath = new URL(page.url()).pathname;
