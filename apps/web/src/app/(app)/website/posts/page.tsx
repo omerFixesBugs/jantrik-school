@@ -43,6 +43,7 @@ import {
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { idPart } from '@/lib/documents/ids';
+import { useMeContext } from '@/lib/hooks';
 
 /**
  * The website's notices (phase 2 item 8c): written here, or copied from the notice board (text
@@ -64,6 +65,8 @@ function Posts() {
   const refresh = useWebsiteRefresh();
   const { client } = useAuth();
   const posts = useWebsiteQuery<WebsitePostView[]>('/website/posts');
+  // Copying from the notice board needs NOTICES (SS-2a.6): without it, no button.
+  const noticesOn = useMeContext().data?.modules.includes('NOTICES') ?? false;
   const [editing, setEditing] = useState<WebsitePostView | 'new' | null>(null);
   const [copying, setCopying] = useState(false);
   const [deleting, setDeleting] = useState<WebsitePostView | null>(null);
@@ -92,15 +95,17 @@ function Posts() {
         hint={t('hint')}
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setCopying(true)}
-              disabled={full}
-              data-testid="website-post-copy"
-            >
-              <CopyIcon aria-hidden />
-              {t('copy')}
-            </Button>
+            {noticesOn && (
+              <Button
+                variant="outline"
+                onClick={() => setCopying(true)}
+                disabled={full}
+                data-testid="website-post-copy"
+              >
+                <CopyIcon aria-hidden />
+                {t('copy')}
+              </Button>
+            )}
             <Button
               onClick={() => setEditing('new')}
               disabled={full}
@@ -162,7 +167,7 @@ function Posts() {
           onClose={() => setEditing(null)}
         />
       )}
-      {copying && <CopyDialog posts={list} onClose={() => setCopying(false)} />}
+      {copying && noticesOn && <CopyDialog posts={list} onClose={() => setCopying(false)} />}
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}

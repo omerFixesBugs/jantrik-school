@@ -46,18 +46,22 @@ describe('provisionTenant copies the institute type template', () => {
     // Every module has a row (so none can be inserted later); only the chosen ones are on.
     expect(modules.map((m) => m.moduleKey).sort()).toEqual([
       'ACCOUNTS',
+      'ADMISSION',
       'ADMISSION_CRM',
       'ASSETS',
       'ATTENDANCE',
       'BOARDING',
       'CORE',
       'DIARY',
+      'DOCUMENTS',
       'DONATIONS',
       'EXAMS',
       'FEES',
       'HIFZ',
       'LESSON_EVAL',
       'LIBRARY',
+      'NOTICES',
+      'ONLINE_PAYMENTS',
       'PAYROLL',
       'TRANSPORT',
     ]);

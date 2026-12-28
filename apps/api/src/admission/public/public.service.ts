@@ -222,6 +222,12 @@ export class AdmissionPublicService {
           : parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
       });
     }
+    // A class the form does not list now (no cycle open, or the institute's ADMISSION module
+    // off, SS-2a.4): closed, as admission_submit answers it, before the photo is decoded.
+    // admission_submit checks both again itself.
+    if (!f.cycles.some((c) => c.classes.some((k) => k.cycleClassId === cycleClassId))) {
+      throw apiError(422, 'ADMISSION_CLOSED', 'This class is not taking applications');
+    }
     // Only the re-encoded image ever reaches the database (P2's pipeline, two decodes at a time).
     const image = photo?.length ? await this.images.process('APPLICANT_PHOTO', photo) : null;
     const now = this.clock.now();

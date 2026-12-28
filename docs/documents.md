@@ -7,9 +7,19 @@ plan with decisions P8-A to P8-P is [plans/sprint-1-p8-documents.md](plans/sprin
 P8a (this) is the model, the presets, the templates API and ID card printing; P8b adds the designer
 and uploaded artwork.
 
-Module CORE (S3, one constant in `apps/api/src/documents/documents.module.ts`), OWNER and ADMIN
-only (P8-E). Admit cards and marksheets also need EXAMS (422 `MODULE_DISABLED`; their presets and
-templates are not listed without it).
+Module `DOCUMENTS` (CORE until self-serve step 2a, S3; one constant, `DOCUMENTS_MODULE` in
+`apps/api/src/documents/documents.constants.ts`; [plans/self-serve-saas.md](plans/self-serve-saas.md)
+→ SS-2a), OWNER and ADMIN only (P8-E). Admit cards and marksheets also need EXAMS (422
+`MODULE_DISABLED`; their presets and templates are not listed without it).
+
+**While `DOCUMENTS` is off:** every route here answers 403 "Module not enabled", the guardian's
+requests (`/me/children/:id/document-requests`) and issuing an exam's marksheets
+(`POST /exams/:id/classes/:examClassId/marksheets` needs EXAMS and DOCUMENTS) included; the sidebar
+has no Documents item, the pages and the marksheets page show the locked-module page, the exam
+results hide the marksheet links, a student's page has no documents card and a guardian's child
+card no documents line. Two things keep working: the print photos (`POST /documents/photos`, CORE,
+as exams' admit cards and report cards load them) and the public verification (`/v/<code>`): an
+issued paper stays verifiable. Nothing is deleted.
 
 ## A template is data, never markup
 
@@ -238,7 +248,7 @@ decided alone: [decisions-pending.md](decisions-pending.md) → Sprint 1, P9a.
   unpublished) since its issue is also shown as **changed since issue** (`changedSinceIssue`,
   computed, P9-O): it stays valid, and a reprint shows the marks it was issued with.
 
-| Route (CORE, OWNER/ADMIN, P9-B)                                      | Does                                                                                                                                                                                                                                                   |
+| Route (DOCUMENTS, OWNER/ADMIN, P9-B)                                 | Does                                                                                                                                                                                                                                                   |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `GET /documents/issued?kind&year&state&q&studentId&page`             | the register, newest first, 50 a page: serial, kind, student, class at issue, issued on and by, state, prints; `q` is a serial (`id-2026-0412`), a student code or part of a name (Bangla digits accepted)                                             |
 | `GET /documents/issued/:id`                                          | the row, its snapshot, its template version, the chain (`reissueOf`, `reissuedAs`)                                                                                                                                                                     |
@@ -267,7 +277,7 @@ drafts, P8-P). Plan: [plans/sprint-1-p9-documents-register.md](plans/sprint-1-p9
 Tasks 10–12 and 15; S25, P9-M, P9-N; what was decided alone: [decisions-pending.md](decisions-pending.md)
 → Sprint 1, P9b. Admit cards and marksheets (Tasks 13 and 14) are below (Admit cards, Marksheets).
 
-- **Who and when.** OWNER and ADMIN (P9-B), module CORE. A student who has left (graduated,
+- **Who and when.** OWNER and ADMIN (P9-B), module DOCUMENTS. A student who has left (graduated,
   transferred, dropped out, inactive) gets one as they are; a student still ACTIVE leaves in the
   TC's own transaction (the wizard's first step: status, date, reason, through P5's
   `StudentAdminService.leave`, audited there). A deactivated student gets none (409
@@ -315,7 +325,7 @@ Tasks 10–12 and 15; S25, P9-M, P9-N; what was decided alone: [decisions-pendin
 - **The check** also shows payments still being checked (`pending`: dues an online payment in
   progress names, bKash/Nagad submissions waiting) and lists published exams only with EXAMS on.
 
-| Route (CORE, OWNER/ADMIN)                  | Does                                                                                                                              |
+| Route (DOCUMENTS, OWNER/ADMIN)             | Does                                                                                                                              |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /documents/tc/check?studentId`        | the student and their leaving, the last enrolment, its year's published exams, `balance {paisa, asOf}` or null, the live TC       |
 | `POST /documents/tc`                       | `{studentId, templateId, leaving?, conduct, lastClass, lastExam?, remarks?, expectedBalancePaisa, duesReason?}`: issue, the paper |

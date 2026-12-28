@@ -32,6 +32,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useExamMutation, useExamQuery } from '@/lib/exams/api';
+import { useMeContext } from '@/lib/hooks';
 import { ExamDialog, LoadError, useName } from './kit';
 
 /** Per class: what still blocks publishing, publish or republish, unpublish, result SMS, prints. */
@@ -57,6 +58,8 @@ function ClassResults({
   const locale = useLocale() as Locale;
   const name = useName();
   const { client } = useAuth();
+  // Issuing marksheets is a document (module DOCUMENTS, SS-2a.6): without it, no links.
+  const marksheets = useMeContext().data?.modules.includes('DOCUMENTS') ?? false;
   const check = useExamQuery<PublishCheck>(
     `/exams/${exam.id}/classes/${examClass.id}/publish-check`,
   );
@@ -214,14 +217,16 @@ function ClassResults({
                   <EyeOffIcon aria-hidden />
                   {t('unpublish')}
                 </Button>
-                <ButtonLink
-                  href={`/exams/${exam.id}/marksheets?class=${examClass.id}`}
-                  variant="outline"
-                  data-testid={`marksheets-${code}`}
-                >
-                  <BadgeCheckIcon aria-hidden />
-                  {t('issueMarksheets')}
-                </ButtonLink>
+                {marksheets && (
+                  <ButtonLink
+                    href={`/exams/${exam.id}/marksheets?class=${examClass.id}`}
+                    variant="outline"
+                    data-testid={`marksheets-${code}`}
+                  >
+                    <BadgeCheckIcon aria-hidden />
+                    {t('issueMarksheets')}
+                  </ButtonLink>
+                )}
               </>
             )}
             <ButtonLink
@@ -249,15 +254,17 @@ function ClassResults({
                         <FileTextIcon aria-hidden />
                         {t('reportCards')}
                       </ButtonLink>
-                      <ButtonLink
-                        href={`/exams/${exam.id}/marksheets?class=${examClass.id}&section=${s.id}`}
-                        variant="ghost"
-                        size="sm"
-                        data-testid={`marksheets-${code}-${s.name}`}
-                      >
-                        <BadgeCheckIcon aria-hidden />
-                        {t('issueMarksheets')}
-                      </ButtonLink>
+                      {marksheets && (
+                        <ButtonLink
+                          href={`/exams/${exam.id}/marksheets?class=${examClass.id}&section=${s.id}`}
+                          variant="ghost"
+                          size="sm"
+                          data-testid={`marksheets-${code}-${s.name}`}
+                        >
+                          <BadgeCheckIcon aria-hidden />
+                          {t('issueMarksheets')}
+                        </ButtonLink>
+                      )}
                     </>
                   )}
                   <ButtonLink

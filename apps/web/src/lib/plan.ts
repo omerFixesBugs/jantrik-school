@@ -7,8 +7,11 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { useNavLabel } from '@/lib/nav-label';
 import type { NavKey } from '@/lib/navigation';
 
-/** Each module's page in the sidebar: its name comes from there (nav.<key>), unless OWN_NAME. */
-export const MODULE_NAV: Record<LockableModule, NavKey> = {
+/**
+ * Each module's page in the sidebar: its name comes from there (nav.<key>), unless OWN_NAME.
+ * Online payments have no page of their own (they live in the fees area): OWN_NAME only.
+ */
+export const MODULE_NAV: Record<Exclude<LockableModule, 'ONLINE_PAYMENTS'>, NavKey> = {
   ATTENDANCE: 'attendance',
   FEES: 'fees',
   EXAMS: 'exams',
@@ -23,14 +26,22 @@ export const MODULE_NAV: Record<LockableModule, NavKey> = {
   LIBRARY: 'library',
   TRANSPORT: 'transport',
   ASSETS: 'assets',
+  ADMISSION: 'admission',
+  NOTICES: 'notices',
+  DOCUMENTS: 'documents',
 };
 
 /**
  * Modules whose name on /plan and their locked page is their own (modules.name.<m>), not their
  * sidebar item's: the CRM's item is its follow-ups, and the module is what the platform calls it,
- * "Admission enquiries (CRM)" (review round 1 of #176: one name for the CRM).
+ * "Admission enquiries (CRM)" (review round 1 of #176: one name for the CRM); NOTICES has two
+ * items (notices, SMS broadcasts) and ONLINE_PAYMENTS none (SS-2a.9).
  */
-export const OWN_NAME = ['ADMISSION_CRM'] as const satisfies readonly LockableModule[];
+export const OWN_NAME = [
+  'ADMISSION_CRM',
+  'NOTICES',
+  'ONLINE_PAYMENTS',
+] as const satisfies readonly LockableModule[];
 type OwnNamed = (typeof OWN_NAME)[number];
 const ownNamed = (m: LockableModule): m is OwnNamed =>
   (OWN_NAME as readonly LockableModule[]).includes(m);

@@ -161,7 +161,7 @@ export class RolesGuard implements CanActivate {
   }
 }
 
-/** @RequireModule(key): the module must be enabled for the selected tenant. */
+/** @RequireModule(...keys): every module named must be enabled for the selected tenant. */
 @Injectable()
 export class ModuleGuard implements CanActivate {
   constructor(
@@ -170,15 +170,17 @@ export class ModuleGuard implements CanActivate {
   ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
-    const moduleKey = this.reflector.getAllAndOverride<ModuleKey | undefined>(REQUIRED_MODULE, [
+    const moduleKeys = this.reflector.getAllAndOverride<ModuleKey[] | undefined>(REQUIRED_MODULE, [
       ctx.getHandler(),
       ctx.getClass(),
     ]);
-    if (!moduleKey) return true;
+    if (!moduleKeys?.length) return true;
     const principal = ctx.switchToHttp().getRequest<AuthedRequest>().principal;
     if (!principal?.tenantId) throw new ForbiddenException('Select a tenant first');
     const modules = await this.access.getEnabledModules(principal.tenantId);
-    if (!modules.includes(moduleKey)) throw new ForbiddenException('Module not enabled');
+    if (!moduleKeys.every((m) => modules.includes(m))) {
+      throw new ForbiddenException('Module not enabled');
+    }
     return true;
   }
 }

@@ -20,10 +20,14 @@ export function useChildFees(childId: string, enabled = true) {
 }
 
 /** Guardian fee screens show only to a guardian whose institute runs FEES (the API checks too). */
-export function useGuardianFeesOn(): boolean | undefined {
+export function useGuardianFeesOn(online = false): boolean | undefined {
   const { data } = useMeContext();
   if (!data) return undefined;
-  return data.roles.includes('GUARDIAN') && data.modules.includes('FEES');
+  return (
+    data.roles.includes('GUARDIAN') &&
+    data.modules.includes('FEES') &&
+    (!online || data.modules.includes('ONLINE_PAYMENTS'))
+  );
 }
 
 /** A due as a guardian reads it: still to pay (late or not), paid, or cancelled. */

@@ -148,8 +148,9 @@ export class WebsiteController {
     return this.posts.create(dto);
   }
 
-  /** Copies a notice's text (P2-8c.17). */
+  /** Copies a notice's text (P2-8c.17); the notices' module too (SS-2a.6). */
   @Post('posts/from-notice/:noticeId')
+  @RequireModule('NOTICES')
   fromNotice(@Id('noticeId') noticeId: string): Promise<WebsitePostView> {
     return this.posts.fromNotice(noticeId);
   }

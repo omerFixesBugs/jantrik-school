@@ -1184,6 +1184,8 @@ describe('schema safety net', () => {
       'admission_counters:SELECT': ['*'],
       'admission_counters:INSERT': ['*'],
       'admission_counters:UPDATE': cols('last_no', 'updated_at'),
+      // Self-serve step 2a (SS-2a.4): whether the institute has the ADMISSION module on.
+      'tenant_modules:SELECT': cols('enabled', 'module_key', 'tenant_id'),
     });
   });
 

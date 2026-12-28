@@ -81,7 +81,7 @@ export default function DashboardPage() {
         (context.roles.includes('OWNER') || context.roles.includes('ADMIN')) && (
           <SupportReplyNotice />
         )}
-      {context.modules.includes('CORE') &&
+      {context.modules.includes('NOTICES') &&
         (context.roles.includes('OWNER') || context.roles.includes('ADMIN')) && <BroadcastAlerts />}
       {context.modules.includes('DIARY') &&
         (context.roles.includes('OWNER') || context.roles.includes('ADMIN')) && (
@@ -95,7 +95,7 @@ export default function DashboardPage() {
         <Greeting subtitle={null} today={context.today} />
       )}
       {context.modules.includes('CORE') && isStaff(context.roles) && <LeaveCard />}
-      {context.modules.includes('CORE') &&
+      {context.modules.includes('NOTICES') &&
         (isStaff(context.roles) || context.roles.includes('GUARDIAN')) && <NoticesCard />}
     </>
   );

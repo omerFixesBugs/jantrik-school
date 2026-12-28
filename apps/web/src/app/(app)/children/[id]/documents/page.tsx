@@ -5,9 +5,21 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { ChildDocumentRequests } from '@/components/documents/requests';
+import { ContextGate } from '@/components/page-gate';
 
-/** A guardian asks for a child's TC or testimonial and follows the requests (workload item 2). */
+/**
+ * A guardian asks for a child's TC or testimonial and follows the requests (workload item 2).
+ * Module DOCUMENTS (SS-2a.1): without it, "not available".
+ */
 export default function ChildDocumentsPage() {
+  return (
+    <ContextGate allow={(c) => c.roles.includes('GUARDIAN') && c.modules.includes('DOCUMENTS')}>
+      <ChildDocuments />
+    </ContextGate>
+  );
+}
+
+function ChildDocuments() {
   const { id } = useParams<{ id: string }>();
   const t = useTranslations('documents.requests');
   return (

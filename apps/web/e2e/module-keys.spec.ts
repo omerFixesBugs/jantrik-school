@@ -12,8 +12,15 @@ import { API_URL, DEMO, passwordLogin, totpNow } from './helpers';
 // owner signs in once, by password; the platform's switch is its API, called as a platform admin
 // of this spec's own (platform.spec enrols the seeded one first). afterAll switches all three on
 // again, so a failure never leaves them off for later specs.
+//
+// Self-serve step 2a (docs/plans/self-serve-saas.md → 4a as built, SS-2a) does the same for
+// admission, notices and broadcasts, and documents: off, their sidebar items go (the CRM's too, as
+// it needs admission), their pages show the locked-module page under the module's name, /plan
+// lists them as not in the plan, and a student's page has no documents card. Online payments need
+// fees, which Alo has not: the API's e2e covers them.
 
 const MODULES = ['LIBRARY', 'ADMISSION_CRM', 'TRANSPORT'] as const;
+const MODULES_2A = ['ADMISSION', 'NOTICES', 'DOCUMENTS'] as const;
 const ORIGIN = new URL(PLATFORM_URL).origin;
 
 /** The platform session (its cookie) and Alo's id, once beforeAll has them. */
@@ -36,7 +43,10 @@ async function platform<T>(pathname: string, init: { method?: string; json?: unk
   return { body: (await res.json()) as T, res };
 }
 
-const setModule = (module: (typeof MODULES)[number], enabled: boolean) =>
+const setModule = (
+  module: (typeof MODULES)[number] | (typeof MODULES_2A)[number],
+  enabled: boolean,
+) =>
   platform(`/institutes/${instituteId!}/modules/${module}`, {
     method: 'PUT',
     json: { enabled },
@@ -89,7 +99,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   if (!cookie || !instituteId) return;
-  for (const m of MODULES) await setModule(m, true);
+  for (const m of [...MODULES, ...MODULES_2A]) await setModule(m, true);
 });
 
 test('the library, the admission CRM and transport switched off on the platform, then on again', async ({
@@ -111,7 +121,7 @@ test('the library, the admission CRM and transport switched off on the platform,
   await expect(locked.getByRole('heading', { level: 2 })).toHaveText('লাইব্রেরি');
   await expect(locked).toContainText('আপনার প্ল্যানে নেই');
 
-  // Admission itself is CORE: its page is there, without the link to the enquiries.
+  // Admission is a module of its own (on): its page is there, without the link to the enquiries.
   await page.goto('/admission');
   await expect(page.getByTestId('new-cycle')).toBeVisible();
   await expect(page.getByTestId('leads-link')).toHaveCount(0);
@@ -157,5 +167,64 @@ test('the library, the admission CRM and transport switched off on the platform,
   await expect(page.getByTestId('library-counts')).toBeVisible();
   await page.goto('/transport');
   await expect(page.getByTestId('open-vehicles')).toBeVisible();
+  await expect(page.getByTestId('locked-module')).toHaveCount(0);
+});
+
+test('admission, notices and documents switched off on the platform, then on again (SS-2a)', async ({
+  page,
+}) => {
+  for (const m of MODULES_2A) await setModule(m, false);
+  await passwordLogin(page, DEMO.aloOwner);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  const nav = page.getByRole('navigation', { name: 'নেভিগেশন' });
+  // By address: the notices item's name carries its unread count.
+  const item = (href: string) => nav.locator(`a[href="${href}"]`);
+  const ITEMS = ['/notices', '/broadcasts', '/admission', '/documents', '/admission/follow-ups'];
+  const locked = page.getByTestId('locked-module');
+  const lockedAs = async (path: string, name: string) => {
+    await page.goto(path);
+    await expect(locked.getByRole('heading', { level: 2 })).toHaveText(name);
+    await expect(locked).toContainText('আপনার প্ল্যানে নেই');
+  };
+
+  // Off: no sidebar item for any of them, nor the CRM's follow-ups (on, but it needs admission).
+  await expect(item('/assets')).toBeVisible();
+  for (const href of ITEMS) await expect(item(href)).toHaveCount(0);
+
+  // Deep links: the locked-module page under the module's name. Notices and SMS broadcasts are
+  // one module, named as on the platform; the CRM's pages lock on admission.
+  await lockedAs('/notices', 'নোটিশ ও এসএমএস বার্তা');
+  await lockedAs('/broadcasts', 'নোটিশ ও এসএমএস বার্তা');
+  await lockedAs('/documents', 'ডকুমেন্ট');
+  await lockedAs('/admission', 'ভর্তি');
+  await lockedAs('/admission/leads', 'ভর্তি');
+
+  // /plan: each is listed as not in the plan, with what it does.
+  await page.goto('/plan');
+  for (const m of MODULES_2A) {
+    await expect(page.getByTestId(`module-${m}`)).toContainText('আপনার প্ল্যানে নেই');
+  }
+  await expect(page.getByTestId('module-NOTICES')).toContainText('নোটিশ ও এসএমএস বার্তা');
+
+  // A student's page: no documents card.
+  const list = page.waitForResponse(
+    (r) => r.url().startsWith(`${API_URL}/students?`) && r.status() === 200,
+  );
+  await page.goto('/students');
+  const student = ((await (await list).json()) as { items: { id: string }[] }).items[0]!;
+  await page.goto(`/students/${student.id}`);
+  await expect(page.getByTestId('edit-student')).toBeVisible();
+  await expect(page.getByTestId('profile-documents')).toHaveCount(0);
+
+  // On again: the items, the pages and the card are back.
+  for (const m of MODULES_2A) await setModule(m, true);
+  await page.reload();
+  await expect(page.getByTestId('profile-documents')).toBeVisible();
+  for (const href of ITEMS) await expect(item(href)).toBeVisible();
+  await page.goto('/documents');
+  await expect(page.getByTestId('documents-register-link')).toBeVisible();
+  await page.goto('/admission');
+  await expect(page.getByTestId('new-cycle')).toBeVisible();
+  await page.goto('/notices');
   await expect(page.getByTestId('locked-module')).toHaveCount(0);
 });

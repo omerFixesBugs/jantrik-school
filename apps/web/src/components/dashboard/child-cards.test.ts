@@ -90,4 +90,9 @@ describe('a guardian’s child card', () => {
     expect(off).not.toContain('data-line="transport"');
     expect(card(['ATTENDANCE', 'FEES', 'TRANSPORT'])).toContain('data-line="transport"');
   });
+
+  it('shows the documents line only while the institute has DOCUMENTS (SS-2a.1)', () => {
+    expect(card(['FEES'])).not.toContain('data-line="documents"');
+    expect(card(['FEES', 'DOCUMENTS'])).toContain('data-line="documents"');
+  });
 });

@@ -15,9 +15,9 @@ class BroadcastInputDto extends zodDto(broadcastInputSchema) {}
 class SendBroadcastDto extends zodDto(sendBroadcastSchema) {}
 class ScheduleBroadcastDto extends zodDto(scheduleBroadcastSchema) {}
 
-/** SMS broadcasts: OWNER/ADMIN only (S20), module CORE (S3). */
+/** SMS broadcasts: OWNER/ADMIN only (S20), module NOTICES (CORE until self-serve 2a, SS-2a.1). */
 @Controller('broadcasts')
-@RequireModule('CORE')
+@RequireModule('NOTICES')
 @Roles('OWNER', 'ADMIN')
 export class BroadcastsController {
   constructor(private readonly broadcasts: BroadcastsService) {}

@@ -16,9 +16,12 @@ class NoticeInputDto extends zodDto(noticeInputSchema) {}
 class PublishNoticeDto extends zodDto(publishNoticeSchema) {}
 class WithdrawNoticeDto extends zodDto(withdrawNoticeSchema) {}
 
-/** Every member reads the board; OWNER/ADMIN write (S20). Module CORE (S3). */
+/**
+ * Every member reads the board; OWNER/ADMIN write (S20). Module NOTICES (CORE until self-serve
+ * step 2a, SS-2a.1).
+ */
 @Controller('notices')
-@RequireModule('CORE')
+@RequireModule('NOTICES')
 export class NoticesController {
   constructor(private readonly notices: NoticesService) {}
 

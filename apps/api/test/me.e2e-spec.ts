@@ -25,7 +25,7 @@ describe('/me and tenant-switch safety', () => {
   });
 
   it('GET /me/context for a school: labels, modules, roles, current year', async () => {
-    const t = await createTenant(h, { modules: ['ATTENDANCE'] });
+    const t = await createTenant(h, { modules: ['ATTENDANCE'], bare: true });
     const login = await otpLogin(h, (await addMember(h, t.id, { roles: ['ADMIN'] })).phone);
     const res = await http(h).get('/me/context').set(bearer(login.accessToken)).expect(200);
     const ctx = res.body as MeContext;

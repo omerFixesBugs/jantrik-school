@@ -7,7 +7,14 @@ import { useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import { ButtonLink } from '@/components/ui/button';
 import { useMeContext } from '@/lib/hooks';
-import { canSee, lockedModule, managerGate, navItem, type NavKey } from '@/lib/navigation';
+import {
+  canSee,
+  lockedModule,
+  managerGate,
+  navItem,
+  withNeeds,
+  type NavKey,
+} from '@/lib/navigation';
 
 // A module the institute does not have (phase 2 item 1): its own code, loaded only then.
 const LockedModule = dynamic(
@@ -36,9 +43,18 @@ function Notice({ icon: Icon, title, text }: { icon: LucideIcon; title: string; 
 /**
  * Hides a page the institute hasn't enabled or the user may not use. The API enforces it too. A
  * page whose module is all that is missing says so, with what the module does (LockedModule).
+ * `needs`: modules the page needs besides its item's (withNeeds).
  */
-export function PageGate({ page, children }: { page: NavKey; children: ReactNode }) {
-  const item = navItem(page);
+export function PageGate({
+  page,
+  needs,
+  children,
+}: {
+  page: NavKey;
+  needs?: ModuleKey[];
+  children: ReactNode;
+}) {
+  const item = withNeeds(navItem(page), needs);
   return (
     <ContextGate allow={(ctx) => canSee(item, ctx)} locked={(ctx) => lockedModule(item, ctx)}>
       {children}

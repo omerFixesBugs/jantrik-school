@@ -27,9 +27,22 @@ is not a person's decision.
 | GUARDIAN          | Pays chosen dues of their own child in full, online (P7a2); sees the payment's state and the receipt                                                                                                                                                                                                                                                                                                                          |
 | Everyone else     | Nothing                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
-The account's routes are `@RequireModule('FEES')` and `@Roles('OWNER')`, the guardian's
-`@RequireModule('FEES')` and `@Roles('GUARDIAN')`: with the fee module off they answer 403, like
-every fee route. The two signal routes are public (below).
+The account's routes are `@RequireModule('FEES', 'ONLINE_PAYMENTS')` and `@Roles('OWNER')`, the
+guardian's `@RequireModule('FEES', 'ONLINE_PAYMENTS')` and `@Roles('GUARDIAN')`: with either module
+off they answer 403, like every fee route. The two signal routes are public (below).
+
+**Module `ONLINE_PAYMENTS`** (under FEES until self-serve step 2a,
+[plans/self-serve-saas.md](plans/self-serve-saas.md) → SS-2a). It needs FEES: every route here
+requires both, and the platform says so next to its switch (on without FEES is allowed and does
+nothing). **While it is off:** starting a checkout, the guardian's payment pages, the account, the
+online payments list, the review queue and the online report answer 403 "Module not enabled"; the
+fees area has no Online tab, setup no Online payments section, the reports no online tab; the
+guardian's fees page has no "Pay online" and no payment in progress (`online` answers
+`{available: false, inProgress: null}`); the dashboard and the fees tab count nothing to review.
+**The gateway's signals (IPN, return) and the reconciliation keep working:** money already paid
+posts as before, and what goes to review waits there until the module is on again. A guardian back
+from the gateway while it is off is told the page is not available; the receipt is on the child's
+fees page.
 
 ## The gateway account
 
@@ -87,7 +100,7 @@ SSLCommerz itself and every check passed (S22, S23).
 | `POST /me/children/:id/fees/online-payments/:intentId/abandon` | the one who started it | CANCELLED ("start again")                                                                                                                  | 404; 409 `NOT_ABANDONABLE`                                                                                                                                                                                                                                                       |
 | `GET /me/children/:id/fees/payments/:paymentId` (existing)     | the child's guardians  | gateway receipts too                                                                                                                       | 404                                                                                                                                                                                                                                                                              |
 
-All `@RequireModule('FEES')` and `@Roles('GUARDIAN')`: staff never start a payment for a guardian
+All `@RequireModule('FEES', 'ONLINE_PAYMENTS')` and `@Roles('GUARDIAN')`: staff never start a payment for a guardian
 (no staff payment links, S22), and another family's child or payment is a 404.
 
 **Checkout**, in the guardian's request transaction: the child is theirs; the account is on and
@@ -288,8 +301,9 @@ module's refusal of a bKash or Nagad `bank_tran_id` a live donation of that meth
 `TRX_ID_USED` from `recordPayment`, which takes the TrxID's lock after the intent's row; MD-26,
 [fees.md](fees.md)).
 
-Validated money is posted even if the fee module was switched off, the institute suspended, or the
-guardian unlinked from the child after the checkout (P7a-O, P7a-R); new checkouts need all of them.
+Validated money is posted even if the fee module (or `ONLINE_PAYMENTS`) was switched off, the
+institute suspended, or the guardian unlinked from the child after the checkout (P7a-O, P7a-R,
+SS-2a.4); new checkouts need all of them.
 
 **The `unmatched-check` job:** an IPN that named no intent of the institute, with a `val_id`, is
 checked with the institute's own credentials when its budget allows (30 an hour): money of one of
@@ -404,7 +418,7 @@ payment" section lists them for 30 days.
 | `POST /fees/online-payments/signals/:eventId/dismiss`          | OWNER, ADMIN             | a money item, as a repeat record only                                                                          |
 | `GET /fees/reports/online-payments`, `…/csv`                   | OWNER, ADMIN, ACCOUNTANT | the report (below)                                                                                             |
 
-All `@RequireModule('FEES')`; another institute's id is a 404 (RLS). Every decision needs a note
+All `@RequireModule('FEES', 'ONLINE_PAYMENTS')`; another institute's id is a 404 (RLS). Every decision needs a note
 (3 to 500 characters), runs in the request transaction under the tenant's fee lock (shared), the
 student's lock and the intent's row lock (a money item: its intent's when it has one, then the
 advisory lock on its `val_id`), re-checks the state on the locked row (409 `ALREADY_RESOLVED`

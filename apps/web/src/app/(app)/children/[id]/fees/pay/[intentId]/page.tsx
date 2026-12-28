@@ -9,7 +9,7 @@ import { OnlinePaymentPage } from '@/components/fees/guardian/online-payment-vie
 export default function ChildOnlinePaymentPage() {
   const { id, intentId } = useParams<{ id: string; intentId: string }>();
   return (
-    <GuardianFeesGate>
+    <GuardianFeesGate online>
       {/* useSearchParams (the way back from the gateway) needs a Suspense boundary. */}
       <Suspense>
         <OnlinePaymentPage childId={id} intentId={intentId} />

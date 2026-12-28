@@ -31,7 +31,7 @@ import { useErrorMessage } from '@/lib/hooks';
 
 export default function OnlinePaymentsReviewPage() {
   return (
-    <PageGate page="fees">
+    <PageGate page="fees" needs={['ONLINE_PAYMENTS']}>
       <Review />
     </PageGate>
   );

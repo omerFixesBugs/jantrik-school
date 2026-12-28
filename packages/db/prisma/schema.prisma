@@ -77,6 +77,17 @@ enum ModuleKey {
   TRANSPORT
   /// The asset register (phase 2 item 6, docs/assets.md): free until the S3 billing change.
   ASSETS
+  /// Admission: cycles, applications, tests, offers and the public apply form (docs/admission.md).
+  /// Under CORE until self-serve step 2a (SS-2a.1); free until step 2b prices it.
+  ADMISSION
+  /// Notices and SMS broadcasts (docs/notices.md). Under CORE until step 2a; free until 2b.
+  NOTICES
+  /// Documents: templates, TC and testimonials, the register, ID cards and requests
+  /// (docs/documents.md). Under CORE until step 2a; free until 2b.
+  DOCUMENTS
+  /// Online fee payments through the institute's gateway (docs/payments.md); needs FEES too
+  /// (SS-2a.5). Under FEES until step 2a; free until 2b.
+  ONLINE_PAYMENTS
 
   @@map("module_key")
 }

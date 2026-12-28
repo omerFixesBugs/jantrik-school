@@ -9,6 +9,7 @@ import { LeaversReport } from '@/components/fees/reports/leavers';
 import { OnlineReport } from '@/components/fees/reports/online';
 import { PageGate } from '@/components/page-gate';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useFeeRoles } from '@/lib/fees';
 import { useUrlParams } from '@/lib/view-state';
 
 const TABS = ['dues', 'defaulters', 'collections', 'online', 'leavers'] as const;
@@ -33,8 +34,11 @@ export default function FeeReportsPage() {
 function Reports() {
   const t = useTranslations('fees.reports.dues');
   const { params, set } = useUrlParams();
+  const { online } = useFeeRoles();
+  // The online report: only with ONLINE_PAYMENTS (SS-2a.1); its link opens the due list without.
+  const tabs = TABS.filter((key) => key !== 'online' || online);
   const asked = params.get('tab');
-  const tab: Tab = (TABS as readonly string[]).includes(asked ?? '') ? (asked as Tab) : 'dues';
+  const tab: Tab = (tabs as readonly string[]).includes(asked ?? '') ? (asked as Tab) : 'dues';
   const labels: Record<Tab, string> = {
     dues: t('tabDues'),
     defaulters: t('tabDefaulters'),
@@ -53,10 +57,10 @@ function Reports() {
         }
         className="gap-(--section-gap)"
       >
-        {/* Five tabs: on a phone they scroll sideways instead of running off the screen. */}
+        {/* Up to five tabs: on a phone they scroll sideways instead of running off the screen. */}
         <div className="max-w-full overflow-x-auto print:hidden">
           <TabsList aria-label={t('tabsLabel')} className="w-max">
-            {TABS.map((key) => (
+            {tabs.map((key) => (
               <TabsTrigger key={key} value={key} data-testid={`reports-tab-${key}`}>
                 {labels[key]}
               </TabsTrigger>
@@ -72,9 +76,11 @@ function Reports() {
         <TabsContent value="collections" className="text-base">
           <CollectionsReport />
         </TabsContent>
-        <TabsContent value="online" className="text-base">
-          <OnlineReport />
-        </TabsContent>
+        {online && (
+          <TabsContent value="online" className="text-base">
+            <OnlineReport />
+          </TabsContent>
+        )}
         <TabsContent value="leavers" className="text-base">
           <LeaversReport />
         </TabsContent>

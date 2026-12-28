@@ -463,10 +463,12 @@
     "askOwner": "Only the institute's owner can ask Jantrik for it. Please let them know.",
     "seeAll": "See all modules",
     "name": {
-      "ADMISSION_CRM": "Admission enquiries (CRM)"
+      "ADMISSION_CRM": "Admission enquiries (CRM)",
+      "NOTICES": "Notices and SMS broadcasts",
+      "ONLINE_PAYMENTS": "Online payments"
     },
     "about": {
-      "CORE": "Students, guardians, staff, classes, notices, documents and the setup.",
+      "CORE": "Students, guardians, staff, classes, the class routine, staff leave, the website and the setup.",
       "ATTENDANCE": "Daily attendance by class or period, absent SMS to guardians, and attendance reports.",
       "FEES": "Fee heads, monthly dues, the collection counter, receipts and fee reports.",
       "EXAMS": "Exams, marks entry, grading, results and report cards.",
@@ -480,7 +482,11 @@
       "ADMISSION_CRM": "Families who asked about admission: where they heard of you, follow-up calls and visits, and turning an enquiry into an application.",
       "LIBRARY": "The catalogue with barcode labels, lending to students and staff, returns, renewals and the overdue list.",
       "TRANSPORT": "Routes, stops and vehicles, which student rides from which stop, the driver’s list to print, and the route and driver’s number for guardians.",
-      "ASSETS": "The institute's furniture and equipment with QR labels: where each is, its condition, problems and service."
+      "ASSETS": "The institute's furniture and equipment with QR labels: where each is, its condition, problems and service.",
+      "ADMISSION": "Admission cycles and seats, the online apply form, applications, the admission test, the merit list and admitting the chosen.",
+      "NOTICES": "The notice board for staff and guardians, and SMS broadcasts to guardians, classes or staff.",
+      "DOCUMENTS": "ID cards, transfer certificates, testimonials and marksheets from your own templates, a register of every paper with a QR code to verify it, and guardians' requests.",
+      "ONLINE_PAYMENTS": "Guardians pay fees online through SSLCommerz (bKash, Nagad, cards); each payment is checked with the gateway and receipted by itself. Needs Fees."
     }
   },
   "plan": {
@@ -1546,7 +1552,11 @@
       "ADMISSION_CRM": "Admission enquiries (CRM)",
       "LIBRARY": "Library",
       "TRANSPORT": "Transport",
-      "ASSETS": "Assets"
+      "ASSETS": "Assets",
+      "ADMISSION": "Admission",
+      "NOTICES": "Notices and SMS broadcasts",
+      "DOCUMENTS": "Documents",
+      "ONLINE_PAYMENTS": "Online payments"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",
@@ -1666,6 +1676,8 @@
     "segmentsCost": "{count} segments; sent so far: {cost}",
     "freeForNow": "Free for now: never on an invoice",
     "unpricedHint": "Free for now, with no price yet, so never on an invoice: {modules}.",
+    "needsModule": "Needs {needs}",
+    "needsMissing": "{module} needs {needs}: it does nothing until {needs} is on too.",
     "exportTitle": "Data export",
     "exportHint": "Only on the owner’s written request. The file goes to the owner’s setup page; Jantrik never sees it.",
     "exportRequest": "Start an export",

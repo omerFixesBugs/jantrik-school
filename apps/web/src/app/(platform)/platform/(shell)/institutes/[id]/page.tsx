@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  MODULE_NEEDS,
   PLATFORM_MODULES,
   UNPRICED_MODULES,
   addMonths,
@@ -452,28 +453,46 @@ function Modules({ d }: { d: PlatformInstituteDetail }) {
             {t('alwaysOn')}
           </span>
         </li>
-        {PLATFORM_MODULES.map((m) => (
-          <li key={m} className="flex items-center justify-between gap-3 px-3 py-3">
-            <label htmlFor={`module-${m}`} className="font-medium">
-              {tModules(m)}
-              {UNPRICED_MODULES.includes(m) && (
-                <span className="text-muted-foreground block text-sm font-normal">
-                  {t('freeForNow')}
-                </span>
-              )}
-            </label>
-            <input
-              id={`module-${m}`}
-              type="checkbox"
-              role="switch"
-              className="accent-primary size-5"
-              checked={enabled(m)}
-              disabled={toggle.isPending}
-              onChange={(e) => toggle.mutate({ module: m, enabled: e.target.checked })}
-              data-testid={`module-${m}`}
-            />
-          </li>
-        ))}
+        {PLATFORM_MODULES.map((m) => {
+          // A module that needs another (SS-2a.5): said next to the switch, and a warning while
+          // it is on without the other (allowed; it does nothing).
+          const needs = MODULE_NEEDS[m];
+          return (
+            <li key={m} className="flex items-center justify-between gap-3 px-3 py-3">
+              <label htmlFor={`module-${m}`} className="font-medium">
+                {tModules(m)}
+                {UNPRICED_MODULES.includes(m) && (
+                  <span className="text-muted-foreground block text-sm font-normal">
+                    {t('freeForNow')}
+                  </span>
+                )}
+                {needs &&
+                  (enabled(m) && !enabled(needs) ? (
+                    <span
+                      className="text-warning block text-sm font-normal"
+                      data-testid={`needs-hint-${m}`}
+                    >
+                      {t('needsMissing', { module: tModules(m), needs: tModules(needs) })}
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground block text-sm font-normal">
+                      {t('needsModule', { needs: tModules(needs) })}
+                    </span>
+                  ))}
+              </label>
+              <input
+                id={`module-${m}`}
+                type="checkbox"
+                role="switch"
+                className="accent-primary size-5"
+                checked={enabled(m)}
+                disabled={toggle.isPending}
+                onChange={(e) => toggle.mutate({ module: m, enabled: e.target.checked })}
+                data-testid={`module-${m}`}
+              />
+            </li>
+          );
+        })}
       </ul>
     </SectionCard>
   );

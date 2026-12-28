@@ -27,10 +27,10 @@ const Id = (name = 'id') => Param(name, ParseUUIDPipe);
  * queue). OWNER, ADMIN and ACCOUNTANT read and may ask SSLCommerz again ("check now"); only OWNER
  * and ADMIN decide (P7b-D). Another institute's id is a 404 (RLS). Registered after the gateway
  * account's controller, so `/fees/online-payments/account` stays the owner's; the fixed paths
- * (`review`, `signals/…`) come before `:id`.
+ * (`review`, `signals/…`) come before `:id`. Modules FEES and ONLINE_PAYMENTS (SS-2a.5).
  */
 @Controller('fees/online-payments')
-@RequireModule('FEES')
+@RequireModule('FEES', 'ONLINE_PAYMENTS')
 @Roles('OWNER', 'ADMIN', 'ACCOUNTANT')
 export class OnlinePaymentsController {
   constructor(private readonly review: ReviewService) {}

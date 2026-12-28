@@ -6,7 +6,7 @@ import { MessageSquareTextIcon, PencilIcon, PlusIcon, SendIcon, Undo2Icon } from
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { SectionCard } from '@/components/form-kit';
-import { ContextGate } from '@/components/page-gate';
+import { ManagerPageGate } from '@/components/page-gate';
 import { PublishDialog, WithdrawDialog } from '@/components/notices/notice-dialogs';
 import { Badge } from '@/components/ui/badge';
 import { Button, ButtonLink } from '@/components/ui/button';
@@ -38,7 +38,7 @@ export default function NoticesManagePage() {
   } | null>(null);
 
   return (
-    <ContextGate allow={(c) => c.roles.includes('OWNER') || c.roles.includes('ADMIN')}>
+    <ManagerPageGate page="notices">
       <SectionCard
         id="notices-manage"
         title={t('title')}
@@ -130,6 +130,6 @@ export default function NoticesManagePage() {
       {dialog?.kind === 'withdraw' && (
         <WithdrawDialog notice={dialog.notice} onClose={() => setDialog(null)} />
       )}
-    </ContextGate>
+    </ManagerPageGate>
   );
 }

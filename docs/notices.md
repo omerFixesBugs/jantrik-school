@@ -1,7 +1,19 @@
 # Notices
 
 The institute's notice board (sprint 1 P6a). OWNER and ADMIN write notices; every member reads
-the board (staff and guardians; S20). Module CORE (S3). Tables: [database.md → Notices](database.md).
+the board (staff and guardians; S20). Module `NOTICES`, with the SMS broadcasts (CORE until
+self-serve step 2a, [plans/self-serve-saas.md](plans/self-serve-saas.md) → SS-2a). Tables:
+[database.md → Notices](database.md).
+
+**While `NOTICES` is off:** every notice and broadcast route answers 403 "Module not enabled" to
+every role, guardians included; the sidebar has no Notices or SMS broadcasts item (nor the unread
+badge); the pages show staff the locked-module page ("Notices and SMS broadcasts", one module) and a
+guardian "not available"; the dashboard has no notices card and no broadcast alerts; the website
+builder has no "copy from a notice" (`POST /website/posts/from-notice/:id` needs NOTICES); a diary
+entry has no "send as SMS" link. Nothing is deleted. A scheduled broadcast does not send while
+NOTICES is off: when it comes due it waits, looking again every 15 minutes. On again within 3 hours
+of its time, it is sent; otherwise it expires as a late one does (nothing sent). The SMS of a
+broadcast already sent finish.
 
 ## Who sees a notice
 
@@ -198,6 +210,6 @@ paisa), today's cap left, `fits`, whether it is quiet hours now and the next all
 | `POST /broadcasts/:id/schedule {scheduledAt, expectedRecipients}` | later                              |
 | `POST /broadcasts/:id/cancel`                                     | a draft or a scheduled one         |
 
-All OWNER/ADMIN, module CORE. Pages: `/broadcasts`, `/broadcasts/new` (`?notice=<id>` from a
+All OWNER/ADMIN, module NOTICES. Pages: `/broadcasts`, `/broadcasts/new` (`?notice=<id>` from a
 notice; `?diary=<id>` from a diary entry, aimed at its section, docs/diary.md → One entry as
 an SMS), `/broadcasts/[id]` (a draft opens in the composer).

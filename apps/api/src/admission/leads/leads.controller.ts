@@ -59,11 +59,12 @@ const Id = () => Param('id', ParseUUIDPipe);
  * The admission CRM (phase 2 item 3, docs/admission.md → Leads). Every staff role reaches the
  * reading and follow-up routes; the service narrows anyone but OWNER/ADMIN to the leads assigned
  * to them (another's is 404, P2-3.8). Making, editing, assigning, converting, the CSV and the report
- * are OWNER/ADMIN's. Module ADMISSION_CRM (its own key since the owner's decision of 20 Dec 2026;
- * admission itself stays CORE).
+ * are OWNER/ADMIN's. Module ADMISSION_CRM (its own key since the owner's decision of 20 Dec 2026),
+ * and ADMISSION too (self-serve 2a, SS-2a.6): its forms read admission's classes and cycles, and
+ * converting makes an application.
  */
 @Controller('admission/leads')
-@RequireModule('ADMISSION_CRM')
+@RequireModule('ADMISSION_CRM', 'ADMISSION')
 @Roles('OWNER', 'ADMIN', 'TEACHER', 'ACCOUNTANT', 'STAFF')
 export class AdmissionLeadsController {
   constructor(private readonly leads: AdmissionLeadsService) {}
@@ -145,9 +146,12 @@ export class AdmissionLeadsController {
   }
 }
 
-/** Where leads come from (P2-3.2): every staff role reads the list; OWNER/ADMIN keep it. */
+/**
+ * Where leads come from (P2-3.2): every staff role reads the list; OWNER/ADMIN keep it. The CRM's
+ * modules, as the leads.
+ */
 @Controller('admission/lead-sources')
-@RequireModule('ADMISSION_CRM')
+@RequireModule('ADMISSION_CRM', 'ADMISSION')
 @Roles('OWNER', 'ADMIN', 'TEACHER', 'ACCOUNTANT', 'STAFF')
 export class AdmissionLeadSourcesController {
   constructor(private readonly sources: AdmissionLeadSourcesService) {}

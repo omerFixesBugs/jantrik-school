@@ -164,8 +164,12 @@ export class DocumentPrintController {
     return this.idCards.printData(body);
   }
 
-  /** multipart/form-data: one part per student with a photo, named by the student's id. */
+  /**
+   * multipart/form-data: one part per student with a photo, named by the student's id. Module CORE
+   * (SS-2a.6): exams' printed papers (admit cards, report cards) load their photos here too.
+   */
   @Post('photos')
+  @RequireModule('CORE')
   @HttpCode(200)
   async photoBatch(@Body() body: DocumentPhotosDto, @Res() res: Response): Promise<void> {
     const answer = await this.photos.batch(body.studentIds);

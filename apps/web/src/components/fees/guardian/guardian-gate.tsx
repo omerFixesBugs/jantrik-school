@@ -41,12 +41,19 @@ export function GuardianNotice({
 }
 
 /**
- * Guardian fee pages: only for a guardian of an institute that runs FEES. Anyone else sees the
- * "not available" notice. A UI hint only: the API enforces both (and 404s other children).
+ * Guardian fee pages: only for a guardian of an institute that runs FEES (and ONLINE_PAYMENTS for
+ * `online` pages, SS-2a.1). Anyone else sees the "not available" notice. A UI hint only: the API
+ * enforces both (and 404s other children).
  */
-export function GuardianFeesGate({ children }: { children: ReactNode }) {
+export function GuardianFeesGate({
+  online = false,
+  children,
+}: {
+  online?: boolean;
+  children: ReactNode;
+}) {
   const t = useTranslations('notAvailable');
-  const on = useGuardianFeesOn();
+  const on = useGuardianFeesOn(online);
   if (on === undefined) return null;
   if (!on) {
     return (

@@ -78,7 +78,7 @@ describe('document templates', () => {
       name: 'আলো কোচিং',
       instituteTypeKey: 'COACHING',
       status: 'ACTIVE',
-      modules: ['EXAMS'],
+      modules: ['EXAMS', 'DOCUMENTS'],
       academicYear: yearRange(testYear(h)),
     });
     coaching = { tenantId: c.id, owner: await login(c.id, ['OWNER']) };

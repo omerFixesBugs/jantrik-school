@@ -55,6 +55,8 @@ const JOB_OPTS = {
 };
 /** Overdue this long, a SCHEDULED broadcast is re-queued when an admin opens the list (P6-K). */
 const HEAL_AFTER_MS = 2 * 60_000;
+/** While NOTICES is off, a due broadcast looks again this often (SS-2a.6). */
+const MODULE_OFF_RECHECK_MS = 15 * 60_000;
 /** The dashboard warning looks back this far (P6-D). */
 const ALERT_DAYS = 3;
 
@@ -608,10 +610,14 @@ export class BroadcastsService implements OnModuleInit {
 
   /**
    * The send job's transaction (acting as the scheduling admin): the row under FOR UPDATE; stop
-   * unless SCHEDULED; cancel when the admin lost the role (S19); wait out quiet hours (and an
-   * early run); resolve the audience now; queue every SMS or none (S18).
+   * unless SCHEDULED; cancel when the admin lost the role (S19); wait while NOTICES is off
+   * (SS-2a.6); wait out quiet hours (and an early run); resolve the audience now; queue every SMS
+   * or none (S18).
    */
-  async sendDue(id: string, actor: { userId: string; stillAdmin: boolean }): Promise<SendOutcome> {
+  async sendDue(
+    id: string,
+    actor: { userId: string; stillAdmin: boolean; noticesOn: boolean },
+  ): Promise<SendOutcome> {
     const b = await this.lockRow(id);
     if (b.status === 'SENT') return { kind: 'ALREADY_SENT' };
     if (b.status !== 'SCHEDULED') return { kind: 'STOP' };
@@ -638,6 +644,11 @@ export class BroadcastsService implements OnModuleInit {
       return { kind: 'CANCELLED_ACTOR' };
     }
     if (b.scheduledAt && b.scheduledAt > now) return { kind: 'LATER', at: b.scheduledAt };
+    // NOTICES switched off (SS-2a.6): nothing goes out. It waits and looks again; on again within
+    // 3 hours of its time it is sent, otherwise the lateness rule above expires it.
+    if (!actor.noticesOn) {
+      return { kind: 'LATER', at: new Date(now.getTime() + MODULE_OFF_RECHECK_MS) };
+    }
     if (inQuietHours(now, timeZone)) {
       // Waiting for 08:00 keeps the chosen time (the lateness counts from it, SF2): a wait that
       // would make it more than 3 hours late expires it now instead.

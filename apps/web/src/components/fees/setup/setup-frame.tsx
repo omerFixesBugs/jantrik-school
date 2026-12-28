@@ -35,8 +35,14 @@ export type FeeSetupTab =
   | 'online'
   | 'collectors';
 
-/** `owner`: shown to the owner only (where money goes). */
-const TABS: { key: FeeSetupTab; href: string; icon: LucideIcon; owner?: true }[] = [
+/** `owner`: shown to the owner only (where money goes); `online`: with ONLINE_PAYMENTS (SS-2a.1). */
+const TABS: {
+  key: FeeSetupTab;
+  href: string;
+  icon: LucideIcon;
+  owner?: true;
+  online?: true;
+}[] = [
   { key: 'general', href: '/fees/setup', icon: SlidersHorizontalIcon },
   { key: 'heads', href: '/fees/setup/heads', icon: TagsIcon },
   { key: 'amounts', href: '/fees/setup/amounts', icon: TableIcon },
@@ -44,7 +50,13 @@ const TABS: { key: FeeSetupTab; href: string; icon: LucideIcon; owner?: true }[]
   { key: 'concessions', href: '/fees/setup/concessions', icon: BadgePercentIcon },
   { key: 'siblings', href: '/fees/setup/siblings', icon: UsersIcon },
   { key: 'numbers', href: '/fees/setup/numbers', icon: SmartphoneIcon },
-  { key: 'online', href: '/fees/setup/online-payments', icon: CreditCardIcon, owner: true },
+  {
+    key: 'online',
+    href: '/fees/setup/online-payments',
+    icon: CreditCardIcon,
+    owner: true,
+    online: true,
+  },
   { key: 'collectors', href: '/fees/setup/collectors', icon: HandCoinsIcon },
 ];
 
@@ -57,7 +69,7 @@ export function FeeSetupFrame({ tab, children }: { tab: FeeSetupTab; children: R
   const { data: context } = useMeContext();
   const { manages } = useFeeRoles();
   return (
-    <PageGate page="fees">
+    <PageGate page="fees" needs={tab === 'online' ? ['ONLINE_PAYMENTS'] : undefined}>
       <div className="flex flex-col gap-(--section-gap)">
         <FeesTabs />
         {!context ? (
@@ -80,7 +92,7 @@ export function FeeSetupFrame({ tab, children }: { tab: FeeSetupTab; children: R
 
 function SetupNav({ active }: { active: FeeSetupTab }) {
   const t = useTranslations('fees.setup');
-  const { isOwner } = useFeeRoles();
+  const { isOwner, online } = useFeeRoles();
   const current = useRef<HTMLAnchorElement>(null);
   // On a phone the row scrolls sideways: bring the open section into view (once, sideways only).
   useEffect(() => {
@@ -92,30 +104,32 @@ function SetupNav({ active }: { active: FeeSetupTab }) {
   return (
     <nav aria-label={t('nav')} className="min-w-0 lg:sticky lg:top-[calc(var(--topbar-h)+1rem)]">
       <ul className="-mx-1 flex gap-1 overflow-x-auto border-b px-1 lg:mx-0 lg:flex-col lg:overflow-visible lg:border-b-0 lg:px-0">
-        {TABS.filter((tab) => !tab.owner || isOwner).map(({ key, href, icon: Icon }) => {
-          const on = key === active;
-          return (
-            <li key={key} className="shrink-0">
-              <Link
-                ref={on ? current : undefined}
-                href={href}
-                aria-current={on ? 'page' : undefined}
-                data-testid={`fees-setup-tab-${key}`}
-                className={cn(
-                  'flex min-h-(--control-h) items-center gap-2 border-b-2 px-3 text-sm font-medium whitespace-nowrap transition-colors',
-                  'focus-visible:ring-ring rounded-t-md outline-none focus-visible:ring-2',
-                  'lg:rounded-full lg:border-b-0 lg:px-4',
-                  on
-                    ? 'border-primary-ink text-foreground lg:bg-primary-soft lg:text-accent-foreground font-semibold'
-                    : 'text-muted-foreground hover:text-foreground lg:hover:bg-muted border-transparent',
-                )}
-              >
-                <Icon aria-hidden className="hidden size-4.5 shrink-0 lg:block" />
-                {t(`tabs.${key}`)}
-              </Link>
-            </li>
-          );
-        })}
+        {TABS.filter((tab) => (!tab.owner || isOwner) && (!tab.online || online)).map(
+          ({ key, href, icon: Icon }) => {
+            const on = key === active;
+            return (
+              <li key={key} className="shrink-0">
+                <Link
+                  ref={on ? current : undefined}
+                  href={href}
+                  aria-current={on ? 'page' : undefined}
+                  data-testid={`fees-setup-tab-${key}`}
+                  className={cn(
+                    'flex min-h-(--control-h) items-center gap-2 border-b-2 px-3 text-sm font-medium whitespace-nowrap transition-colors',
+                    'focus-visible:ring-ring rounded-t-md outline-none focus-visible:ring-2',
+                    'lg:rounded-full lg:border-b-0 lg:px-4',
+                    on
+                      ? 'border-primary-ink text-foreground lg:bg-primary-soft lg:text-accent-foreground font-semibold'
+                      : 'text-muted-foreground hover:text-foreground lg:hover:bg-muted border-transparent',
+                  )}
+                >
+                  <Icon aria-hidden className="hidden size-4.5 shrink-0 lg:block" />
+                  {t(`tabs.${key}`)}
+                </Link>
+              </li>
+            );
+          },
+        )}
       </ul>
     </nav>
   );

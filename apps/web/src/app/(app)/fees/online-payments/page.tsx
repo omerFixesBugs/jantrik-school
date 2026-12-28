@@ -36,7 +36,7 @@ import { useUrlParams } from '@/lib/view-state';
 
 export default function OnlinePaymentsPage() {
   return (
-    <PageGate page="fees">
+    <PageGate page="fees" needs={['ONLINE_PAYMENTS']}>
       {/* The filters live in the URL (useSearchParams). */}
       <Suspense>
         <OnlinePayments />

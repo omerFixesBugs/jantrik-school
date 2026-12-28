@@ -58,9 +58,11 @@ export class NoticesProcessor extends WorkerHost {
     const actorUserId = head.scheduledById;
     const roles = await this.access.getRoles(tenantId, actorUserId);
     const stillAdmin = roles.includes('OWNER') || roles.includes('ADMIN');
+    // SS-2a.6: nothing is sent while NOTICES is off (its owner cannot cancel it then).
+    const noticesOn = (await this.access.getEnabledModules(tenantId)).includes('NOTICES');
     const outcome = await this.jobs.run(
       tenantId,
-      () => this.broadcasts.sendDue(broadcastId, { userId: actorUserId, stillAdmin }),
+      () => this.broadcasts.sendDue(broadcastId, { userId: actorUserId, stillAdmin, noticesOn }),
       { actorUserId },
     );
     if (outcome.kind === 'LATER') {

@@ -52,6 +52,12 @@ const ALL_MODULES: ModuleKey[] = ['ATTENDANCE', 'FEES', 'EXAMS'];
  * has them on, so the demo and the Playwright specs see what they saw under CORE.
  */
 const PHASE2_MODULES: ModuleKey[] = ['ADMISSION_CRM', 'LIBRARY', 'TRANSPORT', 'ASSETS'];
+/**
+ * Admission, notices, documents and online payments were part of CORE and FEES until self-serve
+ * step 2a (docs/plans/self-serve-saas.md → 4a as built, SS-2a.8): every demo institute has them
+ * on, so the demo and the Playwright specs see what they saw before.
+ */
+const SELF_SERVE_2A_MODULES: ModuleKey[] = ['ADMISSION', 'NOTICES', 'DOCUMENTS', 'ONLINE_PAYMENTS'];
 
 /** Password for the demo staff accounts (one source, in @jantrik/shared's demo.ts). */
 export { DEMO_STAFF_PASSWORD };
@@ -947,7 +953,7 @@ export async function seedDemo(app: PrismaClient, owner: PrismaClient): Promise<
         name: def.name,
         instituteTypeKey: def.instituteTypeKey,
         status: 'ACTIVE',
-        modules: [...(def.modules ?? ALL_MODULES), ...PHASE2_MODULES],
+        modules: [...(def.modules ?? ALL_MODULES), ...PHASE2_MODULES, ...SELF_SERVE_2A_MODULES],
         academicYear: {
           name: '2026',
           startDate: new Date('2026-01-01'),

@@ -331,7 +331,7 @@ describe('module keys: ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS', () => {
   });
 
   it('a new institute has none of the four unless chosen; the platform switches each on', async () => {
-    const t = await admissionSchool(h);
+    const t = await admissionSchool(h, { bare: true });
     expect((await modulesOf(t.tokens.owner)).sort()).toEqual(['CORE']);
     await call(t.tokens.owner, 'get', '/admission/leads').expect(403);
     await call(t.tokens.owner, 'get', '/library/titles').expect(403);

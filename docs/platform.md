@@ -236,7 +236,8 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   Read-only). Suspend and reactivate do not apply to an `ARCHIVED` institute. Nothing is deleted:
   the purge is X2b's separate command.
 - **Modules:** ATTENDANCE, FEES, EXAMS, HIFZ, DONATIONS, BOARDING, LESSON_EVAL, ACCOUNTS, PAYROLL,
-  DIARY, ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS on or off (CORE always on). HIFZ (the Hifz
+  DIARY, ADMISSION_CRM, LIBRARY, TRANSPORT, ASSETS, ADMISSION, NOTICES, DOCUMENTS and
+  ONLINE_PAYMENTS on or off (CORE always on). HIFZ (the Hifz
   tracker, madrasa pack 1b, [hifz.md](hifz.md)), DONATIONS (lillah,
   zakat and donation funds, 2a, [donations.md](donations.md)), BOARDING (boarding and food, 2b,
   [boarding.md](boarding.md)), LESSON_EVAL (daily lesson evaluation, build program item 2,
@@ -246,10 +247,20 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   20 Dec 2026 ([plans/phase2.md](plans/phase2.md) → Module keys): ADMISSION_CRM (the admission
   CRM's leads, phase 2 item 3, [admission.md](admission.md) → Leads), LIBRARY (item 4,
   [library.md](library.md)), TRANSPORT (item 5, [transport.md](transport.md)) and ASSETS (the
-  asset register, item 6, [assets.md](assets.md)) have no price yet: they are never on an
+  asset register, item 6, [assets.md](assets.md)), and the four of self-serve step 2a
+  ([plans/self-serve-saas.md](plans/self-serve-saas.md) → SS-2a): ADMISSION
+  ([admission.md](admission.md)), NOTICES (notices and SMS broadcasts, [notices.md](notices.md)),
+  DOCUMENTS ([documents.md](documents.md)) and ONLINE_PAYMENTS ([payments.md](payments.md)) have no
+  price yet: they are never on an
   invoice and the institute's module list says "free for now" (`UNPRICED_MODULES`, decisions
-  MP-14, MD-2, MB-2, DL-1, AC-2, PB-1, HW-1, P2-MK.2) until the S3
-  billing change in [backlog.md](backlog.md). An institute made before them has no row for them;
+  MP-14, MD-2, MB-2, DL-1, AC-2, PB-1, HW-1, P2-MK.2, SS-2a.7) until the S3
+  billing change in [backlog.md](backlog.md) (self-serve step 2b).
+  Two need another (`MODULE_NEEDS`, SS-2a.5, SS-2a.6): ONLINE_PAYMENTS needs FEES, and
+  ADMISSION_CRM needs ADMISSION. Their routes and pages require both; the institute page says
+  "Needs …" next to the switch, and warns while one is on without the other (allowed; it does
+  nothing until the other is on). The new-institute form starts with ATTENDANCE, ADMISSION,
+  NOTICES and DOCUMENTS ticked (`PLATFORM_NEW_INSTITUTE_MODULES`, SS-2a.3); ticking FEES ticks
+  ONLINE_PAYMENTS too (`tickNewInstituteModule`), as FEES included online payments before 2a. An institute made before them has no row for them;
   switching one on creates it (`platform_set_module` upserts). The modules cache is
   versioned like the roles cache and bumped after commit, so a request that raced the change
   cannot cache the old modules again. LESSON_EVAL became switchable in the Tier C follow-up to
@@ -257,11 +268,14 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   (`20261206220200_platform_module_accounts`, stacked on it, AC-2); PAYROLL with item 4
   (`20261207100200_platform_module_payroll`, stacked on 3b); DIARY with item 10b
   (`20261207900200_platform_module_diary`, stacked last on the chain); ADMISSION_CRM, LIBRARY,
-  TRANSPORT and ASSETS together (`20261220124930_platform_module_keys_phase2`, the latest
-  definition, Tier C). Every institute that exists when they arrive, a DELETED one excepted, gets
+  TRANSPORT and ASSETS together (`20261220124930_platform_module_keys_phase2`, Tier C); ADMISSION,
+  NOTICES, DOCUMENTS and ONLINE_PAYMENTS together (`20261228053631_platform_module_keys_self_serve`,
+  the latest definition, Tier C). Every institute that exists when they arrive, a DELETED one excepted, gets
   the four on (the owner's answer of 22 Dec 2026: `20261222064700_module_keys_on_for_existing`,
   audited as a CLI action, "via migration", in both logs; a row already there is kept); a new one
-  has them off unless ticked when it is created; the demo institutes have them on. An
+  has them off unless ticked when it is created; the demo institutes have them on. The same for
+  self-serve step 2a's four (`20261228053641_module_keys_self_serve_on_for_existing`, SS-2a.2):
+  an institute that existed notices nothing. An
   institute cannot change its own status or modules, even through a bug: `jantrik_app` has no
   UPDATE or DELETE on `tenants` and `tenant_modules`, provisioning writes a row for every module
   (off unless chosen), and a restrictive policy lets `jantrik_app` insert module rows only while

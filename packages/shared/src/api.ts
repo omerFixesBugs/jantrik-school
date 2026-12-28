@@ -30,7 +30,15 @@ export type ModuleKey =
   /** Transport (phase 2 item 5, docs/transport.md): its routes, pages and the guardian's card. */
   | 'TRANSPORT'
   /** The asset register (phase 2 item 6): free (P2-MK.2). */
-  | 'ASSETS';
+  | 'ASSETS'
+  /** Admission: cycles, applications, tests, offers, the public form (self-serve 2a, SS-2a.1). */
+  | 'ADMISSION'
+  /** Notices and SMS broadcasts (self-serve 2a; CORE until then). */
+  | 'NOTICES'
+  /** Documents: templates, TC, testimonials, the register, ID cards, requests (self-serve 2a). */
+  | 'DOCUMENTS'
+  /** Online fee payments through the institute's gateway; needs FEES too (SS-2a.5). */
+  | 'ONLINE_PAYMENTS';
 
 /** GET /me/context — everything the web shell needs after login or switch. */
 export interface MeContext {
