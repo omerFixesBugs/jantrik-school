@@ -205,18 +205,23 @@ step 5 adds the monthly job.
     bills what an admin voided until an admin bills that institute again.
   - It is idempotent like the button: a second run creates nothing, and neither does the button
     after it (or it after the button).
-  - **A voided invoice (reviews 1 and 2 of #212).** An admin who voids an invoice (a waiver, a
+  - **A voided invoice (reviews 1 to 3 of #212).** An admin who voids an invoice (a waiver, a
     wrong price) decides when that institute is billed again.
     - A VOID invoice holds the system run off that institute, for the periods it covered, **until
       an admin bills the institute again**. Once a live invoice issued by an admin (the button)
       after the void's `voided_at` exists, that void no longer counts.
-    - An invoice the system run issued never lifts a hold. Say an admin issues February early with
-      the button, then voids it. The 1 January run then issues January, a live invoice created
-      after the void, but the 1 February run still skips the institute. The database reads who
-      issued an invoice from its `INVOICE_ISSUE` audit row, which is written with the invoice
-      (the platform audit log is append-only). That row has the invoice's `created_at` and names
-      the institute, so the audit log's `(target_tenant_id, created_at)` index finds it: no
-      column, no new index.
+    - An invoice the system run issued never lifts a hold. Say an admin issues next month's
+      invoice early with the button this month, then voids it. A system run later this month (a
+      catch-up run, or for an institute that became due mid-month) then issues this month's
+      invoice, a live invoice created after the void, but next month's run still skips the
+      institute. The database reads who issued an invoice from its `INVOICE_ISSUE` audit row,
+      which is written with the invoice (the platform audit log is append-only). That row has the
+      invoice's `created_at` and names the institute, so the audit log's
+      `(target_tenant_id, created_at)` index finds it: no column, no new index.
+    - Only that row counts: its `created_at` must equal the invoice's (both are the transaction's
+      `now()`, also in the older migrations), so an ADMIN row an admin's session writes later
+      through `platform_audit`, naming a system-issued invoice, lifts nothing (review round 3,
+      defence in depth: such a session could press the button anyway).
     - So voiding, then pressing the button once (for any month), puts the institute back on the
       system run. Without that, a voided year is never billed again by the system, and a retry, a
       catch-up run or a later caller never undoes a waiver.
@@ -224,9 +229,9 @@ step 5 adds the monthly job.
       Yearly invoices are not tied to a fixed month: the run issues 12 months whenever no live
       invoice overlaps. So matching only the void's first month would bill a voided year again
       from the next month.
-    - Such an institute is skipped as `voided`, counted in `skipped` like the others. The run's
-      `INVOICES_GENERATE` audit row names them in `details.voidedTenants` (their ids, in the run's
-      order), so an admin can see which institutes are held.
+    - Such an institute is skipped as `voided`, counted in `skipped` like the others. Their ids
+      are recorded in the details of the run's `INVOICES_GENERATE` audit row
+      (`details.voidedTenants`, in the run's order). No page shows them yet: step 5 does (SS-3.7).
     - Round 2 changed the rule. Round 1's rule had no end: a year voided in March, then the
       institute moved to MONTHLY with the button run for March, was still skipped by every
       system run until December, and the audit named nobody.
@@ -262,6 +267,10 @@ step 5 adds the monthly job.
     second run creates nothing and never bills what an admin voided until an admin bills that
     institute again (SS-3.3). 4c's "subscribing invoices the current month at once" bills one
     institute, so it needs its own per-institute system function, built with step 5.
+  - **Also step 5's work (review round 3 of #212):** show admins the institutes a void holds off
+    the system run. Today their ids are only recorded in the run's audit details
+    (`details.voidedTenants`), and no page shows them. For example, list them on the billing
+    page, or name them in the run's audit entry.
 - **SS-3.8 Deploy.** Default: `migrate` does not need the API stopped. The previous release calls
   `platform_generate_invoices` with the same arguments and gets the same invoices and audit rows,
   reads the audit log through `platform_list_audit` (the actor as text), and no SYSTEM row exists

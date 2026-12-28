@@ -3087,11 +3087,12 @@ monthly invoice run. No table.
   `platform_generate_invoices`' body from `20261228135700`, word for word but the actor, the
   audit lines, a READ COMMITTED check and one skip for SYSTEM alone (the migration's header gives
   the `diff` to check it). The skip is `voided`: a VOID invoice over the months holds the
-  institute until a live invoice issued by an admin (its `INVOICE_ISSUE` audit row says ADMIN)
-  is created after the void, found through the audit log's `(target_tenant_id, created_at)`
-  index; the system run's `INVOICES_GENERATE` row names the held institutes
-  (`details.voidedTenants`). An invoker helper (no `SECURITY DEFINER`), pinned, owned by the
-  migration's role as `package_snapshot` is, EXECUTE for `jantrik_platform` only. It refuses an
+  institute until a live invoice issued by an admin (its own `INVOICE_ISSUE` audit row, with the
+  invoice's `created_at`, says ADMIN; a later row through `platform_audit` does not count) is
+  created after the void, found through the audit log's `(target_tenant_id, created_at)` index;
+  the system run's `INVOICES_GENERATE` row names the held institutes (`details.voidedTenants`).
+  An invoker helper (no `SECURITY DEFINER`), pinned, owned by the migration's role as
+  `package_snapshot` is, EXECUTE for `jantrik_platform` only. It refuses an
   actor that does not fit (`PLATFORM_BAD_ACTOR`: ADMIN needs an admin and no cause, SYSTEM no
   admin, no ip and a cause) and a transaction that is not READ COMMITTED
   (`PLATFORM_READ_COMMITTED`, left unmapped by `platformDbError`: a logged 500).

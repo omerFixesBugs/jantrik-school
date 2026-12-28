@@ -436,16 +436,20 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     institute's own entry says `via: system` instead of the admin's id. Both share one SQL
     (`generate_invoices`, an invoker helper), so they bill alike and are idempotent with each
     other: whichever runs first issues the month, the other finds it invoiced. One difference
-    (reviews 1 and 2 of #212): a VOID invoice holds the system run off its institute, for the
+    (reviews 1 to 3 of #212): a VOID invoice holds the system run off its institute, for the
     periods it covered, until an admin bills that institute again.
     - The hold ends once a live invoice issued by an admin (the button, for any month) after the
-      void's `voided_at` exists. An invoice the system run issued never ends it: an early
-      February invoice voided in December still holds February after the system run issues
-      January. Who issued an invoice is read from its `INVOICE_ISSUE` audit row.
+      void's `voided_at` exists. An invoice the system run issued never ends it. Say an admin
+      issues next month's invoice early with the button this month, then voids it, and a system
+      run later this month (a catch-up run, or for an institute that became due mid-month)
+      issues this month's invoice. Next month's run still skips the institute. Who issued an
+      invoice is read from its own `INVOICE_ISSUE` audit row, the one written with it (with its
+      `created_at`), so an ADMIN row written later through `platform_audit` does not count.
     - The hold applies when the void overlaps the new invoice's range (as for "already
       invoiced"), so a voided year holds every month of it, also after a move to monthly.
-    - A held institute is skipped as `voided`, and the run's `INVOICES_GENERATE` audit entry
-      names those institutes (`details.voidedTenants`), so an admin can see which wait.
+    - A held institute is skipped as `voided`, and the ids of those institutes are recorded in
+      the details of the run's `INVOICES_GENERATE` audit entry (`details.voidedTenants`). No
+      page shows them yet (SS-3.7).
     - So a retry, a catch-up run or a later caller cannot undo a waiver, and voiding then pressing
       the button once puts the institute back on the system run.
 
