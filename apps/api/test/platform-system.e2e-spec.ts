@@ -55,7 +55,10 @@ describe('platform: the system run (self-serve step 3)', () => {
         cycle: 'MONTHLY',
         dueDays: 10,
         trialEndsOn: null,
-        billingStartsOn: `${month(-12)}-01`,
+        // Billed from this month only: the system run needs no earlier month, and a past month's
+        // run another test file commits meanwhile (CI runs the db tests beside these) cannot
+        // bill this institute between this save and the exact reads below (review round 2).
+        billingStartsOn: `${month(0)}-01`,
       })
       .expect(200);
     const invoices = async () =>
