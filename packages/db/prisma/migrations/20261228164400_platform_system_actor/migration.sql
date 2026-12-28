@@ -16,8 +16,9 @@
 --     in Asia/Dhaka, issued today, as SYSTEM with cause MONTHLY_INVOICES. A definer owned by
 --     jantrik_platform, EXECUTE for jantrik_platform_app only, granted before OWNER TO
 --     (docs/database.md → definer rules, docs/platform.md). A VOID invoice holds it off that
---     institute, for the periods the void covered, until an admin bills the institute again
---     (skipped as `voided`, and named in the run's audit row; SS-3.3, review round 2).
+--     institute, for the periods the void covered, until an admin bills the institute again: a
+--     live invoice issued by an admin (the button) after the void (skipped as `voided`, and
+--     named in the run's audit row; SS-3.3, review round 2).
 --
 -- The billing is word for word 20261228135700's: the month and date checks, the locks, the skips,
 -- idempotency, PER_STUDENT, FLAT and PACKAGE. Only the actor, the audit lines, a READ COMMITTED
@@ -57,10 +58,11 @@ ALTER TABLE "platform_audit_logs"
 -- Idempotent. Only institutes that may be invoiced are locked, and re-read under the lock.
 -- For SYSTEM only (SS-3.3): an institute with a VOID invoice overlapping the new invoice's range
 -- (as for `exists`), and no live one, is skipped as `voided`, until an admin bills it again: a
--- void no longer counts once any live invoice of the institute was created after its voided_at.
--- So the admin who voided decides when it is billed again, and one button run (any month) puts
--- it back on the system run (review round 2). The run's audit row names those institutes
--- (`voidedTenants`). For ADMIN that skip never applies, and its audit rows are as before.
+-- void no longer counts once a live invoice issued by an admin (the button) after its voided_at
+-- exists. An invoice a system run issued never lifts it. So the admin who voided decides when
+-- it is billed again, and one button run (any month) puts it back on the system run (review
+-- round 2). The run's audit row names those institutes (`voidedTenants`). For ADMIN that skip
+-- never applies, and its audit rows are as before.
 -- Per student (self-serve 2b): one MODULE line per enabled module (CORE always) whose price is
 -- above 0, in module_key's order, but none for a module whose required module is off
 -- (`module_needs()`, SS-2b.10); below the institute's monthly minimum, a MINIMUM line adds the
@@ -167,14 +169,22 @@ BEGIN
                      WHERE i.tenant_id = c.id AND i.status <> 'VOID'
                        AND i.period_start <= v_end AND i.period_end >= v_period) THEN 'exists'
         -- SYSTEM only (SS-3.3): a VOID invoice over these months holds the institute until an
-        -- admin bills it again, i.e. until a live invoice of it is created after the void.
+        -- admin bills it again: until a live invoice of it is created after the void by an
+        -- admin's run (its INVOICE_ISSUE row, written with it, says ADMIN), never by a system
+        -- run. That row has the invoice's created_at and names the institute, so the audit
+        -- log's (target_tenant_id, created_at) index finds it.
         WHEN p_actor = 'SYSTEM'
              AND EXISTS (SELECT 1 FROM public.platform_invoices i
                          WHERE i.tenant_id = c.id AND i.status = 'VOID'
                            AND i.period_start <= v_end AND i.period_end >= v_period
-                           AND NOT EXISTS (SELECT 1 FROM public.platform_invoices l
-                                           WHERE l.tenant_id = c.id AND l.status <> 'VOID'
-                                             AND l.created_at > i.voided_at)) THEN 'voided'
+                           AND NOT EXISTS (
+                             SELECT 1 FROM public.platform_invoices l
+                             JOIN public.platform_audit_logs a
+                               ON a.target_tenant_id = c.id AND a.created_at > i.voided_at
+                              AND a.action = 'INVOICE_ISSUE' AND a.entity = 'platform_invoice'
+                              AND a.entity_id = l.id::text AND a.actor = 'ADMIN'
+                             WHERE l.tenant_id = c.id AND l.status <> 'VOID'
+                               AND l.created_at > i.voided_at)) THEN 'voided'
       END;
     END IF;
     IF v_reason IS NULL THEN
@@ -347,8 +357,9 @@ GRANT EXECUTE ON FUNCTION generate_invoices(date, date, text, uuid, platform_act
 -- without one: today in each institute's timezone), as SYSTEM with cause MONTHLY_INVOICES. It takes
 -- nothing from the caller: no month, price, status or module list. Idempotent like the button (a
 -- second run, or the button after it, creates nothing), and a VOID invoice holds an institute
--- off it until an admin bills that institute again (`voided`), so a retry or a catch-up run is
--- safe. No session: step 5's monthly job (4c) calls it through PlatformSystemService.
+-- off it until an admin's button bills that institute again (`voided`), so a retry or a
+-- catch-up run is safe. No session: step 5's monthly job (4c) calls it through
+-- PlatformSystemService.
 CREATE FUNCTION platform_system_generate_invoices() RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
