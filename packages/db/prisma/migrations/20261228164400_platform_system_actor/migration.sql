@@ -14,8 +14,9 @@
 --   * platform_system_generate_invoices() (SS-3.3): new. No parameters and no session: this month
 --     in Asia/Dhaka, issued today, as SYSTEM with cause MONTHLY_INVOICES. A definer owned by
 --     jantrik_platform, EXECUTE for jantrik_platform_app only, granted before OWNER TO
---     (docs/database.md → definer rules, docs/platform.md). It never bills again a month an admin
---     voided (skipped as `voided`): only the admin's button does.
+--     (docs/database.md → definer rules, docs/platform.md). A VOID invoice holds it off that
+--     institute, for the periods the void covered, until an admin bills the institute again
+--     (skipped as `voided`, and named in the run's audit row; SS-3.3, review round 2).
 --
 -- The billing is word for word 20261228135700's: the month and date checks, the locks, the skips,
 -- idempotency, PER_STUDENT, FLAT and PACKAGE. Only the actor, the audit lines and one skip for
@@ -26,9 +27,12 @@
 --        <(sed -n '/^CREATE FUNCTION generate_invoices/,/^END \$\$;/p' \
 --          20261228164400_platform_system_actor/migration.sql)
 -- shows only: the name, the three new parameters and no SECURITY DEFINER; v_admin from p_admin
--- (it was the session's admin) and v_cause; the actor check at the top; the `voided` skip, a
--- WHEN after `exists` that holds only when p_actor is SYSTEM; and the three audit INSERTs (the
--- actor, `|| v_cause`, the institute row's `via`).
+-- (it was the session's admin), v_cause and v_voided; the actor check at the top; the `voided`
+-- skip, a WHEN after `exists` that holds only when p_actor is SYSTEM, and the line after the
+-- skip count that lists those institutes (only when the reason is `voided`, which only SYSTEM
+-- gives); and the three audit INSERTs (the actor, `|| v_cause`, the institute row's `via`, and
+-- in the run's row `voidedTenants`, only when p_actor is SYSTEM). So an admin's run bills, skips
+-- and audits exactly as 135700's.
 
 -- ─────────────────────────── A SYSTEM row (SS-3.1) ───────────────────────────
 -- No admin, no ip, and a cause: a fixed key (capitals, digits and underscores). NULL never
@@ -46,9 +50,12 @@ ALTER TABLE "platform_audit_logs"
 -- A yearly invoice can start in any month that is not covered, so a skipped month (no students
 -- yet, suspended) only moves the year, and a change of cycle never bills a month twice.
 -- Idempotent. Only institutes that may be invoiced are locked, and re-read under the lock.
--- For SYSTEM only, a month that has a VOID invoice and no live one (overlapping the new invoice's
--- range, as for `exists`) is skipped as `voided`: the admin who voided it decides whether it is
--- billed again, with the button (SS-3.3). For ADMIN that skip never applies.
+-- For SYSTEM only (SS-3.3): an institute with a VOID invoice overlapping the new invoice's range
+-- (as for `exists`), and no live one, is skipped as `voided`, until an admin bills it again: a
+-- void no longer counts once any live invoice of the institute was created after its voided_at.
+-- So the admin who voided decides when it is billed again, and one button run (any month) puts
+-- it back on the system run (review round 2). The run's audit row names those institutes
+-- (`voidedTenants`). For ADMIN that skip never applies, and its audit rows are as before.
 -- Per student (self-serve 2b): one MODULE line per enabled module (CORE always) whose price is
 -- above 0, in module_key's order, but none for a module whose required module is off
 -- (`module_needs()`, SS-2b.10); below the institute's monthly minimum, a MINIMUM line adds the
@@ -89,6 +96,8 @@ DECLARE
   v_reason text;
   v_created int := 0;
   v_skipped jsonb := '{}'::jsonb;
+  -- The institutes a SYSTEM run skipped as `voided` (SS-3.3), in the run's order.
+  v_voided jsonb := '[]'::jsonb;
 BEGIN
   -- The actor fits (SS-3.2): ADMIN for an admin, with no cause; SYSTEM for no admin and no ip,
   -- with a cause. Checked before anything is read or written.
@@ -144,12 +153,15 @@ BEGIN
         WHEN EXISTS (SELECT 1 FROM public.platform_invoices i
                      WHERE i.tenant_id = c.id AND i.status <> 'VOID'
                        AND i.period_start <= v_end AND i.period_end >= v_period) THEN 'exists'
-        -- SYSTEM only (SS-3.3): a month an admin voided, with no live invoice, is billed again
-        -- only by an admin's button run, never by a system run.
+        -- SYSTEM only (SS-3.3): a VOID invoice over these months holds the institute until an
+        -- admin bills it again, i.e. until a live invoice of it is created after the void.
         WHEN p_actor = 'SYSTEM'
              AND EXISTS (SELECT 1 FROM public.platform_invoices i
                          WHERE i.tenant_id = c.id AND i.status = 'VOID'
-                           AND i.period_start <= v_end AND i.period_end >= v_period) THEN 'voided'
+                           AND i.period_start <= v_end AND i.period_end >= v_period
+                           AND NOT EXISTS (SELECT 1 FROM public.platform_invoices l
+                                           WHERE l.tenant_id = c.id AND l.status <> 'VOID'
+                                             AND l.created_at > i.voided_at)) THEN 'voided'
       END;
     END IF;
     IF v_reason IS NULL THEN
@@ -250,6 +262,9 @@ BEGIN
     IF v_reason IS NOT NULL THEN
       v_skipped := jsonb_set(v_skipped, ARRAY[v_reason],
                              to_jsonb(coalesce((v_skipped->>v_reason)::int, 0) + 1));
+      IF v_reason = 'voided' THEN -- SYSTEM only (above)
+        v_voided := v_voided || to_jsonb(c.id::text);
+      END IF;
       CONTINUE;
     END IF;
 
@@ -303,7 +318,10 @@ BEGIN
   INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, entity, details, ip)
   VALUES (gen_random_uuid(), v_admin, p_actor, 'INVOICES_GENERATE', 'platform_invoice',
           jsonb_build_object('month', v_period, 'issuedOn', p_issued_on, 'created', v_created,
-                             'skipped', v_skipped) || v_cause, p_ip);
+                             'skipped', v_skipped) || v_cause
+            -- SYSTEM only (SS-3.3): which institutes the run held, so an admin can see them.
+            || CASE WHEN p_actor = 'SYSTEM' THEN jsonb_build_object('voidedTenants', v_voided)
+                    ELSE '{}'::jsonb END, p_ip);
   RETURN jsonb_build_object('created', v_created, 'skipped', v_skipped);
 END $$;
 
@@ -315,9 +333,9 @@ GRANT EXECUTE ON FUNCTION generate_invoices(date, date, text, uuid, platform_act
 -- This month in Asia/Dhaka (as the button's month), issued today (no date given, as the button
 -- without one: today in each institute's timezone), as SYSTEM with cause MONTHLY_INVOICES. It takes
 -- nothing from the caller: no month, price, status or module list. Idempotent like the button (a
--- second run, or the button after it, creates nothing), and it never bills again a month an admin
--- voided (`voided`; only the button does), so a retry or a catch-up run is safe. No session:
--- step 5's monthly job (4c) calls it through PlatformSystemService.
+-- second run, or the button after it, creates nothing), and a VOID invoice holds an institute
+-- off it until an admin bills that institute again (`voided`), so a retry or a catch-up run is
+-- safe. No session: step 5's monthly job (4c) calls it through PlatformSystemService.
 CREATE FUNCTION platform_system_generate_invoices() RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
