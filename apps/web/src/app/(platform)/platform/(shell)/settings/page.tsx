@@ -14,7 +14,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { ChoiceChip, SectionCard } from '@/components/form-kit';
 import { usePlatformError } from '@/components/platform/institute-kit';
-import { MoneyField, TakaInput } from '@/components/platform/plan-fields';
+import { MoneyField, TakaInput } from '@/components/platform/taka-field';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';

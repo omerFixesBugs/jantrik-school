@@ -12,7 +12,7 @@ import { ListRestartIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { ChoiceChip, Field, SelectField, TextField } from '@/components/form-kit';
+import { ChoiceChip, SelectField, TextField } from '@/components/form-kit';
 import { ModuleNeedsWarning } from '@/components/plan/module-needs-warning';
 import { usePlatformError } from '@/components/platform/institute-kit';
 import {
@@ -21,7 +21,6 @@ import {
   packageName,
 } from '@/components/platform/package-kit';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import {
@@ -37,6 +36,7 @@ import {
   type PlanForm,
 } from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
+import { MoneyField } from '@/components/platform/taka-field';
 
 /**
  * The plan's fields: name, pricing (per module, flat, or a package), cycle and discount, days to
@@ -306,85 +306,5 @@ export function PlanFields({
         />
       </div>
     </>
-  );
-}
-
-/** A taka amount (up to 2 decimals). */
-export function MoneyField({
-  id,
-  label,
-  hint,
-  value,
-  onChange,
-  error,
-  testId,
-}: {
-  id: string;
-  label: string;
-  hint?: string;
-  value: string;
-  onChange: (v: string) => void;
-  error: string | null;
-  testId?: string;
-}) {
-  return (
-    <Field id={id} label={label} hint={hint} error={error}>
-      <TakaInput
-        id={id}
-        value={value}
-        onChange={onChange}
-        invalid={error !== null}
-        describedBy={[error ? `${id}-error` : hint ? `${id}-hint` : null]}
-        testId={testId}
-      />
-    </Field>
-  );
-}
-
-/** The input of a taka amount, with ৳ in front; labelled by its caller. */
-export function TakaInput({
-  id,
-  value,
-  onChange,
-  invalid,
-  describedBy = [],
-  label,
-  testId,
-  placeholder = '0',
-}: {
-  id: string;
-  value: string;
-  onChange: (v: string) => void;
-  invalid: boolean;
-  describedBy?: (string | null)[];
-  /** An accessible name when there is no <label for={id}>. */
-  label?: string;
-  testId?: string;
-  /** '' where an empty field is not ৳0 (a package's band prices must be typed). */
-  placeholder?: string;
-}) {
-  const described = describedBy.filter(Boolean).join(' ');
-  return (
-    <div className="relative">
-      <span
-        aria-hidden
-        className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
-      >
-        ৳
-      </span>
-      <Input
-        id={id}
-        className="pl-7"
-        inputMode="decimal"
-        dir="ltr"
-        placeholder={placeholder || undefined}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        aria-label={label}
-        aria-invalid={invalid ? true : undefined}
-        aria-describedby={described || undefined}
-        data-testid={testId}
-      />
-    </div>
   );
 }
