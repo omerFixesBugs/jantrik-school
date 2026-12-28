@@ -620,6 +620,25 @@ under their own keys, self-serve step 2a;
 for every existing institute, and **the API and the worker stopped before `migrate`** (the steps
 above). The new API reads access-cache generation 4.
 
+**Upgrading to module prices and the monthly minimum** (self-serve step 2b, SS-2b.9; four
+migrations `20261228102014` to `20261228102400`) needs no new setting and no price: every list
+price and the minimum start at ৳0. **Stop the API and the worker before `migrate`, and start
+them only once every migration has run** (the steps above):
+
+- **Why stop them first:** the previous release calls `platform_set_plan` and
+  `platform_register_institute` with the four old price arguments, and
+  `20261228102300_platform_module_prices` drops those signatures (setting a plan or creating an
+  institute would fail). Its database client does not know the new invoice line kinds `MODULE`
+  and `MINIMUM` either, so it fails on any invoice issued after the migration.
+- **Why not start the new one half-way:** `20261228102300` makes the generator read only the new
+  price rows (`tenant_module_prices`), and `20261228102400_module_prices_copy_existing` copies the
+  existing institutes' prices into them. An invoice run between the two would find no price for
+  any existing institute and skip it as free. `migrate` runs both in one go; after a failure,
+  start nothing until `migrate` has finished again.
+- An existing institute's next invoice comes to the same amount, now as `MODULE` lines (its old
+  CORE, ATTENDANCE, FEES and EXAMS prices were copied); a price of ৳0 no longer gets a line of
+  ৳0.
+
 **Upgrading to the kiosk logins (phase 2 item 9c)** needs no new setting. Its migration makes the
 signed request context name its kind (a person, a job or a kiosk login: `v2:…`) and refuses the
 older `v1:…` one, so an API or worker of the previous release fails every transaction after
