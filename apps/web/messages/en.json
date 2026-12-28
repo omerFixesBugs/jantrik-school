@@ -1450,6 +1450,8 @@
     "loadMore": "Show more",
     "failed": "Failed",
     "actorCli": "Server command (CLI)",
+    "actorSystem": "System",
+    "cause_MONTHLY_INVOICES": "Monthly invoices",
     "method_ENROL": "set up the authenticator",
     "method_TOTP": "with the authenticator code",
     "method_BACKUP": "with a backup code",

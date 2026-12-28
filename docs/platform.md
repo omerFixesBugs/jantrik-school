@@ -130,6 +130,27 @@ enforced only by code).
     - `platform_complete_login(...)`: consumes the code, enrols, opens the session, audits
     - `platform_audit_login_failure(admin, reason, ip)`
     - `platform_session_admin(token_hash, idle_seconds)`: the guard's lookup and touch
+  - **Acting for no admin (the system functions, self-serve step 3,
+    [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Shared as built: the system actor
+    (3)"):** sign-up, the trial job and the monthly invoice job act for no admin, so their
+    functions need no session either. Each is named `platform_system_*`, does one fixed thing, takes
+    no price, status or module list (or, so far, anything) from its caller, and writes its audit
+    entries as `actor = SYSTEM` with no admin, no ip and its cause in `details.cause`. The API runs
+    them through `PlatformSystemService` (`src/platform/platform-system.ts`), each in its own
+    transaction on the platform login with no session set, READ COMMITTED and read back (any
+    other level is refused before the function runs, MD-31); it logs counts only. Today there is
+    one:
+    - `platform_system_generate_invoices()`: this month's invoices, as the admin's button (below,
+      "Subscriptions and billing"). One difference: a voided invoice holds an institute off it
+      until an admin's button bills that institute again. Its cause is `MONTHLY_INVOICES`. Step
+      5's monthly job calls it; until then nothing does (no route, no job).
+
+    The others come with the steps that define their rules (SS-3.7): `platform_system_lapse` and
+    `platform_system_lift` (step 4), `platform_system_register_institute` (step 6),
+    `platform_system_record_online_payment` (step 7). **Each new one joins `SYSTEM_PLATFORM` in
+    `schema-safety.test.ts`**, with its parameters, and its cause joins `PLATFORM_SYSTEM_CAUSES`
+    (`@jantrik/shared`) and the audit page's labels.
+
   - Every function pins `search_path = pg_catalog, public, pg_temp` and names its tables with
     `public.`: `pg_temp` searched last means a temporary table cannot stand in for a platform
     table (tested). The older definer functions (login, memberships, refresh token, find-or-create
@@ -203,7 +224,17 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   without an actor).
 - **`schema-safety.test.ts`:**
   - It checks that every `platform_*` function is owned by `jantrik_platform`, and that all but
-    the four login functions call `app_current_platform_admin_id()`.
+    the four login functions (`PRE_SESSION_PLATFORM`) and the system functions
+    (`SYSTEM_PLATFORM`) call `app_current_platform_admin_id()`.
+  - The system functions are exactly `SYSTEM_PLATFORM`: every `platform_system_*` function is on
+    it, and each is a definer owned by `jantrik_platform`, pinned, run by `jantrik_platform_app`
+    only, never asks for a session, and takes exactly the parameters listed (none for
+    `platform_system_generate_invoices`). The billing helper they share with the button
+    (`generate_invoices`) runs as its caller, and only `jantrik_platform` may run it. Only
+    `platform_generate_invoices` and `platform_system_generate_invoices` call it. A third
+    function whose body calls `generate_invoices(` fails the test, and so does one with a
+    SQL-standard body (`BEGIN ATOMIC`, `RETURN`) that depends on the helper (reviews 1 and 2 of
+    #212).
   - These are the only definer functions allowed to take an id parameter.
 
 ## Institutes (part 2)
@@ -372,8 +403,11 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   month not covered yet (a skipped month, e.g. no students yet, only moves the year), and changing
   the cycle or the first month never bills a month twice. Skipped otherwise, and counted by reason
   (trial, suspended or archived, no plan, not started, already invoiced, nothing to pay, amount too
-  large, a package plan without bands); one mispriced institute does not stop the others. An institute that may be invoiced is
-  locked and re-read while it is checked and invoiced.
+  large, a package plan without bands, and for the system run only an institute a void holds).
+  One mispriced institute does not stop the others. An institute that may be invoiced is locked
+  and re-read while it is checked and invoiced, which is right only at READ COMMITTED: the run
+  refuses any other level (`PLATFORM_READ_COMMITTED`, a logged 500; the API's transactions are
+  READ COMMITTED).
   - **Amounts** (integer paisa): per student = active students now × the institute's price of
     each module that is on (CORE always), one MODULE line per module whose price is above ৳0, in
     the modules' order (CORE first); if those come to less than the institute's monthly minimum,
@@ -396,11 +430,37 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     MODULE lines (its prices were copied, SS-2b.4).
   - **Issue date:** today in the institute's timezone, or a date the admin picks (not in the
     future, at most about a year back) for invoices issued late. Due = issue date + days to pay.
+  - **The system run** (self-serve step 3, SS-3.3): `platform_system_generate_invoices()` is the
+    same billing with no admin: this month in Asia/Dhaka, issued today (no date given, as the
+    button without one), audited as `actor = SYSTEM` with cause `MONTHLY_INVOICES`; the
+    institute's own entry says `via: system` instead of the admin's id. Both share one SQL
+    (`generate_invoices`, an invoker helper), so they bill alike and are idempotent with each
+    other: whichever runs first issues the month, the other finds it invoiced. One difference
+    (reviews 1 to 3 of #212): a VOID invoice holds the system run off its institute, for the
+    periods it covered, until an admin bills that institute again.
+    - The hold ends once a live invoice issued by an admin (the button, for any month) after the
+      void's `voided_at` exists. An invoice the system run issued never ends it. Say an admin
+      issues next month's invoice early with the button this month, then voids it, and a system
+      run later this month (a catch-up run, or for an institute that became due mid-month)
+      issues this month's invoice. Next month's run still skips the institute. Who issued an
+      invoice is read from its own `INVOICE_ISSUE` audit row, the one written with it (with its
+      `created_at`), so an ADMIN row written later through `platform_audit` does not count.
+    - The hold applies when the void overlaps the new invoice's range (as for "already
+      invoiced"), so a voided year holds every month of it, also after a move to monthly.
+    - A held institute is skipped as `voided`, and the ids of those institutes are recorded in
+      the details of the run's `INVOICES_GENERATE` audit entry (`details.voidedTenants`). No
+      page shows them yet (SS-3.7).
+    - So a retry, a catch-up run or a later caller cannot undo a waiver, and voiding then pressing
+      the button once puts the institute back on the system run.
+
+    Step 5's monthly job (the 1st at 06:00 Dhaka) calls it; the button keeps working.
 - **Payments** (`POST /platform/invoices/:id/payments`): cash, bKash or bank, with an optional
   reference and the date paid (not in the future). Never more than is left; the invoice is PAID
   once payments reach its total. Recorded by the signed-in admin, append-only.
 - **Void** (`POST /platform/invoices/:id/void`, a reason required): only an unpaid invoice with
-  no payments. The period can then be invoiced again.
+  no payments. The period can then be invoiced again by the admin's button. The system run
+  leaves the institute alone for the periods the void covered until an admin bills that
+  institute again: one button run, for any month, after the void (`voided`, SS-3.3).
 - **Overdue** = ISSUED and past its due date (computed). The institute list can filter on it and
   shows the amount; the detail and the billing page show it. No automatic suspension.
 - **The owner's notice:** `GET /me/billing-notice` (institute API, OWNER only) reads the
@@ -651,6 +711,14 @@ the institute's screenshots (below).
 | ------------------------------------------------------------------------------------------ | -------------------------------------------------- |
 | `LOGIN` (with the method: ENROL, TOTP, BACKUP), `LOGIN_FAILED` (with the reason), `LOGOUT` | the login functions                                |
 | `ADMIN_CREATE`, `ADMIN_PASSWORD`, `ADMIN_DISABLE`, `ADMIN_ENABLE`, `ADMIN_RESET_2FA`       | the CLI (`actor = CLI`, with the OS user and host) |
+| `INVOICE_ISSUE`, `INVOICES_GENERATE` (cause `MONTHLY_INVOICES`)                            | a system function (`actor = SYSTEM`)               |
+
+A SYSTEM entry (self-serve step 3, SS-3.1) has no admin and no ip, and says why in
+`details.cause` (a CHECK, `platform_audit_logs_system_actor`, holds every SYSTEM row to that). The
+audit page shows it as "System" with the cause as a label ("Monthly invoices"), as it shows the
+CLI's as the server command. A system run's `INVOICES_GENERATE` entry also lists, in
+`details.voidedTenants`, the ids of the institutes it skipped because a void holds them (SS-3.3);
+the page shows the entry as before. An admin's entries are as before.
 
 Platform actions on institutes (part 2 onwards): a change made by a platform function (status,
 modules, limits, an exit: `INSTITUTE_EXIT_RECORDED`, `INSTITUTE_EXIT_CANCELLED`; support:

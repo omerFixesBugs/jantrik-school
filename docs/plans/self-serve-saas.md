@@ -69,17 +69,17 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 
 ## Build order, tiers and what must come first
 
-| Step | Part                                                                        | State on 28 Dec 2026                                                                                           | Tier                                                                          | Needs first                                         | Size         |
-| ---- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
-| 1    | Demo server (part 1)                                                        | Built ([deploy-demo.md](../deploy-demo.md)); the server is the owner's                                         | C (merged)                                                                    | nothing                                             | done         |
-| –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                                                          | B (merged)                                                                    | nothing                                             | done         |
-| 2    | Module keys and prices (part 4a, backlog S3)                                | 2a merged (#208, 28 Dec 2026); 2b: draft #209, waits for the owner; 2c: draft #211 (packages, stacked on #209) | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
-| 3    | System actor (shared, below)                                                | Not built                                                                                                      | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
-| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | Not built                                                                                                      | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
-| 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | Not built                                                                                                      | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
-| 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                                                                      | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
-| 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                                      | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
-| –    | "Start free trial" on Jantrik's website (SS-20)                             | Not built                                                                                                      | none here if the website lives elsewhere; B if this repo gets a page          | the website and the domain                          | XS–S         |
+| Step | Part                                                                        | State on 28 Dec 2026                                                                        | Tier                                                                          | Needs first                                         | Size         |
+| ---- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
+| 1    | Demo server (part 1)                                                        | Built ([deploy-demo.md](../deploy-demo.md)); the server is the owner's                      | C (merged)                                                                    | nothing                                             | done         |
+| –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                                       | B (merged)                                                                    | nothing                                             | done         |
+| 2    | Module keys and prices (part 4a, backlog S3)                                | 2a merged (#208, 28 Dec 2026); 2b merged (#209, 28 Dec 2026); 2c merged (#211, 28 Dec 2026) | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
+| 3    | System actor (shared, below)                                                | Building 3: draft #212                                                                      | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
+| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | Not built                                                                                   | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
+| 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | Not built                                                                                   | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
+| 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                                                   | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
+| 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                   | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
+| –    | "Start free trial" on Jantrik's website (SS-20)                             | Not built                                                                                   | none here if the website lives elsewhere; B if this repo gets a page          | the website and the domain                          | XS–S         |
 
 **Tiers:** every PR of steps 2–7 is Tier C. Each is built as a draft and reviewed, then "ready:
 #N" goes to the owner, who merges it. Nothing in them is Tier B except a website page, if this
@@ -143,6 +143,139 @@ admin.
 - `schema-safety.test.ts` gets this list as its only exceptions, next to the login functions.
 - **Why it is safe:** none of them takes a price, a status or a module list from the caller. Each
   reads them from the platform settings or the invoice.
+
+### Shared as built: the system actor (3)
+
+**Tier C draft (the owner merges).** Definer functions owned by `jantrik_platform` and the
+platform audit log. The mechanism and its first function, `platform_system_generate_invoices`,
+whose rules are already fixed (4c: "the existing generation"). No route, no job and no queue:
+step 5 adds the monthly job.
+
+- **Database:** two migrations. `platform_actor` + `SYSTEM` alone; then the CHECK on a SYSTEM
+  row, the billing SQL moved into an internal helper, `platform_generate_invoices` calling it as
+  ADMIN, and the new `platform_system_generate_invoices()` calling it as SYSTEM.
+- **API:** `PlatformSystemService` in `src/platform` runs a system function in its own
+  transaction on the platform login, with no platform session set.
+- **Web:** the platform audit list shows a SYSTEM row as "System" with its cause.
+
+**Decisions** (the owner's go-ahead of 28 Dec 2026; pre-approved defaults):
+
+- **SS-3.1 The actor.** Default: `platform_actor` gains `SYSTEM`, in a migration of its own (a new
+  enum value cannot be used in the transaction that adds it); the Prisma enum too. A SYSTEM row
+  has `admin_id` NULL, `ip` NULL and its cause in `details.cause`, a fixed key (`MONTHLY_INVOICES`
+  for the invoices). A CHECK (`platform_audit_logs_system_actor`) holds exactly that: a SYSTEM row
+  has no admin, no ip and a cause. A later system function that needs another shape changes the
+  CHECK in its own migration.
+- **SS-3.2 One billing SQL for both callers.** Default: `platform_generate_invoices`' body moves
+  into `generate_invoices(p_month, p_issued_on, p_ip, p_admin, p_actor, p_cause)`. Its name does
+  not start with `platform_`: it needs no session, so schema-safety's rule must not apply to it.
+  - It runs as the invoker (no `SECURITY DEFINER`), pins `search_path`, and only
+    `jantrik_platform` may run it, so it runs only inside the two definer functions. It is owned
+    as `package_snapshot` and `module_needs()` are: by the migration's role, which already owns
+    those invoker helpers (EXECUTE for `jantrik_platform` only). Owned by `jantrik_platform`, it
+    would break schema-safety's "only `jantrik_platform_app` may run functions owned by
+    `jantrik_platform`", which must hold for every definer.
+  - It refuses an actor that does not fit (`PLATFORM_BAD_ACTOR`, before anything is written):
+    ADMIN needs an admin and no cause; SYSTEM needs no admin, no ip and a cause.
+  - It runs only under READ COMMITTED (review round 2 of #212). It locks each institute and then
+    reads it, which sees what another transaction committed meanwhile only at that level. At any
+    other level it refuses with `PLATFORM_READ_COMMITTED`, before anything is read. The API's
+    transactions are READ COMMITTED and check it themselves (MD-31). `platformDbError` does not
+    map that key, so it reaches the admin as a logged 500, never a 4xx: it is a server fault,
+    which a retry cannot fix.
+  - `platform_generate_invoices(p_month, p_issued_on, p_ip)` keeps its signature and its session
+    check, and calls the helper as ADMIN.
+  - The billing stays word for word: the checks of the month and the date, the locks, the skips,
+    idempotency, PER_STUDENT, FLAT and PACKAGE. Only these change: the actor, the audit lines, the
+    isolation check, and one skip that holds for SYSTEM alone (`voided`, SS-3.3). An admin's run
+    bills as before (the migration's header says how to diff it against `20261228135700`'s).
+  - The audit: both platform rows (`INVOICE_ISSUE`, `INVOICES_GENERATE`) take the actor, the admin
+    (NULL for SYSTEM), the ip, and `cause` in `details` for SYSTEM. A SYSTEM run's
+    `INVOICES_GENERATE` row also names the institutes it skipped as `voided`
+    (`details.voidedTenants`, SS-3.3); an admin's row is as before. The institute's own
+    `audit_logs` row says `'via', 'platform'` with `platformAdminId` for ADMIN, as before, and
+    `'via', 'system'` with no admin id for SYSTEM.
+- **SS-3.3 `platform_system_generate_invoices()`.** Default: no parameters. It invoices this month
+  in Asia/Dhaka, issued today (the issue date left out, as the admin's button does: today in each
+  institute's timezone), as SYSTEM with cause `MONTHLY_INVOICES`, and returns
+  `{created, skipped}` like the button. A definer function owned by `jantrik_platform`, EXECUTE for
+  `jantrik_platform_app` only (granted before `OWNER TO`), `search_path` pinned.
+  - Why it is safe: it takes no price, status, module list or even a month from the caller. The
+    most a caller can do is issue this month's invoices before the 1st's job would. It never
+    bills what an admin voided until an admin bills that institute again.
+  - It is idempotent like the button: a second run creates nothing, and neither does the button
+    after it (or it after the button).
+  - **A voided invoice (reviews 1 to 3 of #212).** An admin who voids an invoice (a waiver, a
+    wrong price) decides when that institute is billed again.
+    - A VOID invoice holds the system run off that institute, for the periods it covered, **until
+      an admin bills the institute again**. Once a live invoice issued by an admin (the button)
+      after the void's `voided_at` exists, that void no longer counts.
+    - An invoice the system run issued never lifts a hold. Say an admin issues next month's
+      invoice early with the button this month, then voids it. A system run later this month (a
+      catch-up run, or for an institute that became due mid-month) then issues this month's
+      invoice, a live invoice created after the void, but next month's run still skips the
+      institute. The database reads who issued an invoice from its `INVOICE_ISSUE` audit row,
+      which is written with the invoice (the platform audit log is append-only). That row has the
+      invoice's `created_at` and names the institute, so the audit log's
+      `(target_tenant_id, created_at)` index finds it: no column, no new index.
+    - Only that row counts: its `created_at` must equal the invoice's (both are the transaction's
+      `now()`, also in the older migrations), so an ADMIN row an admin's session writes later
+      through `platform_audit`, naming a system-issued invoice, lifts nothing (review round 3,
+      defence in depth: such a session could press the button anyway).
+    - So voiding, then pressing the button once (for any month), puts the institute back on the
+      system run. Without that, a voided year is never billed again by the system, and a retry, a
+      catch-up run or a later caller never undoes a waiver.
+    - The hold applies when a void overlaps the new invoice's range, as for "already invoiced".
+      Yearly invoices are not tied to a fixed month: the run issues 12 months whenever no live
+      invoice overlaps. So matching only the void's first month would bill a voided year again
+      from the next month.
+    - Such an institute is skipped as `voided`, counted in `skipped` like the others. Their ids
+      are recorded in the details of the run's `INVOICES_GENERATE` audit row
+      (`details.voidedTenants`, in the run's order). No page shows them yet: step 5 does (SS-3.7).
+    - Round 2 changed the rule. Round 1's rule had no end: a year voided in March, then the
+      institute moved to MONTHLY with the button run for March, was still skipped by every
+      system run until December, and the audit named nobody.
+    - Only SYSTEM has this branch: the admin's path is unchanged.
+- **SS-3.4 schema-safety.** Default: a `SYSTEM_PLATFORM` list (today
+  `platform_system_generate_invoices` only) is the only exception beside `PRE_SESSION_PLATFORM`
+  to "needs a session". A test checks that the `platform_system_*` definer functions are exactly
+  the list, and that each is a definer owned by `jantrik_platform`, pinned, run by
+  `jantrik_platform_app` only, never asks for a session, and (for this one) takes no parameters.
+  The helper is pinned there too: an invoker, run by `jantrik_platform` only. So are its only two
+  callers (review rounds 1 and 2 of #212). A caller is found by its body's text, or for a
+  SQL-standard body (`BEGIN ATOMIC`, `RETURN`, whose text Postgres does not keep) by its
+  dependency on the helper.
+- **SS-3.5 The API.** Default: `PlatformSystemService` (`src/platform/platform-system.ts`) runs a
+  system function in its own transaction on `PlatformPrismaService.client` with no platform
+  session (60 s, as the button's request). `generateInvoices()` returns `{created, skipped}` and
+  logs only the counts, never an institute's name or id. No route and no job: step 5 adds the
+  monthly job (4c), which calls it. `platform-isolation.spec.ts` still passes: the service is in
+  `src/platform` and opens no institute context.
+- **SS-3.6 The web.** Default: the platform audit list shows a SYSTEM row as "System" (bn:
+  সিস্টেম) with a gear icon, as it shows CLI rows, and its cause as a label: `MONTHLY_INVOICES` is
+  "Monthly invoices" (bn: মাসিক বিল); an unknown cause shows its key. The shared
+  `PlatformActor` (`ADMIN`, `CLI`, `SYSTEM`) and `PLATFORM_SYSTEM_CAUSES` type the audit entry
+  and the API's row (`platform-auth.service.ts`); a db test pins the actors against the enum.
+- **SS-3.7 The other four system functions come later, each with the step that defines its
+  rules.** Default: `platform_system_lapse` and `platform_system_lift` with step 4 (they need
+  `tenant_exits.kind`, step 4's exit change); `platform_system_register_institute` with step 6
+  (sign-up, using step 4's trial settings); `platform_system_record_online_payment` with step 7
+  (SSLCommerz). Each adds its function to `SYSTEM_PLATFORM`, its cause to
+  `PLATFORM_SYSTEM_CAUSES`, and the cause's label to the audit list.
+  - **Step 5's work (the review of #212).** `platform_system_generate_invoices()` bills every due
+    institute. Step 5's monthly job runs it on the 1st, and a retry after a failure is safe: a
+    second run creates nothing and never bills what an admin voided until an admin bills that
+    institute again (SS-3.3). 4c's "subscribing invoices the current month at once" bills one
+    institute, so it needs its own per-institute system function, built with step 5.
+  - **Also step 5's work (review round 3 of #212):** show admins the institutes a void holds off
+    the system run. Today their ids are only recorded in the run's audit details
+    (`details.voidedTenants`), and no page shows them. For example, list them on the billing
+    page, or name them in the run's audit entry.
+- **SS-3.8 Deploy.** Default: `migrate` does not need the API stopped. The previous release calls
+  `platform_generate_invoices` with the same arguments and gets the same invoices and audit rows,
+  reads the audit log through `platform_list_audit` (the actor as text), and no SYSTEM row exists
+  until something calls the system function, which nothing does before step 5's job. No
+  deploy.md paragraph.
 
 ## Part 1. The demo server
 

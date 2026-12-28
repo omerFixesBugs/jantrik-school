@@ -3,6 +3,7 @@
 import {
   BILLING_MODELS_VALUES,
   PLATFORM_MODULES,
+  PLATFORM_SYSTEM_CAUSES,
   PRICED_MODULES,
   formatBdPhone,
   formatCount,
@@ -11,7 +12,7 @@ import {
   formatTime,
   type PlatformAuditEntry,
 } from '@jantrik/shared';
-import { TerminalIcon, UserRoundIcon } from 'lucide-react';
+import { CogIcon, TerminalIcon, UserRoundIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Badge } from '@/components/ui/badge';
 import type { Locale } from '@/i18n/config';
@@ -66,6 +67,8 @@ const isPrices = (v: unknown): v is Record<string, number> =>
   Object.values(v).every((x) => typeof x === 'number');
 
 const KNOWN_REASONS = new Set(['BAD_CODE', 'CODE_REUSED', 'BAD_BACKUP_CODE', 'TOO_MANY_ATTEMPTS']);
+/** Why a system function acted (self-serve step 3, SS-3.6): a SYSTEM entry's `details.cause`. */
+const KNOWN_CAUSES = new Set<string>(PLATFORM_SYSTEM_CAUSES);
 
 /** Platform audit entries: who did what, when (cards: they read well at 360 px and 1440 px). */
 export function AuditList({ entries }: { entries: PlatformAuditEntry[] }) {
@@ -73,6 +76,12 @@ export function AuditList({ entries }: { entries: PlatformAuditEntry[] }) {
   const tModules = useTranslations('platformInstitutes.modules');
   const locale = useLocale() as Locale;
   const label = (action: string) => (KNOWN_ACTIONS.has(action) ? t(`action_${action}`) : action);
+  /** A SYSTEM entry's cause as a label; an unknown one as its key. */
+  const cause = (e: PlatformAuditEntry): string | null => {
+    const c = e.actor === 'SYSTEM' ? e.details?.['cause'] : undefined;
+    if (typeof c !== 'string') return null;
+    return KNOWN_CAUSES.has(c) ? t(`cause_${c}`) : c;
+  };
   const detail = (e: PlatformAuditEntry): string | null => {
     const d = e.details ?? {};
     const reason = d['reason'];
@@ -138,6 +147,7 @@ export function AuditList({ entries }: { entries: PlatformAuditEntry[] }) {
     >
       {entries.map((e) => {
         const extra = detail(e);
+        const why = cause(e);
         return (
           <li
             key={e.id}
@@ -150,14 +160,25 @@ export function AuditList({ entries }: { entries: PlatformAuditEntry[] }) {
               {e.targetTenantName && <Badge variant="soft">{e.targetTenantName}</Badge>}
             </div>
             <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-              <span className="inline-flex items-center gap-1">
+              <span className="inline-flex items-center gap-1" data-testid="platform-audit-actor">
                 {e.actor === 'CLI' ? (
                   <TerminalIcon aria-hidden className="size-3.5" />
+                ) : e.actor === 'SYSTEM' ? (
+                  <CogIcon aria-hidden className="size-3.5" />
                 ) : (
                   <UserRoundIcon aria-hidden className="size-3.5" />
                 )}
-                {e.actor === 'CLI' ? t('actorCli') : (e.adminName ?? '—')}
+                {e.actor === 'CLI'
+                  ? t('actorCli')
+                  : e.actor === 'SYSTEM'
+                    ? t('actorSystem')
+                    : (e.adminName ?? '—')}
               </span>
+              {why && (
+                <Badge variant="outline" data-testid="platform-audit-cause">
+                  {why}
+                </Badge>
+              )}
               <span>
                 {formatDate(new Date(e.createdAt), locale, 'medium')} ·{' '}
                 {formatTime(new Date(e.createdAt), locale)}

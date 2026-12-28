@@ -1,0 +1,96 @@
+import type { PlatformAuditEntry } from '@jantrik/shared';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { AuditList } from './audit-list';
+
+// Self-serve step 3 (SS-3.6): a system function's entries (actor SYSTEM: no admin, no ip, the cause
+// in details.cause) show as "System" with the cause as a label, as the CLI's show as the server
+// command. Messages: each call's namespace and key, as text.
+
+vi.mock('next-intl', () => ({
+  useTranslations: (namespace: string) => (key: string) => `${namespace}.${key}`,
+  useLocale: () => 'en',
+}));
+
+const entry = (over: Partial<PlatformAuditEntry>): PlatformAuditEntry => ({
+  id: '00000000-0000-4000-8000-000000000001',
+  createdAt: '2026-12-01T00:00:00.000Z',
+  actor: 'ADMIN',
+  adminName: 'Rahim Uddin',
+  action: 'INVOICES_GENERATE',
+  targetTenantId: null,
+  targetTenantName: null,
+  entity: 'platform_invoice',
+  entityId: null,
+  details: { month: '2026-12-01', created: 3, skipped: {} },
+  ip: '203.0.113.7',
+  ...over,
+});
+const render = (e: PlatformAuditEntry) =>
+  renderToStaticMarkup(createElement(AuditList, { entries: [e] }));
+const actorOf = (html: string) =>
+  /data-testid="platform-audit-actor"[^>]*>(.*?)<\/span>/.exec(html)?.[1] ?? '';
+
+describe('the platform audit list: who acted', () => {
+  it('a SYSTEM entry is "System", with its cause as a label and no admin or ip', () => {
+    const html = render(
+      entry({
+        actor: 'SYSTEM',
+        adminName: null,
+        ip: null,
+        details: { month: '2026-12-01', created: 3, skipped: {}, cause: 'MONTHLY_INVOICES' },
+      }),
+    );
+    expect(actorOf(html)).toContain('platform.actorSystem');
+    expect(html).toContain('data-testid="platform-audit-cause"');
+    expect(html).toContain('platform.cause_MONTHLY_INVOICES');
+    expect(html).toContain('platform.action_INVOICES_GENERATE');
+    expect(html).not.toContain('—');
+  });
+
+  // Review round 2 of #212: a system run's entry also lists the institutes a void holds
+  // (`details.voidedTenants`, ids). The entry renders as before: the list is not shown as a detail.
+  it('a system run that names the institutes a void holds renders as before', () => {
+    const html = render(
+      entry({
+        actor: 'SYSTEM',
+        adminName: null,
+        ip: null,
+        details: {
+          month: '2026-12-01',
+          created: 3,
+          skipped: { voided: 1 },
+          cause: 'MONTHLY_INVOICES',
+          voidedTenants: ['00000000-0000-4000-8000-0000000000aa'],
+        },
+      }),
+    );
+    expect(actorOf(html)).toContain('platform.actorSystem');
+    expect(html).toContain('platform.cause_MONTHLY_INVOICES');
+    expect(html).toContain('platform.action_INVOICES_GENERATE');
+    expect(html).not.toContain('00000000-0000-4000-8000-0000000000aa');
+  });
+
+  it('an unknown cause shows as its key', () => {
+    const html = render(
+      entry({ actor: 'SYSTEM', adminName: null, ip: null, details: { cause: 'TRIAL_LAPSED' } }),
+    );
+    expect(html).toMatch(/data-testid="platform-audit-cause"[^>]*>TRIAL_LAPSED</);
+  });
+
+  it('an admin’s and the CLI’s entries are as before, with no cause label', () => {
+    const admin = render(entry({}));
+    expect(actorOf(admin)).toContain('Rahim Uddin');
+    expect(admin).toContain('203.0.113.7');
+    expect(admin).not.toContain('platform-audit-cause');
+    const cli = render(
+      entry({ actor: 'CLI', adminName: null, ip: null, action: 'ADMIN_CREATE', details: {} }),
+    );
+    expect(actorOf(cli)).toContain('platform.actorCli');
+    expect(cli).not.toContain('platform-audit-cause');
+    // Only a SYSTEM entry's cause is a label.
+    const notSystem = render(entry({ details: { cause: 'MONTHLY_INVOICES' } }));
+    expect(notSystem).not.toContain('platform-audit-cause');
+  });
+});

@@ -1450,6 +1450,8 @@
     "loadMore": "আরও দেখুন",
     "failed": "ব্যর্থ",
     "actorCli": "সার্ভার কমান্ড (CLI)",
+    "actorSystem": "সিস্টেম",
+    "cause_MONTHLY_INVOICES": "মাসিক বিল",
     "method_ENROL": "অথেনটিকেটর চালু করে",
     "method_TOTP": "অথেনটিকেটর কোডে",
     "method_BACKUP": "ব্যাকআপ কোডে",

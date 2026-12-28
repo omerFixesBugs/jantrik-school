@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { PLATFORM_ACTORS } from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hashPlatformToken, withPlatformSession, type PrismaClient } from '../src/index.js';
 import { appClient, ownerClient, platformClient, randomPhone } from './helpers.js';
@@ -30,6 +31,7 @@ const MAX = 8 * 3600;
 const PASSWORD_HASH = 'not-a-real-hash';
 const SECRET = 'v1.test';
 const nowStep = () => BigInt(Math.floor(Date.now() / 30_000));
+const ROLLBACK = new Error('rolled back on purpose');
 
 describe('platform tables and functions', () => {
   let app: PrismaClient;
@@ -354,5 +356,48 @@ describe('platform tables and functions', () => {
       SELECT has_table_privilege('jantrik_platform', 'platform_audit_logs', 'UPDATE') AS upd,
              has_table_privilege('jantrik_platform', 'platform_audit_logs', 'DELETE') AS del`;
     expect(grants).toEqual({ upd: false, del: false });
+  });
+
+  // Self-serve step 3 (SS-3.1): a system function acts for no admin. Its rows say actor SYSTEM, with
+  // no admin, no ip and their cause in details.cause, and the database holds every SYSTEM row to it.
+  it('the actors are PLATFORM_ACTORS; a SYSTEM row has no admin, no ip and a cause (a CHECK)', async () => {
+    const [row] = await owner.$queryRaw<{ actors: string[] }[]>`
+      SELECT enum_range(NULL::platform_actor)::text[] AS actors`;
+    expect(row!.actors).toEqual([...PLATFORM_ACTORS]);
+    const adminId = await newAdmin();
+    /** One row inserted as the owner role and rolled back: 'kept' if the database took it. */
+    const insert = (actor: string, admin: string | null, ip: string | null, details: unknown) =>
+      owner
+        .$transaction(async (tx) => {
+          await tx.$executeRaw`
+            INSERT INTO platform_audit_logs (id, admin_id, actor, action, details, ip)
+            VALUES (gen_random_uuid(), ${admin}::uuid, ${actor}::platform_actor, 'TEST_SYSTEM',
+                    ${details === undefined ? null : JSON.stringify(details)}::jsonb, ${ip})`;
+          throw ROLLBACK;
+        })
+        .catch((error: unknown) => {
+          if (error === ROLLBACK) return 'kept';
+          throw error;
+        });
+    const CHECK = /platform_audit_logs_system_actor/;
+    const cause = { cause: 'MONTHLY_INVOICES' };
+    await expect(insert('SYSTEM', null, null, cause)).resolves.toBe('kept');
+    await expect(insert('SYSTEM', adminId, null, cause)).rejects.toThrow(CHECK);
+    await expect(insert('SYSTEM', null, '127.0.0.1', cause)).rejects.toThrow(CHECK);
+    for (const details of [
+      undefined,
+      {},
+      { cause: '' },
+      { cause: 'monthly' },
+      { cause: 7 },
+      { cause: ['MONTHLY_INVOICES'] },
+    ]) {
+      await expect(insert('SYSTEM', null, null, details), JSON.stringify(details)).rejects.toThrow(
+        CHECK,
+      );
+    }
+    // An admin's and the CLI's rows are as before: no cause needed.
+    await expect(insert('ADMIN', adminId, '127.0.0.1', { a: 1 })).resolves.toBe('kept');
+    await expect(insert('CLI', null, null, undefined)).resolves.toBe('kept');
   });
 });

@@ -23,6 +23,7 @@ import {
   newPlatformSession,
   ownerClient,
   platformClient,
+  setSignedContext,
 } from './helpers.js';
 
 // Step 8, part 3: plans, monthly invoices, payments. Invoices are tenant rows the institute may
@@ -31,6 +32,7 @@ import {
 // No price is written in code: these are the tests' own.
 
 const DENIED = /permission denied/i;
+const ROLLBACK = new Error('rolled back on purpose');
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 /**
  * The first day of the month `delta` months from this month in Asia/Dhaka, as the platform
@@ -1175,5 +1177,715 @@ describe('platform billing', () => {
     const res = await generate(month(-2));
     expect(res.skipped['noPackage']).toBeGreaterThanOrEqual(1);
     expect(await invoicesOf(t.id)).toEqual([]);
+  });
+
+  // ─────────────────────────── The system run (self-serve step 3) ───────────────────────────
+  // SS-3.2, SS-3.3: platform_system_generate_invoices() is the button's billing as SYSTEM: this
+  // month in Asia/Dhaka, issued today, cause MONTHLY_INVOICES, with no session. These tests are
+  // the file's only runs of this month: no other test invoices it. Every run of this month here,
+  // the system's and the button's, is in a transaction that is rolled back (the review of #212):
+  // a committed one would bill this month for every due institute in the shared CI database,
+  // other files' institutes too. Only the API's test (platform-system.e2e-spec.ts) commits one,
+  // through the service.
+
+  /** One transaction, always rolled back; returns what `fn` returned. */
+  const rolledBack = async <T>(client: PrismaClient, fn: (tx: TenantTx) => Promise<T>) => {
+    let result: { value: T } | undefined;
+    await client
+      .$transaction(async (tx) => {
+        result = { value: await fn(tx as unknown as TenantTx) };
+        throw ROLLBACK;
+      })
+      .catch((error: unknown) => {
+        if (error !== ROLLBACK) throw error;
+      });
+    return result!.value;
+  };
+  /** The system run in the caller's transaction (the platform module's has no platform session). */
+  const systemIn = async (tx: TenantTx) => {
+    const [row] = await tx.$queryRaw<{ v: { created: number; skipped: Record<string, number> } }[]>`
+      SELECT platform_system_generate_invoices() AS v`;
+    return row!.v;
+  };
+  /** The test admin's platform session, in the caller's transaction (the button and the lists). */
+  const sessionIn = (tx: TenantTx) =>
+    tx.$executeRaw`SELECT set_config('app.platform_session', ${session.tokenHash}, true)`;
+  /** No platform session again for what follows in the transaction (the platform module's runs). */
+  const noSessionIn = (tx: TenantTx) =>
+    tx.$executeRaw`SELECT set_config('app.platform_session', '', true)`;
+  /**
+   * For the tests that also read what a run wrote outside the platform functions (the platform
+   * audit rows as stored, the institute's own audit row), on the owner login inside the run's own
+   * transaction, which `rolledBack(owner, …)` then rolls back. On the platform login the run would
+   * have to commit for another login to read them.
+   *
+   * `asPlatformRole` runs what follows as jantrik_platform, the platform functions' owner (a
+   * definer runs alike for every caller it lets in; the platform login's own right to run them
+   * is the test "needs no session, but only the platform login may run it"). As that role the
+   * platform tables are readable whole. `ownRows` reads an institute's own rows as the owner,
+   * with the institute's signed context, as withTenant does.
+   */
+  const asPlatformRole = (tx: TenantTx) => tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+  const ownRows = async <T>(tx: TenantTx, tenantId: string, read: () => Promise<T>) => {
+    await tx.$executeRaw`SET LOCAL ROLE NONE`;
+    await setSignedContext(tx, { tenantId });
+    return read();
+  };
+  /** The admin's button in the caller's transaction, whose platform session is set. */
+  const buttonIn = async (tx: TenantTx, m: string) => {
+    const [row] = await tx.$queryRaw<{ v: { created: number; skipped: Record<string, number> } }[]>`
+      SELECT platform_generate_invoices(${m}::date, NULL, '127.0.0.1') AS v`;
+    return row!.v;
+  };
+  /** An institute's invoices of `m` as the platform reads them (a session's transaction). */
+  const invoicesIn = async (tx: TenantTx, tenantId: string, m: string) => {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM platform_list_invoices(${tenantId}::uuid, NULL, NULL, ${m}::date, 0, 10)`;
+    const out: Record<string, unknown>[] = [];
+    for (const r of rows) {
+      const [row] = await tx.$queryRaw<{ v: Record<string, unknown> }[]>`
+        SELECT platform_get_invoice(${r.id}::uuid) AS v`;
+      // Everything an invoice says but its own id.
+      const { id: _id, ...rest } = row!.v;
+      out.push(rest);
+    }
+    return out;
+  };
+
+  it('the system run bills exactly what the admin’s button bills, for every pricing, issued today', async () => {
+    const thisMonth = month(0);
+    // Per student below its minimum (a MINIMUM line); flat; yearly with a discount; a package
+    // with a module outside it; a module on whose required module is off; and two not due.
+    const minimum = await school({ modules: ['ATTENDANCE'], students: 3 });
+    await setPlan(minimum.id, { minimum: 10_000 });
+    const flat = await school({ students: 2 });
+    await setPlan(flat.id, { pricing: 'FLAT', flat: 25_000 });
+    const yearly = await school({ modules: ['ATTENDANCE', 'FEES'], students: 2 });
+    await setPlan(yearly.id, { cycle: 'YEARLY', discount: 10 });
+    const pkg = await listPackage({
+      modules: ['ATTENDANCE'],
+      bands: [
+        { upToStudents: 1, pricePaisa: 2000 },
+        { upToStudents: null, pricePaisa: 5000 },
+      ],
+    });
+    const onPkg = await school({ modules: ['ATTENDANCE', 'FEES'], students: 2 });
+    await onPackage(onPkg.id, pkg);
+    const needs = await school({ modules: ['ONLINE_PAYMENTS'], students: 1 });
+    await setPlan(needs.id, { prices: { ONLINE_PAYMENTS: 400 } });
+    const trial = await school({ status: 'TRIAL', students: 1 });
+    await setPlan(trial.id);
+    const later = await school({ students: 1 });
+    await setPlan(later.id, { billingStartsOn: month(1) });
+    const all = [minimum, flat, yearly, onPkg, needs, trial, later].map((t) => t.id);
+
+    // The button's run, then the system run (with no session, as the platform module makes it),
+    // each in a platform transaction of its own, read as the platform reads them, rolled back.
+    const byAdmin = await rolledBack(platform, async (tx) => {
+      await sessionIn(tx);
+      await buttonIn(tx, thisMonth);
+      const out: Record<string, unknown>[][] = [];
+      for (const id of all) out.push(await invoicesIn(tx, id, thisMonth));
+      return out;
+    });
+    const bySystem = await rolledBack(platform, async (tx) => {
+      await systemIn(tx);
+      await sessionIn(tx); // to read them
+      const out: Record<string, unknown>[][] = [];
+      for (const id of all) out.push(await invoicesIn(tx, id, thisMonth));
+      return out;
+    });
+
+    expect(bySystem).toEqual(byAdmin);
+    expect(bySystem.map((list) => list.length)).toEqual([1, 1, 1, 1, 1, 0, 0]);
+    const today = todayIn('Asia/Dhaka');
+    for (const [inv] of bySystem.slice(0, 5)) {
+      expect(inv).toMatchObject({ periodStart: thisMonth, issuedOn: today, status: 'ISSUED' });
+    }
+    // What each pricing came to (the button's rules, SS-2b.6, SS-2c.6).
+    const totals = bySystem.slice(0, 5).map((list) => list[0]!['totalPaisa']);
+    expect(totals).toEqual([
+      10_000, // per student: 3 × (৳10 + ৳5) = ৳45, up to the ৳100 minimum
+      25_000, // flat
+      Math.round(12 * 2 * (1000 + 500 + 700) * 0.9), // yearly, 10% off
+      5000 + 2 * 700, // the package's open band, plus FEES outside the package
+      1000, // CORE only: ONLINE_PAYMENTS needs FEES, which is off
+    ]);
+  });
+
+  it('the system run and the button are idempotent with each other: neither invoices a month twice', async () => {
+    const thisMonth = month(0);
+    // Committed with no plan (`noPlan`): each gets its plan only inside its rolled-back
+    // transaction below. Committed due this month, a run another file commits meanwhile (the
+    // API's e2e) could invoice them first, and `second` would then be the system's, not the
+    // button's (review round 3 of #212). A run skips a `noPlan` institute without locking it.
+    const first = await school({ modules: ['ATTENDANCE'], students: 2 });
+    const second = await school({ modules: ['ATTENDANCE'], students: 2 });
+    // Each order in a transaction of its own, rolled back, so each starts with no invoice of this
+    // month: the system run first (for `first`), then the button first (for `second`).
+    const systemFirst = await rolledBack(owner, async (tx) => {
+      await asPlatformRole(tx);
+      await sessionIn(tx);
+      await planIn(tx, first.id);
+      await noSessionIn(tx); // the system runs as the platform module makes them
+      await systemIn(tx);
+      const again = await systemIn(tx); // a second run
+      await sessionIn(tx);
+      const button = await buttonIn(tx, thisMonth); // the button
+      return {
+        again,
+        button,
+        invoices: await tx.platformInvoice.findMany({
+          where: { tenantId: first.id },
+          orderBy: { periodStart: 'asc' },
+        }),
+        issued: await tx.platformAuditLog.findMany({
+          where: { targetTenantId: first.id, action: 'INVOICE_ISSUE' },
+        }),
+      };
+    });
+    expect(systemFirst.again.skipped['exists']).toBeGreaterThanOrEqual(1);
+    expect(systemFirst.button.skipped['exists']).toBeGreaterThanOrEqual(1);
+    const [one, ...none] = systemFirst.invoices;
+    expect(none).toEqual([]);
+    expect(iso(one!.periodStart)).toBe(thisMonth);
+
+    // The other way round: the button first, then the system run.
+    const buttonFirst = await rolledBack(owner, async (tx) => {
+      await asPlatformRole(tx);
+      await sessionIn(tx);
+      await planIn(tx, second.id);
+      await buttonIn(tx, thisMonth);
+      await systemIn(tx);
+      return {
+        invoices: await tx.platformInvoice.findMany({ where: { tenantId: second.id } }),
+        issued: await tx.platformAuditLog.findMany({
+          where: { targetTenantId: second.id, action: 'INVOICE_ISSUE' },
+        }),
+        own: await ownRows(tx, second.id, () =>
+          tx.auditLog.findMany({ where: { entity: 'platform_invoice' } }),
+        ),
+      };
+    });
+    expect(buttonFirst.invoices).toHaveLength(1);
+    const issued = [...systemFirst.issued, ...buttonFirst.issued];
+    expect(issued.map((l) => [l.targetTenantId, l.actor]).sort()).toEqual(
+      [
+        [first.id, 'SYSTEM'],
+        [second.id, 'ADMIN'],
+      ].sort(),
+    );
+    // The button's rows are as before step 3: the admin, the ip, no cause; the institute's own row
+    // names the admin.
+    const admin = issued.find((l) => l.actor === 'ADMIN')!;
+    expect(admin).toMatchObject({ adminId: session.adminId, ip: '127.0.0.1' });
+    expect(admin.details).not.toHaveProperty('cause');
+    expect(buttonFirst.own.map((l) => l.newValues)).toEqual([
+      {
+        periodStart: thisMonth,
+        totalPaisa: 3000,
+        issuedOn: todayIn('Asia/Dhaka'),
+        via: 'platform',
+        platformAdminId: session.adminId,
+      },
+    ]);
+  });
+
+  // SS-3.3 (the review of #212): an admin who voids a month (a waiver, a wrong price) decides
+  // whether it is billed again. A system run (a retry, a catch-up run, a later caller) skips it as
+  // `voided`; only the button bills it again.
+  it('the system run never bills again a month an admin voided; the button does', async () => {
+    const thisMonth = month(0);
+    const x = await school({ modules: ['ATTENDANCE'], students: 1 });
+    await setPlan(x.id);
+    // One platform transaction, rolled back: nothing of this month is kept.
+    const seen = await rolledBack(platform, async (tx) => {
+      await sessionIn(tx);
+      const xMonth = () => tx.$queryRaw<{ id: string; status: string }[]>`
+        SELECT id, status FROM platform_list_invoices(${x.id}::uuid, NULL, NULL, ${thisMonth}::date,
+          0, 10)`;
+      // 1. The admin issues X's month, then voids it.
+      await buttonIn(tx, thisMonth);
+      const [issued] = await xMonth();
+      const before = await systemIn(tx); // every due institute's month is invoiced now
+      await tx.$executeRaw`SELECT platform_void_invoice(${issued!.id}::uuid, 'waived this month',
+        NULL)`;
+      // 2. The system run creates nothing for X, and counts it as voided.
+      const after = await systemIn(tx);
+      const afterSystem = (await xMonth()).map((i) => i.status);
+      // 3. The admin's button bills X's month again.
+      const again = await buttonIn(tx, thisMonth);
+      const afterButton = (await xMonth()).map((i) => i.status).sort();
+      return { before, after, afterSystem, again, afterButton };
+    });
+    expect(seen.before.skipped['exists']).toBeGreaterThanOrEqual(1);
+    expect(seen.afterSystem).toEqual(['VOID']);
+    expect(seen.after.skipped['voided']).toBe((seen.before.skipped['voided'] ?? 0) + 1);
+    expect(seen.again.created).toBeGreaterThanOrEqual(1);
+    expect(seen.again.skipped).not.toHaveProperty('voided'); // the button never skips as voided
+    expect(seen.afterButton).toEqual(['ISSUED', 'VOID']);
+  });
+
+  /**
+   * A yearly plan for `tenantId`, its year from month(-3) (month(-3) … month(8), so this month too)
+   * issued by the button and voided, in one committed platform transaction (past months only).
+   * Then the institute is parked with no plan (`noPlan`), so no run another test file commits
+   * (the API's e2e runs beside these in CI) bills it, or lifts the hold with an admin's invoice;
+   * each test gives it its plan back in its own rolled-back transaction. Parked with a plan (billed
+   * from next month), it was still a candidate to every other run, whose quick look does not read
+   * the billing start: a test's rolled-back plan save locked it, its run then waited on another
+   * file's run, which had reached it, and Postgres broke the cycle with 40P01 (review round 3 of
+   * #212). A run skips a `noPlan` institute without locking it. Returns the voided invoice.
+   */
+  const voidedYear = (tenantId: string) =>
+    asPlatform(async (tx) => {
+      await planIn(tx, tenantId, { cycle: 'YEARLY' });
+      await buttonIn(tx, month(-3));
+      const [year] = await tx.$queryRaw<{ id: string; period_start: Date; period_end: Date }[]>`
+        SELECT id, period_start, period_end
+        FROM platform_list_invoices(${tenantId}::uuid, NULL, NULL, NULL, 0, 10)`;
+      await tx.$executeRaw`SELECT platform_void_invoice(${year!.id}::uuid, 'waived this year',
+        NULL)`;
+      await planIn(tx, tenantId, { cycle: 'YEARLY', planName: null });
+      return year!;
+    });
+  /** This transaction's own rows of the platform audit log (as jantrik_platform, which reads them all). */
+  const runRowsIn = (tx: TenantTx) =>
+    tx.$queryRaw<{ actor: string; details: Record<string, unknown> }[]>`
+      SELECT actor::text AS actor, details FROM platform_audit_logs
+      WHERE action = 'INVOICES_GENERATE' AND xmin::text::bigint = txid_current() % 4294967296
+      ORDER BY actor`;
+
+  // SS-3.3, review round 2 of #212: a void holds the system run off an institute only until an
+  // admin bills it again. X's year is voided; X moves to MONTHLY; the button bills one month. The
+  // next system run bills X's month: no live invoice overlaps it, and the void came before the
+  // button's invoice.
+  it('a void holds the system run off until the button bills the institute again (any month)', async () => {
+    const thisMonth = month(0);
+    const x = await school({ modules: ['ATTENDANCE'], students: 1 });
+    const year = await voidedYear(x.id);
+    // month(-3) to the last day of month(8): this month is in it.
+    expect([iso(year.period_start), iso(year.period_end)]).toEqual([
+      month(-3),
+      iso(new Date(Date.parse(month(9)) - 86_400_000)),
+    ]);
+    // In one platform transaction, rolled back: nothing of this month is kept.
+    const seen = await rolledBack(platform, async (tx) => {
+      await sessionIn(tx);
+      const xInvoices = async () =>
+        (
+          await tx.$queryRaw<{ period_start: Date; cycle: string; status: string }[]>`
+            SELECT period_start, cycle, status
+            FROM platform_list_invoices(${x.id}::uuid, NULL, NULL, NULL, 0, 10)`
+        )
+          .map((i) => [iso(i.period_start), i.cycle, i.status])
+          .sort();
+      // 1. X gets its plan back, MONTHLY (billed from month(-12)). No admin billed it since the
+      // void: the system run still holds it.
+      await planIn(tx, x.id);
+      const held = await systemIn(tx);
+      const afterHeld = await xInvoices();
+      // 2. The admin's button, for last month: X's first invoice since the void.
+      await buttonIn(tx, month(-1));
+      // 3. The system run bills X's month.
+      const next = await systemIn(tx);
+      return { held, afterHeld, next, after: await xInvoices() };
+    });
+    expect(seen.held.skipped['voided']).toBeGreaterThanOrEqual(1);
+    expect(seen.afterHeld).toEqual([[month(-3), 'YEARLY', 'VOID']]);
+    expect(seen.next.created).toBeGreaterThanOrEqual(1);
+    expect(seen.after).toEqual(
+      [
+        [month(-3), 'YEARLY', 'VOID'],
+        [month(-1), 'MONTHLY', 'ISSUED'],
+        [thisMonth, 'MONTHLY', 'ISSUED'],
+      ].sort(),
+    );
+  });
+
+  it('a void with no later button run: the system run skips the institute and its audit names it; the button’s row is as before', async () => {
+    const thisMonth = month(0);
+    const x = await school({ modules: ['ATTENDANCE'], students: 1 });
+    await voidedYear(x.id);
+    // The system run, then the button (to compare its row), on the owner login as
+    // jantrik_platform, which reads the stored rows; rolled back.
+    const seen = await rolledBack(owner, async (tx) => {
+      await asPlatformRole(tx);
+      await sessionIn(tx);
+      await planIn(tx, x.id, { cycle: 'YEARLY' }); // its plan back, from month(-12); no invoice
+      const res = await systemIn(tx);
+      const xLive = await tx.platformInvoice.findMany({
+        where: { tenantId: x.id, status: { not: 'VOID' } },
+      });
+      await buttonIn(tx, thisMonth);
+      return { res, xLive, rows: await runRowsIn(tx) };
+    });
+    expect(seen.res.skipped['voided']).toBeGreaterThanOrEqual(1);
+    expect(seen.xLive).toEqual([]);
+    const [admin, system] = seen.rows;
+    expect([admin?.actor, system?.actor]).toEqual(['ADMIN', 'SYSTEM']);
+    // The system run names the institutes it held, X among them, as many as it counted.
+    const voided = system!.details['voidedTenants'] as string[];
+    expect(voided).toContain(x.id);
+    expect(voided).toHaveLength(seen.res.skipped['voided']!);
+    expect(new Set(voided).size).toBe(voided.length);
+    // The button's row is as before step 3: no cause, and no list.
+    expect(Object.keys(admin!.details).sort()).toEqual(['created', 'issuedOn', 'month', 'skipped']);
+  });
+
+  // SS-3.3, review round 2 of #212 (the coordinator's correction): only an invoice an admin issued
+  // (the button) after the void lifts its hold, never one the system run issued. The case: this
+  // month an admin issues next month's invoice early with the button and voids it; a system run
+  // later this month (a catch-up run, or for an institute that became due mid-month) issues this
+  // month (a live invoice after the void, the system's); next month's system run must still skip
+  // it. Here the voided month is month(-2), standing for next month: a committed button run of
+  // next month would bill it for every due institute of the shared database. A system run of
+  // month(-2) is the helper called as the system function calls it, for that month.
+  it('only an invoice the button issued after the void lifts its hold, never one the system run issued', async () => {
+    const thisMonth = month(0);
+    const voidedMonth = month(-2);
+    const x = await school({ modules: ['ATTENDANCE'], students: 1 });
+    // One committed platform transaction: X's month(-2) issued by the button and voided, then X
+    // parked with no plan, so a run another test file commits meanwhile skips X without locking
+    // it (as voidedYear does; review round 3 of #212).
+    await asPlatform(async (tx) => {
+      await planIn(tx, x.id, { billingStartsOn: voidedMonth });
+      await buttonIn(tx, voidedMonth);
+      const [inv] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM platform_list_invoices(${x.id}::uuid, NULL, NULL, NULL, 0, 10)`;
+      await tx.$executeRaw`SELECT platform_void_invoice(${inv!.id}::uuid, 'issued early by mistake',
+        NULL)`;
+      await planIn(tx, x.id, { planName: null });
+    });
+    // On the owner login as jantrik_platform (it reads the stored rows), rolled back.
+    const seen = await rolledBack(owner, async (tx) => {
+      await asPlatformRole(tx);
+      await sessionIn(tx);
+      await planIn(tx, x.id); // its plan back (billing from month(-12)); a plan save is no invoice
+      const xLive = async (m: string) =>
+        (
+          await tx.platformInvoice.findMany({
+            where: { tenantId: x.id, status: { not: 'VOID' }, periodStart: new Date(m) },
+          })
+        ).map((i) => i.status);
+      // 1. This month's system run issues X's month: a live invoice after the void, the system's.
+      await systemIn(tx);
+      const issued = (
+        await tx.platformAuditLog.findMany({
+          where: { targetTenantId: x.id, action: 'INVOICE_ISSUE' },
+        })
+      )
+        .map((l) => [(l.details as { periodStart: string }).periodStart, l.actor])
+        .sort();
+      // 2. The system run of the voided month: still held.
+      const [run] = await tx.$queryRaw<
+        { v: { created: number; skipped: Record<string, number> } }[]
+      >`
+        SELECT generate_invoices(${voidedMonth}::date, NULL, NULL, NULL, 'SYSTEM',
+          'MONTHLY_INVOICES') AS v`;
+      const afterSystem = await xLive(voidedMonth);
+      const row = (await runRowsIn(tx)).find(
+        (r) => r.actor === 'SYSTEM' && r.details['month'] === voidedMonth,
+      );
+      // 3. The admin's button bills it.
+      await buttonIn(tx, voidedMonth);
+      return { issued, run: run!.v, afterSystem, row, afterButton: await xLive(voidedMonth) };
+    });
+    expect(seen.issued).toEqual(
+      [
+        [voidedMonth, 'ADMIN'],
+        [thisMonth, 'SYSTEM'],
+      ].sort(),
+    );
+    expect(seen.run.skipped['voided']).toBeGreaterThanOrEqual(1);
+    expect(seen.afterSystem).toEqual([]);
+    expect(seen.row?.details['voidedTenants']).toContain(x.id);
+    expect(seen.afterButton).toEqual(['ISSUED']);
+  });
+
+  // SS-3.3, review round 3 of #212 (N1, defence in depth): platform_audit lets an admin session
+  // write an ADMIN row with any action, entity and id. One that names a system-issued invoice must
+  // not lift a hold: only the INVOICE_ISSUE row written with the invoice, in the invoice's own
+  // transaction (so with its created_at), says an admin issued it.
+  it('a forged ADMIN INVOICE_ISSUE row naming a system-issued invoice does not lift a hold', async () => {
+    // Two years back: no other institute is billed from that far, so the committed button run
+    // below bills X alone.
+    const voidedMonth = month(-24);
+    const systemMonth = month(-23);
+    const today = todayIn('Asia/Dhaka');
+    const x = await school({ modules: ['ATTENDANCE'], students: 1 });
+    // 1. One committed platform transaction: X's voided month issued by the button and voided,
+    // then X parked with no plan (as voidedYear does).
+    await asPlatform(async (tx) => {
+      await planIn(tx, x.id, { billingStartsOn: voidedMonth });
+      await buttonIn(tx, voidedMonth);
+      const [inv] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM platform_list_invoices(${x.id}::uuid, NULL, NULL, NULL, 0, 10)`;
+      await tx.$executeRaw`SELECT platform_void_invoice(${inv!.id}::uuid, 'waived that month',
+        NULL)`;
+      await planIn(tx, x.id, { planName: null });
+    });
+    // 2. X's following month as a system run issues it (the invoice and its SYSTEM INVOICE_ISSUE row,
+    // what the hold reads), committed in a transaction of its own after the void. Written as
+    // jantrik_platform, the billing's own role: a committed system run would bill every due
+    // institute of the shared database and leave a SYSTEM run row, which the API's e2e and the
+    // audit test below read. And the invoice must not share the forged row's transaction (its
+    // created_at): a forged row from an admin's session never does.
+    const issued = randomUUID();
+    await owner.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+      await tx.$executeRaw`
+        INSERT INTO platform_invoices (id, tenant_id, period_start, period_end, cycle, issued_on,
+                                       due_on, total_paisa)
+        VALUES (${issued}::uuid, ${x.id}::uuid, ${systemMonth}::date,
+                (${systemMonth}::date + interval '1 month' - interval '1 day')::date, 'MONTHLY',
+                ${today}::date, ${today}::date + 10, 1500)`;
+      await tx.$executeRaw`
+        INSERT INTO platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,
+                                         entity_id, details, ip)
+        VALUES (gen_random_uuid(), NULL, 'SYSTEM', 'INVOICE_ISSUE', ${x.id}::uuid,
+                'platform_invoice', ${issued},
+                jsonb_build_object('periodStart', ${systemMonth}::date, 'totalPaisa', 1500,
+                                   'issuedOn', ${today}::date, 'activeStudents', 1,
+                                   'cause', 'MONTHLY_INVOICES'), NULL)`;
+    });
+    // 3, 4. On the owner login as jantrik_platform, rolled back: the forged row through
+    // platform_audit with the admin's session, X's plan back, then the system run of the voided
+    // month (the helper, called as the system function calls it).
+    const seen = await rolledBack(owner, async (tx) => {
+      await asPlatformRole(tx);
+      await sessionIn(tx);
+      await tx.$queryRaw`SELECT platform_audit('INVOICE_ISSUE', ${x.id}::uuid, 'platform_invoice',
+        ${issued}, ${JSON.stringify({ periodStart: systemMonth })}::jsonb, '127.0.0.1')`;
+      const rows = await tx.platformAuditLog.findMany({
+        where: { targetTenantId: x.id, action: 'INVOICE_ISSUE', entityId: issued },
+      });
+      const invoice = await tx.platformInvoice.findUniqueOrThrow({ where: { id: issued } });
+      await planIn(tx, x.id, { billingStartsOn: voidedMonth });
+      await noSessionIn(tx);
+      const [run] = await tx.$queryRaw<
+        { v: { created: number; skipped: Record<string, number> } }[]
+      >`
+        SELECT generate_invoices(${voidedMonth}::date, NULL, NULL, NULL, 'SYSTEM',
+          'MONTHLY_INVOICES') AS v`;
+      const live = await tx.platformInvoice.findMany({
+        where: { tenantId: x.id, status: { not: 'VOID' }, periodStart: new Date(voidedMonth) },
+      });
+      const row = (await runRowsIn(tx)).find(
+        (r) => r.actor === 'SYSTEM' && r.details['month'] === voidedMonth,
+      );
+      return { rows, invoice, run: run!.v, live, row };
+    });
+    // The system's own row and the forged one, which is the admin's, after the void, and not of
+    // the invoice's transaction.
+    expect(seen.rows.map((l) => l.actor).sort()).toEqual(['ADMIN', 'SYSTEM']);
+    const forged = seen.rows.find((l) => l.actor === 'ADMIN')!;
+    expect(forged.adminId).toBe(session.adminId);
+    expect(forged.createdAt.getTime()).toBeGreaterThan(seen.invoice.createdAt.getTime());
+    // The system run of the voided month still holds X.
+    expect(seen.run.skipped['voided']).toBeGreaterThanOrEqual(1);
+    expect(seen.live).toEqual([]);
+    expect(seen.row?.details['voidedTenants']).toContain(x.id);
+  });
+
+  interface ListedAudit {
+    id: string;
+    created_at: Date;
+    action: string;
+    actor: string;
+    admin_name: string | null;
+    target_tenant_id: string | null;
+  }
+  /**
+   * The audit entries written since this transaction began that `match` picks, as the platform's
+   * audit page reads them (platform_list_audit, newest first). Paged with the function's (time,
+   * id) cursor, never read from one page: a run writes a row for each institute it bills, all with
+   * the transaction's created_at and random ids, so past a page of them a row's place is random.
+   * (Review round 2 of #212: the due institutes each run of this file leaves pushed the test's row
+   * off the first page 3 times in 10.) Stops at the first row older than this transaction, so it
+   * sees every row of it; at most 50 pages.
+   */
+  const listedIn = async (tx: TenantTx, match: (r: ListedAudit) => boolean) => {
+    const [now] = await tx.$queryRaw<{ t: Date }[]>`SELECT now()::timestamptz(3) AS t`;
+    const started = now!.t.getTime();
+    const found: ListedAudit[] = [];
+    let cursor: ListedAudit | undefined;
+    for (let page = 0; page < 50; page++) {
+      const rows = await tx.$queryRaw<ListedAudit[]>`
+        SELECT id, created_at, action, actor, admin_name, target_tenant_id
+        FROM platform_list_audit(${cursor?.created_at ?? null}::timestamptz,
+          ${cursor?.id ?? null}::uuid, 200)`;
+      found.push(...rows.filter((r) => r.created_at.getTime() >= started && match(r)));
+      cursor = rows.at(-1);
+      if (!cursor || cursor.created_at.getTime() < started) return found;
+    }
+    throw new Error('50 pages of the audit list and still this transaction’s rows');
+  };
+
+  it('a system run’s audit: SYSTEM, no admin, no ip, cause MONTHLY_INVOICES; the institute’s row says via system', async () => {
+    const thisMonth = month(0);
+    const since = new Date(Date.now() - 1000);
+    // Committed with no plan: it gets its plan only inside the rolled-back transaction below, so
+    // no run another file commits meanwhile (the API's e2e) invoices it first, and this run
+    // issues its month (review round 3 of #212). A run skips a `noPlan` institute without locking
+    // it.
+    const t = await school({ modules: ['ATTENDANCE'], students: 1 });
+    // The plan, then the run (with no session, as the platform module makes it), and every read
+    // of its audit in one transaction, rolled back.
+    const seen = await rolledBack(owner, async (tx) => {
+      await asPlatformRole(tx);
+      await sessionIn(tx);
+      await planIn(tx, t.id);
+      await noSessionIn(tx);
+      const res = await systemIn(tx);
+      const issue = await tx.platformAuditLog.findMany({
+        where: { targetTenantId: t.id, action: 'INVOICE_ISSUE' },
+      });
+      const runs = await tx.platformAuditLog.findMany({
+        where: { action: 'INVOICES_GENERATE', actor: 'SYSTEM', createdAt: { gte: since } },
+      });
+      // As the platform's audit page reads it, paged (one page may not hold it).
+      await sessionIn(tx);
+      const listed = (
+        await listedIn(tx, (r) => r.action === 'INVOICE_ISSUE' && r.target_tenant_id === t.id)
+      ).map(({ actor, admin_name, target_tenant_id }) => ({ actor, admin_name, target_tenant_id }));
+      const own = await ownRows(tx, t.id, () =>
+        tx.auditLog.findMany({ where: { entity: 'platform_invoice' } }),
+      );
+      return { res, issue, runs, listed, own };
+    });
+    const { res, issue, runs, listed, own } = seen;
+    expect(res.created).toBeGreaterThanOrEqual(1);
+    const today = todayIn('Asia/Dhaka');
+    expect(issue).toEqual([
+      expect.objectContaining({
+        actor: 'SYSTEM',
+        adminId: null,
+        ip: null,
+        entity: 'platform_invoice',
+        details: {
+          periodStart: thisMonth,
+          totalPaisa: 1500,
+          issuedOn: today,
+          activeStudents: 1,
+          cause: 'MONTHLY_INVOICES',
+        },
+      }),
+    ]);
+    // The run's own row: the month, no date given (today in each institute's timezone), the counts.
+    expect(runs.length).toBeGreaterThanOrEqual(1);
+    for (const r of runs) {
+      expect(r).toMatchObject({ adminId: null, ip: null, targetTenantId: null });
+      expect(r.details).toMatchObject({
+        month: thisMonth,
+        issuedOn: null,
+        cause: 'MONTHLY_INVOICES',
+      });
+    }
+    expect(
+      runs.find((r) => (r.details as { created: number }).created === res.created),
+    ).toBeDefined();
+    // The institute's own log: via system, and no admin.
+    expect(own).toEqual([
+      expect.objectContaining({
+        action: 'CREATE',
+        actorUserId: null,
+        newValues: { periodStart: thisMonth, totalPaisa: 1500, issuedOn: today, via: 'system' },
+      }),
+    ]);
+    // As the platform's audit page reads it.
+    expect(listed).toEqual([{ actor: 'SYSTEM', admin_name: null, target_tenant_id: t.id }]);
+  });
+
+  it('the system run needs no session, but only the platform login may run it; the button still needs one', async () => {
+    // No platform session in the transaction (rolled back: nothing kept).
+    const res = await rolledBack(platform, async (tx) => {
+      const [none] = await tx.$queryRaw<{ s: string | null }[]>`
+        SELECT current_setting('app.platform_session', true) AS s`;
+      expect(none!.s ?? '').toBe('');
+      return systemIn(tx);
+    });
+    expect(res).toEqual({ created: expect.any(Number), skipped: expect.any(Object) });
+    // The rest of the API (jantrik_app) cannot run it, nor the helper behind both.
+    await expect(app.$queryRaw`SELECT platform_system_generate_invoices()`).rejects.toThrow(DENIED);
+    const helper = (client: PrismaClient) =>
+      client.$queryRaw`SELECT generate_invoices(${month(0)}::date, NULL, NULL, NULL, 'SYSTEM',
+        'MONTHLY_INVOICES')`;
+    await expect(helper(app)).rejects.toThrow(DENIED);
+    await expect(helper(platform)).rejects.toThrow(DENIED);
+    // The button refuses without a session, this month too.
+    await expect(
+      platform.$queryRaw`SELECT platform_generate_invoices(${month(0)}::date, NULL, NULL)`,
+    ).rejects.toThrow(/platform session required/);
+  });
+
+  it('the helper runs only for jantrik_platform, and refuses an actor that does not fit', async () => {
+    const [grants] = await owner.$queryRaw<{ who: string[] }[]>`
+      SELECT ARRAY(SELECT r FROM unnest(ARRAY['public', 'jantrik_app', 'jantrik_platform',
+                                              'jantrik_platform_app', 'jantrik_login_app',
+                                              'jantrik_ingest_app']) AS r
+                   WHERE has_function_privilege(r,
+                     'generate_invoices(date, date, text, uuid, platform_actor, text)', 'EXECUTE')
+                   ORDER BY 1) AS who`;
+    expect(grants!.who).toEqual(['jantrik_platform']);
+    // As its owner (the migration's role), rolled back: refused before anything is read.
+    const admin = session.adminId;
+    for (const [adminId, actor, ip, cause] of [
+      [null, 'ADMIN', '127.0.0.1', null], // ADMIN without an admin
+      [admin, 'ADMIN', '127.0.0.1', 'MONTHLY_INVOICES'], // ADMIN with a cause
+      [admin, 'SYSTEM', null, 'MONTHLY_INVOICES'], // SYSTEM with an admin
+      [null, 'SYSTEM', '127.0.0.1', 'MONTHLY_INVOICES'], // SYSTEM with an ip
+      [null, 'SYSTEM', null, null], // SYSTEM without a cause
+      [admin, 'CLI', null, null], // not an actor of the billing
+    ] as const) {
+      await expect(
+        rolledBack(
+          owner,
+          (tx) =>
+            tx.$queryRaw`SELECT generate_invoices(${month(0)}::date, NULL, ${ip}, ${adminId}::uuid,
+            ${actor}::platform_actor, ${cause})`,
+        ),
+        `${actor} ${adminId ? 'admin' : '-'} ${ip ?? '-'} ${cause ?? '-'}`,
+      ).rejects.toThrow(/PLATFORM_BAD_ACTOR/);
+    }
+  });
+
+  // SS-3.2, review round 2 of #212: the billing locks each institute, then reads it, which sees a
+  // change committed meanwhile only at READ COMMITTED (MD-31). The API's transactions are READ
+  // COMMITTED and check it; the helper itself also refuses any other level, for the system run
+  // and the button alike. Each try is rolled back, whatever it does.
+  it('the billing refuses a transaction that is not READ COMMITTED, the system run’s and the button’s', async () => {
+    const runs = {
+      system: (tx: TenantTx) => systemIn(tx),
+      button: async (tx: TenantTx) => {
+        await sessionIn(tx);
+        return buttonIn(tx, month(0));
+      },
+    };
+    const at = (
+      level: 'ReadCommitted' | 'RepeatableRead' | 'Serializable',
+      run: keyof typeof runs,
+    ) =>
+      platform.$transaction(
+        async (tx) => {
+          const res = await runs[run](tx as unknown as TenantTx);
+          throw Object.assign(new Error('rolled back on purpose'), { res });
+        },
+        { isolationLevel: level },
+      );
+    for (const level of ['RepeatableRead', 'Serializable'] as const) {
+      for (const run of ['system', 'button'] as const) {
+        await expect(at(level, run), `${run} at ${level}`).rejects.toThrow(
+          /PLATFORM_READ_COMMITTED/,
+        );
+      }
+    }
+    // At READ COMMITTED both run.
+    for (const run of ['system', 'button'] as const) {
+      await expect(at('ReadCommitted', run), run).rejects.toMatchObject({
+        message: 'rolled back on purpose',
+        res: { created: expect.any(Number), skipped: expect.any(Object) },
+      });
+    }
   });
 });

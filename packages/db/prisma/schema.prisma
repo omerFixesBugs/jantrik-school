@@ -3063,6 +3063,9 @@ enum PlatformSessionRevokeReason {
 enum PlatformActor {
   ADMIN
   CLI
+  /// A system function acting for no admin (self-serve step 3, SS-3.1): no admin, no ip, and
+  /// `details.cause` says why (e.g. MONTHLY_INVOICES).
+  SYSTEM
 
   @@map("platform_actor")
 }
@@ -3202,7 +3205,7 @@ model PlatformSession {
 /// Everything platform admins (and the CLI) do. Append-only.
 model PlatformAuditLog {
   id             String        @id @default(uuid(7)) @db.Uuid
-  /// NULL for CLI actions.
+  /// NULL for CLI and SYSTEM actions.
   adminId        String?       @map("admin_id") @db.Uuid
   actor          PlatformActor
   action         String

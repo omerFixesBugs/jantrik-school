@@ -405,7 +405,8 @@ references such as `sections.shift_id`. A row can only point at rows of its own 
 - **Never accept a tenant (or user) id as a parameter.** Scope only by `app_current_tenant_id()`
   / `app_current_user_id()`, so a missing context returns nothing. The only exceptions are the
   three pre-context login lookups and the `platform_*` functions (`docs/platform.md`): those
-  belong to `jantrik_platform`, need a live platform session instead, and may take an institute
+  belong to `jantrik_platform`, need a live platform session instead (the system functions,
+  `platform_system_*`, need none and take nothing from their caller), and may take an institute
   id. The `ingest_*` functions (step 11) have no context either: they take a device's serial
   number, never a tenant or device id, and scope every query by the device it names.
   `import_store_punches` (device log import) takes a device id, but only inside the signed
@@ -418,7 +419,12 @@ references such as `sections.shift_id`. A row can only point at rows of its own 
   may not run it (`schema-safety.test.ts` checks every one).
 - **Platform functions** (owned by `jantrik_platform`): EXECUTE for `jantrik_platform_app` only,
   never `jantrik_app`. Don't copy the `GRANT … TO jantrik_app` of an auth function;
-  `schema-safety.test.ts` checks this by owner, so a new function is covered too.
+  `schema-safety.test.ts` checks this by owner, so a new function is covered too. A system
+  function (`platform_system_*`, self-serve step 3) needs no session: it joins `SYSTEM_PLATFORM`
+  in `schema-safety.test.ts` with its parameters ([platform.md](platform.md) → Database access).
+  An invoker helper the platform functions share (`generate_invoices`, `package_snapshot`,
+  `module_needs()`) is owned by the migration's role, pins `search_path`, and only
+  `jantrik_platform` may run it; its name does not start with `platform_`.
 - **Ingest functions** (owned by `jantrik_ingest`): EXECUTE for `jantrik_ingest_app` only, the
   same way. Their helpers (`ingest_uuid7`, `ingest_find_device`, `ingest_find_device_at`) are owned
   by `jantrik_ingest` too, pinned, and nobody else may run them. `schema-safety.test.ts` checks by
@@ -3067,6 +3073,45 @@ written in code: the list starts empty and the demo seed adds none.
   no minimum, yearly, a ৳0 band, a list change), `platform-institutes.test.ts`;
   `schema-safety.test.ts` lists the new tenant table.
 
+### The system actor (self-serve step 3)
+
+[plans/self-serve-saas.md](plans/self-serve-saas.md) → "Shared as built: the system actor (3)"
+(SS-3), Tier C. Platform actions no admin takes, audited as `actor = SYSTEM`; the first is the
+monthly invoice run. No table.
+
+- `20261228164317_platform_actor_system`: `platform_actor` + `SYSTEM`, alone (a new enum value
+  cannot be used in the transaction that adds it).
+- `20261228164400_platform_system_actor`: the CHECK `platform_audit_logs_system_actor` (a SYSTEM
+  row has no admin, no ip, and a cause in `details.cause`: capitals, digits and underscores;
+  NULL never passes). `generate_invoices(p_month, p_issued_on, p_ip, p_admin, p_actor, p_cause)`:
+  `platform_generate_invoices`' body from `20261228135700`, word for word but the actor, the
+  audit lines, a READ COMMITTED check and one skip for SYSTEM alone (the migration's header gives
+  the `diff` to check it). The skip is `voided`: a VOID invoice over the months holds the
+  institute until a live invoice issued by an admin (its own `INVOICE_ISSUE` audit row, with the
+  invoice's `created_at`, says ADMIN; a later row through `platform_audit` does not count) is
+  created after the void, found through the audit log's `(target_tenant_id, created_at)` index;
+  the system run's `INVOICES_GENERATE` row names the held institutes (`details.voidedTenants`).
+  An invoker helper (no `SECURITY DEFINER`), pinned, owned by the migration's role as
+  `package_snapshot` is, EXECUTE for `jantrik_platform` only. It refuses an
+  actor that does not fit (`PLATFORM_BAD_ACTOR`: ADMIN needs an admin and no cause, SYSTEM no
+  admin, no ip and a cause) and a transaction that is not READ COMMITTED
+  (`PLATFORM_READ_COMMITTED`, left unmapped by `platformDbError`: a logged 500).
+  `platform_generate_invoices` is replaced in place by its owner (same signature, grants and
+  session check) and calls it as ADMIN. New: `platform_system_generate_invoices()`, no parameters and no session (this month in
+  Asia/Dhaka, issued today, as SYSTEM with cause `MONTHLY_INVOICES`), a definer owned by
+  `jantrik_platform`, EXECUTE for `jantrik_platform_app` only, granted before `OWNER TO`,
+  `search_path` pinned. The previous release keeps working through `migrate`: nothing it calls
+  changes its arguments or results, and no SYSTEM row exists until step 5's job.
+- Tests: `platform-billing.test.ts` (the system run bills as the button for every pricing, the two
+  are idempotent with each other, a void holds the system run off until the button bills the
+  institute again and an invoice of the system's never lifts it, the run's audit names the held
+  institutes, the SYSTEM audit rows and the institute's `via`, who may run it, the helper's actor
+  check and its READ COMMITTED check; every run of this month there is rolled back, so none bills
+  this month for the shared database's institutes, and the audit list is read page by page),
+  `platform-functions.test.ts` (the CHECK; `PLATFORM_ACTORS` against the enum),
+  `schema-safety.test.ts` (`SYSTEM_PLATFORM`, the helper, and its only two callers, found by
+  their body's text or, for a SQL-standard body, by their dependency on the helper).
+
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
 One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and
@@ -3269,7 +3314,9 @@ opens (`packages/db/src/tenancy/isolation.ts`):
   fails closed.
 - **Every bare `$transaction`** of a client `createPrismaClient` makes also states READ COMMITTED
   (the client's `transactionOptions`): the refresh-token lookup, the SMS rate read, the health
-  check, the platform CLI and the seeds.
+  check, the platform CLI, the seeds, and the platform's system run (`PlatformSystemService`,
+  self-serve step 3), which locks and then reads, so it also reads `transaction_isolation` back
+  and refuses any other level before its function runs, as `withPlatformSession` does.
 - **Every connection starts at READ COMMITTED:** `createPrismaClient` sends
   `-c default_transaction_isolation=read\ committed` as the connection's start-up `options`,
   after the options the connection would have had: the connection string's own, else `PGOPTIONS`
