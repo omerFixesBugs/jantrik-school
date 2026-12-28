@@ -25,8 +25,12 @@ export function PlanFields({
   onChange: (form: PlanForm) => void;
   /** The message when `path` (e.g. `plan.dueDays`) is not right, else null. */
   err: (path: string, message: string) => string | null;
-  /** The institute's modules that are on (or ticked): a module without its required one warns. */
-  modules: readonly string[];
+  /**
+   * The institute's modules that are on: a module without its required one warns here. Left out
+   * where the page already warns next to its own module choice (the new-institute form), so the
+   * warning shows once.
+   */
+  modules?: readonly string[];
 }) {
   const t = useTranslations('platformInstitutes');
   const tModules = useTranslations('platformInstitutes.modules');
@@ -140,7 +144,7 @@ export function PlanFields({
         />
       )}
       {/* A module on without the module it needs is not billed (the owner, 28 Dec 2026). */}
-      <ModuleNeedsWarning enabled={modules} name={(m) => tModules(m)} />
+      {modules && <ModuleNeedsWarning enabled={modules} name={(m) => tModules(m)} />}
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-sm font-medium">{t('cycle')}</legend>
         <div className="flex flex-wrap gap-2">

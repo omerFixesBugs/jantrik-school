@@ -279,12 +279,8 @@ export default function NewInstitutePage() {
         </SectionCard>
 
         <SectionCard id="new-institute-plan" title={t('planTitle')} hint={t('planHint')}>
-          <PlanFields
-            form={form.plan}
-            onChange={(plan) => set('plan', plan)}
-            err={err}
-            modules={form.modules}
-          />
+          {/* No `modules`: the modules fieldset above already warns (once). */}
+          <PlanFields form={form.plan} onChange={(plan) => set('plan', plan)} err={err} />
         </SectionCard>
 
         <SectionCard id="new-institute-limits" title={t('trialLimitsTitle')}>
