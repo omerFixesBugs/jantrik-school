@@ -515,8 +515,8 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
 
   it('at most 100 students in one issue: 422 TOO_MANY with the count', async () => {
     const t = await createTenant(h, { modules: ['EXAMS'] });
-    const owner = (await otpLogin(h, (await addMember(h, t.id, { roles: ['OWNER'] })).phone))
-      .accessToken;
+    const member = await addMember(h, t.id, { roles: ['OWNER'] });
+    const owner = (await otpLogin(h, member.phone)).accessToken;
     const year = testToday(h);
     const f = await withTenant(h.prisma, t.id, async (tx) => {
       const current = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
@@ -592,7 +592,9 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
       });
       return { examId: e.id, examClassId: examClass.id };
     });
-    // Without templateId and no design yet: refused, and no design is left saved (MK-3).
+    // Without templateId and no design yet: refused before the design is looked for (MK-3), so
+    // none is saved and the templates' create throttle (in Redis, outside the transaction) is
+    // untouched.
     const none = await http(h)
       .post(`/exams/${f.examId}/classes/${f.examClassId}/marksheets`)
       .set(bearer(owner))
@@ -600,6 +602,7 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
     expect(none.status).toBe(422);
     expect(none.body).toMatchObject({ code: 'TOO_MANY', count: 101 });
     expect(await withTenant(h.prisma, t.id, (tx) => tx.documentTemplate.count())).toBe(0);
+    expect(await h.redis.get(`rl:document-template-create:${member.userId}`)).toBeNull();
     const tpl = (
       await http(h)
         .post('/documents/templates')

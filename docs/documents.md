@@ -529,15 +529,16 @@ replace}`, module EXAMS only since the owner's decision of 28 Dec 2026 (MK-1), O
      exams module's lock order: publish and unpublish take the class FOR UPDATE, so an issue and a
      publish take turns and an issue never mixes two versions); 404 for another exam's or
      institute's class; 422 `NOT_PUBLISHED`;
-  2. the template: a live `MARKSHEET` one (422 `KIND_MISMATCH`, 409 `TEMPLATE_ARCHIVED`) on A4
+  2. the class's (or section's) published cards through `ExamDocumentsReader.publishedCards`; more
+     than 100 is 422 `TOO_MANY {count, max}`, before any template is read, so an issue refused for
+     its size saves no design and spends no slot of the create throttle;
+  3. the template: a live `MARKSHEET` one (422 `KIND_MISMATCH`, 409 `TEMPLATE_ARCHIVED`) on A4
      portrait (422 `TEMPLATE_PAGE`). Without `templateId` (MK-3), under the institute's advisory
      lock (`marksheet-design:<tenant>`, so two issues at once take turns): the default design if
      it fits, else the first that fits (the designs' order); with none, the standard preset in the
      institute's language (`marksheet-header-bn` or `-en`) is saved as its design through
      `TemplatesService.create` (version 1, the audit and the create throttle as for any), made
      the default (`makeDefault`, audited), and used. The report cards then print with it too;
-  3. the class's (or section's) published cards through `ExamDocumentsReader.publishedCards`; more
-     than 100 is 422 `TOO_MANY {count, max}`;
   4. the students' rows FOR NO KEY UPDATE in id order (the TC's lock, P9b-x1), so two issues for
      one student take turns; deactivated students are `skipped`;
   5. the live marksheets of this exam (the register's partial unique index): `alreadyIssued`, or,
