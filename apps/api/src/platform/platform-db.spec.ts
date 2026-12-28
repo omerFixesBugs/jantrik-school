@@ -40,6 +40,16 @@ describe('platformDbError (every platform route)', () => {
     );
   });
 
+  // Review round 2 of #212: the billing helper's isolation guard is a server fault (the API's
+  // transactions are READ COMMITTED), so it stays the database's error: a logged 500, never a 4xx.
+  it('passes the billing’s READ COMMITTED refusal on unchanged (a logged 500, never a 4xx)', () => {
+    const error = dbError(
+      'P0001',
+      'PLATFORM_READ_COMMITTED: invoices are generated under READ COMMITTED only',
+    );
+    expect(caught(platformDbError, error)).toBe(error);
+  });
+
   it('passes a CHECK failure, a NUL or a bad time on unchanged (a 500, as on main)', () => {
     for (const code of ['23514', '22021', '22P05', '22007', '22008', '22009']) {
       const error = dbError(code, 'new row violates check constraint');

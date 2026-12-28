@@ -9,6 +9,7 @@
 --     acts only with the rights of the definer function that calls it), search_path pinned,
 --     EXECUTE for jantrik_platform only, owned like package_snapshot and module_needs(). Its name
 --     does not start with platform_: it needs no session itself (its callers decide who acts).
+--     It runs only under READ COMMITTED (review round 2).
 --   * platform_generate_invoices(p_month, p_issued_on, p_ip): same signature, grants and session
 --     check (replaced in place by its owner); it calls the helper as ADMIN.
 --   * platform_system_generate_invoices() (SS-3.3): new. No parameters and no session: this month
@@ -19,20 +20,24 @@
 --     (skipped as `voided`, and named in the run's audit row; SS-3.3, review round 2).
 --
 -- The billing is word for word 20261228135700's: the month and date checks, the locks, the skips,
--- idempotency, PER_STUDENT, FLAT and PACKAGE. Only the actor, the audit lines and one skip for
--- SYSTEM alone (`voided`) change; the admin's run is the same as before. To check, from
+-- idempotency, PER_STUDENT, FLAT and PACKAGE. Only the actor, the audit lines, a READ COMMITTED
+-- check and one skip for SYSTEM alone (`voided`) change. To check, from
 -- packages/db/prisma/migrations:
 --   diff <(sed -n '/^CREATE OR REPLACE FUNCTION platform_generate_invoices/,/^END \$\$;/p' \
 --          20261228135700_platform_packages/migration.sql) \
 --        <(sed -n '/^CREATE FUNCTION generate_invoices/,/^END \$\$;/p' \
 --          20261228164400_platform_system_actor/migration.sql)
--- shows only: the name, the three new parameters and no SECURITY DEFINER; v_admin from p_admin
--- (it was the session's admin), v_cause and v_voided; the actor check at the top; the `voided`
--- skip, a WHEN after `exists` that holds only when p_actor is SYSTEM, and the line after the
--- skip count that lists those institutes (only when the reason is `voided`, which only SYSTEM
--- gives); and the three audit INSERTs (the actor, `|| v_cause`, the institute row's `via`, and
--- in the run's row `voidedTenants`, only when p_actor is SYSTEM). So an admin's run bills, skips
--- and audits exactly as 135700's.
+-- shows only:
+--   * the name, the three new parameters and no SECURITY DEFINER;
+--   * v_admin from p_admin (it was the session's admin), v_cause and v_voided;
+--   * at the top, the actor check and the isolation check (READ COMMITTED only, review round 2);
+--   * the `voided` skip, a WHEN after `exists` that holds only when p_actor is SYSTEM, and the
+--     IF after the skip count that lists those institutes (only for the reason `voided`, which
+--     only SYSTEM gives);
+--   * the three audit INSERTs: the actor, `|| v_cause`, the institute row's `via`, and in the
+--     run's row `voidedTenants`, only when p_actor is SYSTEM.
+-- So an admin's run at READ COMMITTED (the only level the API opens) bills, skips and audits
+-- exactly as 135700's.
 
 -- ─────────────────────────── A SYSTEM row (SS-3.1) ───────────────────────────
 -- No admin, no ip, and a cause: a fixed key (capitals, digits and underscores). NULL never
@@ -67,7 +72,8 @@ ALTER TABLE "platform_audit_logs"
 -- Who acts: `p_actor` ADMIN with the session's admin (`p_admin`) and the request's ip, no cause;
 -- or SYSTEM with no admin and no ip, and `p_cause`, which the platform audit rows carry in
 -- `details.cause`. The institute's own audit row says `via: platform` with the admin's id, or
--- `via: system` with none. Anything else is PLATFORM_BAD_ACTOR, before anything is read.
+-- `via: system` with none. Anything else is PLATFORM_BAD_ACTOR, before anything is read. A
+-- transaction that is not READ COMMITTED is refused too (PLATFORM_READ_COMMITTED, review round 2).
 -- Run only inside platform_generate_invoices and platform_system_generate_invoices.
 CREATE FUNCTION generate_invoices(p_month date, p_issued_on date, p_ip text, p_admin uuid,
                                   p_actor public.platform_actor, p_cause text)
@@ -105,6 +111,13 @@ BEGIN
                   OR (p_actor = 'SYSTEM' AND p_admin IS NULL AND p_ip IS NULL
                       AND p_cause IS NOT NULL), false) THEN
     RAISE EXCEPTION 'PLATFORM_BAD_ACTOR';
+  END IF;
+  -- READ COMMITTED only (SS-3.2, review round 2): each institute is locked, then read, which sees
+  -- a change committed meanwhile only at that level (MD-31; as 20261129140500's seat guards). The
+  -- API's transactions are READ COMMITTED and check it first. Not mapped by platformDbError: a
+  -- server fault, a logged 500, never a 4xx (and not 40001: a retry cannot fix it).
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: invoices are generated under READ COMMITTED only';
   END IF;
   IF p_month IS NULL
      OR v_period > (date_trunc('month', now() AT TIME ZONE 'Asia/Dhaka') + interval '1 month')::date THEN
