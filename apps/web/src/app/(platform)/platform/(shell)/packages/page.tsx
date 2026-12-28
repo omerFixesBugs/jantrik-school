@@ -17,7 +17,7 @@ import { ChoiceChip, Field, TextField, ToggleField } from '@/components/form-kit
 import { Pill } from '@/components/kit/pill';
 import { fieldErrorsOf, usePlatformError } from '@/components/platform/institute-kit';
 import { PackageSummary, packageName } from '@/components/platform/package-kit';
-import { TakaInput } from '@/components/platform/plan-fields';
+import { TakaInput } from '@/components/platform/taka-field';
 import { FormDialog } from '@/components/setup/setup-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
