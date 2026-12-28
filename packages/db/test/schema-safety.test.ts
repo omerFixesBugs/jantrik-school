@@ -936,17 +936,58 @@ describe('schema safety net', () => {
   // function jantrik_platform owns may run it, with any actor it likes, so its callers are pinned
   // here by what their bodies say (any schema, any case, quoted or not; the helper's own body is
   // left out). A third caller fails until it is added here, in a reviewed migration.
+  const helperCallers = async (client: PrismaClient) =>
+    (
+      await client.$queryRaw<{ fn: string }[]>`
+        SELECT n.nspname || '.' || p.proname AS fn
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND p.prosrc ~* '\\mgenerate_invoices"?\\s*\\('
+          AND p.oid <> 'generate_invoices(date, date, text, uuid, platform_actor, text)'::regprocedure
+        ORDER BY 1`
+    ).map((r) => r.fn);
   it('only platform_generate_invoices and platform_system_generate_invoices call the billing helper', async () => {
-    const callers = await app.$queryRaw<{ fn: string }[]>`
-      SELECT n.nspname || '.' || p.proname AS fn
-      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-        AND p.prosrc ~* '\\mgenerate_invoices"?\\s*\\('
-        AND p.oid <> 'generate_invoices(date, date, text, uuid, platform_actor, text)'::regprocedure
-      ORDER BY 1`;
-    expect(callers.map((r) => r.fn)).toEqual([
+    expect(await helperCallers(app)).toEqual([
       'public.platform_generate_invoices',
       'public.platform_system_generate_invoices',
+    ]);
+  });
+
+  // Review round 2 of #212: a SQL-standard body (`BEGIN ATOMIC`, `RETURN`) keeps no text in
+  // prosrc, so the check must find such a caller another way. Probed in a rolled-back transaction,
+  // with a caller of each kind and one that only calls platform_generate_invoices.
+  it('the caller check finds a caller of the billing helper in every kind of body', async () => {
+    const owner = ownerClient();
+    class Rollback extends Error {}
+    let found: string[] = [];
+    try {
+      await owner.$transaction(async (tx) => {
+        for (const sql of [
+          `CREATE FUNCTION ss3_probe_plpgsql() RETURNS jsonb LANGUAGE plpgsql AS $$
+             BEGIN RETURN public."generate_invoices" (now()::date, NULL, NULL, NULL, 'SYSTEM', 'X'); END $$`,
+          `CREATE FUNCTION ss3_probe_return() RETURNS jsonb LANGUAGE sql
+             RETURN generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X')`,
+          `CREATE FUNCTION ss3_probe_atomic() RETURNS jsonb LANGUAGE sql
+             BEGIN ATOMIC SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X'); END`,
+          `CREATE FUNCTION ss3_probe_button() RETURNS jsonb LANGUAGE sql
+             BEGIN ATOMIC SELECT platform_generate_invoices(now()::date, NULL, NULL); END`,
+        ]) {
+          await tx.$executeRawUnsafe(sql);
+        }
+        found = await helperCallers(tx as unknown as PrismaClient);
+        throw new Rollback();
+      });
+    } catch (error) {
+      if (!(error instanceof Rollback)) throw error;
+    } finally {
+      await owner.$disconnect();
+    }
+    expect(found).toEqual([
+      'public.platform_generate_invoices',
+      'public.platform_system_generate_invoices',
+      'public.ss3_probe_atomic',
+      'public.ss3_probe_plpgsql',
+      'public.ss3_probe_return',
     ]);
   });
 
