@@ -41,6 +41,7 @@ import {
 } from '@jantrik/shared';
 import type { Request } from 'express';
 import type { z } from 'zod';
+import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
 import { PlatformRoute, PlatformTxTimeout } from '../common/decorators.js';
 import { RequestContext } from '../common/request-context.js';
@@ -170,12 +171,35 @@ export class PlatformInstitutesService {
   }
 
   /**
+   * A new institute's package as `platform_register_institute` checks it (SS-2c.4): in the list,
+   * on sale and as the form showed it (else 409 STALE), or 422 BAD_PACKAGE. The function checks
+   * again, under its lock.
+   */
+  private async checkNewPackage(packageId: string | null, seenAt: string | null): Promise<void> {
+    if (packageId === null) return;
+    const [row] = await this.db.tx.$queryRaw<{ on_sale: boolean; fresh: boolean | null }[]>`
+      SELECT (p->>'onSale')::boolean AS on_sale,
+             (p->>'updatedAt')::timestamptz = ${seenAt}::timestamptz AS fresh
+      FROM jsonb_array_elements(platform_list_packages()) AS p
+      WHERE (p->>'id')::uuid = ${packageId}::uuid`;
+    if (!row || !row.on_sale || seenAt === null) {
+      throw apiError(422, 'BAD_PACKAGE', 'Check the package: its names, modules and bands');
+    }
+    if (!row.fresh) {
+      throw apiError(409, 'STALE', 'Someone changed this meanwhile: reload and try again');
+    }
+  }
+
+  /**
    * Provision a TRIAL institute with its owner invitation, then record the plan, limits and the
    * platform audit entry. The response is built from what was typed: the same whether or not
    * the owner's phone already belonged to someone.
    */
   async create(input: z.output<typeof platformCreateInstituteSchema>, ip: string) {
     const year = input.academicYear ?? calendarYear(todayIn(DEFAULT_TZ));
+    // The institute is made (and committed) before its plan: a package the plan's function would
+    // refuse is refused first, so a refusal leaves no institute behind (self-serve step 2c).
+    await this.checkNewPackage(input.plan.packageId, input.plan.packageListUpdatedAt);
     const { tenantId } = await this.provisioning.create(
       {
         name: input.name,

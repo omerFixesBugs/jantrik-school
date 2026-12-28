@@ -13,6 +13,7 @@ import {
   createTenant,
   http,
   otpLogin,
+  randomPhone,
   type Harness,
 } from './support/harness.js';
 import { ownerClient, platform, platformAdminCookie } from './support/platform.js';
@@ -63,6 +64,11 @@ describe('platform: packages', () => {
     billingStartsOn: null,
     ...change,
   });
+  /** A new institute's plan: the same without the trial end and the first month. */
+  const newPlan = (change: Record<string, unknown> = {}) => {
+    const { trialEndsOn: _t, billingStartsOn: _b, ...rest } = plan(change);
+    return rest;
+  };
   const setPlan = (tenantId: string, change: Record<string, unknown> = {}) =>
     p().put(`/platform/institutes/${tenantId}/plan`).send(plan(change));
   const auditOf = async (action: string, entityId: string) => {
@@ -266,6 +272,51 @@ describe('platform: packages', () => {
     const d = (await p().get(`/platform/institutes/${has.id}`).expect(200))
       .body as PlatformInstituteDetail;
     expect(d.subscription).toMatchObject({ pricing: 'PER_STUDENT', package: { id: pkg.id } });
+  });
+
+  it('a new institute on a package: copied when it is made; a package refused makes no institute', async () => {
+    const pkg = await create();
+    const institute = (
+      packageListUpdatedAt: string | null,
+      slug = `pk-${randomUUID().slice(0, 8)}`,
+    ) => ({
+      name: 'নতুন বিদ্যালয়',
+      slug,
+      instituteTypeKey: 'NCTB_SCHOOL_BN',
+      modules: ['FEES'],
+      owner: { phone: randomPhone(), name: 'Owner Typed' },
+      plan: newPlan({ packageId: pkg.id, packageListUpdatedAt }),
+    });
+    // The package changed since the form read it: 409, and nothing is made (the slug stays free).
+    const changed = (await edit(pkg, { nameEn: `${pkg.nameEn} v2` }).expect(200))
+      .body as PlatformPackage;
+    const stale = institute(pkg.updatedAt);
+    expect((await p().post('/platform/institutes').send(stale).expect(409)).body).toMatchObject({
+      code: 'STALE',
+    });
+    // No time, or an unknown package: 422, nothing made.
+    await p().post('/platform/institutes').send(institute(null, stale.slug)).expect(422);
+    await p()
+      .post('/platform/institutes')
+      .send({
+        ...institute(changed.updatedAt, stale.slug),
+        plan: newPlan({ packageId: randomUUID(), packageListUpdatedAt: changed.updatedAt }),
+      })
+      .expect(422);
+    // Off sale: 422, nothing made.
+    const off = (await edit(changed, { onSale: false }).expect(200)).body as PlatformPackage;
+    await p().post('/platform/institutes').send(institute(off.updatedAt, stale.slug)).expect(422);
+    // On sale again, as the list has it: made, with the package copied.
+    const on = (await edit(off, { onSale: true }).expect(200)).body as PlatformPackage;
+    const made = (
+      await p().post('/platform/institutes').send(institute(on.updatedAt, stale.slug)).expect(201)
+    ).body as { id: string };
+    const d = (await p().get(`/platform/institutes/${made.id}`).expect(200))
+      .body as PlatformInstituteDetail;
+    expect(d.subscription).toMatchObject({
+      pricing: 'PACKAGE',
+      package: { id: pkg.id, nameEn: on.nameEn, modules: ['ATTENDANCE', 'FEES'], bands: BANDS },
+    });
   });
 
   it('the institute’s /plan shows its package’s names and modules, read only, while it pays by one', async () => {
