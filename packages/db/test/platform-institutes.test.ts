@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PLATFORM_MODULES, dateToDb, todayIn } from '@jantrik/shared';
+import { PLATFORM_MODULES, dateToDb, todayIn, zeroModulePrices } from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withPlatformSession, withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
 import {
@@ -17,6 +17,8 @@ import {
 // every platform write is audited on both sides. See docs/platform.md.
 
 const DENIED = /permission denied/i;
+/** Every module's price (self-serve step 2b): CORE ৳10, ATTENDANCE ৳5, the others 0. */
+const PRICES = JSON.stringify({ ...zeroModulePrices(), CORE: 1000, ATTENDANCE: 500 });
 
 describe('platform institute functions', () => {
   let app: PrismaClient;
@@ -35,7 +37,7 @@ describe('platform institute functions', () => {
   const register = (tenantId: string, opts: { trialEndsOn?: string | null } = {}) =>
     asPlatform(
       (tx) => tx.$executeRaw`SELECT platform_register_institute(${tenantId}::uuid, 'Standard',
-        'PER_STUDENT', 1000, 500, 0, 0, 0, 'MONTHLY', 0, 10, ${opts.trialEndsOn ?? null}::date,
+        'PER_STUDENT', ${PRICES}::jsonb, 0, 0, 'MONTHLY', 0, 10, ${opts.trialEndsOn ?? null}::date,
         NULL, NULL, '{"by":"test"}'::jsonb, '127.0.0.1')`,
     );
   const setStatus = (tenantId: string, action: string, reason = 'testing the status') =>
@@ -168,7 +170,7 @@ describe('platform institute functions', () => {
       `SELECT platform_institute_options()`,
       `SELECT * FROM platform_list_institutes(NULL, NULL, NULL, NULL, NULL, NULL, 0, 10)`,
       `SELECT platform_get_institute('${id}')`,
-      `SELECT platform_register_institute('${id}', NULL, 'FLAT', 0, 0, 0, 0, 0, 'MONTHLY', 0, 10, NULL, NULL, NULL, NULL, NULL)`,
+      `SELECT platform_register_institute('${id}', NULL, 'FLAT', '{}', 0, 0, 'MONTHLY', 0, 10, NULL, NULL, NULL, NULL, NULL)`,
       `SELECT platform_set_institute_status('${id}', 'SUSPEND', 'a reason', NULL)`,
       `SELECT platform_set_module('${id}', 'FEES', true, NULL)`,
       `SELECT platform_set_limits('${id}', NULL, NULL, NULL)`,
@@ -245,6 +247,8 @@ describe('platform institute functions', () => {
       'support_ticket_messages',
       'support_ticket_screenshots',
       'support_tickets',
+      // Self-serve step 2b (SS-2b.3): the institute's own prices, written by the plan functions.
+      'tenant_module_prices',
       'tenant_modules',
       'tenant_subscriptions',
     ]);
@@ -321,7 +325,12 @@ describe('platform institute functions', () => {
     expect(d).toMatchObject({
       id: t.id,
       status: 'TRIAL',
-      subscription: { planName: 'Standard', pricing: 'PER_STUDENT', corePaisa: 1000 },
+      subscription: {
+        planName: 'Standard',
+        pricing: 'PER_STUDENT',
+        modulePrices: { ...zeroModulePrices(), CORE: 1000, ATTENDANCE: 500 },
+        minimumPaisa: 0,
+      },
       counts: { activeStudents: 1, smsThisMonth: 0 },
     });
     expect(d['modules']).toEqual(
@@ -334,10 +343,26 @@ describe('platform institute functions', () => {
     await expect(detail(randomUUID())).rejects.toThrow(/PLATFORM_NOT_FOUND/);
   });
 
-  it('registers once, with a platform audit entry', async () => {
+  it('registers once, with a platform audit entry and a price row for every module', async () => {
     const t = await createTenant(app);
     await register(t.id);
     await expect(register(t.id)).rejects.toThrow(/PLATFORM_ALREADY_REGISTERED/);
+    const prices = await withTenant(app, t.id, (tx) =>
+      tx.tenantModulePrice.findMany({ orderBy: { moduleKey: 'asc' } }),
+    );
+    expect(Object.fromEntries(prices.map((p) => [p.moduleKey, p.unitPaisa]))).toEqual(
+      JSON.parse(PRICES),
+    );
+    // A missing price is refused, before anything is written.
+    const other = await createTenant(app);
+    const { HIFZ: _hifz, ...missing } = JSON.parse(PRICES) as Record<string, number>;
+    await expect(
+      asPlatform(
+        (tx) => tx.$executeRaw`SELECT platform_register_institute(${other.id}::uuid, 'Standard',
+          'PER_STUDENT', ${JSON.stringify(missing)}::jsonb, 0, 0, 'MONTHLY', 0, 10, NULL, NULL,
+          NULL, '{}'::jsonb, NULL)`,
+      ),
+    ).rejects.toThrow(/PLATFORM_BAD_PRICES/);
     const logs = await owner.platformAuditLog.findMany({ where: { targetTenantId: t.id } });
     expect(logs.map((l) => [l.action, l.adminId])).toEqual([['INSTITUTE_CREATE', session.adminId]]);
   });
