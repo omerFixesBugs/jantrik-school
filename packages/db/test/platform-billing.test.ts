@@ -1267,12 +1267,14 @@ describe('platform billing', () => {
       expect(inv).toMatchObject({ periodStart: thisMonth, issuedOn: today, status: 'ISSUED' });
     }
     // What each pricing came to (the button's rules, SS-2b.6, SS-2c.6).
-    const [[m], [f], [y], [k], [n]] = bySystem as { totalPaisa: number; lines: unknown[] }[][];
-    expect(m!.totalPaisa).toBe(10_000); // 3 × (৳10 + ৳5) = ৳45, up to the ৳100 minimum
-    expect(f!.totalPaisa).toBe(25_000);
-    expect(y!.totalPaisa).toBe(Math.round(12 * 2 * (1000 + 500 + 700) * 0.9));
-    expect(k!.totalPaisa).toBe(5000 + 2 * 700); // the open band, plus FEES outside the package
-    expect(n!.totalPaisa).toBe(1000); // CORE only: ONLINE_PAYMENTS needs FEES
+    const totals = bySystem.slice(0, 5).map((list) => list[0]!['totalPaisa']);
+    expect(totals).toEqual([
+      10_000, // per student: 3 × (৳10 + ৳5) = ৳45, up to the ৳100 minimum
+      25_000, // flat
+      Math.round(12 * 2 * (1000 + 500 + 700) * 0.9), // yearly, 10% off
+      5000 + 2 * 700, // the package's open band, plus FEES outside the package
+      1000, // CORE only: ONLINE_PAYMENTS needs FEES, which is off
+    ]);
   });
 
   it('the system run and the button are idempotent with each other: neither invoices a month twice', async () => {
