@@ -234,6 +234,35 @@ describe('admission public functions', () => {
       expect((await submit('no-such-slug', a.class6, phone(), payload())).outcome).toBe('UNKNOWN');
     });
 
+    it('with the ADMISSION module off, an open class is CLOSED and nothing is written; on again, it takes the application (SS-2a.4, security review)', async () => {
+      // The form was loaded (and a phone token issued) while ADMISSION was on; then the platform
+      // switched it off: the submit itself must refuse.
+      const c = await school(app);
+      const owner = ownerClient();
+      const setAdmission = (enabled: boolean) =>
+        withTenant(owner, c.tenantId, (tx) =>
+          tx.tenantModule.updateMany({ where: { moduleKey: 'ADMISSION' }, data: { enabled } }),
+        );
+      const count = () => withTenant(app, c.tenantId, (tx) => tx.admissionApplication.count());
+      try {
+        expect((await form(c.slug))!.cycles).toHaveLength(1);
+        await setAdmission(false);
+        const r = await submit(c.slug, c.class6, phone(), payload());
+        expect(r).toMatchObject({
+          outcome: 'CLOSED',
+          application_no: null,
+          tenant_id: c.tenantId,
+          application_id: null,
+        });
+        expect(await count()).toBe(0);
+        await setAdmission(true);
+        expect((await submit(c.slug, c.class6, phone(), payload())).outcome).toBe('CREATED');
+        expect(await count()).toBe(1);
+      } finally {
+        await owner.$disconnect();
+      }
+    });
+
     it('an unknown key, a missing required field, a hidden field or an unwanted photo is INVALID', async () => {
       expect((await submit(a.slug, a.class6, phone(), payload({ studentId: 'x' }))).outcome).toBe(
         'INVALID',
