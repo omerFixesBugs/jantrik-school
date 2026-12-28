@@ -32,6 +32,10 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
     'The rate must be from ৳0 to ৳100',
     'smsCostPerSegmentPaisa',
   ],
+  // Self-serve step 2b (SS-2b): a price for every module, each and the minimum ৳0 to ৳10,00,000.
+  // The request schemas refuse these first.
+  PLATFORM_BAD_PRICES: [422, 'BAD_PRICES', 'Each price must be from ৳0 to ৳10,00,000'],
+  PLATFORM_SETTINGS_MISSING: [500, 'SETTINGS_MISSING', 'The platform settings row is missing'],
   PLATFORM_INVOICE_CLOSED: [409, 'INVOICE_CLOSED', 'The invoice is already paid or void'],
   PLATFORM_INVOICE_HAS_PAYMENTS: [409, 'HAS_PAYMENTS', 'An invoice with payments cannot be voided'],
   PLATFORM_AMOUNT_TOO_LARGE: [422, 'AMOUNT_TOO_LARGE', 'The invoice amount is too large'],

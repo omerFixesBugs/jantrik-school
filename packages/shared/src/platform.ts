@@ -99,38 +99,17 @@ export const PLATFORM_MODULES = [
 ] as const;
 export type PlatformModule = (typeof PLATFORM_MODULES)[number];
 /**
- * Modules with no price yet: never on an invoice (the billing SQL prices CORE, ATTENDANCE, FEES
- * and EXAMS only). HIFZ (madrasa pack 1b, MP-14), DONATIONS (2a, MD-2), BOARDING (2b, MB-2),
- * LESSON_EVAL (build program item 2, DL-1), ACCOUNTS (item 3, AC-2), PAYROLL (item 4, PY-1),
- * DIARY (item 10b, HW-1), ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS (phase 2, P2-MK.2), and
- * ADMISSION, NOTICES, DOCUMENTS and ONLINE_PAYMENTS (self-serve step 2a, SS-2a.7) are free until
- * self-serve step 2b (the S3 billing change, docs/backlog.md) replaces this list with prices.
+ * Every module with a price (self-serve step 2b, SS-2b): CORE first, then PLATFORM_MODULES. The
+ * order of the database's `module_key`, which an invoice's MODULE lines follow (a db test pins
+ * that the two agree). A price of 0 is free: no invoice line.
  */
-export const UNPRICED_MODULES: readonly PlatformModule[] = [
-  'HIFZ',
-  'DONATIONS',
-  'BOARDING',
-  'LESSON_EVAL',
-  'ACCOUNTS',
-  'PAYROLL',
-  'DIARY',
-  'ADMISSION_CRM',
-  'LIBRARY',
-  'TRANSPORT',
-  'ASSETS',
-  'ADMISSION',
-  'NOTICES',
-  'DOCUMENTS',
-  'ONLINE_PAYMENTS',
-];
-/**
- * Modules that do nothing without another (SS-2a.5, SS-2a.6): their routes require both. The
- * platform allows switching one on alone and says so next to the switch.
- */
-export const MODULE_NEEDS: Readonly<Partial<Record<PlatformModule, PlatformModule>>> = {
-  ONLINE_PAYMENTS: 'FEES',
-  ADMISSION_CRM: 'ADMISSION',
-};
+export const PRICED_MODULES = ['CORE', ...PLATFORM_MODULES] as const;
+export type PricedModule = (typeof PRICED_MODULES)[number];
+/** Paisa per active student per month, for every module (0: free). */
+export type ModulePrices = Record<PricedModule, number>;
+/** Every module at 0: no price is written in code (the owner, 28 Dec 2026). */
+export const zeroModulePrices = (): ModulePrices =>
+  Object.fromEntries(PRICED_MODULES.map((m) => [m, 0])) as ModulePrices;
 /**
  * The modules a new institute on the platform's form starts with ticked (SS-2a.3): ATTENDANCE as
  * before, and the three that were part of CORE until self-serve step 2a. ONLINE_PAYMENTS was part
@@ -193,16 +172,23 @@ export const instituteSlugSchema = z
   .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'Lowercase letters, digits and single hyphens')
   .refine((s) => !RESERVED_SLUGS.includes(s), 'This name is reserved');
 
+/** A price in whole paisa, ৳0 to ৳10,00,000 (the database's CHECKs say the same). */
 const paisa = z.number().int().min(0).max(100_000_000);
+/** A price for every module, CORE included (SS-2b.3): a missing or unknown key is refused. */
+export const modulePricesSchema = z.record(z.enum(PRICED_MODULES), paisa);
 
-/** Pricing in paisa. PER_STUDENT: per active student per month, per enabled module. */
-export const platformPlanSchema = z.object({
+/**
+ * Pricing in paisa. PER_STUDENT: per active student per month, per enabled module (CORE always),
+ * and the least a month comes to (`minimumPaisa`, SS-2b.6). Every module's price and the minimum
+ * are required, for a FLAT plan too (it keeps them for a switch back), and an unknown field is
+ * refused: a platform tab on the build before step 2b sends `corePaisa`… and gets 400, never a
+ * plan with every price at 0 (SS-2b.3).
+ */
+export const platformPlanSchema = z.strictObject({
   planName: z.string().trim().min(1).max(60),
   pricing: z.enum(['PER_STUDENT', 'FLAT']),
-  corePaisa: paisa.default(0),
-  attendancePaisa: paisa.default(0),
-  feesPaisa: paisa.default(0),
-  examsPaisa: paisa.default(0),
+  modulePrices: modulePricesSchema,
+  minimumPaisa: paisa,
   flatPaisa: paisa.default(0),
   cycle: z.enum(['MONTHLY', 'YEARLY']).default('MONTHLY'),
   yearlyDiscountPercent: z.number().int().min(0).max(100).default(0),
@@ -332,10 +318,10 @@ export interface PlatformInstitutePage {
 export interface PlatformSubscription {
   planName: string | null;
   pricing: 'PER_STUDENT' | 'FLAT';
-  corePaisa: number;
-  attendancePaisa: number;
-  feesPaisa: number;
-  examsPaisa: number;
+  /** The institute's own price of every module (SS-2b.3); a module without a row is 0. */
+  modulePrices: ModulePrices;
+  /** PER_STUDENT: the least a month comes to (a MINIMUM line adds the difference). */
+  minimumPaisa: number;
   flatPaisa: number;
   cycle: 'MONTHLY' | 'YEARLY';
   yearlyDiscountPercent: number;
@@ -466,7 +452,14 @@ export interface PlatformInvoicePage {
 }
 
 export interface PlatformInvoiceLine {
-  kind: 'CORE' | 'ATTENDANCE' | 'FEES' | 'EXAMS' | 'FLAT' | 'DISCOUNT';
+  /**
+   * MODULE: one module per active student (`module`); MINIMUM: up to the monthly minimum (since
+   * self-serve step 2b, SS-2b.5). CORE, ATTENDANCE, FEES and EXAMS: the module lines of invoices
+   * issued before.
+   */
+  kind: 'MODULE' | 'MINIMUM' | 'CORE' | 'ATTENDANCE' | 'FEES' | 'EXAMS' | 'FLAT' | 'DISCOUNT';
+  /** MODULE lines: which module; null otherwise. */
+  module: PricedModule | null;
   /** Per-student lines: the active students counted when the invoice was made. */
   activeStudents: number | null;
   unitPaisa: number;
@@ -507,9 +500,35 @@ export type PlatformSettingsInput = z.input<typeof platformSettingsSchema>;
 
 export interface PlatformSettings {
   smsCostPerSegmentPaisa: number;
+  /** The list's monthly minimum (SS-2b.2). */
+  monthlyMinimumPaisa: number;
+  /** When the SMS rate or the minimum last changed, and by whom (null: never by an admin). */
   updatedAt: string;
   updatedBy: string | null;
+  /** The list price of every module, CORE first (SS-2b.1). */
+  modulePrices: PlatformModulePrice[];
 }
+
+/** A module's list price: paisa per active student per month (SS-2b.1). */
+export interface PlatformModulePrice {
+  module: PricedModule;
+  unitPaisa: number;
+  /** When an admin last changed it, and who (both null: never changed, 0 from the start). */
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+/** PUT /platform/settings/module-prices: any modules' list prices at once. */
+export const platformModulePricesSchema = z.object({
+  prices: z
+    .partialRecord(z.enum(PRICED_MODULES), paisa)
+    .refine((p) => Object.keys(p).length > 0, 'At least one price'),
+});
+export type PlatformModulePricesInput = z.input<typeof platformModulePricesSchema>;
+
+/** PUT /platform/settings/monthly-minimum: the list's monthly minimum (SS-2b.2). */
+export const platformMonthlyMinimumSchema = z.object({ monthlyMinimumPaisa: paisa });
+export type PlatformMonthlyMinimumInput = z.input<typeof platformMonthlyMinimumSchema>;
 
 /** GET /platform/usage. */
 export const platformUsageQuerySchema = z.object({

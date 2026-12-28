@@ -1,10 +1,8 @@
 'use client';
 
 import {
-  MODULE_NEEDS,
   PLATFORM_MODULES,
   PLATFORM_NEW_INSTITUTE_MODULES,
-  UNPRICED_MODULES,
   formatCount,
   instituteSlugSchema,
   normalizeBdPhone,
@@ -23,17 +21,14 @@ import { useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { ChoiceChip, Field, SectionCard, SelectField, TextField } from '@/components/form-kit';
 import { fieldErrorsOf, parseLimit, usePlatformError } from '@/components/platform/institute-kit';
-import {
-  PlanFields,
-  newPlanForm,
-  planFromForm,
-  type PlanForm,
-} from '@/components/platform/plan-fields';
+import { ModuleNeedsWarning } from '@/components/plan/module-needs-warning';
+import { PlanFields } from '@/components/platform/plan-fields';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { DateInput } from '@/components/date-input';
 import type { Locale } from '@/i18n/config';
 import { usePlatformToday } from '@/lib/platform/hooks';
+import { newPlanForm, planFromForm, type PlanForm } from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
 
 interface Form {
@@ -245,26 +240,9 @@ export default function NewInstitutePage() {
               ))}
             </div>
             <p className="text-muted-foreground text-sm">{t('modulesHint')}</p>
-            {/* A ticked module that needs one not ticked (SS-2a.5): allowed, and it does nothing. */}
-            {PLATFORM_MODULES.filter((m) => {
-              const needs = MODULE_NEEDS[m];
-              return needs && form.modules.includes(m) && !form.modules.includes(needs);
-            }).map((m) => (
-              <p key={m} className="text-warning text-sm" data-testid={`needs-hint-${m}`}>
-                {t('needsMissing', { module: tModules(m), needs: tModules(MODULE_NEEDS[m]!) })}
-              </p>
-            ))}
-            {form.modules.some((m) => UNPRICED_MODULES.includes(m)) && (
-              <p className="text-muted-foreground text-sm" data-testid="unpriced-hint">
-                {t('unpricedHint', {
-                  modules: PLATFORM_MODULES.filter(
-                    (m) => UNPRICED_MODULES.includes(m) && form.modules.includes(m),
-                  )
-                    .map((m) => tModules(m))
-                    .join(', '),
-                })}
-              </p>
-            )}
+            {/* A ticked module that needs one not ticked (SS-2a.5): allowed; it does nothing and
+                is not billed (SS-2b.10). */}
+            <ModuleNeedsWarning enabled={form.modules} name={(m) => tModules(m)} />
           </fieldset>
         </SectionCard>
 
@@ -301,6 +279,7 @@ export default function NewInstitutePage() {
         </SectionCard>
 
         <SectionCard id="new-institute-plan" title={t('planTitle')} hint={t('planHint')}>
+          {/* No `modules`: the modules fieldset above already warns (once). */}
           <PlanFields form={form.plan} onChange={(plan) => set('plan', plan)} err={err} />
         </SectionCard>
 

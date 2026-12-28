@@ -3,7 +3,7 @@
 import {
   MODULE_NEEDS,
   PLATFORM_MODULES,
-  UNPRICED_MODULES,
+  PRICED_MODULES,
   addMonths,
   formatBdPhone,
   formatCount,
@@ -51,13 +51,8 @@ import {
   parseLimit,
   usePlatformError,
 } from '@/components/platform/institute-kit';
-import {
-  PlanFields,
-  newPlanForm,
-  planFormOf,
-  planFromForm,
-  type PlanForm,
-} from '@/components/platform/plan-fields';
+import { ModuleNeedsWarning } from '@/components/plan/module-needs-warning';
+import { PlanFields } from '@/components/platform/plan-fields';
 import { FormDialog } from '@/components/setup/setup-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, ButtonLink } from '@/components/ui/button';
@@ -65,6 +60,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { DateInput } from '@/components/date-input';
 import type { Locale } from '@/i18n/config';
 import { usePlatformToday } from '@/lib/platform/hooks';
+import { newPlanForm, planFormOf, planFromForm, type PlanForm } from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
 
 const textareaClass =
@@ -433,6 +429,7 @@ function InviteOwnerDialog({ id, onClose }: { id: string; onClose: () => void })
 function Modules({ d }: { d: PlatformInstituteDetail }) {
   const t = useTranslations('platformInstitutes');
   const tModules = useTranslations('platformInstitutes.modules');
+  const tNeeds = useTranslations('modules');
   const toggle = useInstituteAction(
     d.id,
     ({ module, enabled }: { module: PlatformModule; enabled: boolean }) =>
@@ -455,24 +452,19 @@ function Modules({ d }: { d: PlatformInstituteDetail }) {
         </li>
         {PLATFORM_MODULES.map((m) => {
           // A module that needs another (SS-2a.5): said next to the switch, and a warning while
-          // it is on without the other (allowed; it does nothing).
+          // it is on without the other (allowed; it does nothing and is not billed, SS-2b.10).
           const needs = MODULE_NEEDS[m];
           return (
             <li key={m} className="flex items-center justify-between gap-3 px-3 py-3">
               <label htmlFor={`module-${m}`} className="font-medium">
                 {tModules(m)}
-                {UNPRICED_MODULES.includes(m) && (
-                  <span className="text-muted-foreground block text-sm font-normal">
-                    {t('freeForNow')}
-                  </span>
-                )}
                 {needs &&
                   (enabled(m) && !enabled(needs) ? (
                     <span
                       className="text-warning block text-sm font-normal"
                       data-testid={`needs-hint-${m}`}
                     >
-                      {t('needsMissing', { module: tModules(m), needs: tModules(needs) })}
+                      {tNeeds('notBilledNeeds', { module: tModules(m), needs: tModules(needs) })}
                     </span>
                   ) : (
                     <span className="text-muted-foreground block text-sm font-normal">
@@ -564,6 +556,10 @@ function Limits({ d }: { d: PlatformInstituteDetail }) {
   );
 }
 
+/** The modules switched on (CORE among them). */
+const enabledModules = (d: PlatformInstituteDetail): string[] =>
+  d.modules.filter((m) => m.enabled).map((m) => m.key);
+
 function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
   const t = useTranslations('platformInstitutes');
   const tModules = useTranslations('platformInstitutes.modules');
@@ -576,10 +572,13 @@ function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
     </Button>
   );
   const dialog = editing && <PlanDialog d={d} onClose={() => setEditing(false)} />;
+  // A module on without the module it needs is not billed (the owner, 28 Dec 2026, SS-2b.10).
+  const notBilled = <ModuleNeedsWarning enabled={enabledModules(d)} name={(m) => tModules(m)} />;
   if (!s || !s.planName) {
     return (
       <SectionCard id="institute-plan" title={t('planTitle')} actions={edit}>
         <p className="text-muted-foreground">{t('noPlanText')}</p>
+        {notBilled}
         {dialog}
       </SectionCard>
     );
@@ -589,20 +588,16 @@ function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
     [t('pricing'), t(`pricing_${s.pricing}`)],
     ...(s.pricing === 'FLAT'
       ? ([[t('priceFlat'), formatTaka(s.flatPaisa, locale)]] as [string, string][])
-      : (
-          [
-            ['CORE', s.corePaisa],
-            ['ATTENDANCE', s.attendancePaisa],
-            ['FEES', s.feesPaisa],
-            ['EXAMS', s.examsPaisa],
-          ] as const
-        ).map(
-          ([m, paisa]) =>
-            [t('pricePerStudent', { module: tModules(m) }), formatTaka(paisa, locale)] as [
-              string,
-              string,
-            ],
-        )),
+      : ([
+          // The modules with a price (SS-2b): CORE first; all at ৳0 is said once.
+          ...(PRICED_MODULES.some((m) => s.modulePrices[m] > 0)
+            ? PRICED_MODULES.filter((m) => s.modulePrices[m] > 0).map((m) => [
+                t('pricePerStudent', { module: tModules(m) }),
+                formatTaka(s.modulePrices[m], locale),
+              ])
+            : [[t('modulePrices'), t('allFree')]]),
+          [t('minimum'), s.minimumPaisa > 0 ? formatTaka(s.minimumPaisa, locale) : t('noMinimum')],
+        ] as [string, string][])),
     [
       t('cycle'),
       s.cycle === 'YEARLY'
@@ -632,6 +627,7 @@ function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
           </div>
         ))}
       </dl>
+      {notBilled}
       {dialog}
     </SectionCard>
   );
@@ -672,7 +668,7 @@ function PlanDialog({ d, onClose }: { d: PlatformInstituteDetail; onClose: () =>
         billingStartsOn: (billingStartsOn || null) as IsoDate | null,
       },
       {
-        // The body is flat (`corePaisa`); the fields are named `plan.corePaisa`.
+        // The body is flat (`modulePrices.CORE`); the fields are named `plan.modulePrices.CORE`.
         onError: (e) =>
           setProblems(
             new Set(
@@ -695,7 +691,7 @@ function PlanDialog({ d, onClose }: { d: PlatformInstituteDetail; onClose: () =>
       onSubmit={submit}
       testId="plan-dialog"
     >
-      <PlanFields form={plan} onChange={setPlan} err={err} />
+      <PlanFields form={plan} onChange={setPlan} err={err} modules={enabledModules(d)} />
       <div className="grid gap-3 sm:grid-cols-2">
         <Field id="plan-trial-ends" label={t('trialEndsOn')}>
           <DateInput id="plan-trial-ends" value={trialEndsOn} onValueChange={setTrialEndsOn} />

@@ -112,10 +112,16 @@ transaction sets `app.platform_session` (the session token's hash);
 ### What the platform may change in an institute (step 8, part 2)
 
 - **`tenant_subscriptions`** (tenant table, at most one row per institute): Jantrik's plan
-  (pricing in paisa, cycle, yearly discount, days to pay, trial end) and limits (student limit,
-  SMS ceiling). `jantrik_app` may only SELECT its own row (admissions and the SMS cap read it);
-  only the platform functions write it. Institutes created before part 2 have none: no plan, no
-  limits.
+  (pricing, the flat price and the monthly minimum in paisa, cycle, yearly discount, days to pay,
+  trial end) and limits (student limit, SMS ceiling). `jantrik_app` may only SELECT its own row
+  (admissions and the SMS cap read it); only the platform functions write it. Institutes created
+  before part 2 have none: no plan, no limits. Its four per-module price columns (`core_paisa`,
+  `attendance_paisa`, `fees_paisa`, `exams_paisa`) are unread since self-serve step 2b and are
+  dropped in a later release.
+- **`tenant_module_prices`** (self-serve step 2b, tenant table): the institute's price of each
+  module (`unit_paisa` per active student a month, 0 to 100,000,000; one row per module, unique
+  `(tenant_id, module_key)`). Forced RLS; `jantrik_app` may only SELECT its own rows;
+  `jantrik_platform` SELECT, INSERT and UPDATE (the plan's functions); no DELETE for anyone.
 - **`tenants` and `tenant_modules`:** `jantrik_app` has no UPDATE or DELETE (provisioning still
   INSERTs), so an institute cannot un-suspend itself or switch a module on. Provisioning writes a
   `tenant_modules` row for every module, and the restrictive policy `provisioning_only` lets
@@ -127,14 +133,25 @@ transaction sets `app.platform_session` (the session token's hash);
   `module_trial_requests.module_off_since` relies on this (phase 2 item 1, P2-1.7), so any
   redefinition of that function must keep it.
 - **Billing** (part 3): `platform_invoices`, `platform_invoice_lines` and `platform_payments`
-  are tenant tables. `jantrik_app` may only SELECT its own rows (the owner's overdue notice);
+  are tenant tables. A line's `module_key` is set exactly when its kind is `MODULE` (CHECK
+  `platform_invoice_lines_module`, step 2b). `jantrik_app` may only SELECT its own rows (the owner's overdue notice);
   `jantrik_platform` inserts, and updates invoices only (status, paid amount, void). No DELETE for
   anyone: billing is history. One live invoice per institute and period is a partial unique index
   (`WHERE status <> 'VOID'`), so a voided month can be invoiced again.
-- **`platform_settings`** (part 4): one global row (`CHECK (id = 1)`), Jantrik's SMS rate.
-  `jantrik_app` may SELECT only `sms_cost_per_segment_paisa` (it copies the rate onto each SMS when
+- **`platform_settings`** (part 4): one global row (`CHECK (id = 1)`), Jantrik's SMS rate and,
+  since step 2b, the monthly minimum of the list (`monthly_minimum_paisa`, which `jantrik_app`
+  cannot read). `jantrik_app` may SELECT only `sms_cost_per_segment_paisa` (it copies the rate onto each SMS when
   sent: `sms_logs.cost_paisa`, `platform_sms_logs.cost_paisa`); only `platform_set_sms_cost`
   changes it. Read it without a `WHERE id = 1`: the app has no right to the `id` column.
+- **`platform_module_prices`** (step 2b): the list price of every module, one row per
+  `module_key` (a platform table: no `tenant_id`, no RLS). Only `jantrik_platform` has rights
+  (SELECT, INSERT, UPDATE); `PUBLIC` none. Read only by `platform_get_settings` and written only
+  by `platform_set_module_prices`; no function reads it together with `tenant_module_prices`
+  (tested), so a list change never reaches an institute. **A migration that adds a `module_key`
+  inserts its row here too** (`unit_paisa` 0, as `20261228102206_module_prices` did for every key):
+  `platform_set_module_prices` locks the rows it names and inserts a missing one unlocked, which
+  is safe only because every key has its row. If the new module needs another, add the pair to
+  `module_needs()` (a new migration redefines it) and to `MODULE_NEEDS`; a test pins the two.
 - **`onboarding_progress`** (part 5, tenant table, at most one row per institute): the new
   owner's setup wizard. Provisioning writes it for institutes the platform creates; `jantrik_app`
   may SELECT, INSERT and UPDATE its own row (no DELETE). `steps` is a jsonb object whose keys are
@@ -1876,7 +1893,7 @@ Four migrations (band `20261207100000`–`…109999`), stacked on #80 (3b). Nine
 tables; no policy or grant on an existing table changes.
 
 - `20261207100000_module_key_payroll`: `module_key` + `PAYROLL`, alone. No backfill; never
-  invoiced (`UNPRICED_MODULES`).
+  invoiced until self-serve step 2b (`UNPRICED_MODULES`).
 - `20261207100100_payroll`: enums `payroll_component_kind` (EARNING, DEDUCTION, EMPLOYER),
   `payroll_calc` (FIXED, PERCENT_OF_BASIC), `payroll_payout_method` (CASH, BANK, BKASH, NAGAD,
   CHEQUE), `payroll_employee_status`, `payroll_run_kind` (MONTHLY, BONUS, SUPPLEMENTARY; BONUS is
@@ -2284,7 +2301,7 @@ policy, grant, column or function of an existing table changes.
 
 - `20261207900000_module_key_diary`: `module_key` + `DIARY`, alone (a new enum value cannot be used
   in the transaction that adds it). No backfill: a missing `tenant_modules` row is "off". Never
-  invoiced (`UNPRICED_MODULES`).
+  invoiced until self-serve step 2b (`UNPRICED_MODULES`).
 - `20261207900200_platform_module_diary` (Tier C): `platform_set_module` from its latest definition
   (payroll's, `20261207100200`) with DIARY added to the list, its body otherwise word for word
   (CREATE OR REPLACE as `jantrik_platform` keeps its owner and grants). The rule of the lesson
@@ -2886,7 +2903,8 @@ policy, grant, role or column changes.
 
 - `20261220124920_module_keys_phase2`: `module_key` + `ADMISSION_CRM`, `LIBRARY`, `TRANSPORT`,
   `ASSETS`, alone (a new enum value cannot be used in the transaction that adds it). A missing
-  `tenant_modules` row is "off". Never invoiced (`UNPRICED_MODULES`, P2-MK.2).
+  `tenant_modules` row is "off". Never invoiced until self-serve step 2b (`UNPRICED_MODULES`,
+  P2-MK.2).
 - `20261220124930_platform_module_keys_phase2`: `platform_set_module` from its latest definition
   (DIARY's, `20261207900200`) with the four added to the list, its body otherwise word for word
   (CREATE OR REPLACE as `jantrik_platform` keeps its owner and grants). The rule of the lesson
@@ -2916,7 +2934,7 @@ as #176 did for the four above. No table or column; one grant and one policy for
 `jantrik_admission`.
 
 - `20261228053621_module_keys_self_serve`: `module_key` + `ADMISSION`, `NOTICES`, `DOCUMENTS`,
-  `ONLINE_PAYMENTS`, alone. Never invoiced (`UNPRICED_MODULES`, SS-2a.7; priced in step 2b).
+  `ONLINE_PAYMENTS`, alone. Never invoiced until step 2b (`UNPRICED_MODULES`, SS-2a.7).
 - `20261228053631_platform_module_keys_self_serve`: `platform_set_module` from its latest
   definition (`20261220124930`) with the four added to the list, its body otherwise word for word.
 - `20261228053641_module_keys_self_serve_on_for_existing` (SS-2a.2): the backfill of
@@ -2936,6 +2954,53 @@ as #176 did for the four above. No table or column; one grant and one policy for
   the institute is found: no enabled `ADMISSION` row, `CLOSED`, nothing written. A phone token
   issued before the switch cannot submit. Same ownership dance; `search_path` and grants as they
   were. `admission_lookup` is unchanged: the status page keeps working.
+
+### Module prices and the monthly minimum (self-serve step 2b)
+
+[plans/self-serve-saas.md](plans/self-serve-saas.md) → "4a as built: prices and the minimum (2b)"
+(SS-2b), Tier C. Every module gets a price per institute and a list price; no price is written in
+code (every one starts at 0). Two new tables, two new columns, one new enum value pair; the plan
+and billing functions are redefined.
+
+- `20261228102014_invoice_line_kind_module`: `invoice_line_kind` + `MODULE` and `MINIMUM`, alone
+  (a new enum value cannot be used in the transaction that adds it).
+- `20261228102206_module_prices`: `platform_module_prices` (a row of 0 for every `module_key`,
+  inserted here) and `tenant_module_prices` (the full RLS checklist: forced RLS,
+  `tenant_isolation`, `jantrik_app` SELECT, `jantrik_platform` SELECT, INSERT and UPDATE through
+  `platform_read`, `platform_insert` and `platform_update`), `tenant_subscriptions.minimum_paisa`,
+  `platform_settings.monthly_minimum_paisa` and `platform_invoice_lines.module_key`, with CHECKs
+  on every amount (0 to 100,000,000) and on the line's module (set exactly for `MODULE`). The new
+  tenant table's exit class is `JANTRIK_ACCOUNTS` (`packages/db/src/exit/tables.ts`), as
+  `tenant_subscriptions`.
+- `20261228102300_platform_module_prices`: as `jantrik_platform`, the old `platform_set_plan` and
+  `platform_register_institute` are dropped (only their owner may) and created again with a price
+  for every module (jsonb; a missing or unknown key, a fraction or an amount out of range is
+  `PLATFORM_BAD_PRICES`) and the minimum in place of the four prices; both write every
+  `tenant_module_prices` row. New: `platform_set_module_prices(prices, ip)` (only what changes is
+  written and audited, `SETTINGS_MODULE_PRICES`) and `platform_set_monthly_minimum(paisa, ip)`
+  (`SETTINGS_MONTHLY_MINIMUM`); EXECUTE for `jantrik_platform_app` only, granted before
+  `OWNER TO`, `search_path` pinned. `platform_get_settings`, `platform_get_institute`,
+  `platform_get_invoice` and `platform_generate_invoices` are replaced from their latest
+  definitions: the generator's per-student lines are one `MODULE` line per module that is on
+  (CORE always) with a price above 0, in `module_key` order, and a `MINIMUM` line (sort 900) when
+  they come to less than the institute's minimum; `DISCOUNT` moves to sort 901. A module on while
+  the module it needs is off gets no line and does not count towards the minimum (the owner, 28
+  Dec 2026, SS-2b.10): the pairs are `module_needs()`, an IMMUTABLE invoker function of this
+  migration (no table read; EXECUTE for `jantrik_platform` only), which `platform-billing.test.ts`
+  pins against `MODULE_NEEDS`. `platform_get_settings` gives a list price that no admin changed
+  no `updatedAt` (null with `updatedBy`, not the migration's time). FLAT, the skips,
+  the locks, idempotency and the audit are word for word. `platform-billing.test.ts` pins
+  `['CORE', ...PLATFORM_MODULES]` against the enum's order.
+- `20261228102400_module_prices_copy_existing` (SS-2b.4): as `jantrik_platform` (`SET ROLE`),
+  every subscription's four old prices become its `CORE`, `ATTENDANCE`, `FEES` and `EXAMS` rows
+  (`ON CONFLICT DO NOTHING`: a row already there is kept, a second run does nothing). Not
+  audited: no amount changes, and the old columns keep theirs to compare. Tested by
+  `module-prices-backfill.test.ts` (the file's SQL, in a rolled-back owner transaction). The
+  previous release cannot read the new enum values and calls the dropped functions, so the API
+  and worker stop before `migrate` (SS-2b.9, deploy.md → Upgrades).
+- Tests: `tenant-module-prices-rls.test.ts`, `platform-module-prices.test.ts`,
+  `platform-billing.test.ts`, `platform-institutes.test.ts`; `schema-safety.test.ts` lists the
+  new tenant table.
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 

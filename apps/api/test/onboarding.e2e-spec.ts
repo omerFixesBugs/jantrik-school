@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { withTenant } from '@jantrik/db';
-import { TENANT_HEADER, type AuthResponse, type Onboarding } from '@jantrik/shared';
+import {
+  TENANT_HEADER,
+  zeroModulePrices,
+  type AuthResponse,
+  type Onboarding,
+} from '@jantrik/shared';
 import {
   addMember,
   bearer,
@@ -31,7 +36,12 @@ describe('onboarding wizard', () => {
         instituteTypeKey: 'NCTB_SCHOOL_BN',
         modules,
         owner: { phone, name: 'New Owner', nameBn: null },
-        plan: { planName: 'Standard', pricing: 'PER_STUDENT', corePaisa: 1000 },
+        plan: {
+          planName: 'Standard',
+          pricing: 'PER_STUDENT',
+          modulePrices: { ...zeroModulePrices(), CORE: 1000 },
+          minimumPaisa: 0,
+        },
       })
       .expect(201);
     const tenantId = (res.body as { id: string }).id;

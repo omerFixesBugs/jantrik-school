@@ -1,98 +1,65 @@
 'use client';
 
-import type { PlatformPlanInput, PlatformSubscription } from '@jantrik/shared';
+import { PRICED_MODULES, type PlatformSettings } from '@jantrik/shared';
+import { useQueryClient } from '@tanstack/react-query';
+import { ListRestartIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { useState } from 'react';
+import { toast } from 'sonner';
 import { ChoiceChip, Field, TextField } from '@/components/form-kit';
-import { paisaToTaka, takaToPaisa } from '@/components/platform/institute-kit';
+import { ModuleNeedsWarning } from '@/components/plan/module-needs-warning';
+import { usePlatformError } from '@/components/platform/institute-kit';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-
-const PRICE_FIELDS = [
-  ['corePaisa', 'CORE'],
-  ['attendancePaisa', 'ATTENDANCE'],
-  ['feesPaisa', 'FEES'],
-  ['examsPaisa', 'EXAMS'],
-] as const;
-type PriceKey = (typeof PRICE_FIELDS)[number][0] | 'flatPaisa';
-
-/** A plan as typed (taka amounts and numbers as text). */
-export interface PlanForm {
-  planName: string;
-  pricing: 'PER_STUDENT' | 'FLAT';
-  prices: Record<PriceKey, string>;
-  cycle: 'MONTHLY' | 'YEARLY';
-  yearlyDiscountPercent: string;
-  dueDays: string;
-}
-
-export const newPlanForm = (): PlanForm => ({
-  planName: 'Standard',
-  pricing: 'PER_STUDENT',
-  prices: { corePaisa: '', attendancePaisa: '', feesPaisa: '', examsPaisa: '', flatPaisa: '' },
-  cycle: 'MONTHLY',
-  yearlyDiscountPercent: '0',
-  dueDays: '10',
-});
-
-export const planFormOf = (s: PlatformSubscription): PlanForm => ({
-  planName: s.planName ?? 'Standard',
-  pricing: s.pricing,
-  prices: {
-    corePaisa: paisaToTaka(s.corePaisa),
-    attendancePaisa: paisaToTaka(s.attendancePaisa),
-    feesPaisa: paisaToTaka(s.feesPaisa),
-    examsPaisa: paisaToTaka(s.examsPaisa),
-    flatPaisa: paisaToTaka(s.flatPaisa),
-  },
-  cycle: s.cycle,
-  yearlyDiscountPercent: String(s.yearlyDiscountPercent),
-  dueDays: String(s.dueDays),
-});
-
-/** The plan to send; adds the paths of fields that are not right (`plan.<field>`) to `invalid`. */
-export function planFromForm(form: PlanForm, invalid: Set<string>): PlatformPlanInput {
-  if (!form.planName.trim()) invalid.add('plan.planName');
-  const price = (key: PriceKey) => {
-    const raw = form.prices[key];
-    if (raw.trim() === '') return 0;
-    const paisa = takaToPaisa(raw);
-    if (paisa === null) invalid.add(`plan.${key}`);
-    return paisa ?? 0;
-  };
-  const prices =
-    form.pricing === 'FLAT'
-      ? { flatPaisa: price('flatPaisa') }
-      : Object.fromEntries(PRICE_FIELDS.map(([key]) => [key, price(key)]));
-  const discount = Number(form.yearlyDiscountPercent);
-  if (!Number.isInteger(discount) || discount < 0 || discount > 100) {
-    invalid.add('plan.yearlyDiscountPercent');
-  }
-  const due = Number(form.dueDays);
-  if (!Number.isInteger(due) || due < 1 || due > 90) invalid.add('plan.dueDays');
-  return {
-    planName: form.planName.trim(),
-    pricing: form.pricing,
-    ...prices,
-    cycle: form.cycle,
-    yearlyDiscountPercent: form.cycle === 'YEARLY' ? discount : 0,
-    dueDays: due,
-  };
-}
+import { hiddenPricePaths, paisaToTaka, pricesAs, type PlanForm } from '@/lib/platform/plan-form';
+import { platformApi } from '@/lib/platform/platform-api';
 
 /** The plan's fields: name, pricing (per module or flat), cycle and discount, days to pay. */
 export function PlanFields({
   form,
   onChange,
   err,
+  modules,
 }: {
   form: PlanForm;
   onChange: (form: PlanForm) => void;
   /** The message when `path` (e.g. `plan.dueDays`) is not right, else null. */
   err: (path: string, message: string) => string | null;
+  /**
+   * The institute's modules that are on: a module without its required one warns here. Left out
+   * where the page already warns next to its own module choice (the new-institute form), so the
+   * warning shows once.
+   */
+  modules?: readonly string[];
 }) {
   const t = useTranslations('platformInstitutes');
   const tModules = useTranslations('platformInstitutes.modules');
+  const explain = usePlatformError();
+  const queryClient = useQueryClient();
+  const [loading, setLoading] = useState(false);
   const set = <K extends keyof PlanForm>(key: K, value: PlanForm[K]) =>
     onChange({ ...form, [key]: value });
+  // The list on /platform/settings (SS-2b.1): copied into the form, saved only with the plan.
+  const fillFromList = async () => {
+    setLoading(true);
+    try {
+      const list = await queryClient.fetchQuery({
+        queryKey: ['platform-settings'],
+        queryFn: () => platformApi<PlatformSettings>('/platform/settings'),
+      });
+      const byModule = new Map(list.modulePrices.map((p) => [p.module, p.unitPaisa]));
+      onChange({
+        ...form,
+        modulePrices: pricesAs((m) => paisaToTaka(byModule.get(m) ?? 0)),
+        minimum: paisaToTaka(list.monthlyMinimumPaisa),
+      });
+      toast.success(t('listPricesUsed'));
+    } catch (e) {
+      toast.error(explain(e));
+    } finally {
+      setLoading(false);
+    }
+  };
   return (
     <>
       <TextField
@@ -118,29 +85,66 @@ export function PlanFields({
             </ChoiceChip>
           ))}
         </div>
+        {/* A price of the other pricing is kept and sent: one not right is said here. */}
+        {hiddenPricePaths(form).some((path) => err(path, '') !== null) && (
+          <p className="text-destructive text-sm" role="alert" data-testid="other-pricing-error">
+            {t('errorOtherPricing', {
+              pricing: t(form.pricing === 'FLAT' ? 'pricing_PER_STUDENT' : 'pricing_FLAT'),
+            })}
+          </p>
+        )}
       </fieldset>
       {form.pricing === 'PER_STUDENT' ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {PRICE_FIELDS.map(([key, module]) => (
-            <MoneyField
-              key={key}
-              id={`price-${module}`}
-              label={t('pricePerStudent', { module: tModules(module) })}
-              value={form.prices[key]}
-              onChange={(v) => set('prices', { ...form.prices, [key]: v })}
-              error={err(`plan.${key}`, t('errorMoney'))}
-            />
-          ))}
-        </div>
+        <>
+          <fieldset className="flex flex-col gap-3" data-testid="plan-module-prices">
+            <legend className="text-sm font-medium">{t('modulePrices')}</legend>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-muted-foreground max-w-prose text-sm">{t('modulePricesHint')}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void fillFromList()}
+                disabled={loading}
+                data-testid="use-list-prices"
+              >
+                <ListRestartIcon aria-hidden />
+                {t('useListPrices')}
+              </Button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {PRICED_MODULES.map((m) => (
+                <MoneyField
+                  key={m}
+                  id={`price-${m}`}
+                  label={tModules(m)}
+                  value={form.modulePrices[m]}
+                  onChange={(v) => set('modulePrices', { ...form.modulePrices, [m]: v })}
+                  error={err(`plan.modulePrices.${m}`, t('errorMoney'))}
+                />
+              ))}
+            </div>
+          </fieldset>
+          <MoneyField
+            id="price-minimum"
+            label={t('minimum')}
+            hint={t('minimumHint')}
+            value={form.minimum}
+            onChange={(v) => set('minimum', v)}
+            error={err('plan.minimumPaisa', t('errorMoney'))}
+          />
+        </>
       ) : (
         <MoneyField
           id="price-flat"
           label={t('priceFlat')}
-          value={form.prices.flatPaisa}
-          onChange={(v) => set('prices', { ...form.prices, flatPaisa: v })}
+          value={form.flat}
+          onChange={(v) => set('flat', v)}
           error={err('plan.flatPaisa', t('errorMoney'))}
         />
       )}
+      {/* A module on without the module it needs is not billed (the owner, 28 Dec 2026). */}
+      {modules && <ModuleNeedsWarning enabled={modules} name={(m) => tModules(m)} />}
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-sm font-medium">{t('cycle')}</legend>
         <div className="flex flex-wrap gap-2">
@@ -187,6 +191,7 @@ export function PlanFields({
 export function MoneyField({
   id,
   label,
+  hint,
   value,
   onChange,
   error,
@@ -194,33 +199,67 @@ export function MoneyField({
 }: {
   id: string;
   label: string;
+  hint?: string;
   value: string;
   onChange: (v: string) => void;
   error: string | null;
   testId?: string;
 }) {
   return (
-    <Field id={id} label={label} error={error}>
-      <div className="relative">
-        <span
-          aria-hidden
-          className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
-        >
-          ৳
-        </span>
-        <Input
-          id={id}
-          className="pl-7"
-          inputMode="decimal"
-          dir="ltr"
-          placeholder="0"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? `${id}-error` : undefined}
-          data-testid={testId}
-        />
-      </div>
+    <Field id={id} label={label} hint={hint} error={error}>
+      <TakaInput
+        id={id}
+        value={value}
+        onChange={onChange}
+        invalid={error !== null}
+        describedBy={[error ? `${id}-error` : hint ? `${id}-hint` : null]}
+        testId={testId}
+      />
     </Field>
+  );
+}
+
+/** The input of a taka amount, with ৳ in front; labelled by its caller. */
+export function TakaInput({
+  id,
+  value,
+  onChange,
+  invalid,
+  describedBy = [],
+  label,
+  testId,
+}: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+  invalid: boolean;
+  describedBy?: (string | null)[];
+  /** An accessible name when there is no <label for={id}>. */
+  label?: string;
+  testId?: string;
+}) {
+  const described = describedBy.filter(Boolean).join(' ');
+  return (
+    <div className="relative">
+      <span
+        aria-hidden
+        className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
+      >
+        ৳
+      </span>
+      <Input
+        id={id}
+        className="pl-7"
+        inputMode="decimal"
+        dir="ltr"
+        placeholder="0"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-label={label}
+        aria-invalid={invalid ? true : undefined}
+        aria-describedby={described || undefined}
+        data-testid={testId}
+      />
+    </div>
   );
 }

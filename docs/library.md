@@ -1,7 +1,7 @@
 # The library (phase 2 item 4)
 
 Module `LIBRARY` (its own key since the owner's decision of 20 Dec 2026, which replaced P2-4.1's
-CORE: [plans/phase2.md](plans/phase2.md) → Module keys; switched on by the platform, free for now).
+CORE: [plans/phase2.md](plans/phase2.md) → Module keys; switched on by the platform, priced in its plan).
 Plan and decisions P2-4.1 to P2-4.11: [plans/phase2.md](plans/phase2.md) → "Item 4. Library". API:
 [`apps/api/src/library`](../apps/api/src/library). Web:
 [`apps/web/src/app/(app)/library`](<../apps/web/src/app/(app)/library>),

@@ -29,6 +29,8 @@ describe('schema safety net', () => {
         'student_imports',
         'staff_profiles',
         'tenant_subscriptions',
+        // Self-serve step 2b (SS-2b.3): the institute's own price of each module.
+        'tenant_module_prices',
         'platform_invoices',
         'platform_invoice_lines',
         'platform_payments',

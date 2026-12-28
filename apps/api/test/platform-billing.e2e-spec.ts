@@ -1,7 +1,10 @@
 import { withTenant } from '@jantrik/db';
 import {
+  PRICED_MODULES,
   addMonths,
+  zeroModulePrices,
   type BillingNotice,
+  type ModulePrices,
   type PlatformGenerateResult,
   type PlatformInstituteDetail,
   type PlatformInstitutePage,
@@ -22,7 +25,8 @@ import {
 import { ownerClient, platform, platformAdminCookie } from './support/platform.js';
 
 // Step 8, part 3: plans, activation, a month's invoices, payments, void, and the owner's
-// overdue notice. See docs/platform.md.
+// overdue notice. See docs/platform.md. Self-serve step 2b (SS-2b): a price for every module and
+// the monthly minimum; MODULE and MINIMUM lines. The prices are the tests' own.
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 /**
@@ -30,11 +34,18 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
  * month is the one before until 06:00 on every 1st).
  */
 const month = (delta: number) => addMonths(testToday().slice(0, 7), delta);
+/** Every module's price: CORE ৳10 and ATTENDANCE ৳5 unless given, the others 0. */
+const prices = (over: Partial<ModulePrices> = {}): ModulePrices => ({
+  ...zeroModulePrices(),
+  CORE: 1000,
+  ATTENDANCE: 500,
+  ...over,
+});
 const plan = (over: Record<string, unknown> = {}) => ({
   planName: 'Standard',
   pricing: 'PER_STUDENT',
-  corePaisa: 1000,
-  attendancePaisa: 500,
+  modulePrices: prices(),
+  minimumPaisa: 0,
   cycle: 'MONTHLY',
   dueDays: 10,
   trialEndsOn: null,
@@ -94,7 +105,8 @@ describe('platform: billing', () => {
     ).body as PlatformInstituteDetail;
     expect(set.subscription).toMatchObject({
       planName: 'Standard',
-      corePaisa: 1000,
+      modulePrices: prices(),
+      minimumPaisa: 0,
       billingStartsOn: null,
     });
     await p()
@@ -142,9 +154,9 @@ describe('platform: billing', () => {
     });
     const detail = (await p().get(`/platform/invoices/${listed!.id}`).expect(200))
       .body as PlatformInvoiceDetail;
-    expect(detail.lines.map((l) => [l.kind, l.activeStudents, l.amountPaisa])).toEqual([
-      ['CORE', 3, 3000],
-      ['ATTENDANCE', 3, 1500],
+    expect(detail.lines.map((l) => [l.kind, l.module, l.activeStudents, l.amountPaisa])).toEqual([
+      ['MODULE', 'CORE', 3, 3000],
+      ['MODULE', 'ATTENDANCE', 3, 1500],
     ]);
 
     const pay = (body: Record<string, unknown>) =>
@@ -240,7 +252,7 @@ describe('platform: billing', () => {
     const off = await institute(2);
     await p()
       .put(`/platform/institutes/${off.id}/plan`)
-      .send(plan({ feesPaisa: 900 }))
+      .send(plan({ modulePrices: prices({ FEES: 900 }) }))
       .expect(200);
     await p()
       .put(`/platform/institutes/${off.id}/modules/ATTENDANCE`)
@@ -251,5 +263,106 @@ describe('platform: billing', () => {
     expect(await invoices(trial.id)).toEqual([]);
     const [inv] = await invoices(off.id);
     expect(inv!.totalPaisa).toBe(2 * 1000); // CORE only: ATTENDANCE switched off, FEES never on
+  });
+
+  it('the plan: a price for every module and the minimum, whole paisa in range; both required', async () => {
+    const t = await institute(0);
+    const put = (body: Record<string, unknown>) =>
+      p().put(`/platform/institutes/${t.id}/plan`).send(plan(body));
+    await put({ modulePrices: prices({ FEES: 300 }), minimumPaisa: 1500 }).expect(200);
+    const { HIFZ: _hifz, ...missing } = prices();
+    for (const bad of [
+      { modulePrices: missing },
+      { modulePrices: { ...prices(), NOT_A_MODULE: 1 } },
+      { modulePrices: prices({ CORE: 10.5 }) },
+      { modulePrices: prices({ CORE: -1 }) },
+      { modulePrices: prices({ CORE: 100_000_001 }) },
+      { minimumPaisa: -1 },
+      { minimumPaisa: 100_000_001 },
+      // Left out: refused, never saved as 0 (review round 1 of #209).
+      { modulePrices: undefined },
+      { minimumPaisa: undefined },
+      { pricing: 'FLAT', flatPaisa: 500_000, modulePrices: undefined, minimumPaisa: undefined },
+      // A platform tab on the build before step 2b sends the four price fields: refused.
+      {
+        modulePrices: undefined,
+        minimumPaisa: undefined,
+        corePaisa: 1000,
+        attendancePaisa: 500,
+        feesPaisa: 0,
+        examsPaisa: 0,
+      },
+      { corePaisa: 1000 },
+    ]) {
+      const res = await put(bad);
+      expect(res.status, JSON.stringify(bad)).toBe(400);
+    }
+    // Nothing refused changed the plan.
+    const kept = (await p().get(`/platform/institutes/${t.id}`).expect(200))
+      .body as PlatformInstituteDetail;
+    expect(kept.subscription).toMatchObject({
+      modulePrices: prices({ FEES: 300 }),
+      minimumPaisa: 1500,
+    });
+    const set = (
+      await put({
+        modulePrices: prices({ HIFZ: 250, ONLINE_PAYMENTS: 75 }),
+        minimumPaisa: 4000,
+      }).expect(200)
+    ).body as PlatformInstituteDetail;
+    expect(set.subscription).toMatchObject({
+      modulePrices: prices({ HIFZ: 250, ONLINE_PAYMENTS: 75 }),
+      minimumPaisa: 4000,
+    });
+    expect(Object.keys(set.subscription!.modulePrices).sort()).toEqual([...PRICED_MODULES].sort());
+  });
+
+  it('saving a flat plan keeps the institute’s module prices and minimum', async () => {
+    const t = await institute(1);
+    const own = prices({ FEES: 300, HIFZ: 250 });
+    await p()
+      .put(`/platform/institutes/${t.id}/plan`)
+      .send(plan({ modulePrices: own, minimumPaisa: 4000 }))
+      .expect(200);
+    // The plan form sends the prices and the minimum it was loaded with, for a flat plan too.
+    const flat = (
+      await p()
+        .put(`/platform/institutes/${t.id}/plan`)
+        .send(plan({ pricing: 'FLAT', flatPaisa: 500_000, modulePrices: own, minimumPaisa: 4000 }))
+        .expect(200)
+    ).body as PlatformInstituteDetail;
+    expect(flat.subscription).toMatchObject({
+      pricing: 'FLAT',
+      flatPaisa: 500_000,
+      modulePrices: own,
+      minimumPaisa: 4000,
+    });
+    // Back to per student: the prices are there still.
+    const back = (
+      await p()
+        .put(`/platform/institutes/${t.id}/plan`)
+        .send(plan({ modulePrices: own, minimumPaisa: 4000 }))
+        .expect(200)
+    ).body as PlatformInstituteDetail;
+    expect(back.subscription).toMatchObject({ pricing: 'PER_STUDENT', modulePrices: own });
+  });
+
+  it('MODULE lines name their module; below the minimum, a MINIMUM line adds the difference', async () => {
+    const t = await institute(1); // ATTENDANCE on
+    await p()
+      .put(`/platform/institutes/${t.id}/plan`)
+      .send(plan({ modulePrices: prices({ HIFZ: 300 }), minimumPaisa: 5000 }))
+      .expect(200);
+    await generate(month(-5));
+    const [listed] = await invoices(t.id);
+    const detail = (await p().get(`/platform/invoices/${listed!.id}`).expect(200))
+      .body as PlatformInvoiceDetail;
+    // HIFZ is priced but off: no line. 1 × (৳10 + ৳5) = ৳15, below ৳50: ৳35 more.
+    expect(detail.lines.map((l) => [l.kind, l.module, l.unitPaisa, l.amountPaisa])).toEqual([
+      ['MODULE', 'CORE', 1000, 1000],
+      ['MODULE', 'ATTENDANCE', 500, 500],
+      ['MINIMUM', null, 3500, 3500],
+    ]);
+    expect(detail.totalPaisa).toBe(5000);
   });
 });

@@ -146,6 +146,9 @@ enforced only by code).
       `platform_get_institute(id)`, `platform_register_institute(...)`,
       `platform_set_institute_status(id, action, reason, ip)`, `platform_set_module(...)`,
       `platform_set_limits(...)`
+    - Prices (self-serve step 2b, "Subscriptions and billing" below): `platform_set_plan(...)`
+      (the plan, every module's price and the minimum), `platform_set_module_prices(prices, ip)`
+      and `platform_set_monthly_minimum(paisa, ip)` (the list), `platform_get_settings()`
     - An institute's exit (X2a, [exit.md](exit.md)): `platform_record_exit(...)`,
       `platform_cancel_exit(id, reason, ip)`, `platform_institute_exits(id)`
     - Support (phase 2 item 7b, "Support tickets" below):
@@ -158,7 +161,8 @@ enforced only by code).
       `platform_get_support_screenshot(ticket_id, file_id, ip)` (the owner's decision of 20 Dec
       2026: one screenshot of a ticket, audited)
 - **What `jantrik_platform` may read** (column grants, so a function body cannot read more):
-  - Institute metadata: `tenants`, `institute_types`, `tenant_modules`, `tenant_subscriptions`.
+  - Institute metadata: `tenants`, `institute_types`, `tenant_modules`, `tenant_subscriptions`,
+    `tenant_module_prices` (an institute's own module prices, self-serve step 2b).
   - Owner names and phones: `staff_profiles (name, name_bn, phone)` and
     `memberships (role, status, invited_at, ...)`.
   - For counts only: `students (status, deleted_at)`,
@@ -166,8 +170,8 @@ enforced only by code).
     `platform_sms_logs (purpose, status, segments, cost_paisa, created_at)`,
     `student_imports (status, created_at)`, `attendance_sessions (updated_at)`,
     `audit_logs (created_at)`.
-  - Its own: `platform_settings`, the billing tables (`platform_invoices`, `_lines`,
-    `_payments`).
+  - Its own: `platform_settings`, `platform_module_prices` (the list, step 2b), the billing
+    tables (`platform_invoices`, `_lines`, `_payments`).
   - Support (phase 2 item 7b, P2-7b.3): `support_tickets` and `support_ticket_messages` (what the
     institute wrote to Jantrik on purpose: a ticket's subject and messages), and
     `module_trial_requests` (the trial-request inbox).
@@ -184,8 +188,9 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     read).
 - **What it may write:** `tenant_exits` (insert; the cancel's columns),
   `tenants (status, suspended_from, suspended_at, updated_at)`,
-  `tenant_modules`, `tenant_subscriptions`, `platform_settings`, the billing tables (an invoice's
-  status, paid amount and void only), support (a PLATFORM message, and a ticket's
+  `tenant_modules`, `tenant_subscriptions`, `tenant_module_prices` (insert and update, no
+  delete), `platform_settings`, `platform_module_prices` (insert and update), the billing tables
+  (an invoice's status, paid amount and void only), support (a PLATFORM message, and a ticket's
   `status, last_message_at, last_message_by, closed_at, updated_at`), a trial request's
   `status, updated_at` (only to CLOSED), and audit entries (`platform_audit_logs`; `audit_logs`
   without an actor).
@@ -250,16 +255,15 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   asset register, item 6, [assets.md](assets.md)), and the four of self-serve step 2a
   ([plans/self-serve-saas.md](plans/self-serve-saas.md) → SS-2a): ADMISSION
   ([admission.md](admission.md)), NOTICES (notices and SMS broadcasts, [notices.md](notices.md)),
-  DOCUMENTS ([documents.md](documents.md)) and ONLINE_PAYMENTS ([payments.md](payments.md)) have no
-  price yet: they are never on an
-  invoice and the institute's module list says "free for now" (`UNPRICED_MODULES`, decisions
-  MP-14, MD-2, MB-2, DL-1, AC-2, PB-1, HW-1, P2-MK.2, SS-2a.7) until the S3
-  billing change in [backlog.md](backlog.md) (self-serve step 2b).
+  DOCUMENTS ([documents.md](documents.md)) and ONLINE_PAYMENTS ([payments.md](payments.md)). Every
+  module has a price since self-serve step 2b (SS-2b.7; until then all but CORE, ATTENDANCE, FEES
+  and EXAMS were free: decisions MP-14, MD-2, MB-2, DL-1, AC-2, PB-1, HW-1, P2-MK.2, SS-2a.7);
+  each starts at ৳0, and "Subscriptions and billing" below says how it is billed.
   Two need another (`MODULE_NEEDS`, SS-2a.5, SS-2a.6): ONLINE_PAYMENTS needs FEES, and
   ADMISSION_CRM needs ADMISSION. Their routes and pages require both; the institute page says
   "Needs …" next to the switch, and warns while one is on without the other (allowed; it does
-  nothing until the other is on). The new-institute form starts with ATTENDANCE, ADMISSION,
-  NOTICES and DOCUMENTS ticked (`PLATFORM_NEW_INSTITUTE_MODULES`, SS-2a.3); ticking FEES ticks
+  nothing and is not billed until the other is on, SS-2b.10). The new-institute form starts with
+  ATTENDANCE, ADMISSION, NOTICES and DOCUMENTS ticked (`PLATFORM_NEW_INSTITUTE_MODULES`, SS-2a.3); ticking FEES ticks
   ONLINE_PAYMENTS too (`tickNewInstituteModule`), as FEES included online payments before 2a. An institute made before them has no row for them;
   switching one on creates it (`platform_set_module` upserts). The modules cache is
   versioned like the roles cache and bumped after commit, so a request that raced the change
@@ -291,10 +295,31 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
 
 ## Subscriptions and billing (part 3)
 
-- **Plan** (`PUT /platform/institutes/:id/plan`): name, pricing (per active student per month for
-  each module, CORE always on; or a flat monthly price), cycle (monthly or yearly with an optional
-  discount), days to pay (default 10), trial end, and the first month invoiced. Audited on both
-  sides. Changes apply to invoices issued afterwards.
+- **Plan** (`PUT /platform/institutes/:id/plan`; `POST /platform/institutes` takes the same):
+  name, pricing (per active student per month, or a flat monthly price), cycle (monthly or yearly
+  with an optional discount), days to pay (default 10), trial end, and the first month invoiced.
+  Audited on both sides. Changes apply to invoices issued afterwards.
+  - **Prices as rows** (self-serve step 2b, [plans/self-serve-saas.md](plans/self-serve-saas.md)
+    → 4a as built): `modulePrices` has a price for every module, CORE first (`PRICED_MODULES`),
+    whole paisa from ৳0 to ৳10,00,000. They are the institute's
+    `tenant_module_prices` rows (one per module, written by the plan and never by the
+    institute, SS-2b.3); the audit's before and after show them as `module_prices`.
+    `minimumPaisa` is the monthly minimum (`tenant_subscriptions.minimum_paisa`, ৳0: none). Both
+    are required, for a flat plan too (it bills neither, and keeps them for a switch back), and
+    any other field is refused: a tab on the build before step 2b sends `corePaisa`… and gets 400.
+  - **The list** (`/platform/settings`): a list price for every module
+    (`PUT /platform/settings/module-prices {prices}`, only the ones that change, audited as
+    `SETTINGS_MODULE_PRICES` with each module's old and new price; who changed each one and when
+    is shown next to it) and the monthly minimum
+    (`PUT /platform/settings/monthly-minimum {monthlyMinimumPaisa}`, audited as
+    `SETTINGS_MONTHLY_MINIMUM`). Every one starts at ৳0: no price is written in code; the
+    platform admin sets them. The plan form's "Use the list prices"
+    copies the list and the minimum into the form; nothing else reads the list, so changing it
+    never changes an institute's plan or invoice (SS-2b.1, SS-2b.2).
+  - The four price columns of `tenant_subscriptions` from before step 2b (`core_paisa`,
+    `attendance_paisa`, `fees_paisa`, `exams_paisa`) were copied into the institute's rows
+    (`20261228102400_module_prices_copy_existing`) and are neither read nor written any more;
+    they are dropped in a later release.
 - **Activate** (`POST /platform/institutes/:id/activate`, a reason required): TRIAL → ACTIVE. The
   first month invoiced becomes the next month unless the plan already has one (an institute
   without a plan row gets none: set the plan, with its first month, afterwards). Institutes still in
@@ -308,9 +333,19 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   (trial, suspended or archived, no plan, not started, already invoiced, nothing to pay, amount too
   large); one mispriced institute does not stop the others. An institute that may be invoiced is
   locked and re-read while it is checked and invoiced.
-  - **Amounts** (integer paisa): per student = active students now × each enabled module's price
-    (one line per module); flat = the flat price; yearly = 12 × that, minus the discount (a
-    DISCOUNT line). A total of 0 issues nothing.
+  - **Amounts** (integer paisa): per student = active students now × the institute's price of
+    each module that is on (CORE always), one MODULE line per module whose price is above ৳0, in
+    the modules' order (CORE first); if those come to less than the institute's monthly minimum,
+    a MINIMUM line adds the difference (with no active students too: SS-2b.6). A module on while
+    the module it needs is off (`MODULE_NEEDS`: Online payments needs Fees, Admission enquiries
+    needs Admission) does nothing and is not billed, and does not count towards the minimum (the
+    owner, 28 Dec 2026, SS-2b.10; `module_needs()` in the database). The institute page, the plan
+    form and the institute's `/plan` page warn: "<module> is on but needs <required module>; it is
+    not billed and does not work until <required module> is on." Flat = the flat
+    price, no minimum. Yearly = 12 × that, minus the discount (a DISCOUNT line, last). A total of
+    0 issues nothing. Invoices issued before step 2b keep their CORE, ATTENDANCE, FEES and EXAMS
+    lines; an institute that existed before it gets the same amounts on its next invoice, as
+    MODULE lines (its prices were copied, SS-2b.4).
   - **Issue date:** today in the institute's timezone, or a date the admin picks (not in the
     future, at most about a year back) for invoices issued late. Due = issue date + days to pay.
 - **Payments** (`POST /platform/invoices/:id/payments`): cash, bKash or bank, with an optional

@@ -2,6 +2,7 @@
 
 import {
   PLATFORM_MODULES,
+  PRICED_MODULES,
   formatBdPhone,
   formatDate,
   formatTaka,
@@ -38,6 +39,9 @@ const KNOWN_ACTIONS = new Set([
   'PAYMENT_RECORD',
   'INVOICE_VOID',
   'SETTINGS_SMS_COST',
+  // Self-serve step 2b: the list prices and the monthly minimum.
+  'SETTINGS_MODULE_PRICES',
+  'SETTINGS_MONTHLY_MINIMUM',
   // Support tickets and the trial-request inbox (phase 2 item 7b).
   'SUPPORT_REPLY',
   'SUPPORT_STATUS',
@@ -46,6 +50,12 @@ const KNOWN_ACTIONS = new Set([
   'SUPPORT_SCREENSHOT_VIEW',
 ]);
 const MODULES = new Set<string>(PLATFORM_MODULES);
+const PRICED = new Set<string>(PRICED_MODULES);
+const isPrices = (v: unknown): v is Record<string, number> =>
+  typeof v === 'object' &&
+  v !== null &&
+  !Array.isArray(v) &&
+  Object.values(v).every((x) => typeof x === 'number');
 
 const KNOWN_REASONS = new Set(['BAD_CODE', 'CODE_REUSED', 'BAD_BACKUP_CODE', 'TOO_MANY_ATTEMPTS']);
 
@@ -62,7 +72,21 @@ export function AuditList({ entries }: { entries: PlatformAuditEntry[] }) {
       return KNOWN_REASONS.has(reason) ? t(`reason_${reason}`) : t('auditReason', { reason }); // free text, e.g. from the CLI
     }
     if (typeof d['method'] === 'string') return t(`method_${d['method']}`);
-    if (e.action === 'SETTINGS_SMS_COST' && typeof d['to'] === 'number') {
+    if (e.action === 'SETTINGS_MODULE_PRICES' && isPrices(d['to'])) {
+      // {from: {CORE: 0}, to: {CORE: 1200}}: "Core ৳0 → ৳12".
+      const from = isPrices(d['from']) ? d['from'] : {};
+      return Object.entries(d['to'])
+        .map(([m, to]) => {
+          const name = PRICED.has(m) ? tModules(m) : m;
+          const was = typeof from[m] === 'number' ? formatTaka(from[m], locale) : '—';
+          return `${name} ${was} → ${formatTaka(to, locale)}`;
+        })
+        .join(', ');
+    }
+    if (
+      (e.action === 'SETTINGS_SMS_COST' || e.action === 'SETTINGS_MONTHLY_MINIMUM') &&
+      typeof d['to'] === 'number'
+    ) {
       const from = typeof d['from'] === 'number' ? formatTaka(d['from'], locale) : '—';
       return `${from} → ${formatTaka(d['to'], locale)}`;
     }

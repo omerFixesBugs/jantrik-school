@@ -3,6 +3,7 @@ import { findOrCreateUser, withTenant } from '@jantrik/db';
 import {
   addDays,
   toCsv,
+  zeroModulePrices,
   type AttendanceSettings,
   type AuthResponse,
   type ImportPreviewPage,
@@ -40,7 +41,13 @@ describe('platform: institutes', () => {
     instituteTypeKey: 'NCTB_SCHOOL_BN',
     modules: ['ATTENDANCE'],
     owner: { phone: randomPhone(), name: 'Owner Typed', nameBn: 'মালিক' },
-    plan: { planName: 'Standard', pricing: 'PER_STUDENT', corePaisa: 1000, attendancePaisa: 500 },
+    plan: {
+      planName: 'Standard',
+      pricing: 'PER_STUDENT',
+      // Self-serve step 2b (SS-2b.3): a price for every module.
+      modulePrices: { ...zeroModulePrices(), CORE: 1000, ATTENDANCE: 500 },
+      minimumPaisa: 2000,
+    },
     // A month from today: the trial has not ended (a fixed day ends it once that day passes).
     trialEndsOn: addDays(testToday(), 30),
     ...over,
@@ -111,6 +118,7 @@ describe('platform: institutes', () => {
       profiles: await tx.staffProfile.findMany(),
       modules: await tx.tenantModule.findMany({ where: { enabled: true } }),
       plan: await tx.tenantSubscription.findFirst(),
+      prices: await tx.tenantModulePrice.findMany({ orderBy: { moduleKey: 'asc' } }),
       audit: await tx.auditLog.findMany({ where: { entity: 'tenant' } }),
     }));
     expect(inside.tenant.status).toBe('TRIAL');
@@ -126,10 +134,16 @@ describe('platform: institutes', () => {
     expect(inside.plan).toMatchObject({
       planName: 'Standard',
       pricing: 'PER_STUDENT',
-      corePaisa: 1000,
-      attendancePaisa: 500,
+      minimumPaisa: 2000,
       studentLimit: null,
     });
+    // Every module's price, as typed; the old columns are not written (SS-2b.4).
+    expect(Object.fromEntries(inside.prices.map((r) => [r.moduleKey, r.unitPaisa]))).toEqual({
+      ...zeroModulePrices(),
+      CORE: 1000,
+      ATTENDANCE: 500,
+    });
+    expect(inside.plan).toMatchObject({ corePaisa: 0, attendancePaisa: 0 });
     expect(inside.audit).toEqual([
       expect.objectContaining({
         action: 'CREATE',
@@ -337,7 +351,13 @@ describe('platform: institutes', () => {
     const one = await create({ name: `Alpha ${token}` });
     const two = await create({
       name: `Beta ${token}`,
-      plan: { planName: `Gold ${token}`, pricing: 'FLAT', flatPaisa: 500000 },
+      plan: {
+        planName: `Gold ${token}`,
+        pricing: 'FLAT',
+        flatPaisa: 500000,
+        modulePrices: zeroModulePrices(),
+        minimumPaisa: 0,
+      },
     });
     const page = (q: string) =>
       p()

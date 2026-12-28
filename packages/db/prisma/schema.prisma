@@ -937,6 +937,7 @@ model Tenant {
   studentImports      StudentImport[]
   staffProfiles       StaffProfile[]
   subscription        TenantSubscription?
+  modulePrices        TenantModulePrice[]
   onboarding          OnboardingProgress?
   invoices            PlatformInvoice[]
   invoiceLines        PlatformInvoiceLine[]
@@ -3090,6 +3091,7 @@ model PlatformAdmin {
   auditLogs        PlatformAuditLog[]
   payments         PlatformPayment[]
   settingsEdits    PlatformSettings[]
+  priceEdits       PlatformModulePrice[]
   exportsRequested InstituteExport[]
   exitsRequested   TenantExit[]              @relation("TenantExitRequestedBy")
   exitsCancelled   TenantExit[]              @relation("TenantExitCancelledBy")
@@ -3241,11 +3243,15 @@ model TenantSubscription {
   /// NULL: no plan yet (nothing is invoiced).
   planName              String?      @map("plan_name")
   pricing               PlanPricing  @default(PER_STUDENT)
-  /// PER_STUDENT: paisa per active student per month, per enabled module (CORE is always on).
+  /// Before self-serve step 2b: CORE, ATTENDANCE, FEES and EXAMS's prices. Copied into
+  /// `tenant_module_prices` (SS-2b.4); unread and unwritten since, dropped one release later.
   corePaisa             Int          @default(0) @map("core_paisa")
   attendancePaisa       Int          @default(0) @map("attendance_paisa")
   feesPaisa             Int          @default(0) @map("fees_paisa")
   examsPaisa            Int          @default(0) @map("exams_paisa")
+  /// PER_STUDENT: the least a month comes to; below it, a MINIMUM line adds the difference
+  /// (SS-2b.3, SS-2b.6). The prices themselves are `tenant_module_prices`.
+  minimumPaisa          Int          @default(0) @map("minimum_paisa")
   /// FLAT: paisa per month.
   flatPaisa             Int          @default(0) @map("flat_paisa")
   cycle                 BillingCycle @default(MONTHLY)
@@ -3267,6 +3273,24 @@ model TenantSubscription {
 
   @@unique([tenantId, id])
   @@map("tenant_subscriptions")
+}
+
+/// The institute's own price of a module (self-serve step 2b, SS-2b.3): paisa per active student
+/// per month, on its PER_STUDENT invoices while the module is on (CORE always). 0 or no row: free.
+/// Set with the plan by a platform admin; a later change of the list prices never touches it. The
+/// institute may read its own; only the platform functions write. No DELETE for anyone.
+model TenantModulePrice {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  moduleKey ModuleKey @map("module_key")
+  unitPaisa Int       @map("unit_paisa")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, moduleKey])
+  @@map("tenant_module_prices")
 }
 
 /// The new owner's setup wizard (step 8, part 5): one row per institute the platform creates.
@@ -3348,8 +3372,10 @@ enum InvoiceStatus {
   @@map("invoice_status")
 }
 
-/// A line of a platform invoice: a module (per active student), the flat price, or the yearly
-/// discount (a negative amount).
+/// A line of a platform invoice: a module (per active student), the flat price, the monthly
+/// minimum, or the yearly discount (a negative amount). Since self-serve step 2b (SS-2b.5) a
+/// module's line is MODULE with its `module_key`; CORE, ATTENDANCE, FEES and EXAMS stay for the
+/// invoices issued before.
 enum InvoiceLineKind {
   CORE
   ATTENDANCE
@@ -3357,6 +3383,10 @@ enum InvoiceLineKind {
   EXAMS
   FLAT
   DISCOUNT
+  /// One module, per active student (`platform_invoice_lines.module_key` names it).
+  MODULE
+  /// What the modules came to below the institute's monthly minimum.
+  MINIMUM
 
   @@map("invoice_line_kind")
 }
@@ -3404,6 +3434,8 @@ model PlatformInvoiceLine {
   tenantId       String          @map("tenant_id") @db.Uuid
   invoiceId      String          @map("invoice_id") @db.Uuid
   kind           InvoiceLineKind
+  /// MODULE lines only: which module (SS-2b.5).
+  moduleKey      ModuleKey?      @map("module_key")
   /// Per-student lines: the active students counted when the invoice was made.
   activeStudents Int?            @map("active_students")
   unitPaisa      Int             @map("unit_paisa")
@@ -3445,12 +3477,31 @@ model PlatformSettings {
   id                     Int      @id @default(1) @db.SmallInt
   /// What one SMS segment costs Jantrik, copied onto every SMS when it is sent.
   smsCostPerSegmentPaisa Int      @default(30) @map("sms_cost_per_segment_paisa")
+  /// The list's monthly minimum (self-serve step 2b, SS-2b.2): no price is written in code, so 0
+  /// until a platform admin sets it.
+  monthlyMinimumPaisa    Int      @default(0) @map("monthly_minimum_paisa")
   updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   updatedById            String?  @map("updated_by_id") @db.Uuid
 
   updatedBy PlatformAdmin? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
 
   @@map("platform_settings")
+}
+
+/// The list price of a module (self-serve step 2b, SS-2b.1): paisa per active student per month,
+/// one row per `module_key` (CORE included), set on /platform/settings (audited). No price is
+/// written in code: every row starts at 0, and a missing row counts as 0. Global (no tenant_id, no
+/// RLS): only jantrik_platform has rights on it.
+model PlatformModulePrice {
+  moduleKey   ModuleKey @id @map("module_key")
+  unitPaisa   Int       @default(0) @map("unit_paisa")
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// NULL: never changed (the migration's 0).
+  updatedById String?   @map("updated_by_id") @db.Uuid
+
+  updatedBy PlatformAdmin? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("platform_module_prices")
 }
 
 // ───────────────────────────── Fees (module FEES, step 9) ─────────────────────────────
@@ -9758,10 +9809,10 @@ model WebsiteGalleryItem {
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  image     StoredFile @relation("WebsiteGalleryImage", fields: [tenantId, imageFileId, imageFileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
-  createdBy User       @relation("WebsiteGalleryItemCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  updatedBy User       @relation("WebsiteGalleryItemUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  image     StoredFile      @relation("WebsiteGalleryImage", fields: [tenantId, imageFileId, imageFileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User            @relation("WebsiteGalleryItemCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User            @relation("WebsiteGalleryItemUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   /// The people whose photo it is (phase 2a); cleared when the picture is deleted.
   people    WebsitePerson[]
 

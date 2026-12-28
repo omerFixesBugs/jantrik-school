@@ -82,6 +82,7 @@ export function usePlatformError() {
         HAS_PAYMENTS: tBilling('errorHasPayments'),
         BAD_MONTH: tBilling('errorMonth'),
         BAD_RATE: tBilling('errorRate'),
+        BAD_PRICES: t('errorMoney'),
       };
       if (e.code && known[e.code]) return known[e.code]!;
       if (e.status === 400) return t('errorCheckForm');
@@ -106,16 +107,6 @@ export function fieldErrorsOf(e: unknown): Set<string> {
  * formatDate (which formats in Asia/Dhaka).
  */
 export const calendarDate = (d: string): Date => new Date(`${d.slice(0, 10)}T12:00:00Z`);
-
-/** "120.50" (taka, as typed) → 12050 paisa; null when empty or not a number. */
-export function takaToPaisa(value: string): number | null {
-  const v = value.trim();
-  if (!/^\d{1,9}(\.\d{1,2})?$/.test(v)) return null;
-  return Math.round(Number(v) * 100);
-}
-
-export const paisaToTaka = (paisa: number): string =>
-  paisa % 100 === 0 ? String(paisa / 100) : (paisa / 100).toFixed(2);
 
 /** "50" → 50; "" → null (no limit); anything else → undefined (invalid). */
 export function parseLimit(value: string, min: number): number | null | undefined {

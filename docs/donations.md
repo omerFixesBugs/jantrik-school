@@ -13,8 +13,9 @@ dues; a donation comes from anyone and goes into a fund. The two modules share n
 rules are the same as fees ([fees.md](fees.md)): integer paisa, gap-free receipt numbers, void
 instead of edit or delete, idempotent writes, audit, a daily closing.
 
-The module is switched on by the platform and is **free for now** (`UNPRICED_MODULES`, MD-2): it
-is never on an invoice until the S3 billing change ([backlog.md](backlog.md)).
+The module is switched on by the platform. It was free until self-serve step 2b (MD-2); since
+then it has a price in the institute's plan, ৳0 until a platform admin sets one
+([platform.md](platform.md) → Subscriptions and billing).
 
 ## Who does what (MD-15)
 

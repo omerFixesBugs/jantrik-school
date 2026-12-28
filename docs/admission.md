@@ -350,7 +350,7 @@ Enquiries before an application: who asked, about which class, where they heard 
 how far it got, and when to call next. Decisions: [plans/phase2.md](plans/phase2.md) → P2-3.1 to
 P2-3.11. No SMS, no money, no queue. Module `ADMISSION_CRM`: its own key since the owner's
 decision of 20 Dec 2026 ([plans/phase2.md](plans/phase2.md) → Module keys), switched on by the
-platform and free for now; admission itself (cycles, applications, approval, the public form) has
+platform and priced in its plan (step 2b); admission itself (cycles, applications, approval, the public form) has
 its own key, `ADMISSION`, since self-serve step 2a. The CRM needs it too (SS-2a.6): its forms read
 admission's cycles and classes, and converting makes an application, so its routes require both and
 its pages lock on `ADMISSION` while that is off.

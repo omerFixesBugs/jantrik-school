@@ -3,8 +3,8 @@
 **In scope:** the owner approved transport on 20 Dec 2026 (CLAUDE.md, #172).
 
 Module `TRANSPORT`: its own key since the owner's decision of 20 Dec 2026
-([plans/phase2.md](plans/phase2.md) → Module keys, P2-MK.5), switched on by the platform and free
-for now. Plan and decisions P2-5.1 to P2-5.9: [plans/phase2.md](plans/phase2.md) → "Item 5.
+([plans/phase2.md](plans/phase2.md) → Module keys, P2-MK.5), switched on by the platform and
+priced in its plan. Plan and decisions P2-5.1 to P2-5.9: [plans/phase2.md](plans/phase2.md) → "Item 5.
 Transport". API:
 [`apps/api/src/transport`](../apps/api/src/transport). Web:
 [`apps/web/src/app/(app)/transport`](<../apps/web/src/app/(app)/transport>) and

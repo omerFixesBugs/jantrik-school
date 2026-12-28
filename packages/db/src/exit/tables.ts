@@ -694,8 +694,21 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
 
   // ── Jantrik's accounts of the institute ──
   tenant_subscriptions: accounts,
+  // Self-serve step 2b (SS-2b.3): the institute's own price of each module, part of its plan.
+  tenant_module_prices: {
+    class: 'JANTRIK_ACCOUNTS',
+    reviewed: {
+      module_key: 'which module the price is for (CORE, ATTENDANCE…)',
+    },
+  },
   platform_invoices: accounts,
-  platform_invoice_lines: accounts,
+  platform_invoice_lines: {
+    class: 'JANTRIK_ACCOUNTS',
+    reviewed: {
+      // Self-serve step 2b (SS-2b.5): a MODULE line's module.
+      module_key: 'which module a line bills (CORE, ATTENDANCE…)',
+    },
+  },
   platform_payments: accounts,
 
   // ── People (global) ──
@@ -729,6 +742,8 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   platform_sessions: jantrik,
   platform_audit_logs: jantrik,
   platform_settings: jantrik,
+  // Self-serve step 2b (SS-2b.1): Jantrik's list price of each module.
+  platform_module_prices: jantrik,
   platform_sms_logs: jantrik,
   app_context_key: jantrik,
   _prisma_migrations: jantrik,

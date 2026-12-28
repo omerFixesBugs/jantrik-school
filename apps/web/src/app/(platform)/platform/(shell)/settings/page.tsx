@@ -1,20 +1,32 @@
 'use client';
 
-import { formatDate, formatTime, type PlatformSettings } from '@jantrik/shared';
+import { formatDate, formatTime, type PlatformSettings, type PricedModule } from '@jantrik/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { SectionCard } from '@/components/form-kit';
-import { paisaToTaka, takaToPaisa, usePlatformError } from '@/components/platform/institute-kit';
-import { MoneyField } from '@/components/platform/plan-fields';
+import { usePlatformError } from '@/components/platform/institute-kit';
+import { MoneyField, TakaInput } from '@/components/platform/plan-fields';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import {
+  listPriceChanges,
+  listPriceInputs,
+  listPricesLoaded,
+  paisaToTaka,
+  priceOf,
+  takaToPaisa,
+} from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
 
-/** Platform settings: what one SMS segment costs Jantrik (audited). */
+/**
+ * Platform settings (every change audited): the list price of every module and the monthly
+ * minimum (self-serve step 2b: a plan starts from them, a change never touches a plan), and what
+ * one SMS segment costs Jantrik.
+ */
 export default function PlatformSettingsPage() {
   const t = useTranslations('platformSettings');
   const explain = usePlatformError();
@@ -35,33 +47,198 @@ export default function PlatformSettingsPage() {
           <AlertDescription>{explain(q.error)}</AlertDescription>
         </Alert>
       ) : (
-        <SmsCost settings={q.data} />
+        <>
+          <ModulePrices settings={q.data} />
+          <MonthlyMinimum settings={q.data} />
+          <SmsCost settings={q.data} />
+        </>
       )}
     </div>
   );
 }
 
-function SmsCost({ settings }: { settings: PlatformSettings }) {
+/** "Last changed by …, 28 Dec 2026 · 4:05 pm", or "Not changed yet." */
+function useChangedLine() {
   const t = useTranslations('platformSettings');
   const locale = useLocale() as Locale;
+  return (by: string | null, at: string | null) => {
+    if (!by || !at) return t('notChangedYet');
+    const d = new Date(at);
+    return t('updatedBy', {
+      name: by,
+      date: `${formatDate(d, locale, 'medium')} · ${formatTime(d, locale)}`,
+    });
+  };
+}
+
+/**
+ * Saves a settings change and puts the answer in the page's query; `saved` resets the form's
+ * inputs from the answer (another admin's change made meanwhile shows then).
+ */
+function useSettingsSave<T>(
+  path: string,
+  body: (value: T) => unknown,
+  message: string,
+  saved?: (next: PlatformSettings) => void,
+) {
   const explain = usePlatformError();
   const queryClient = useQueryClient();
-  const [value, setValue] = useState(paisaToTaka(settings.smsCostPerSegmentPaisa));
-  const [invalid, setInvalid] = useState(false);
-  const save = useMutation({
-    mutationFn: (paisa: number) =>
-      platformApi<PlatformSettings>('/platform/settings', {
-        method: 'PUT',
-        json: { smsCostPerSegmentPaisa: paisa },
-      }),
+  return useMutation({
+    mutationFn: (value: T) =>
+      platformApi<PlatformSettings>(path, { method: 'PUT', json: body(value) }),
     onSuccess: (next) => {
       queryClient.setQueryData(['platform-settings'], next);
-      void queryClient.invalidateQueries({ queryKey: ['platform-usage'] });
-      toast.success(t('saved'));
+      saved?.(next);
+      toast.success(message);
     },
     onError: (e) => toast.error(explain(e)),
   });
-  const updated = new Date(settings.updatedAt);
+}
+
+function ModulePrices({ settings }: { settings: PlatformSettings }) {
+  const t = useTranslations('platformSettings');
+  const tModules = useTranslations('platformInstitutes.modules');
+  const changedLine = useChangedLine();
+  // The inputs and the prices they were loaded with: a save sends only what differs from these,
+  // never from the page's latest list (another admin's change would be sent back), and resets
+  // both from the answer (review round 1 of #209).
+  const [values, setValues] = useState(() => listPriceInputs(settings.modulePrices));
+  const [loaded, setLoaded] = useState(() => listPricesLoaded(settings.modulePrices));
+  const [invalid, setInvalid] = useState<Set<PricedModule>>(new Set());
+  const save = useSettingsSave(
+    '/platform/settings/module-prices',
+    (prices: Partial<Record<PricedModule, number>>) => ({ prices }),
+    t('pricesSaved'),
+    (next) => {
+      setValues(listPriceInputs(next.modulePrices));
+      setLoaded(listPricesLoaded(next.modulePrices));
+    },
+  );
+  return (
+    <SectionCard id="settings-module-prices" title={t('pricesTitle')} hint={t('pricesHint')}>
+      <form
+        className="flex flex-col gap-3"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          const { changed, invalid: bad } = listPriceChanges(loaded, values);
+          setInvalid(new Set(bad));
+          if (bad.length > 0) return;
+          // Only the prices that changed are sent (and audited).
+          if (Object.keys(changed).length === 0) toast.info(t('noChanges'));
+          else save.mutate(changed);
+        }}
+      >
+        <ul className="flex flex-col divide-y rounded-lg border" data-testid="module-price-list">
+          {settings.modulePrices.map((p) => {
+            const id = `list-price-${p.module}`;
+            const wrong = invalid.has(p.module);
+            return (
+              <li
+                key={p.module}
+                className="flex items-start justify-between gap-3 px-3 py-2.5"
+                data-testid={`module-price-${p.module}`}
+              >
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <label htmlFor={id} className="font-medium">
+                    {tModules(p.module)}
+                  </label>
+                  <span className="text-muted-foreground text-sm">
+                    {changedLine(p.updatedBy, p.updatedAt)}
+                  </span>
+                  {wrong && (
+                    <span id={`${id}-error`} className="text-destructive text-sm" role="alert">
+                      {t('errorPrice')}
+                    </span>
+                  )}
+                </div>
+                <div className="w-32 shrink-0">
+                  <TakaInput
+                    id={id}
+                    value={values[p.module] ?? ''}
+                    onChange={(v) => setValues({ ...values, [p.module]: v })}
+                    invalid={wrong}
+                    describedBy={[wrong ? `${id}-error` : null]}
+                  />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <Button
+          type="submit"
+          className="w-fit"
+          disabled={save.isPending}
+          data-testid="save-module-prices"
+        >
+          {t('savePrices')}
+        </Button>
+      </form>
+    </SectionCard>
+  );
+}
+
+function MonthlyMinimum({ settings }: { settings: PlatformSettings }) {
+  const t = useTranslations('platformSettings');
+  const changedLine = useChangedLine();
+  const [value, setValue] = useState(paisaToTaka(settings.monthlyMinimumPaisa));
+  const [invalid, setInvalid] = useState(false);
+  const save = useSettingsSave(
+    '/platform/settings/monthly-minimum',
+    (paisa: number) => ({ monthlyMinimumPaisa: paisa }),
+    t('minimumSaved'),
+    (next) => setValue(paisaToTaka(next.monthlyMinimumPaisa)),
+  );
+  return (
+    <SectionCard id="settings-minimum" title={t('minimumTitle')} hint={t('minimumHint')}>
+      <form
+        className="flex flex-col gap-3 sm:max-w-sm"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          const paisa = priceOf(value);
+          setInvalid(paisa === null);
+          if (paisa !== null) save.mutate(paisa);
+        }}
+      >
+        <MoneyField
+          id="monthly-minimum"
+          label={t('minimum')}
+          value={value}
+          onChange={setValue}
+          error={invalid ? t('errorPrice') : null}
+          testId="monthly-minimum"
+        />
+        <Button
+          type="submit"
+          className="w-fit"
+          disabled={save.isPending}
+          data-testid="save-minimum"
+        >
+          {t('save')}
+        </Button>
+      </form>
+      {/* The settings row has one "last changed": the SMS cost's or the minimum's. */}
+      <p className="text-muted-foreground text-sm" data-testid="minimum-updated">
+        {settings.updatedBy
+          ? `${changedLine(settings.updatedBy, settings.updatedAt)} ${t('updatedShared')}`
+          : t('notChangedYet')}
+      </p>
+    </SectionCard>
+  );
+}
+
+function SmsCost({ settings }: { settings: PlatformSettings }) {
+  const t = useTranslations('platformSettings');
+  const changedLine = useChangedLine();
+  const queryClient = useQueryClient();
+  const [value, setValue] = useState(paisaToTaka(settings.smsCostPerSegmentPaisa));
+  const [invalid, setInvalid] = useState(false);
+  const save = useSettingsSave(
+    '/platform/settings',
+    (paisa: number) => ({ smsCostPerSegmentPaisa: paisa }),
+    t('saved'),
+  );
   return (
     <SectionCard id="settings-sms-cost" title={t('smsCostTitle')} hint={t('smsCostHint')}>
       <form
@@ -71,7 +248,11 @@ function SmsCost({ settings }: { settings: PlatformSettings }) {
           const paisa = takaToPaisa(value);
           const ok = paisa !== null && paisa <= 10_000;
           setInvalid(!ok);
-          if (ok) save.mutate(paisa!);
+          if (ok) {
+            save.mutate(paisa!, {
+              onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['platform-usage'] }),
+            });
+          }
         }}
       >
         <MoneyField
@@ -93,10 +274,7 @@ function SmsCost({ settings }: { settings: PlatformSettings }) {
       </form>
       <p className="text-muted-foreground text-sm" data-testid="settings-updated">
         {settings.updatedBy
-          ? t('updatedBy', {
-              name: settings.updatedBy,
-              date: `${formatDate(updated, locale, 'medium')} · ${formatTime(updated, locale)}`,
-            })
+          ? `${changedLine(settings.updatedBy, settings.updatedAt)} ${t('updatedShared')}`
           : t('updatedDefault')}
       </p>
     </SectionCard>

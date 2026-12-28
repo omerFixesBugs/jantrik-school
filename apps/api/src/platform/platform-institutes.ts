@@ -200,7 +200,7 @@ export class PlatformInstitutesService {
     };
     await this.db.tx.$executeRaw`
       SELECT platform_register_institute(${tenantId}::uuid, ${p.planName}, ${p.pricing},
-        ${p.corePaisa}::int, ${p.attendancePaisa}::int, ${p.feesPaisa}::int, ${p.examsPaisa}::int,
+        ${JSON.stringify(p.modulePrices)}::jsonb, ${p.minimumPaisa}::int,
         ${p.flatPaisa}::int, ${p.cycle}, ${p.yearlyDiscountPercent}::int, ${p.dueDays}::int,
         ${input.trialEndsOn}::date, ${input.limits.studentLimit}::int,
         ${input.limits.smsDailyCap}::int, ${JSON.stringify(details)}::jsonb, ${ip})`.catch(
@@ -312,12 +312,15 @@ export class PlatformInstitutesService {
     return this.detail(id);
   }
 
-  /** The plan (pricing, cycle, trial end, first month invoiced); limits are separate. */
+  /**
+   * The plan (pricing: a price for every module and the monthly minimum, or a flat price; cycle,
+   * trial end, first month invoiced); limits are separate.
+   */
   async setPlan(id: string, plan: z.output<typeof platformSetPlanSchema>, ip: string) {
     await this.db.tx.$executeRaw`
       SELECT platform_set_plan(${id}::uuid, ${plan.planName}, ${plan.pricing},
-        ${plan.corePaisa}::int, ${plan.attendancePaisa}::int, ${plan.feesPaisa}::int,
-        ${plan.examsPaisa}::int, ${plan.flatPaisa}::int, ${plan.cycle},
+        ${JSON.stringify(plan.modulePrices)}::jsonb, ${plan.minimumPaisa}::int,
+        ${plan.flatPaisa}::int, ${plan.cycle},
         ${plan.yearlyDiscountPercent}::int, ${plan.dueDays}::int, ${plan.trialEndsOn}::date,
         ${plan.billingStartsOn}::date, ${ip})`.catch(platformDbError);
     return this.detail(id);
