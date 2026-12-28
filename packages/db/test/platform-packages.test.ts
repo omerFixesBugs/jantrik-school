@@ -217,7 +217,7 @@ describe('platform packages', () => {
       [{ upToStudents: null }], // no price
       [{ pricePaisa: 100 }], // the open band's count left out
       [{ upToStudents: null, pricePaisa: 100, extra: 1 }], // an unknown key
-      Array.from({ length: 20 }, (_, i) => ({ upToStudents: i + 1, pricePaisa: 1 })).concat([open]), // 21 bands
+      [...Array.from({ length: 20 }, (_, i) => ({ upToStudents: i + 1, pricePaisa: 1 })), open], // 21 bands
       { upToStudents: null, pricePaisa: 0 }, // not a list
     ]) {
       await expect(rolledBack((tx) => create(tx, { bands }))).rejects.toThrow(
@@ -227,10 +227,10 @@ describe('platform packages', () => {
     // 20 bands are fine.
     await rolledBack((tx) =>
       create(tx, {
-        bands: Array.from({ length: 19 }, (_, i) => ({
-          upToStudents: i + 1,
-          pricePaisa: 1,
-        })).concat([open]),
+        bands: [
+          ...Array.from({ length: 19 }, (_, i) => ({ upToStudents: i + 1, pricePaisa: 1 })),
+          open,
+        ],
       }),
     );
   });
