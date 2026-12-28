@@ -46,6 +46,17 @@ export default function PlanPage() {
   );
 }
 
+/** The institute's package while it pays by one (GET /plan/package), else null. */
+function usePlanPackage(): PlanPackageView['package'] {
+  const { client, session } = useAuth();
+  const q = useQuery({
+    queryKey: ['plan-package', session?.tenant?.id],
+    queryFn: () => client.api<PlanPackageView>('/plan/package'),
+    enabled: Boolean(session?.tenant),
+  });
+  return q.data?.package ?? null;
+}
+
 /**
  * The institute's package while it pays by one (self-serve step 2c, SS-2c.8): its name and the
  * modules it includes, read only, as Jantrik set them on the plan. Nothing while it has none.
@@ -54,13 +65,7 @@ function PackageCard() {
   const t = useTranslations('plan');
   const locale = useLocale() as Locale;
   const moduleName = useModuleName();
-  const { client, session } = useAuth();
-  const q = useQuery({
-    queryKey: ['plan-package', session?.tenant?.id],
-    queryFn: () => client.api<PlanPackageView>('/plan/package'),
-    enabled: Boolean(session?.tenant),
-  });
-  const pkg = q.data?.package;
+  const pkg = usePlanPackage();
   if (!pkg) return null;
   return (
     <SectionCard id="plan-package" title={t('packageTitle')} hint={t('packageHint')}>
@@ -83,6 +88,7 @@ function ModulesCard({ context }: { context: MeContext }) {
   const t = useTranslations('plan');
   const tModules = useTranslations('modules');
   const moduleName = useModuleName();
+  const pkg = usePlanPackage();
   const owner = context.roles.includes('OWNER');
   const on = LOCKABLE_MODULES.filter((m) => context.modules.includes(m));
   const off = LOCKABLE_MODULES.filter((m) => !context.modules.includes(m));
@@ -92,8 +98,13 @@ function ModulesCard({ context }: { context: MeContext }) {
       title={t('modulesTitle')}
       hint={owner ? t('modulesHintOwner') : t('modulesHintAdmin')}
     >
-      {/* A module on without the module it needs does nothing and is not billed (SS-2b.10). */}
-      <ModuleNeedsWarning enabled={context.modules} name={moduleName} />
+      {/* A module on without the module it needs does nothing and is not billed (SS-2b.10); one
+          inside the package is paid for by it, and only does nothing. */}
+      <ModuleNeedsWarning
+        enabled={context.modules}
+        inPackage={pkg ? ['CORE', ...pkg.modules] : undefined}
+        name={moduleName}
+      />
       <ul className="flex flex-col divide-y rounded-lg border" data-testid="module-list">
         <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3">
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">

@@ -386,7 +386,9 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     with the package's name and the band; plus a MODULE line per module that is on, not in the
     package and priced above ৳0, skipping one whose required module is off (a required module in
     the package counts as on only if it is on). No minimum. A ৳0 band's line is written, and a
-    total of 0 issues nothing (free). Yearly = 12 × that, minus the discount (a DISCOUNT line,
+    total of 0 issues nothing (free). A module inside the package whose required module is off is
+    paid for by the package: its warning says only "<module> needs <required module>; it does not
+    work until <required module> is on." Yearly = 12 × that, minus the discount (a DISCOUNT line,
     last). A total of 0 issues nothing. Invoices issued before step 2b keep their CORE, ATTENDANCE, FEES and EXAMS
     lines; an institute that existed before it gets the same amounts on its next invoice, as
     MODULE lines (its prices were copied, SS-2b.4).

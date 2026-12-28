@@ -463,6 +463,7 @@
     "askOwner": "Only the institute's owner can ask Jantrik for it. Please let them know.",
     "seeAll": "See all modules",
     "notBilledNeeds": "{module} is on but needs {needs}; it is not billed and does not work until {needs} is on.",
+    "needsInPackage": "{module} needs {needs}; it does not work until {needs} is on.",
     "name": {
       "ADMISSION_CRM": "Admission enquiries (CRM)",
       "NOTICES": "Notices and SMS broadcasts",

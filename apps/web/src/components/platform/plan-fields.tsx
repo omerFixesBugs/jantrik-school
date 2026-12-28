@@ -262,8 +262,11 @@ export function PlanFields({
           error={err('plan.flatPaisa', t('errorMoney'))}
         />
       )}
-      {/* A module on without the module it needs is not billed (the owner, 28 Dec 2026). */}
-      {modules && <ModuleNeedsWarning enabled={modules} name={(m) => tModules(m)} />}
+      {/* A module on without the module it needs is not billed (the owner, 28 Dec 2026); one
+          inside the package is paid for by the package, and only does not work. */}
+      {modules && (
+        <ModuleNeedsWarning enabled={modules} inPackage={inPackage} name={(m) => tModules(m)} />
+      )}
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-sm font-medium">{t('cycle')}</legend>
         <div className="flex flex-wrap gap-2">

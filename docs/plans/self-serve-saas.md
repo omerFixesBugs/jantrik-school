@@ -661,7 +661,11 @@ own.
     wait for each other); an edit or move takes only package rows and waits for no institute.
 - **SS-2c.5 Modules and the package.** Default: setting a package switches no module on or off
   (step 5 will). The institute page's plan card and the plan form say "<module>: included in the
-  package but off" for each package module that is off.
+  package but off" for each package module that is off. A module inside the package that is on
+  while its required module is off is paid for by the package's price, so SS-2b.10's warning
+  says only "<module> needs <required module>; it does not work until <required module> is on."
+  for it (in bn and en; the review of 2c); a module billed on its own keeps the owner's words. On
+  the institute page, the plan form and `/plan`.
 - **SS-2c.6 The billing SQL.** Default: `platform_generate_invoices` from 2b's definition; only the
   `PACKAGE` pricing is added:
   - the band from the active students counted when the invoice is made (as the MODULE lines'):

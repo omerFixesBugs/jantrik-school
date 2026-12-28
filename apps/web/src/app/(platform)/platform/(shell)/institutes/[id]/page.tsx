@@ -578,8 +578,17 @@ function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
     </Button>
   );
   const dialog = editing && <PlanDialog d={d} onClose={() => setEditing(false)} />;
-  // A module on without the module it needs is not billed (the owner, 28 Dec 2026, SS-2b.10).
-  const notBilled = <ModuleNeedsWarning enabled={enabledModules(d)} name={(m) => tModules(m)} />;
+  // A module on without the module it needs is not billed (the owner, 28 Dec 2026, SS-2b.10);
+  // one inside the plan's package (CORE among them) is paid for by it, and only does not work.
+  const notBilled = (
+    <ModuleNeedsWarning
+      enabled={enabledModules(d)}
+      inPackage={
+        s?.pricing === 'PACKAGE' && s.package ? ['CORE', ...s.package.modules] : undefined
+      }
+      name={(m) => tModules(m)}
+    />
+  );
   if (!s || !s.planName) {
     return (
       <SectionCard id="institute-plan" title={t('planTitle')} actions={edit}>
