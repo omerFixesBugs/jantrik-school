@@ -204,7 +204,9 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
    - the institute type (from `institute_types`, the launch types);
    - a link name, suggested from the name (reserved and taken names are refused, as today);
    - **the modules (SS-17):**
-     - CORE is always on, and the type's starting set is ticked;
+     - CORE is always on, and the type's starting set is ticked: Attendance, Fees, Exams, Notices
+       and Documents for every type, plus Hifz, Donations and Boarding for a Qawmi madrasa.
+       Admission and Online payments start unticked (the owner's decision of 28 Dec 2026);
      - each module has a line on what it does and its price per student a month (the list prices
        of 4a; packages too, when any are on sale);
    - roughly how many students (optional): for sales, and for the estimate "about ৳… a month after
@@ -394,7 +396,8 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
 - **SS-2a.3 New institutes on `/platform/institutes/new`.** Default: admission, notices and
   documents are ticked, as they were part of CORE until now. Online payments comes with Fees:
   ticking Fees ticks it too (after the review: ticked alone, the untouched form warned that it
-  needs Fees). Self-serve sign-up (step 6) has its own starting sets.
+  needs Fees). Self-serve sign-up (step 6) has its own starting sets (SS-17): Notices and
+  Documents ticked for every type, Admission and Online payments unticked.
 - **SS-2a.4 Public routes.** Default:
   - With `ADMISSION` off, the apply form answers as a closed admission does: no cycle on the form,
     and a code or a submission gets `ADMISSION_CLOSED`. `admission_public_form` leaves the cycles
@@ -440,6 +443,40 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
 - **SS-2a.9 Names.** Default: Admission, Documents as in the sidebar; "Notices and SMS broadcasts"
   and "Online payments" have names of their own (one module has two sidebar items; the other has
   none), the same on `/plan`, the locked page and the platform.
+
+**The owner's decisions on 2a (28 Dec 2026),** after #208 was merged:
+
+1. **The CRM needs ADMISSION:** kept as built (SS-2a.6).
+2. **Marksheets need EXAMS only, not DOCUMENTS.** DOCUMENTS covers certificates, testimonials,
+   TCs and ID cards. A small follow-up builds it (Tier B: no migration, no auth, no money), with
+   these defaults:
+   - **MK-1 The issue route needs EXAMS only.** Default:
+     `POST /exams/:id/classes/:examClassId/marksheets` is `@RequireModule('EXAMS')`, still
+     OWNER and ADMIN.
+   - **MK-2 The designs, read under exams.** Default: `GET /exams/marksheet-designs` (EXAMS,
+     OWNER and ADMIN, read only), on the same controller. It returns the live MARKSHEET
+     templates on A4 portrait, in the order the page showed them (the default first), through
+     `TemplatesService.list`.
+   - **MK-3 The standard design when there is none.** Default: `templateId` is optional. Left
+     out, the issue uses the default MARKSHEET design if it fits, else the first that fits. With
+     none, it first saves the standard preset (`marksheet-header-<the institute's language>`) as
+     the institute's design, through the templates' own create (version 1, the audit and the
+     throttle as usual), makes it the default, then issues with it. A per-institute advisory
+     lock, taken before looking, keeps two issues at once from saving two designs. A given
+     `templateId` works as before.
+   - **MK-4 Web.** Default:
+     - the marksheet page needs EXAMS only and reads the designs from MK-2; with designs, the
+       picker shows as before;
+     - with none, a hint replaces the "no design" alert: the marksheets print with the standard
+       header and footer, and the design can be changed under Documents (the link only with
+       DOCUMENTS on); Issue sends no `templateId`;
+     - the results page shows the marksheet links with EXAMS alone.
+   - **MK-5 What stays DOCUMENTS.** Default: editing designs (`/documents/templates`) and the
+     register (its list, revoke and reissue). The public verification (`/v/<code>`) keeps
+     working. With DOCUMENTS off, "replace" on the issue page is how a marksheet is issued again.
+3. **The sign-up starting sets (SS-17):** every type ticks Attendance, Fees, Exams, Notices and
+   Documents; a Qawmi madrasa also Hifz, Donations and Boarding. Admission and Online payments
+   stay unticked. This is the plan only: sign-up (step 6) is not built.
 
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 
@@ -538,25 +575,25 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
 default proposed on 28 Dec 2026 that waits for the owner's answer; the owner accepted all four
 the same day.
 
-| #     | Decision                        | Settled                                                                                                                                                                                                        | By            |
-| ----- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| SS-1  | Demo server                     | Its own 4 GB server, running the released version                                                                                                                                                              | default       |
-| SS-2  | Demo access                     | Open, with no password: nightly reset and the demo locks                                                                                                                                                       | default       |
-| SS-3  | Guardians on the demo           | The demo inbox, for the seeded phones only                                                                                                                                                                     | default       |
-| SS-4  | The platform area on the demo   | Off (the team uses staging for it)                                                                                                                                                                             | default       |
-| SS-5  | Sign-up at launch               | `OPEN` with caps (3 per address a day, 30 a day in total, the rest to approval)                                                                                                                                | default       |
-| SS-6  | Trials per phone                | One, ever (a platform admin can grant another)                                                                                                                                                                 | default       |
-| SS-7  | Trial length                    | 15 days (a setting from 7 to 60)                                                                                                                                                                               | owner, 28 Dec |
-| SS-8  | SMS during the trial            | 30 a day (the existing ceiling)                                                                                                                                                                                | default       |
-| SS-9  | Read-only after a lapse         | Automatic, by the system actor (`TRIAL_LAPSED`, `UNPAID` exits); never deleted automatically; paying lifts it at once                                                                                          | owner         |
-| SS-10 | The export window after a lapse | 30 days after a trial, 60 for a paying customer; deletion stays manual (X-F)                                                                                                                                   | default       |
-| SS-11 | The pricing model               | Both: per-student-per-module rates with a monthly minimum, and packages (bundles of modules) priced by student-count band; real prices set later                                                               | owner         |
-| SS-12 | Where prices are stored         | Rows (list prices copied to the institute when it subscribes)                                                                                                                                                  | owner         |
-| SS-13 | The first invoice               | The rest of the month the trial ends in, by days, then the 1st of each month                                                                                                                                   | owner, 28 Dec |
-| SS-14 | Changing modules                | Add now (billed from the next invoice); remove now, with no refund                                                                                                                                             | default       |
-| SS-15 | Institutes the platform created | Keep today's rules (decision 6; no automatic read-only)                                                                                                                                                        | default       |
-| SS-16 | Grace after the due date        | 15 days with reminders, then read-only (a bKash claim waiting adds 3 days)                                                                                                                                     | owner         |
-| SS-17 | Modules at sign-up              | Picked by the person signing up. CORE always on; the type ticks a starting set, a platform setting (default: Attendance, Fees and Exams for every type, plus Hifz, Donations and Boarding for a Qawmi madrasa) | owner, 28 Dec |
-| SS-18 | Modules during the trial        | Only the picked ones are on; the owner switches any module on or off on `/plan`, free, until the trial ends                                                                                                    | owner, 28 Dec |
-| SS-19 | Billing cycle for self-serve    | Monthly only; yearly stays for plans a platform admin sets                                                                                                                                                     | owner, 28 Dec |
-| SS-20 | Where sign-up starts            | A "Start free trial" button on Jantrik's website opens `/start` on the app host; the link can carry the type (`/start?type=…`)                                                                                 | owner, 28 Dec |
+| #     | Decision                        | Settled                                                                                                                                                                                                                                                                    | By            |
+| ----- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| SS-1  | Demo server                     | Its own 4 GB server, running the released version                                                                                                                                                                                                                          | default       |
+| SS-2  | Demo access                     | Open, with no password: nightly reset and the demo locks                                                                                                                                                                                                                   | default       |
+| SS-3  | Guardians on the demo           | The demo inbox, for the seeded phones only                                                                                                                                                                                                                                 | default       |
+| SS-4  | The platform area on the demo   | Off (the team uses staging for it)                                                                                                                                                                                                                                         | default       |
+| SS-5  | Sign-up at launch               | `OPEN` with caps (3 per address a day, 30 a day in total, the rest to approval)                                                                                                                                                                                            | default       |
+| SS-6  | Trials per phone                | One, ever (a platform admin can grant another)                                                                                                                                                                                                                             | default       |
+| SS-7  | Trial length                    | 15 days (a setting from 7 to 60)                                                                                                                                                                                                                                           | owner, 28 Dec |
+| SS-8  | SMS during the trial            | 30 a day (the existing ceiling)                                                                                                                                                                                                                                            | default       |
+| SS-9  | Read-only after a lapse         | Automatic, by the system actor (`TRIAL_LAPSED`, `UNPAID` exits); never deleted automatically; paying lifts it at once                                                                                                                                                      | owner         |
+| SS-10 | The export window after a lapse | 30 days after a trial, 60 for a paying customer; deletion stays manual (X-F)                                                                                                                                                                                               | default       |
+| SS-11 | The pricing model               | Both: per-student-per-module rates with a monthly minimum, and packages (bundles of modules) priced by student-count band; real prices set later                                                                                                                           | owner         |
+| SS-12 | Where prices are stored         | Rows (list prices copied to the institute when it subscribes)                                                                                                                                                                                                              | owner         |
+| SS-13 | The first invoice               | The rest of the month the trial ends in, by days, then the 1st of each month                                                                                                                                                                                               | owner, 28 Dec |
+| SS-14 | Changing modules                | Add now (billed from the next invoice); remove now, with no refund                                                                                                                                                                                                         | default       |
+| SS-15 | Institutes the platform created | Keep today's rules (decision 6; no automatic read-only)                                                                                                                                                                                                                    | default       |
+| SS-16 | Grace after the due date        | 15 days with reminders, then read-only (a bKash claim waiting adds 3 days)                                                                                                                                                                                                 | owner         |
+| SS-17 | Modules at sign-up              | Picked by the person signing up. CORE always on; the type ticks a starting set, a platform setting (default: Attendance, Fees, Exams, Notices and Documents for every type, plus Hifz, Donations and Boarding for a Qawmi madrasa; Admission and Online payments unticked) | owner, 28 Dec |
+| SS-18 | Modules during the trial        | Only the picked ones are on; the owner switches any module on or off on `/plan`, free, until the trial ends                                                                                                                                                                | owner, 28 Dec |
+| SS-19 | Billing cycle for self-serve    | Monthly only; yearly stays for plans a platform admin sets                                                                                                                                                                                                                 | owner, 28 Dec |
+| SS-20 | Where sign-up starts            | A "Start free trial" button on Jantrik's website opens `/start` on the app host; the link can carry the type (`/start?type=…`)                                                                                                                                             | owner, 28 Dec |
