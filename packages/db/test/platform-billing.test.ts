@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  MODULE_NEEDS,
   PLATFORM_MODULES,
   PRICED_MODULES,
   addMonths,
@@ -81,6 +82,11 @@ describe('platform billing', () => {
         ${p.flat ?? 0}::int, ${p.cycle ?? 'MONTHLY'}, ${p.discount ?? 0}::int,
         ${p.dueDays ?? 10}::int, NULL,
         ${p.billingStartsOn === undefined ? month(-12) : p.billingStartsOn}::date, '127.0.0.1')`,
+    );
+  const setModule = (tenantId: string, module: ModuleKey, enabled: boolean) =>
+    asPlatform(
+      (tx) =>
+        tx.$queryRaw`SELECT platform_set_module(${tenantId}::uuid, ${module}, ${enabled}, NULL)`,
     );
   const generate = (m: string, issuedOn: string | null = null) =>
     asPlatform(async (tx) => {
@@ -227,6 +233,78 @@ describe('platform billing', () => {
       billed.map((m) => ['MODULE', m, prices[m], PRICED_MODULES.indexOf(m)]),
     );
     expect(inv!.totalPaisa).toBe(billed.reduce((sum, m) => sum + prices[m], 0));
+  });
+
+  // The owner, 28 Dec 2026 (SS-2b.10): "a module whose required module is off is NOT billed (e.g.
+  // Online payments without Fees costs nothing)". The map is MODULE_NEEDS.
+  it('ONLINE_PAYMENTS on and priced is not billed while FEES is off; it is once FEES is on', async () => {
+    const t = await school({ modules: ['ONLINE_PAYMENTS'], students: 2 });
+    await setPlan(t.id, { attendance: 0, fees: 300, prices: { ONLINE_PAYMENTS: 200 } });
+    await generate(month(-3));
+    await setModule(t.id, 'FEES', true);
+    await generate(month(-2));
+    const [off, on] = await invoicesOf(t.id);
+    expect(off!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([['CORE', 2000]]);
+    expect(off!.totalPaisa).toBe(2000);
+    expect(on!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([
+      ['CORE', 2000],
+      ['FEES', 600],
+      ['ONLINE_PAYMENTS', 400],
+    ]);
+    expect(on!.totalPaisa).toBe(3000);
+  });
+
+  it('ADMISSION_CRM on and priced is not billed while ADMISSION is off; it is once ADMISSION is on', async () => {
+    const t = await school({ modules: ['ADMISSION_CRM'], students: 1 });
+    await setPlan(t.id, { attendance: 0, fees: 0, prices: { ADMISSION_CRM: 150, ADMISSION: 100 } });
+    await generate(month(-3));
+    await setModule(t.id, 'ADMISSION', true);
+    await generate(month(-2));
+    const [off, on] = await invoicesOf(t.id);
+    expect(off!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([['CORE', 1000]]);
+    // In module_key's order: ADMISSION_CRM comes before ADMISSION.
+    expect(on!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([
+      ['CORE', 1000],
+      ['ADMISSION_CRM', 150],
+      ['ADMISSION', 100],
+    ]);
+  });
+
+  it('the minimum is compared with the modules billed: an unbilled module does not count', async () => {
+    // 1 student: CORE ৳10, and ONLINE_PAYMENTS ৳50 on without FEES (not billed). Against a ৳30
+    // minimum the month comes to ৳10, so a MINIMUM line adds ৳20 (with ONLINE_PAYMENTS counted it
+    // would have had none).
+    const t = await school({ modules: ['ONLINE_PAYMENTS'], students: 1 });
+    await setPlan(t.id, {
+      attendance: 0,
+      fees: 700,
+      prices: { ONLINE_PAYMENTS: 5000 },
+      minimum: 3000,
+    });
+    await generate(month(-2));
+    const [inv] = await invoicesOf(t.id);
+    expect(inv!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([
+      ['CORE', 1000],
+      ['MINIMUM', 2000],
+    ]);
+    expect(inv!.totalPaisa).toBe(3000);
+  });
+
+  it('the database’s map of which module needs which is MODULE_NEEDS; only the billing runs it', async () => {
+    const rows = await owner.$queryRaw<{ module: string; needs: string }[]>`
+      SELECT module_key::text AS module, needs::text AS needs FROM module_needs()`;
+    const pairs = (list: { module: string; needs: string }[]) =>
+      list.map((r) => `${r.module}>${r.needs}`).sort();
+    expect(pairs(rows)).toEqual(
+      pairs(Object.entries(MODULE_NEEDS).map(([module, needs]) => ({ module, needs: needs! }))),
+    );
+    const [grants] = await owner.$queryRaw<{ who: string[] }[]>`
+      SELECT ARRAY(SELECT r FROM unnest(ARRAY['public', 'jantrik_app', 'jantrik_platform',
+                                              'jantrik_platform_app', 'jantrik_login_app',
+                                              'jantrik_ingest_app']) AS r
+                   WHERE has_function_privilege(r, 'module_needs()', 'EXECUTE')
+                   ORDER BY 1) AS who`;
+    expect(grants!.who).toEqual(['jantrik_platform']);
   });
 
   it('the monthly minimum: a MINIMUM line adds the difference; none when the modules reach it', async () => {

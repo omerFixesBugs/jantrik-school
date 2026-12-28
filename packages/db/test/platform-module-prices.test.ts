@@ -112,6 +112,16 @@ describe('platform list prices and the monthly minimum', () => {
     );
   });
 
+  it('a price no admin has changed has neither a time nor a name (not the migration’s time)', async () => {
+    const s = await rolledBack(settings);
+    const untouched = s.modulePrices.filter((p) => p.updatedBy === null);
+    // The API's tests change a few of the list's prices in this database, never every one.
+    expect(untouched.length).toBeGreaterThan(0);
+    expect(untouched.map((p) => [p.module, p.updatedAt])).toEqual(
+      untouched.map((p) => [p.module, null]),
+    );
+  });
+
   it('sets any prices at once; only a change is written and audited, with who and when', async () => {
     const since = new Date(Date.now() - 1000);
     const { before, after, audit, silent } = await rolledBack(async (tx) => {

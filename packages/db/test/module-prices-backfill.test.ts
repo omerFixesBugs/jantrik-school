@@ -1,8 +1,16 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { addMonths, todayIn } from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
-import { appClient, createTenant, ownerClient, setSignedContext } from './helpers.js';
+import { withTenant, type ModuleKey, type PrismaClient, type TenantTx } from '../src/index.js';
+import {
+  appClient,
+  createStudent,
+  createTenant,
+  newPlatformSession,
+  ownerClient,
+  setSignedContext,
+} from './helpers.js';
 
 // Self-serve step 2b (docs/plans/self-serve-saas.md → "4a as built: prices and the minimum (2b)",
 // SS-2b.4): the prices of CORE, ATTENDANCE, FEES and EXAMS move from tenant_subscriptions' four
@@ -81,6 +89,42 @@ describe('module prices: the old columns copied into rows', () => {
     owner = ownerClient();
   });
 
+  /** The first day of the month `delta` months from this month in Asia/Dhaka. */
+  const month = (delta: number) => `${addMonths(todayIn('Asia/Dhaka').slice(0, 7), delta)}-01`;
+  /**
+   * An ACTIVE institute billed since a year ago with `students` active students and `modules` on,
+   * whose plan was set before 2b (the four columns, no price row).
+   */
+  const billedBefore = async (
+    prices: [number, number, number, number],
+    modules: ModuleKey[],
+    students: number,
+  ) => {
+    const t = await createTenant(app, { status: 'ACTIVE', modules });
+    for (let i = 0; i < students; i++) await createStudent(app, t.id, `S-${i}`);
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantSubscription.create({
+        data: {
+          tenantId: t.id,
+          planName: 'Standard',
+          corePaisa: prices[0],
+          attendancePaisa: prices[1],
+          feesPaisa: prices[2],
+          examsPaisa: prices[3],
+          billingStartsOn: new Date(`${month(-12)}T00:00:00Z`),
+        },
+      }),
+    );
+    return t.id;
+  };
+  /** The invoice generator as a platform admin, inside the owner's transaction. */
+  const generateIn = async (tx: TenantTx, tokenHash: string, m: string) => {
+    await tx.$executeRawUnsafe('SET LOCAL ROLE jantrik_platform');
+    await tx.$executeRaw`SELECT set_config('app.platform_session', ${tokenHash}, true)`;
+    await tx.$queryRaw`SELECT platform_generate_invoices(${m}::date, NULL, '127.0.0.1')`;
+    await tx.$executeRawUnsafe('RESET ROLE');
+  };
+
   afterAll(async () => {
     await Promise.all([app.$disconnect(), owner.$disconnect()]);
   });
@@ -141,5 +185,48 @@ describe('module prices: the old columns copied into rows', () => {
       return stateOf(tx, t.id);
     });
     expect(s.prices).toEqual([]);
+  });
+
+  it('an existing institute’s next invoice is the same amount: no line for a module off or at ৳0', async () => {
+    // As the SQL before 2b billed: CORE always, ATTENDANCE, FEES and EXAMS while on, each × the
+    // active students, a module at ৳0 included (a line of ৳0).
+    const oldTotal = (p: [number, number, number, number], on: ModuleKey[], students: number) =>
+      students *
+      (p[0] +
+        (on.includes('ATTENDANCE') ? p[1] : 0) +
+        (on.includes('FEES') ? p[2] : 0) +
+        (on.includes('EXAMS') ? p[3] : 0));
+    const session = await newPlatformSession(owner);
+    // CORE, ATTENDANCE and FEES priced and on; EXAMS priced but off.
+    const priced: [number, number, number, number] = [1000, 500, 700, 250];
+    const a = await billedBefore(priced, ['ATTENDANCE', 'FEES'], 3);
+    // The same with ATTENDANCE on at ৳0.
+    const free: [number, number, number, number] = [1000, 0, 700, 250];
+    const b = await billedBefore(free, ['ATTENDANCE', 'FEES'], 2);
+    const m = month(-2);
+    const [ia, ib] = await rolledBack(async (tx) => {
+      await runMigration(tx);
+      await generateIn(tx, session.tokenHash, m);
+      const invoiceOf = async (tenantId: string) => {
+        await setSignedContext(tx, { tenantId });
+        return tx.platformInvoice.findMany({
+          include: { lines: { orderBy: { sortOrder: 'asc' } } },
+        });
+      };
+      return [await invoiceOf(a), await invoiceOf(b)];
+    });
+    expect(ia).toHaveLength(1);
+    expect(ia![0]!.totalPaisa).toBe(oldTotal(priced, ['ATTENDANCE', 'FEES'], 3));
+    expect(ia![0]!.lines.map((l) => [l.kind, l.moduleKey, l.amountPaisa])).toEqual([
+      ['MODULE', 'CORE', 3000],
+      ['MODULE', 'ATTENDANCE', 1500],
+      ['MODULE', 'FEES', 2100],
+    ]);
+    expect(ib).toHaveLength(1);
+    expect(ib![0]!.totalPaisa).toBe(oldTotal(free, ['ATTENDANCE', 'FEES'], 2));
+    expect(ib![0]!.lines.map((l) => [l.kind, l.moduleKey, l.amountPaisa])).toEqual([
+      ['MODULE', 'CORE', 2000],
+      ['MODULE', 'FEES', 1400],
+    ]);
   });
 });
