@@ -10,6 +10,8 @@ import {
   type PlatformInstitutePage,
   type PlatformSettings,
 } from '@jantrik/shared';
+import { EXITS_OPEN_KEY } from '../src/exits/exit-queues.js';
+import { PlatformSystemService } from '../src/platform/platform-system.js';
 import { PlatformTrialsService } from '../src/platform/platform-trials.js';
 import {
   addMember,
@@ -34,6 +36,7 @@ import { ownerClient, platform, platformAdminCookie } from './support/platform.j
 // today in Dhaka. Only this file's institutes are checked. CI runs the db tests beside these, and
 // their runs lock every institute they find: the self-serve one is parked (its trial in the
 // future, which a run's quick look skips without a lock) until just before this file's run.
+// So is the one whose move is lost after its lapse (the review of #213, SF1).
 
 const PASSWORD = 'Trial-Owner-Pass-2027!';
 
@@ -115,6 +118,7 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
     teacherLogin: { access: string; refresh: string };
   };
   let made: { id: string; slug: string };
+  let stalled: { id: string };
 
   beforeAll(async () => {
     h = await createHarness();
@@ -138,6 +142,11 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
     const m = await createTenant(h, { status: 'TRIAL' });
     await plan(m.id, addDays(today(), -2));
     made = { id: m.id, slug: m.slug };
+    // Self-serve, parked until its test: its lapse commits but its move is lost (SF1).
+    const s = await createTenant(h, { status: 'TRIAL' });
+    await plan(s.id, addDays(today(), 10));
+    await markSelfServe(s.id);
+    stalled = { id: s.id };
   });
 
   afterAll(async () => {
@@ -291,6 +300,45 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
     expect((await platformLogs(selfServe.id)).length).toBe(before.logs);
     expect(await exitsOf(made.id)).toEqual([]);
     expect((await detailOf(made.id)).status).toBe('TRIAL');
+  });
+
+  // The review of #213 (SF1): a lapse whose move never happened (the worker stopped after its
+  // commit, or the listing and the move failed) is moved by the next run, which re-drives every
+  // open TRIAL_LAPSED exit not yet read-only, not only those it lapses itself.
+  it('moves, on the next run, a lapsed trial whose move never happened', async () => {
+    /** The institute's open exit and status, read directly (the platform's exit card lists it). */
+    const stateOf = async (id: string) => {
+      const owner = ownerClient();
+      try {
+        return await withTenant(owner, id, async (tx) => {
+          const rows = await tx.$queryRaw<
+            { status: string; kind: string; access: string; archived: boolean }[]
+          >`
+            SELECT t.status::text AS status, e.kind::text AS kind,
+                   e.access_ends_on::text AS access, e.archived_at IS NOT NULL AS archived
+            FROM tenants t
+            JOIN tenant_exits e ON e.institute_id = t.id AND e.cancelled_at IS NULL
+            WHERE t.id = ${id}::uuid`;
+          return rows;
+        });
+      } finally {
+        await owner.$disconnect();
+      }
+    };
+    await plan(stalled.id, addDays(today(), -2));
+    // The lapse alone, committed: as when the worker stops before the listing and the move.
+    await h.app.get(PlatformSystemService).lapseTrials();
+    const [lapse] = await stateOf(stalled.id);
+    expect(lapse).toMatchObject({ status: 'TRIAL', kind: 'TRIAL_LAPSED', archived: false });
+    expect(await h.redis.zscore(EXITS_OPEN_KEY, stalled.id.toLowerCase())).toBeNull();
+
+    const run = await trials.run();
+    expect(run.failures).toBe(0);
+    expect(run.readOnly).toBeGreaterThanOrEqual(1);
+    expect(await stateOf(stalled.id)).toEqual([{ ...lapse, status: 'ARCHIVED', archived: true }]);
+    // Listed for the sweep too, as an admin's exit; and no second exit.
+    expect(await h.redis.zscore(EXITS_OPEN_KEY, stalled.id.toLowerCase())).not.toBeNull();
+    expect(await exitsOf(stalled.id)).toHaveLength(1);
   });
 
   it('sets the trial settings together within their ranges, audited', async () => {

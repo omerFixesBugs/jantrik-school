@@ -32,7 +32,7 @@ const job = (moves: (ExitMove | Error)[]) => {
     system as unknown as PlatformSystemService,
     exits as unknown as InstituteExitService,
   );
-  return { service, calls, system };
+  return { service, calls, system, exits };
 };
 
 afterEach(() => vi.restoreAllMocks());
@@ -50,6 +50,22 @@ describe('PlatformTrialsService', () => {
     for (const [line] of [...log.mock.calls, ...error.mock.calls]) {
       expect(String(line)).not.toMatch(/0190a000|boom/);
     }
+  });
+
+  // The review of #213 (SF1): listing and moving are tried apart, so a listing that fails (Redis)
+  // still tries the move, and a move that fails was still listed for the sweep (above).
+  it('a listing for the sweep that fails still tries the move', async () => {
+    vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, calls, exits } = job(['ARCHIVED', 'ARCHIVED', 'ARCHIVED']);
+    exits.track.mockRejectedValueOnce(new Error('redis down 0190a000'));
+    await expect(service.run()).resolves.toMatchObject({ lapsed: 3, readOnly: 3, failures: 1 });
+    expect(exits.archiveIfDue).toHaveBeenCalledWith(lapsed[0]!.tenantId);
+    expect(calls).toEqual([
+      `move ${lapsed[0]!.tenantId}`,
+      ...lapsed.slice(1).flatMap((l) => [`track ${l.tenantId}`, `move ${l.tenantId}`]),
+    ]);
+    for (const [line] of error.mock.calls) expect(String(line)).not.toMatch(/0190a000|redis/);
   });
 
   it('a run that lapses nothing moves nothing', async () => {
