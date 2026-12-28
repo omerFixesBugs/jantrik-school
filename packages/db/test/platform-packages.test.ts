@@ -105,6 +105,7 @@ describe('platform packages', () => {
       `SELECT platform_create_package('a', 'a', '[]', '[{"upToStudents": null, "pricePaisa": 0}]', false, NULL)`,
       `SELECT platform_update_package('${id}', 'a', 'a', '[]', '[]', false, now(), NULL)`,
       `SELECT platform_move_package('${id}', 'UP', NULL)`,
+      `SELECT platform_check_package('${id}', now())`,
       `SELECT platform_set_billing_models('BOTH', NULL)`,
     ]) {
       await expect(platform.$queryRawUnsafe(sql)).rejects.toThrow(/platform session required/);
@@ -358,6 +359,80 @@ describe('platform packages', () => {
         rolledBack(async (tx) => move(tx, await create(tx, {}), direction)),
       ).rejects.toThrow(/PLATFORM_BAD_PACKAGE/);
     }
+  });
+
+  it('a new institute’s package check: on sale and as seen; it holds the package, so an edit waits for it', async () => {
+    const [fn] = await owner.$queryRaw<
+      { owner: string; definer: boolean; config: string[]; who: string[] }[]
+    >`
+      SELECT pg_get_userbyid(p.proowner)::text AS owner, p.prosecdef AS definer,
+             p.proconfig AS config,
+             ARRAY(SELECT r FROM unnest(ARRAY['public', 'jantrik_app', 'jantrik_platform_app',
+                                              'jantrik_login_app', 'jantrik_ingest_app']) AS r
+                   WHERE has_function_privilege(r, p.oid, 'EXECUTE') ORDER BY 1) AS who
+      FROM pg_proc p
+      WHERE p.oid = 'platform_check_package(uuid, timestamptz)'::regprocedure`;
+    expect(fn).toEqual({
+      owner: 'jantrik_platform',
+      definer: true,
+      config: ['search_path=pg_catalog, public, pg_temp'],
+      who: ['jantrik_platform_app'],
+    });
+    const check = (tx: TenantTx, id: string, seen: string | null) =>
+      tx.$executeRaw`SELECT platform_check_package(${id}::uuid, ${seen}::timestamptz)`;
+    const onSale = await asPlatform((tx) => create(tx, {}, true));
+    const offSale = await asPlatform((tx) => create(tx, {}, false));
+    const [p, off] = await asPlatform(async (tx) => {
+      const all = await list(tx);
+      return [all.find((x) => x.id === onSale)!, all.find((x) => x.id === offSale)!];
+    });
+    await asPlatform((tx) => check(tx, p.id, p.updatedAt));
+    for (const [id, seen] of [
+      [randomUUID(), p.updatedAt], // not in the list
+      [p.id, null], // no time seen
+      [off.id, off.updatedAt], // off sale
+    ] as const) {
+      await expect(asPlatform((tx) => check(tx, id, seen))).rejects.toThrow(/PLATFORM_BAD_PACKAGE/);
+    }
+    await expect(
+      asPlatform((tx) => check(tx, p.id, new Date(Date.parse(p.updatedAt) - 1000).toISOString())),
+    ).rejects.toThrow(/PLATFORM_STALE/);
+
+    // Two connections: the check holds the package until its transaction ends (the institute is
+    // made and registered meanwhile), and an edit waits for that.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let inCheck!: (pid: number) => void;
+    const checkPid = new Promise<number>((r) => (inCheck = r));
+    const held = asPlatform(async (tx) => {
+      await check(tx, p.id, p.updatedAt);
+      const [me] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      inCheck(me!.pid);
+      await gate;
+    });
+    const pid = await checkPid;
+    let edited = false;
+    const edit = asPlatform((tx) => update(tx, p, { nameEn: `${p.nameEn} new` })).then(
+      () => (edited = true),
+    );
+    for (let i = 0; ; i++) {
+      const [w] = await owner.$queryRaw<{ waiting: boolean }[]>`
+        SELECT EXISTS (SELECT 1 FROM pg_stat_activity a
+                        WHERE ${pid}::int = ANY (pg_blocking_pids(a.pid))) AS waiting`;
+      if (w!.waiting) break;
+      if (i > 200) throw new Error('the edit never waited for the check');
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(edited).toBe(false);
+    release();
+    await held;
+    await edit;
+    // Then the edit is made, and the package the form showed is stale.
+    const after = (await asPlatform(list)).find((x) => x.id === p.id)!;
+    expect(after.nameEn).toBe(`${p.nameEn} new`);
+    await expect(asPlatform((tx) => check(tx, p.id, p.updatedAt))).rejects.toThrow(
+      /PLATFORM_STALE/,
+    );
   });
 
   it('billing models: BOTH at first, set and audited, nothing else allowed', async () => {
