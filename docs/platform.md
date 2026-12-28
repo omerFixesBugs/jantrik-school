@@ -151,7 +151,9 @@ enforced only by code).
       and `platform_set_monthly_minimum(paisa, ip)` (the list), `platform_get_settings()`
     - Packages (self-serve step 2c, "Subscriptions and billing" below): `platform_list_packages()`,
       `platform_create_package(...)`, `platform_update_package(..., seen_updated_at, ip)`,
-      `platform_move_package(id, direction, ip)`, `platform_set_billing_models(models, ip)`
+      `platform_move_package(id, direction, ip)`, `platform_set_billing_models(models, ip)`,
+      `platform_check_package(id, seen_at)` (holds the package `FOR SHARE` until the request's
+      transaction ends)
     - An institute's exit (X2a, [exit.md](exit.md)): `platform_record_exit(...)`,
       `platform_cancel_exit(id, reason, ip)`, `platform_institute_exits(id)`
     - Support (phase 2 item 7b, "Support tickets" below):
@@ -347,9 +349,9 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     before it makes the institute, so a refused package leaves no institute behind. The check
     holds the package's row (`FOR SHARE`) in the request's platform transaction, which stays open
     while the institute is provisioned (in its own transaction, which commits) until its plan is
-    registered, 60 s at most. An edit or move of that package waits until then, so the plan
-    cannot be refused for its package once the institute exists; other admins' plan saves on the
-    package do not wait. Not covered: a request that fails after provisioning for another reason
+    registered, 60 s at most. An edit or move of that package waits meanwhile (5 s at most, then
+    409 BUSY: try again), so the plan cannot be refused for its package once the institute
+    exists; other admins' plan saves on the package do not wait. Not covered: a request that fails after provisioning for another reason
     (the 60 s limit, a lost connection) still leaves the institute in trial without a plan, its
     owner invited, as before packages: set its plan on its page (the form again gets
     `SLUG_TAKEN`).

@@ -3048,9 +3048,12 @@ written in code: the list starts empty and the demo seed adds none.
   one: a CHECK is tested on the row an `INSERT … ON CONFLICT` proposes. New:
   `platform_list_packages()`, `platform_create_package(...)`, `platform_update_package(...)`
   (a no-op when nothing changes; `PACKAGE_UPDATE` with before and after),
-  `platform_move_package(id, direction, ip)` (one place; every row locked; `PACKAGE_ORDER`) and
-  `platform_set_billing_models(models, ip)` (`SETTINGS_BILLING_MODELS`); EXECUTE for
-  `jantrik_platform_app` only, granted before `OWNER TO`, `search_path` pinned. Invoker helpers
+  `platform_move_package(id, direction, ip)` (one place; every row locked; `PACKAGE_ORDER`),
+  `platform_set_billing_models(models, ip)` (`SETTINGS_BILLING_MODELS`) and
+  `platform_check_package(id, seen_at)` (`POST /platform/institutes`' check before provisioning;
+  holds the package `FOR SHARE` until the request's transaction ends, so an edit or move waits:
+  the API sets a 5 s `lock_timeout` there, then 409 BUSY); EXECUTE for `jantrik_platform_app`
+  only, granted before `OWNER TO`, `search_path` pinned. Invoker helpers
   `package_input_ok`, `package_modules_of` and `package_snapshot` (EXECUTE for `jantrik_platform`
   only) validate (1 to 20 bands, strictly rising, one open band and it is last, whole paisa in
   range), order the modules and give the audit's view. `platform_get_settings`,

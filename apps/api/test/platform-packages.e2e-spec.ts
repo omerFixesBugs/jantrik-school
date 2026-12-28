@@ -176,6 +176,35 @@ describe('platform: packages', () => {
     expect((await auditOf('PACKAGE_ORDER', made.id)).length).toBeLessThanOrEqual(1);
   });
 
+  it('an edit or move waits 5 s at most for a package a new institute holds, then 409 BUSY', async () => {
+    const made = await create();
+    const owner = ownerClient();
+    try {
+      // What POST /platform/institutes holds while the institute is made (platform_check_package).
+      await owner.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT 1 FROM platform_packages WHERE id = ${made.id}::uuid FOR SHARE`;
+          const started = Date.now();
+          const busy = await edit(made, { onSale: false }).expect(409);
+          expect(busy.body).toMatchObject({ code: 'BUSY' });
+          expect(busy.headers['retry-after']).toBe('2');
+          const moved = await p()
+            .post(`/platform/packages/${made.id}/move`)
+            .send({ direction: 'UP' })
+            .expect(409);
+          expect(moved.body).toMatchObject({ code: 'BUSY' });
+          // Two waits of 5 s each, well short of the request's own time limit.
+          expect(Date.now() - started).toBeLessThan(14_000);
+        },
+        { timeout: 30_000 },
+      );
+    } finally {
+      await owner.$disconnect();
+    }
+    // Nothing was changed: the same edit goes through once the package is free.
+    await edit(made, { onSale: false }).expect(200);
+  }, 40_000);
+
   it('refuses bad names, modules and bands (400), never writing one', async () => {
     const open = { upToStudents: null, pricePaisa: 0 };
     for (const bad of [

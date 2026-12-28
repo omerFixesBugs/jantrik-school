@@ -65,6 +65,7 @@ export class PlatformPackagesService {
     input: z.output<typeof platformUpdatePackageSchema>,
     ip: string,
   ): Promise<PlatformPackage> {
+    await this.busyAfter5s();
     await this.db.tx.$executeRaw`
       SELECT platform_update_package(${id}::uuid, ${input.nameBn}, ${input.nameEn},
         ${JSON.stringify(input.modules)}::jsonb, ${JSON.stringify(input.bands)}::jsonb,
@@ -73,9 +74,19 @@ export class PlatformPackagesService {
   }
 
   async move(id: string, direction: 'UP' | 'DOWN', ip: string): Promise<PlatformPackage[]> {
+    await this.busyAfter5s();
     await this.db.tx.$executeRaw`
       SELECT platform_move_package(${id}::uuid, ${direction}, ${ip})`.catch(platformDbError);
     return this.list();
+  }
+
+  /**
+   * An edit or move waits for a package that a new institute's request holds (`FOR SHARE`, up to
+   * 60 s while the institute is made): 5 s at most, then 409 BUSY with Retry-After (55P03, the
+   * global PrismaErrorFilter), instead of running into the request's own time limit (a 500).
+   */
+  private async busyAfter5s(): Promise<void> {
+    await this.db.tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
   }
 }
 
