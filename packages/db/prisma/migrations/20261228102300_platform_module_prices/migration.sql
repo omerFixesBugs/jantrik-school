@@ -453,14 +453,18 @@ BEGIN
       WHEN r.plan_name IS NULL THEN 'noPlan'
     END;
     IF v_reason IS NULL THEN
-      -- A candidate: lock it and decide on its current state (a change committed meanwhile counts).
+      -- A candidate: lock it, then decide on its current state (a change committed meanwhile
+      -- counts). The lock and the read are two statements: a plan save holds the institute's row
+      -- without updating it, so a read in the locking statement would keep the snapshot taken
+      -- before the wait and bill the old plan's pricing and minimum with the new module prices,
+      -- which the next statements read (the review of 2c).
+      PERFORM 1 FROM public.tenants t WHERE t.id = r.id FOR NO KEY UPDATE;
       SELECT t.id, t.status, t.timezone, s.plan_name, s.pricing, s.minimum_paisa, s.flat_paisa,
              s.cycle, s.yearly_discount_percent, s.due_days, s.billing_starts_on
       INTO c
       FROM public.tenants t
       LEFT JOIN public.tenant_subscriptions s ON s.tenant_id = t.id
-      WHERE t.id = r.id
-      FOR NO KEY UPDATE OF t;
+      WHERE t.id = r.id;
       v_months := CASE WHEN c.cycle = 'YEARLY' THEN 12 ELSE 1 END;
       v_end := (v_period + make_interval(months => v_months) - interval '1 day')::date;
       v_reason := CASE

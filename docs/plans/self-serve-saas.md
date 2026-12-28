@@ -549,7 +549,13 @@ sets them, the demo seed sets none, and the tests bring their own.
   - FLAT plans are unchanged (no minimum);
   - the lines' `sort_order`: a MODULE line its key's place (0 to 18 today), MINIMUM 900 and
     DISCOUNT 901 (it was 9, which more than ten modules would pass); everything else (skips,
-    locks, idempotency, audit) word for word.
+    idempotency, audit) word for word;
+  - the institute's lock and its plan's read are two statements (the review of 2c). A plan save
+    holds the institute without updating its row, so a read in the locking statement kept the
+    snapshot from before the wait. A run that waited for a save billed the old plan's pricing,
+    minimum, cycle and discount with the new module prices, which it reads afterwards. Before 2b
+    the prices sat on the same row, so the old plan was at least billed whole. Now the run bills
+    the saved plan whole (a db test holds a save open while the run waits).
 - **SS-2b.7 `UNPRICED_MODULES` goes.** Default: the platform pages show a price field for every
   module; the "not priced yet" hints go. HIFZ and the other formerly free modules are billed once
   an institute's price is above 0.
