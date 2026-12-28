@@ -99,9 +99,15 @@ priced module that is on, and a MINIMUM line. Adding a key no longer needs a bil
 key's price row comes with the plan (a new key's row is written when a plan is next saved; until
 then it counts as ৳0).
 
+**Packages are done** (self-serve step 2c, 28 Dec 2026, same plan → "4a as built: packages
+(2c)", SS-2c): `/platform/packages` makes Jantrik's packages (modules and bands of active students
+with a monthly price each; never deleted, off sale hides one), and an institute's plan can be on
+one (`PACKAGE` pricing: the package copied onto the institute, a PACKAGE line by its band plus the
+modules outside it, no minimum). The list starts empty; a platform admin makes them. A new key
+needs no package change (a package's modules are an array of keys).
+
 **Still open:**
 
-- **Packages** (self-serve step 2c): named bundles of modules with band prices.
 - **Drop the old price columns** one release after step 2b: `tenant_subscriptions.core_paisa`,
   `attendance_paisa`, `fees_paisa` and `exams_paisa` were copied into `tenant_module_prices`
   (`20261228102400_module_prices_copy_existing`) and are neither read nor written any more

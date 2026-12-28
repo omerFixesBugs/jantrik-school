@@ -149,6 +149,9 @@ enforced only by code).
     - Prices (self-serve step 2b, "Subscriptions and billing" below): `platform_set_plan(...)`
       (the plan, every module's price and the minimum), `platform_set_module_prices(prices, ip)`
       and `platform_set_monthly_minimum(paisa, ip)` (the list), `platform_get_settings()`
+    - Packages (self-serve step 2c, "Subscriptions and billing" below): `platform_list_packages()`,
+      `platform_create_package(...)`, `platform_update_package(..., seen_updated_at, ip)`,
+      `platform_move_package(id, direction, ip)`, `platform_set_billing_models(models, ip)`
     - An institute's exit (X2a, [exit.md](exit.md)): `platform_record_exit(...)`,
       `platform_cancel_exit(id, reason, ip)`, `platform_institute_exits(id)`
     - Support (phase 2 item 7b, "Support tickets" below):
@@ -162,7 +165,8 @@ enforced only by code).
       2026: one screenshot of a ticket, audited)
 - **What `jantrik_platform` may read** (column grants, so a function body cannot read more):
   - Institute metadata: `tenants`, `institute_types`, `tenant_modules`, `tenant_subscriptions`,
-    `tenant_module_prices` (an institute's own module prices, self-serve step 2b).
+    `tenant_module_prices` (an institute's own module prices, self-serve step 2b),
+    `tenant_package_bands` (its copy of its package's bands, step 2c).
   - Owner names and phones: `staff_profiles (name, name_bn, phone)` and
     `memberships (role, status, invited_at, ...)`.
   - For counts only: `students (status, deleted_at)`,
@@ -170,7 +174,8 @@ enforced only by code).
     `platform_sms_logs (purpose, status, segments, cost_paisa, created_at)`,
     `student_imports (status, created_at)`, `attendance_sessions (updated_at)`,
     `audit_logs (created_at)`.
-  - Its own: `platform_settings`, `platform_module_prices` (the list, step 2b), the billing
+  - Its own: `platform_settings`, `platform_module_prices` (the list, step 2b),
+    `platform_packages` and `platform_package_bands` (the list's packages, step 2c), the billing
     tables (`platform_invoices`, `_lines`, `_payments`).
   - Support (phase 2 item 7b, P2-7b.3): `support_tickets` and `support_ticket_messages` (what the
     institute wrote to Jantrik on purpose: a ticket's subject and messages), and
@@ -320,6 +325,30 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     `attendance_paisa`, `fees_paisa`, `exams_paisa`) were copied into the institute's rows
     (`20261228102400_module_prices_copy_existing`) and are neither read nor written any more;
     they are dropped in a later release.
+  - **Packages** (self-serve step 2c, [plans/self-serve-saas.md](plans/self-serve-saas.md) →
+    "4a as built: packages (2c)"): `/platform/packages` lists Jantrik's packages (names in Bangla
+    and English, the modules included, never CORE, and bands of active students with a monthly
+    price each). `GET/POST /platform/packages`, `PUT /platform/packages/:id` (every field and the
+    `updatedAt` the form showed: changed meanwhile, 409 STALE) and
+    `POST /platform/packages/:id/move {direction: UP|DOWN}`, audited as `PACKAGE_CREATE`,
+    `PACKAGE_UPDATE` (before and after) and `PACKAGE_ORDER`. Bands: 1 to 20, the upper counts
+    strictly rising, exactly one open top band and it is last, whole paisa from ৳0 to ৳10,00,000
+    (the database refuses anything else as 422 BAD_PACKAGE). A package is never deleted: off sale
+    hides it from the plan form. The list starts empty: no package or price is written in code,
+    and the demo seed adds none.
+  - **A plan on a package** (`pricing: PACKAGE`, `packageId`, `packageListUpdatedAt`): the plan
+    form's "Package" choice lists the packages on sale and the institute's own. On save the
+    database copies the package from the list (never from the request): its names and modules
+    onto `tenant_subscriptions`, its bands into `tenant_package_bands`. A package other than the
+    institute's must be on sale and as the form showed it (`packageListUpdatedAt`, else 409
+    STALE). The institute's own is kept as copied unless "Use the list package" sends the list's
+    time, which copies it again (off sale or not). A list change never reaches an institute.
+    Module prices and the minimum stay stored for a switch back; another pricing keeps the copy.
+    Setting a package switches no module on or off: the institute page and the plan form warn
+    while a module the package includes is off.
+  - **Billing models** (`PUT /platform/settings/billing-models {billingModels}`: MODULES,
+    PACKAGES or BOTH, BOTH to start; audited as `SETTINGS_BILLING_MODELS`): which ways an owner
+    may choose on the self-serve billing page. Nothing reads it before step 4b.
 - **Activate** (`POST /platform/institutes/:id/activate`, a reason required): TRIAL → ACTIVE. The
   first month invoiced becomes the next month unless the plan already has one (an institute
   without a plan row gets none: set the plan, with its first month, afterwards). Institutes still in
@@ -331,7 +360,7 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   month not covered yet (a skipped month, e.g. no students yet, only moves the year), and changing
   the cycle or the first month never bills a month twice. Skipped otherwise, and counted by reason
   (trial, suspended or archived, no plan, not started, already invoiced, nothing to pay, amount too
-  large); one mispriced institute does not stop the others. An institute that may be invoiced is
+  large, a package plan without bands); one mispriced institute does not stop the others. An institute that may be invoiced is
   locked and re-read while it is checked and invoiced.
   - **Amounts** (integer paisa): per student = active students now × the institute's price of
     each module that is on (CORE always), one MODULE line per module whose price is above ৳0, in
@@ -342,8 +371,13 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     owner, 28 Dec 2026, SS-2b.10; `module_needs()` in the database). The institute page, the plan
     form and the institute's `/plan` page warn: "<module> is on but needs <required module>; it is
     not billed and does not work until <required module> is on." Flat = the flat
-    price, no minimum. Yearly = 12 × that, minus the discount (a DISCOUNT line, last). A total of
-    0 issues nothing. Invoices issued before step 2b keep their CORE, ATTENDANCE, FEES and EXAMS
+    price, no minimum. Package (step 2c, SS-2c.6) = one PACKAGE line: the band the active students
+    counted at issue fall in (up to and including its upper count; above the rest, the open band),
+    with the package's name and the band; plus a MODULE line per module that is on, not in the
+    package and priced above ৳0, skipping one whose required module is off (a required module in
+    the package counts as on only if it is on). No minimum. A ৳0 band's line is written, and a
+    total of 0 issues nothing (free). Yearly = 12 × that, minus the discount (a DISCOUNT line,
+    last). A total of 0 issues nothing. Invoices issued before step 2b keep their CORE, ATTENDANCE, FEES and EXAMS
     lines; an institute that existed before it gets the same amounts on its next invoice, as
     MODULE lines (its prices were copied, SS-2b.4).
   - **Issue date:** today in the institute's timezone, or a date the admin picks (not in the

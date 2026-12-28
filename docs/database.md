@@ -122,6 +122,15 @@ transaction sets `app.platform_session` (the session token's hash);
   module (`unit_paisa` per active student a month, 0 to 100,000,000; one row per module, unique
   `(tenant_id, module_key)`). Forced RLS; `jantrik_app` may only SELECT its own rows;
   `jantrik_platform` SELECT, INSERT and UPDATE (the plan's functions); no DELETE for anyone.
+- **The institute's package** (self-serve step 2c, SS-2c.4): its copy of a list package, made by
+  the plan's functions only. The names and modules are on `tenant_subscriptions` (`package_id`,
+  `package_name_bn`, `package_name_en`, `package_modules`: its one plan row, which it already
+  reads under RLS and whose audit shows the whole row; CHECKs `tenant_subscriptions_package` and
+  `tenant_subscriptions_package_pricing`, PACKAGE pricing needs a package). The bands are
+  **`tenant_package_bands`** (tenant table: `up_to_students` 1 to 1,000,000 or NULL for the open
+  band, `price_paisa` 0 to 100,000,000; unique `(tenant_id, up_to_students)` and one open band per
+  institute). Forced RLS; `jantrik_app` may only SELECT its own rows; `jantrik_platform` SELECT,
+  INSERT and DELETE (a new copy replaces the old one whole), never UPDATE; no DELETE for the app.
 - **`tenants` and `tenant_modules`:** `jantrik_app` has no UPDATE or DELETE (provisioning still
   INSERTs), so an institute cannot un-suspend itself or switch a module on. Provisioning writes a
   `tenant_modules` row for every module, and the restrictive policy `provisioning_only` lets
@@ -152,6 +161,14 @@ transaction sets `app.platform_session` (the session token's hash);
   `platform_set_module_prices` locks the rows it names and inserts a missing one unlocked, which
   is safe only because every key has its row. If the new module needs another, add the pair to
   `module_needs()` (a new migration redefines it) and to `MODULE_NEEDS`; a test pins the two.
+- **`platform_packages`** and **`platform_package_bands`** (self-serve step 2c, SS-2c.1): the
+  list's packages and their bands (platform tables: no `tenant_id`, no RLS; `PUBLIC` none). Only
+  `jantrik_platform` has rights: SELECT, INSERT and UPDATE on packages (never DELETE: off sale
+  hides one), SELECT, INSERT and DELETE on bands (replaced whole on an edit). A package's modules
+  are a `module_key[]` (never CORE), so **a new `module_key` needs no package change**: no
+  package includes it until an admin ticks it. Written only by the package functions; the plan's
+  functions copy from them, and nothing else reads them with an institute's tables, so a list
+  change never reaches an institute.
 - **`onboarding_progress`** (part 5, tenant table, at most one row per institute): the new
   owner's setup wizard. Provisioning writes it for institutes the platform creates; `jantrik_app`
   may SELECT, INSERT and UPDATE its own row (no DELETE). `steps` is a jsonb object whose keys are
@@ -3001,6 +3018,51 @@ and billing functions are redefined.
 - Tests: `tenant-module-prices-rls.test.ts`, `platform-module-prices.test.ts`,
   `platform-billing.test.ts`, `platform-institutes.test.ts`; `schema-safety.test.ts` lists the
   new tenant table.
+
+### Packages (self-serve step 2c)
+
+[plans/self-serve-saas.md](plans/self-serve-saas.md) → "4a as built: packages (2c)" (SS-2c),
+Tier C. The list's packages, an institute's copy of one, and PACKAGE billing. No package is
+written in code: the list starts empty and the demo seed adds none.
+
+- `20261228135519_package_pricing_kind`: `invoice_line_kind` + `PACKAGE` and `plan_pricing` +
+  `PACKAGE`, alone (a new enum value cannot be used in the transaction that adds it).
+- `20261228135600_packages`: the enum `billing_models` (MODULES, PACKAGES, BOTH) and
+  `platform_settings.billing_models` (default BOTH; `jantrik_app`'s column grant stays the SMS
+  rate); `platform_packages` and `platform_package_bands` (global: grants only, the reason in
+  the migration; CHECKs on the names, 1 to 60 characters trimmed, on CORE, the counts and the
+  prices; a partial unique index keeps one open band per package); the copy on
+  `tenant_subscriptions` and `tenant_package_bands` (the full RLS checklist: forced RLS, wrapped
+  `tenant_isolation`, `jantrik_app` SELECT, `jantrik_platform` SELECT, INSERT and DELETE through
+  `platform_read`, `platform_insert` and `platform_delete`); and a PACKAGE line's package names
+  and band on `platform_invoice_lines` (`package_name_bn`, `package_name_en`,
+  `band_from_students`, `band_to_students`: set exactly on a PACKAGE line, CHECK
+  `platform_invoice_lines_package`). Exit classes: `tenant_package_bands` is `JANTRIK_ACCOUNTS`
+  (as `tenant_subscriptions`); the two list tables are Jantrik's own.
+- `20261228135700_platform_packages`: as `jantrik_platform`, `platform_set_plan` and
+  `platform_register_institute` are dropped and created again with `p_package_id` and
+  `p_package_seen_at` after the flat price: the package is copied from the list in SQL (a new one
+  must be on sale and its `updated_at` as the form saw it, else `PLATFORM_STALE`; the current one
+  is kept unless a time is sent; `PLATFORM_BAD_PACKAGE` otherwise), with `package_*` and the
+  bands in the audit's before and after. The upsert's row carries the copy kept as well as a new
+  one: a CHECK is tested on the row an `INSERT … ON CONFLICT` proposes. New:
+  `platform_list_packages()`, `platform_create_package(...)`, `platform_update_package(...)`
+  (a no-op when nothing changes; `PACKAGE_UPDATE` with before and after),
+  `platform_move_package(id, direction, ip)` (one place; every row locked; `PACKAGE_ORDER`) and
+  `platform_set_billing_models(models, ip)` (`SETTINGS_BILLING_MODELS`); EXECUTE for
+  `jantrik_platform_app` only, granted before `OWNER TO`, `search_path` pinned. Invoker helpers
+  `package_input_ok`, `package_modules_of` and `package_snapshot` (EXECUTE for `jantrik_platform`
+  only) validate (1 to 20 bands, strictly rising, one open band and it is last, whole paisa in
+  range), order the modules and give the audit's view. `platform_get_settings`,
+  `platform_get_institute` (the subscription's `package`), `platform_get_invoice` (a line's
+  `package`) and `platform_generate_invoices` are replaced from 2b's: only the PACKAGE branch is
+  new (the band by the active students at issue, one PACKAGE line at sort 0, MODULE lines for
+  the modules outside the package with SS-2b.10's rule, no minimum, the `noPackage` skip);
+  PER_STUDENT, FLAT, the skips, the locks, idempotency and the audit are word for word.
+- Tests: `platform-packages.test.ts`, `tenant-package-bands-rls.test.ts`,
+  `platform-billing.test.ts` (band edges, the open band, modules outside, a required module off,
+  no minimum, yearly, a ৳0 band, a list change), `platform-institutes.test.ts`;
+  `schema-safety.test.ts` lists the new tenant table.
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
