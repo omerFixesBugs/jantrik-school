@@ -293,13 +293,13 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
       expect(r.issued).toHaveLength(1);
       expect(await count()).toBe(before);
       // The designs the page offers (MK-2): the live A4 portrait ones, the default first.
-      const designs = (await admin().get('/exams/marksheet-designs').expect(200))
+      const designs = (await admin().get('/exams/marksheets/designs').expect(200))
         .body as DocumentTemplateItem[];
       expect(designs.map((d) => [d.id, d.isDefault])).toEqual([
         [template.id, true],
         [other.id, false],
       ]);
-      await as(s.tokens.teacher).get('/exams/marksheet-designs').expect(403);
+      await as(s.tokens.teacher).get('/exams/marksheets/designs').expect(403);
     });
 
     it('refuses a template of another kind, a teacher, another institute’s class', async () => {

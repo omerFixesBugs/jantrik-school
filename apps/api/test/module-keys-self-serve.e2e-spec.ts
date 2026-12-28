@@ -310,7 +310,7 @@ describe('module keys: ADMISSION, NOTICES, DOCUMENTS and ONLINE_PAYMENTS', () =>
     const issue = async (body: object) =>
       (await call(admin, 'post', marksheets, body).expect(200)).body as MarksheetIssueResult;
     const designs = async () =>
-      (await call(admin, 'get', '/exams/marksheet-designs').expect(200))
+      (await call(admin, 'get', '/exams/marksheets/designs').expect(200))
         .body as DocumentTemplateItem[];
     const saved = () =>
       withTenant(h.prisma, x.tenantId, (tx) =>
@@ -321,8 +321,8 @@ describe('module keys: ADMISSION, NOTICES, DOCUMENTS and ONLINE_PAYMENTS', () =>
     expect(await modulesOf(admin)).not.toContain('DOCUMENTS');
     // The designs, read under exams (MK-2): none saved yet. OWNER and ADMIN only.
     expect(await designs()).toEqual([]);
-    await call(x.tokens.owner, 'get', '/exams/marksheet-designs').expect(200);
-    await call(x.tokens.teacher, 'get', '/exams/marksheet-designs').expect(403);
+    await call(x.tokens.owner, 'get', '/exams/marksheets/designs').expect(200);
+    await call(x.tokens.teacher, 'get', '/exams/marksheets/designs').expect(403);
     // Editing designs and the register stay DOCUMENTS (MK-5).
     await expectOff(admin, [
       ['get', '/documents/templates?kind=MARKSHEET'],
@@ -377,12 +377,12 @@ describe('module keys: ADMISSION, NOTICES, DOCUMENTS and ONLINE_PAYMENTS', () =>
     // EXAMS off: the designs and the issue refuse, DOCUMENTS or not.
     await switchModule(x.tenantId, 'EXAMS', false);
     await expectOff(admin, [
-      ['get', '/exams/marksheet-designs'],
+      ['get', '/exams/marksheets/designs'],
       ['post', marksheets, { replace: false }],
     ]);
     await switchModule(x.tenantId, 'DOCUMENTS', true);
     await expectOff(admin, [
-      ['get', '/exams/marksheet-designs'],
+      ['get', '/exams/marksheets/designs'],
       ['post', marksheets, { replace: false }],
     ]);
   });
