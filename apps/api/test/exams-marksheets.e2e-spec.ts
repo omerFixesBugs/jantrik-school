@@ -3,6 +3,7 @@ import { withTenant } from '@jantrik/db';
 import {
   dateToDb,
   type DocumentTemplateDetail,
+  type DocumentTemplateItem,
   type ExamDetail,
   type InstituteProfile,
   type IssuedDocumentDetail,
@@ -13,7 +14,7 @@ import {
   type ReportCards,
 } from '@jantrik/shared';
 import sharp from 'sharp';
-import { fillAndLock } from './support/exam-marks.js';
+import { fillAndLock, publishedClass6 } from './support/exam-marks.js';
 import { examsSchool, type ExamsSchool } from './support/exams.js';
 import {
   addMember,
@@ -275,6 +276,32 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
       expect(r.alreadyIssued).toHaveLength(3);
     });
 
+    it('without templateId: the default design, though another fits (MK-3); nothing saved', async () => {
+      const other = (
+        await admin().post('/documents/templates', { presetKey: 'marksheet-header-en' }).expect(201)
+      ).body as DocumentTemplateDetail;
+      const count = () =>
+        withTenant(h.prisma, s.tenantId, (tx) =>
+          tx.documentTemplate.count({ where: { kind: 'MARKSHEET' } }),
+        );
+      const before = await count();
+      const r = (await issue({ sectionId: s.sections.sixB, replace: true }).expect(200))
+        .body as MarksheetIssueResult;
+      expect(r.template).toMatchObject({ id: template.id, version: template.version });
+      expect(r.template.id).not.toBe(other.id);
+      expect(r.replaced).toHaveLength(1);
+      expect(r.issued).toHaveLength(1);
+      expect(await count()).toBe(before);
+      // The designs the page offers (MK-2): the live A4 portrait ones, the default first.
+      const designs = (await admin().get('/exams/marksheet-designs').expect(200))
+        .body as DocumentTemplateItem[];
+      expect(designs.map((d) => [d.id, d.isDefault])).toEqual([
+        [template.id, true],
+        [other.id, false],
+      ]);
+      await as(s.tokens.teacher).get('/exams/marksheet-designs').expect(403);
+    });
+
     it('refuses a template of another kind, a teacher, another institute’s class', async () => {
       const idCard = (
         await admin()
@@ -416,6 +443,27 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
       expect(r.status).toBe(422);
       expect(r.body.code).toBe('NOT_PUBLISHED');
     });
+  });
+
+  it('two issues at once with no design saved: one standard design, both issued with it (MK-3)', async () => {
+    const x = await examsSchool(h);
+    const { exam: e, examClassId } = await publishedClass6(h, x);
+    const at = (sectionId: string) =>
+      http(h)
+        .post(`/exams/${e.id}/classes/${examClassId}/marksheets`)
+        .set(bearer(x.tokens.admin))
+        .send({ sectionId, replace: false })
+        .then((r) => ({ status: r.status, body: r.body as MarksheetIssueResult }));
+    const [a, b] = await Promise.all([at(x.sections.six), at(x.sections.sixB)]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(a.body.issued).toHaveLength(3);
+    expect(b.body.issued).toHaveLength(1);
+    const designs = await withTenant(h.prisma, x.tenantId, (tx) =>
+      tx.documentTemplate.findMany({ where: { kind: 'MARKSHEET' } }),
+    );
+    expect(designs).toHaveLength(1);
+    expect(designs[0]).toMatchObject({ sourcePresetKey: 'marksheet-header-bn', isDefault: true });
+    expect([a.body.template.id, b.body.template.id]).toEqual([designs[0]!.id, designs[0]!.id]);
   });
 
   it('at most 100 students in one issue: 422 TOO_MANY with the count', async () => {
