@@ -600,7 +600,7 @@ export const BILLING_MODELS_VALUES = ['MODULES', 'PACKAGES', 'BOTH'] as const;
 export type BillingModels = (typeof BILLING_MODELS_VALUES)[number];
 
 /** PUT /platform/settings/billing-models (SS-2c.7). */
-export const platformBillingModelsSchema = z.object({
+export const platformBillingModelsSchema = z.strictObject({
   billingModels: z.enum(BILLING_MODELS_VALUES),
 });
 export type PlatformBillingModelsInput = z.input<typeof platformBillingModelsSchema>;
@@ -671,7 +671,7 @@ export const platformUpdatePackageSchema = packageFields.extend({
 export type PlatformUpdatePackageInput = z.input<typeof platformUpdatePackageSchema>;
 
 /** POST /platform/packages/:id/move: one place up or down the list. */
-export const platformMovePackageSchema = z.object({ direction: z.enum(['UP', 'DOWN']) });
+export const platformMovePackageSchema = z.strictObject({ direction: z.enum(['UP', 'DOWN']) });
 export type PlatformMovePackageInput = z.input<typeof platformMovePackageSchema>;
 
 /** GET /platform/packages: every package, on sale or not, in the list's order. */

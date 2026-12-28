@@ -109,6 +109,8 @@ describe('packages', () => {
     expect(platformMovePackageSchema.safeParse({ direction: 'UP' }).success).toBe(true);
     expect(platformMovePackageSchema.safeParse({ direction: 'DOWN' }).success).toBe(true);
     expect(platformMovePackageSchema.safeParse({ direction: 'LEFT' }).success).toBe(false);
+    // Nothing else, as every package schema.
+    expect(platformMovePackageSchema.safeParse({ direction: 'UP', places: 3 }).success).toBe(false);
   });
 
   it('the package’s modules that are off at the institute, in the package’s order', () => {
@@ -126,6 +128,11 @@ describe('packages', () => {
     for (const billingModels of ['ALL', 'both', '', null]) {
       expect(platformBillingModelsSchema.safeParse({ billingModels }).success).toBe(false);
     }
+    // Nothing else.
+    expect(
+      platformBillingModelsSchema.safeParse({ billingModels: 'BOTH', smsCostPerSegmentPaisa: 1 })
+        .success,
+    ).toBe(false);
   });
 });
 
