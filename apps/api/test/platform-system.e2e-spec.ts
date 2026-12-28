@@ -40,6 +40,9 @@ describe('platform: the system run (self-serve step 3)', () => {
   });
 
   it('creates this month’s invoices with no session, none on a second call, audited as SYSTEM', async () => {
+    // The test database is never wiped: only this test's runs are read below, not an earlier
+    // month's (the review of #212). A second back, for the clocks of Node and the database.
+    const since = Date.now() - 1000;
     const t = await createTenant(h, { status: 'ACTIVE', modules: ['ATTENDANCE'] });
     for (let i = 0; i < 2; i++) await createStudent(h, t.id, `S-${i}`);
     await p()
@@ -103,10 +106,15 @@ describe('platform: the system run (self-serve step 3)', () => {
     } finally {
       await owner.$disconnect();
     }
-    // The platform's audit page shows the runs as SYSTEM: no admin, no ip, the cause.
+    // The platform's audit page shows this test's runs as SYSTEM: no admin, no ip, the cause.
     const audit = (await p().get('/platform/audit?limit=200').expect(200))
       .body as PlatformAuditEntry[];
-    const runs = audit.filter((e) => e.action === 'INVOICES_GENERATE' && e.actor === 'SYSTEM');
+    const runs = audit.filter(
+      (e) =>
+        e.action === 'INVOICES_GENERATE' &&
+        e.actor === 'SYSTEM' &&
+        Date.parse(e.createdAt) >= since,
+    );
     expect(runs.length).toBeGreaterThanOrEqual(1);
     for (const run of runs) {
       expect(run).toMatchObject({ adminName: null, ip: null });
