@@ -263,6 +263,11 @@ test.describe.serial('platform sign-in', () => {
     await page.getByTestId('sms-cost').fill('0.25');
     await page.getByTestId('save-sms-cost').click();
     await expect(page.getByTestId('settings-updated')).toContainText('Last changed by');
+    // Self-serve step 2b: every module's list price, Core first, and the monthly minimum.
+    await expect(page.getByTestId('module-price-list').getByRole('listitem').first()).toContainText(
+      'Core',
+    );
+    await expect(page.getByTestId('monthly-minimum')).toBeVisible();
     await expectClean(page, 'settings 1440');
     await page.getByRole('link', { name: 'Usage', exact: true }).click();
     await expect(page.getByTestId('usage-total')).toContainText('৳0.25');

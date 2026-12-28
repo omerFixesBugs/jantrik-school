@@ -294,12 +294,15 @@ function InvoiceLines({
   locale: Locale;
 }) {
   const t = useTranslations('platformBilling');
+  const tModules = useTranslations('platformInstitutes.modules');
   return (
     <dl className="flex flex-col divide-y rounded-lg border text-sm" data-testid="invoice-lines">
       {inv.lines.map((l, n) => (
         <div key={n} className="flex items-baseline justify-between gap-3 px-3 py-2">
           <dt className="flex min-w-0 flex-col">
-            <span className="font-medium">{t(`line_${l.kind}`)}</span>
+            <span className="font-medium">
+              {l.kind === 'MODULE' && l.module ? tModules(l.module) : t(`line_${l.kind}`)}
+            </span>
             {l.activeStudents !== null ? (
               <span className="text-muted-foreground">
                 {t('lineDetail', {
@@ -309,7 +312,7 @@ function InvoiceLines({
                 })}
               </span>
             ) : (
-              l.kind === 'FLAT' &&
+              (l.kind === 'FLAT' || l.kind === 'MINIMUM') &&
               l.months > 1 && (
                 <span className="text-muted-foreground">
                   {t('lineDetailFlat', { unit: formatTaka(l.unitPaisa, locale), months: l.months })}

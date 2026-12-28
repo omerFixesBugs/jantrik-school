@@ -4,7 +4,6 @@ import {
   MODULE_NEEDS,
   PLATFORM_MODULES,
   PLATFORM_NEW_INSTITUTE_MODULES,
-  UNPRICED_MODULES,
   formatCount,
   instituteSlugSchema,
   normalizeBdPhone,
@@ -254,17 +253,6 @@ export default function NewInstitutePage() {
                 {t('needsMissing', { module: tModules(m), needs: tModules(MODULE_NEEDS[m]!) })}
               </p>
             ))}
-            {form.modules.some((m) => UNPRICED_MODULES.includes(m)) && (
-              <p className="text-muted-foreground text-sm" data-testid="unpriced-hint">
-                {t('unpricedHint', {
-                  modules: PLATFORM_MODULES.filter(
-                    (m) => UNPRICED_MODULES.includes(m) && form.modules.includes(m),
-                  )
-                    .map((m) => tModules(m))
-                    .join(', '),
-                })}
-              </p>
-            )}
           </fieldset>
         </SectionCard>
 

@@ -3,7 +3,7 @@
 import {
   MODULE_NEEDS,
   PLATFORM_MODULES,
-  UNPRICED_MODULES,
+  PRICED_MODULES,
   addMonths,
   formatBdPhone,
   formatCount,
@@ -461,11 +461,6 @@ function Modules({ d }: { d: PlatformInstituteDetail }) {
             <li key={m} className="flex items-center justify-between gap-3 px-3 py-3">
               <label htmlFor={`module-${m}`} className="font-medium">
                 {tModules(m)}
-                {UNPRICED_MODULES.includes(m) && (
-                  <span className="text-muted-foreground block text-sm font-normal">
-                    {t('freeForNow')}
-                  </span>
-                )}
                 {needs &&
                   (enabled(m) && !enabled(needs) ? (
                     <span
@@ -589,20 +584,16 @@ function Plan({ d, locale }: { d: PlatformInstituteDetail; locale: Locale }) {
     [t('pricing'), t(`pricing_${s.pricing}`)],
     ...(s.pricing === 'FLAT'
       ? ([[t('priceFlat'), formatTaka(s.flatPaisa, locale)]] as [string, string][])
-      : (
-          [
-            ['CORE', s.corePaisa],
-            ['ATTENDANCE', s.attendancePaisa],
-            ['FEES', s.feesPaisa],
-            ['EXAMS', s.examsPaisa],
-          ] as const
-        ).map(
-          ([m, paisa]) =>
-            [t('pricePerStudent', { module: tModules(m) }), formatTaka(paisa, locale)] as [
-              string,
-              string,
-            ],
-        )),
+      : ([
+          // The modules with a price (SS-2b): CORE first; all at ৳0 is said once.
+          ...(PRICED_MODULES.some((m) => s.modulePrices[m] > 0)
+            ? PRICED_MODULES.filter((m) => s.modulePrices[m] > 0).map((m) => [
+                t('pricePerStudent', { module: tModules(m) }),
+                formatTaka(s.modulePrices[m], locale),
+              ])
+            : [[t('modulePrices'), t('allFree')]]),
+          [t('minimum'), s.minimumPaisa > 0 ? formatTaka(s.minimumPaisa, locale) : t('noMinimum')],
+        ] as [string, string][])),
     [
       t('cycle'),
       s.cycle === 'YEARLY'
@@ -672,7 +663,7 @@ function PlanDialog({ d, onClose }: { d: PlatformInstituteDetail; onClose: () =>
         billingStartsOn: (billingStartsOn || null) as IsoDate | null,
       },
       {
-        // The body is flat (`corePaisa`); the fields are named `plan.corePaisa`.
+        // The body is flat (`modulePrices.CORE`); the fields are named `plan.modulePrices.CORE`.
         onError: (e) =>
           setProblems(
             new Set(
