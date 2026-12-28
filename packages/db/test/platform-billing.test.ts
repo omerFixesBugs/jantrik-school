@@ -23,6 +23,7 @@ import {
   newPlatformSession,
   ownerClient,
   platformClient,
+  setSignedContext,
 } from './helpers.js';
 
 // Step 8, part 3: plans, monthly invoices, payments. Invoices are tenant rows the institute may
@@ -1181,9 +1182,13 @@ describe('platform billing', () => {
   // ─────────────────────────── The system run (self-serve step 3) ───────────────────────────
   // SS-3.2, SS-3.3: platform_system_generate_invoices() is the button's billing as SYSTEM: this
   // month in Asia/Dhaka, issued today, cause MONTHLY_INVOICES, with no session. These tests are
-  // the file's only runs of this month: no other test invoices it.
+  // the file's only runs of this month: no other test invoices it. Every run of this month here,
+  // the system's and the button's, is in a transaction that is rolled back (the review of #212):
+  // a committed one would bill this month for every due institute in the shared CI database,
+  // other files' institutes too. Only the API's test (platform-system.e2e-spec.ts) commits one,
+  // through the service.
 
-  /** One platform transaction, always rolled back; returns what `fn` returned. */
+  /** One transaction, always rolled back; returns what `fn` returned. */
   const rolledBack = async <T>(client: PrismaClient, fn: (tx: TenantTx) => Promise<T>) => {
     let result: { value: T } | undefined;
     await client
@@ -1196,13 +1201,33 @@ describe('platform billing', () => {
       });
     return result!.value;
   };
-  /** The system run as the platform module makes it: its own transaction, no platform session. */
+  /** The system run in the caller's transaction (the platform module's has no platform session). */
   const systemIn = async (tx: TenantTx) => {
     const [row] = await tx.$queryRaw<{ v: { created: number; skipped: Record<string, number> } }[]>`
       SELECT platform_system_generate_invoices() AS v`;
     return row!.v;
   };
-  const systemRun = () => platform.$transaction((tx) => systemIn(tx as unknown as TenantTx));
+  /** The test admin's platform session, in the caller's transaction (the button and the lists). */
+  const sessionIn = (tx: TenantTx) =>
+    tx.$executeRaw`SELECT set_config('app.platform_session', ${session.tokenHash}, true)`;
+  /**
+   * For the tests that also read what a run wrote outside the platform functions (the platform
+   * audit rows as stored, the institute's own audit row), on the owner login inside the run's own
+   * transaction, which `rolledBack(owner, …)` then rolls back. On the platform login the run would
+   * have to commit for another login to read them.
+   *
+   * `asPlatformRole` runs what follows as jantrik_platform, the platform functions' owner (a
+   * definer runs alike for every caller it lets in; the platform login's own right to run them
+   * is the test "needs no session, but only the platform login may run it"). As that role the
+   * platform tables are readable whole. `ownRows` reads an institute's own rows as the owner,
+   * with the institute's signed context, as withTenant does.
+   */
+  const asPlatformRole = (tx: TenantTx) => tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+  const ownRows = async <T>(tx: TenantTx, tenantId: string, read: () => Promise<T>) => {
+    await tx.$executeRaw`SET LOCAL ROLE NONE`;
+    await setSignedContext(tx, { tenantId });
+    return read();
+  };
   /** The admin's button in the caller's transaction, whose platform session is set. */
   const buttonIn = async (tx: TenantTx, m: string) => {
     const [row] = await tx.$queryRaw<{ v: { created: number; skipped: Record<string, number> } }[]>`
@@ -1251,16 +1276,18 @@ describe('platform billing', () => {
     await setPlan(later.id, { billingStartsOn: month(1) });
     const all = [minimum, flat, yearly, onPkg, needs, trial, later].map((t) => t.id);
 
-    // The button's run, rolled back, then the system run, kept.
+    // The button's run, then the system run (with no session, as the platform module makes it),
+    // each in a platform transaction of its own, read as the platform reads them, rolled back.
     const byAdmin = await rolledBack(platform, async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.platform_session', ${session.tokenHash}, true)`;
-      await tx.$queryRaw`SELECT platform_generate_invoices(${thisMonth}::date, NULL, '127.0.0.1')`;
+      await sessionIn(tx);
+      await buttonIn(tx, thisMonth);
       const out: Record<string, unknown>[][] = [];
       for (const id of all) out.push(await invoicesIn(tx, id, thisMonth));
       return out;
     });
-    await systemRun();
-    const bySystem = await asPlatform(async (tx) => {
+    const bySystem = await rolledBack(platform, async (tx) => {
+      await systemIn(tx);
+      await sessionIn(tx); // to read them
       const out: Record<string, unknown>[][] = [];
       for (const id of all) out.push(await invoicesIn(tx, id, thisMonth));
       return out;
@@ -1287,22 +1314,52 @@ describe('platform billing', () => {
     const thisMonth = month(0);
     const first = await school({ modules: ['ATTENDANCE'], students: 2 });
     await setPlan(first.id);
-    await systemRun();
-    expect((await systemRun()).skipped['exists']).toBeGreaterThanOrEqual(1); // a second run
-    expect((await generate(thisMonth)).skipped['exists']).toBeGreaterThanOrEqual(1); // the button
-    const [one, ...none] = await invoicesOf(first.id);
+    const second = await school({ modules: ['ATTENDANCE'], students: 2 });
+    await setPlan(second.id);
+    // Each order in a transaction of its own, rolled back, so each starts with no invoice of this
+    // month: the system run first (for `first`), then the button first (for `second`).
+    const systemFirst = await rolledBack(owner, async (tx) => {
+      await asPlatformRole(tx);
+      await systemIn(tx);
+      const again = await systemIn(tx); // a second run
+      await sessionIn(tx);
+      const button = await buttonIn(tx, thisMonth); // the button
+      return {
+        again,
+        button,
+        invoices: await tx.platformInvoice.findMany({
+          where: { tenantId: first.id },
+          orderBy: { periodStart: 'asc' },
+        }),
+        issued: await tx.platformAuditLog.findMany({
+          where: { targetTenantId: first.id, action: 'INVOICE_ISSUE' },
+        }),
+      };
+    });
+    expect(systemFirst.again.skipped['exists']).toBeGreaterThanOrEqual(1);
+    expect(systemFirst.button.skipped['exists']).toBeGreaterThanOrEqual(1);
+    const [one, ...none] = systemFirst.invoices;
     expect(none).toEqual([]);
     expect(iso(one!.periodStart)).toBe(thisMonth);
 
     // The other way round: the button first, then the system run.
-    const second = await school({ modules: ['ATTENDANCE'], students: 2 });
-    await setPlan(second.id);
-    await generate(thisMonth);
-    await systemRun();
-    expect(await invoicesOf(second.id)).toHaveLength(1);
-    const issued = await owner.platformAuditLog.findMany({
-      where: { targetTenantId: { in: [first.id, second.id] }, action: 'INVOICE_ISSUE' },
+    const buttonFirst = await rolledBack(owner, async (tx) => {
+      await asPlatformRole(tx);
+      await sessionIn(tx);
+      await buttonIn(tx, thisMonth);
+      await systemIn(tx);
+      return {
+        invoices: await tx.platformInvoice.findMany({ where: { tenantId: second.id } }),
+        issued: await tx.platformAuditLog.findMany({
+          where: { targetTenantId: second.id, action: 'INVOICE_ISSUE' },
+        }),
+        own: await ownRows(tx, second.id, () =>
+          tx.auditLog.findMany({ where: { entity: 'platform_invoice' } }),
+        ),
+      };
     });
+    expect(buttonFirst.invoices).toHaveLength(1);
+    const issued = [...systemFirst.issued, ...buttonFirst.issued];
     expect(issued.map((l) => [l.targetTenantId, l.actor]).sort()).toEqual(
       [
         [first.id, 'SYSTEM'],
@@ -1314,10 +1371,7 @@ describe('platform billing', () => {
     const admin = issued.find((l) => l.actor === 'ADMIN')!;
     expect(admin).toMatchObject({ adminId: session.adminId, ip: '127.0.0.1' });
     expect(admin.details).not.toHaveProperty('cause');
-    const own = await withTenant(app, second.id, (tx) =>
-      tx.auditLog.findMany({ where: { entity: 'platform_invoice' } }),
-    );
-    expect(own.map((l) => l.newValues)).toEqual([
+    expect(buttonFirst.own.map((l) => l.newValues)).toEqual([
       {
         periodStart: thisMonth,
         totalPaisa: 3000,
@@ -1337,7 +1391,7 @@ describe('platform billing', () => {
     await setPlan(x.id);
     // One platform transaction, rolled back: nothing of this month is kept.
     const seen = await rolledBack(platform, async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.platform_session', ${session.tokenHash}, true)`;
+      await sessionIn(tx);
       const xMonth = () => tx.$queryRaw<{ id: string; status: string }[]>`
         SELECT id, status FROM platform_list_invoices(${x.id}::uuid, NULL, NULL, ${thisMonth}::date,
           0, 10)`;
@@ -1368,12 +1422,32 @@ describe('platform billing', () => {
     const since = new Date(Date.now() - 1000);
     const t = await school({ modules: ['ATTENDANCE'], students: 1 });
     await setPlan(t.id);
-    const res = await systemRun();
+    // The run (with no session, as the platform module makes it) and every read of its audit in
+    // one transaction, rolled back.
+    const seen = await rolledBack(owner, async (tx) => {
+      await asPlatformRole(tx);
+      const res = await systemIn(tx);
+      const issue = await tx.platformAuditLog.findMany({
+        where: { targetTenantId: t.id, action: 'INVOICE_ISSUE' },
+      });
+      const runs = await tx.platformAuditLog.findMany({
+        where: { action: 'INVOICES_GENERATE', actor: 'SYSTEM', createdAt: { gte: since } },
+      });
+      // As the platform's audit page reads it.
+      await sessionIn(tx);
+      const listed = await tx.$queryRaw<
+        { actor: string; admin_name: string | null; target_tenant_id: string }[]
+      >`
+        SELECT actor, admin_name, target_tenant_id FROM platform_list_audit(NULL, NULL, 200)
+        WHERE action = 'INVOICE_ISSUE' AND target_tenant_id = ${t.id}::uuid`;
+      const own = await ownRows(tx, t.id, () =>
+        tx.auditLog.findMany({ where: { entity: 'platform_invoice' } }),
+      );
+      return { res, issue, runs, listed, own };
+    });
+    const { res, issue, runs, listed, own } = seen;
     expect(res.created).toBeGreaterThanOrEqual(1);
     const today = todayIn('Asia/Dhaka');
-    const issue = await owner.platformAuditLog.findMany({
-      where: { targetTenantId: t.id, action: 'INVOICE_ISSUE' },
-    });
     expect(issue).toEqual([
       expect.objectContaining({
         actor: 'SYSTEM',
@@ -1390,9 +1464,6 @@ describe('platform billing', () => {
       }),
     ]);
     // The run's own row: the month, no date given (today in each institute's timezone), the counts.
-    const runs = await owner.platformAuditLog.findMany({
-      where: { action: 'INVOICES_GENERATE', actor: 'SYSTEM', createdAt: { gte: since } },
-    });
     expect(runs.length).toBeGreaterThanOrEqual(1);
     for (const r of runs) {
       expect(r).toMatchObject({ adminId: null, ip: null, targetTenantId: null });
@@ -1406,9 +1477,6 @@ describe('platform billing', () => {
       runs.find((r) => (r.details as { created: number }).created === res.created),
     ).toBeDefined();
     // The institute's own log: via system, and no admin.
-    const own = await withTenant(app, t.id, (tx) =>
-      tx.auditLog.findMany({ where: { entity: 'platform_invoice' } }),
-    );
     expect(own).toEqual([
       expect.objectContaining({
         action: 'CREATE',
@@ -1417,13 +1485,6 @@ describe('platform billing', () => {
       }),
     ]);
     // As the platform's audit page reads it.
-    const listed = await asPlatform(
-      (tx) => tx.$queryRaw<
-        { actor: string; admin_name: string | null; target_tenant_id: string }[]
-      >`
-        SELECT actor, admin_name, target_tenant_id FROM platform_list_audit(NULL, NULL, 200)
-        WHERE action = 'INVOICE_ISSUE' AND target_tenant_id = ${t.id}::uuid`,
-    );
     expect(listed).toEqual([{ actor: 'SYSTEM', admin_name: null, target_tenant_id: t.id }]);
   });
 
