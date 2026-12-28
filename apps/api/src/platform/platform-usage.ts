@@ -13,6 +13,7 @@ import {
   platformModulePricesSchema,
   platformMonthlyMinimumSchema,
   platformSettingsSchema,
+  platformTrialSettingsSchema,
   platformUsageQuerySchema,
   todayIn,
   type PlatformModulePrice,
@@ -32,6 +33,7 @@ class SettingsDto extends zodDto(platformSettingsSchema) {}
 class ModulePricesDto extends zodDto(platformModulePricesSchema) {}
 class MonthlyMinimumDto extends zodDto(platformMonthlyMinimumSchema) {}
 class BillingModelsDto extends zodDto(platformBillingModelsSchema) {}
+class TrialSettingsDto extends zodDto(platformTrialSettingsSchema) {}
 
 interface RawSettings extends Omit<PlatformSettings, 'modulePrices'> {
   modulePrices: PlatformModulePrice[];
@@ -152,6 +154,20 @@ export class PlatformUsageService {
     return this.settings();
   }
 
+  /**
+   * A self-serve trial's length and SMS a day (SS-4a.2), set together and audited. Nothing reads
+   * them before step 6's sign-up, so no institute changes.
+   */
+  async setTrialSettings(
+    input: z.output<typeof platformTrialSettingsSchema>,
+    ip: string,
+  ): Promise<PlatformSettings> {
+    await this.db.tx.$executeRaw`
+      SELECT platform_set_trial_settings(${input.trialDays}::int, ${input.trialSmsDailyCap}::int,
+        ${ip})`.catch(platformDbError);
+    return this.settings();
+  }
+
   async setSmsCost(paisa: number, ip: string): Promise<PlatformSettings> {
     await this.db.tx.$executeRaw`SELECT platform_set_sms_cost(${paisa}::int, ${ip})`.catch(
       platformDbError,
@@ -199,5 +215,11 @@ export class PlatformUsageController {
   @Put('settings/billing-models')
   setBillingModels(@Body() dto: BillingModelsDto, @Req() req: Request): Promise<PlatformSettings> {
     return this.usage.setBillingModels(dto.billingModels, req.ip ?? 'unknown');
+  }
+
+  /** A self-serve trial's length and SMS a day (self-serve step 4a, SS-4a.2). */
+  @Put('settings/trial')
+  setTrialSettings(@Body() dto: TrialSettingsDto, @Req() req: Request): Promise<PlatformSettings> {
+    return this.usage.setTrialSettings(dto, req.ip ?? 'unknown');
   }
 }

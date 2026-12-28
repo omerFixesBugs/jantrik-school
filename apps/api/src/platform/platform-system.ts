@@ -1,9 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { PlatformGenerateResult } from '@jantrik/shared';
+import type { TenantTx } from '@jantrik/db';
+import type { IsoDate, PlatformGenerateResult } from '@jantrik/shared';
 import { PlatformPrismaService } from './platform-prisma.service.js';
 
 /** As the admin's button (`POST /platform/invoices/generate`): every institute in one transaction. */
 const GENERATE_TX_TIMEOUT_MS = 60_000;
+
+/** One self-serve institute whose trial lapsed in this run, and the day its access ends. */
+export interface LapsedTrial {
+  tenantId: string;
+  accessEndsOn: IsoDate;
+}
 
 /**
  * The platform's system functions (self-serve step 3, SS-3.5; docs/platform.md → Database
@@ -13,9 +20,10 @@ const GENERATE_TX_TIMEOUT_MS = 60_000;
  * take nothing from the caller, and do one fixed thing. The transaction runs READ COMMITTED and
  * checks it (MD-31), as withPlatformSession's do.
  *
- * No route and no job here: step 5 adds the monthly invoice job (plans/self-serve-saas.md → 4c),
- * which calls `generateInvoices()`. The other system functions (the trial lapse and lift, the
- * self-serve sign-up, online payments) come with steps 4, 6 and 7 (SS-3.7).
+ * The trial lapse (step 4a, SS-4a.4) is run by the daily trial job (platform-trials.ts). No route
+ * and no job for the invoices here: step 5 adds the monthly invoice job (plans/self-serve-saas.md
+ * → 4c), which calls `generateInvoices()`. The other system functions (the lift, the self-serve
+ * sign-up, online payments) come with steps 5, 6 and 7 (SS-3.7).
  */
 @Injectable()
 export class PlatformSystemService {
@@ -29,10 +37,40 @@ export class PlatformSystemService {
    * counts only, never an institute's name or id.
    */
   async generateInvoices(): Promise<PlatformGenerateResult> {
-    const result = await this.prisma.client.$transaction(
+    const result = await this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: PlatformGenerateResult }[]>`
+        SELECT public.platform_system_generate_invoices() AS v`;
+      return row!.v;
+    });
+    const skipped = Object.entries(result.skipped)
+      .map(([reason, count]) => `${reason} ${count}`)
+      .join(', ');
+    this.logger.log(
+      `Monthly invoices: ${result.created} created; skipped: ${skipped === '' ? 'none' : skipped}`,
+    );
+    return result;
+  }
+
+  /**
+   * The trial lapse (self-serve step 4a, SS-4a.4): every self-serve institute in TRIAL whose trial
+   * ended before its own today and that has no open exit gets a TRIAL_LAPSED exit, audited as
+   * SYSTEM. Idempotent: a second run lapses nothing new. Returns the institutes it lapsed, for
+   * the caller's move to read-only (the exit's existing path); logs nothing of them.
+   */
+  async lapseTrials(): Promise<LapsedTrial[]> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: { lapsed: LapsedTrial[] } }[]>`
+        SELECT public.platform_system_lapse() AS v`;
+      return row!.v.lapsed;
+    });
+  }
+
+  /** A system function's own transaction on the platform login: READ COMMITTED, checked first. */
+  private run<T>(fn: (tx: TenantTx) => Promise<T>): Promise<T> {
+    return this.prisma.client.$transaction(
       async (tx) => {
-        // The billing locks each institute, then reads it: right only at READ COMMITTED. The
-        // client states that level for every transaction (MD-31); read it back and refuse any
+        // The system functions lock each institute, then read it: right only at READ COMMITTED.
+        // The client states that level for every transaction (MD-31); read it back and refuse any
         // other before the function runs, as withPlatformSession does, so a driver or Prisma
         // change that stopped sending it fails closed (the review of #212).
         const [here] = await tx.$queryRaw<{ level: string }[]>`
@@ -43,18 +81,9 @@ export class PlatformSystemService {
               'MD-31, docs/database.md → Querying).',
           );
         }
-        const [row] = await tx.$queryRaw<{ v: PlatformGenerateResult }[]>`
-          SELECT public.platform_system_generate_invoices() AS v`;
-        return row!.v;
+        return fn(tx as unknown as TenantTx);
       },
       { timeout: GENERATE_TX_TIMEOUT_MS, maxWait: 5_000 },
     );
-    const skipped = Object.entries(result.skipped)
-      .map(([reason, count]) => `${reason} ${count}`)
-      .join(', ');
-    this.logger.log(
-      `Monthly invoices: ${result.created} created; skipped: ${skipped === '' ? 'none' : skipped}`,
-    );
-    return result;
   }
 }

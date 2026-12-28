@@ -1,3 +1,4 @@
+import { BullModule } from '@nestjs/bullmq';
 import { Body, Controller, Get, HttpCode, Module, Post, Query, Req, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -25,6 +26,11 @@ import { PlatformPackagesController, PlatformPackagesService } from './platform-
 import { PlatformPrismaService } from './platform-prisma.service.js';
 import { PlatformSupportController, PlatformSupportService } from './platform-support.js';
 import { PlatformSystemService } from './platform-system.js';
+import {
+  PLATFORM_TRIALS_QUEUE,
+  PlatformTrialsProcessor,
+  PlatformTrialsService,
+} from './platform-trials.js';
 import { PlatformUsageController, PlatformUsageService } from './platform-usage.js';
 import { PLATFORM_COOKIE, PLATFORM_COOKIE_PATH, PLATFORM_MAX_SEC } from './platform.constants.js';
 
@@ -110,7 +116,13 @@ export class PlatformController {
 }
 
 @Module({
-  imports: [AuthModule, ExportsModule, ExitsModule],
+  imports: [
+    AuthModule,
+    ExportsModule,
+    ExitsModule,
+    // The daily trial job (self-serve step 4a, SS-4a.5).
+    BullModule.registerQueue({ name: PLATFORM_TRIALS_QUEUE }),
+  ],
   controllers: [
     PlatformController,
     PlatformInstitutesController,
@@ -128,8 +140,11 @@ export class PlatformController {
     PlatformPackagesService,
     PlatformUsageService,
     PlatformSupportService,
-    // The system functions (self-serve step 3): no route; step 5's monthly job calls it.
+    // The system functions (self-serve step 3): no route. The daily trial job (step 4a) runs the
+    // lapse; step 5's monthly job will run the invoices.
     PlatformSystemService,
+    PlatformTrialsService,
+    PlatformTrialsProcessor,
   ],
   // The global PlatformAuthGuard and PlatformContextInterceptor (registered in AppModule) need it.
   exports: [PlatformDb, PlatformPrismaService],

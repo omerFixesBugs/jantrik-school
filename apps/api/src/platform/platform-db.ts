@@ -44,6 +44,13 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
     'Modules, packages or both',
     'billingModels',
   ],
+  // Self-serve step 4a (SS-4a.2): a trial of 7 to 60 days, 0 to 100 SMS a day. The request
+  // schema refuses these first.
+  PLATFORM_BAD_TRIAL_SETTINGS: [
+    422,
+    'BAD_TRIAL_SETTINGS',
+    'A trial lasts 7 to 60 days, with 0 to 100 SMS a day',
+  ],
   PLATFORM_SETTINGS_MISSING: [500, 'SETTINGS_MISSING', 'The platform settings row is missing'],
   PLATFORM_INVOICE_CLOSED: [409, 'INVOICE_CLOSED', 'The invoice is already paid or void'],
   PLATFORM_INVOICE_HAS_PAYMENTS: [409, 'HAS_PAYMENTS', 'An invoice with payments cannot be voided'],

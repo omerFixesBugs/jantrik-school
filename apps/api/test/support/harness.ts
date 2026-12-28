@@ -45,6 +45,7 @@ import { Clock } from '../../src/common/clock.js';
 import { DIARY_EVENING_JOB, DIARY_QUEUE } from '../../src/diary/diary-digest.service.js';
 import { PAYMENTS_CONFIG, type PaymentsConfig } from '../../src/payments/payments.config.js';
 import { PAYMENTS_QUEUE, PAYMENTS_SWEEP_JOB } from '../../src/payments/payments.constants.js';
+import { PLATFORM_TRIALS_QUEUE, TRIAL_DAILY_JOB } from '../../src/platform/platform-trials.js';
 import { TestController } from './test.controller.js';
 import { phoneSource } from './test-phones.js';
 
@@ -121,6 +122,10 @@ export async function createHarness(
     .removeJobScheduler(POSTING_NIGHTLY_JOB);
   // Nor the diary's evening SMS (tests call DiaryProcessor.eveningAll).
   await app.get<Queue>(getQueueToken(DIARY_QUEUE)).removeJobScheduler(DIARY_EVENING_JOB);
+  // Nor the platform's daily trial job (self-serve step 4a: tests call PlatformTrialsService.run).
+  await app
+    .get<Queue>(getQueueToken(PLATFORM_TRIALS_QUEUE))
+    .removeJobScheduler(TRIAL_DAILY_JOB);
   const prisma = createPrismaClient(process.env['DATABASE_URL']!);
   return {
     app,

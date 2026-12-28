@@ -22,6 +22,7 @@ import {
   dateToDb,
   todayIn,
   type BillingNotice,
+  type ExitKind,
   type ExitNotice,
   type GuardianChild,
   type IsoDate,
@@ -106,6 +107,14 @@ export class MeService {
     const labels = Object.fromEntries(
       [...defaults, ...own].map((l) => [l.key, { bn: l.valueBn, en: l.valueEn }]),
     );
+    // Read-only: which exit made it so (self-serve step 4a, SS-4a.3), for the strip's wording.
+    const readOnly = tenant.status === 'ARCHIVED';
+    const readOnlyKind = readOnly
+      ? ((
+          await tx.$queryRaw<{ kind: ExitKind }[]>`
+            SELECT kind FROM public.auth_my_institute_exit()`
+        )[0]?.kind ?? null)
+      : null;
 
     return {
       tenant: {
@@ -133,7 +142,8 @@ export class MeService {
       today: todayIn(tenant.timezone),
       appearance: appearanceOf(tenant.instituteType.defaultTheme, appearance),
       calendar: calendarOf(tenant.instituteType, calendar, yearCalendar),
-      readOnly: tenant.status === 'ARCHIVED',
+      readOnly,
+      readOnlyKind,
     };
   }
 
@@ -143,12 +153,20 @@ export class MeService {
    */
   async exitNotice(): Promise<ExitNotice> {
     const [row] = await this.db.tx.$queryRaw<
-      { access_ends_on: Date; export_until: Date; delete_after: Date; archived_at: Date | null }[]
-    >`SELECT access_ends_on, export_until, delete_after, archived_at
+      {
+        access_ends_on: Date;
+        export_until: Date;
+        delete_after: Date;
+        archived_at: Date | null;
+        kind: ExitKind;
+      }[]
+    >`SELECT access_ends_on, export_until, delete_after, archived_at, kind
       FROM public.auth_my_institute_exit()`;
     if (!row) return { exit: null };
     return {
       exit: {
+        // Self-serve step 4a (SS-4a.3): TRIAL_LAPSED says the free trial ended.
+        kind: row.kind,
         accessEndsOn: isoDate(row.access_ends_on) as IsoDate,
         exportUntil: isoDate(row.export_until) as IsoDate,
         deleteAfter: isoDate(row.delete_after) as IsoDate,

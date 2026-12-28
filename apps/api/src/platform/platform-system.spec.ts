@@ -17,6 +17,10 @@ const service = (level: string, result = { created: 2, skipped: { exists: 1 } })
       if (sql.includes('transaction_isolation')) return Promise.resolve([{ level }]);
       if (sql.includes('platform_system_generate_invoices'))
         return Promise.resolve([{ v: result }]);
+      if (sql.includes('platform_system_lapse'))
+        return Promise.resolve([
+          { v: { lapsed: [{ tenantId: 't-1', accessEndsOn: '2027-01-02' }] } },
+        ]);
       return Promise.reject(new Error(`unexpected query: ${sql}`));
     }),
   };
@@ -46,7 +50,22 @@ describe('PlatformSystemService', () => {
     for (const level of ['repeatable read', 'serializable', 'read uncommitted']) {
       const { system, queries } = service(level);
       await expect(system.generateInvoices(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
-      expect(queries.some((q) => q.includes('platform_system_generate_invoices'))).toBe(false);
+      await expect(system.lapseTrials(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
+      expect(queries.some((q) => q.includes('platform_system_'))).toBe(false);
     }
+  });
+
+  // Self-serve step 4a (SS-4a.4): the trial lapse, in the same kind of transaction.
+  it('runs the trial lapse in a READ COMMITTED transaction and returns the lapsed institutes', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const { system, queries } = service('read committed');
+    await expect(system.lapseTrials()).resolves.toEqual([
+      { tenantId: 't-1', accessEndsOn: '2027-01-02' },
+    ]);
+    expect(queries).toHaveLength(2);
+    expect(queries[0]).toContain("current_setting('transaction_isolation')");
+    expect(queries[1]).toContain('platform_system_lapse()');
+    // It logs nothing of them: the job logs its counts.
+    expect(log).not.toHaveBeenCalled();
   });
 });

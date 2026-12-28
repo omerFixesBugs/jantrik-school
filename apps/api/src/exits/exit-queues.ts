@@ -37,10 +37,17 @@ export const DROPPED_QUEUES = [
 ] as const;
 
 /**
- * Kept on purpose: the export (what a read-only institute's owners are left with), this, and the
- * daily log retention (its one job carries no institute; it runs for read-only institutes too).
+ * Kept on purpose: the export (what a read-only institute's owners are left with), this, the
+ * daily log retention (its one job carries no institute; it runs for read-only institutes too),
+ * and the platform's daily trial job (self-serve step 4a: its one job names no institute; it
+ * makes the lapsed trials read-only through this module).
  */
-export const KEPT_QUEUES = ['institute-exports', EXITS_QUEUE, 'log-retention'] as const;
+export const KEPT_QUEUES = [
+  'institute-exports',
+  EXITS_QUEUE,
+  'log-retention',
+  'platform-trials',
+] as const;
 
 /**
  * Institutes with an exit not yet read-only (a sorted set of lower-case ids, scored by the time

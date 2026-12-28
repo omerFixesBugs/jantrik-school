@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { IsoDate } from './dates.js';
+import type { ExitKind } from './exits.js';
 import { isoDateSchema } from './dates-schema.js';
 import { bdPhoneSchema } from './phone-schema.js';
 import { monthSchema } from './reports.js';
@@ -70,10 +71,10 @@ export type PlatformActor = (typeof PLATFORM_ACTORS)[number];
 
 /**
  * Why a system function acted (a SYSTEM entry's `details.cause`). MONTHLY_INVOICES:
- * `platform_system_generate_invoices` (step 5's monthly job). Each later system function adds its
- * own (SS-3.7).
+ * `platform_system_generate_invoices` (step 5's monthly job). TRIAL_LAPSED: `platform_system_lapse`
+ * (the daily trial job, self-serve step 4a). Each later system function adds its own (SS-3.7).
  */
-export const PLATFORM_SYSTEM_CAUSES = ['MONTHLY_INVOICES'] as const;
+export const PLATFORM_SYSTEM_CAUSES = ['MONTHLY_INVOICES', 'TRIAL_LAPSED'] as const;
 export type PlatformSystemCause = (typeof PLATFORM_SYSTEM_CAUSES)[number];
 
 export interface PlatformAuditEntry {
@@ -299,6 +300,21 @@ export const platformStatusChangeSchema = z.object({ reason: z.string().trim().m
 /** PUT /platform/institutes/:id/modules/:module. */
 export const platformModuleSchema = z.object({ enabled: z.boolean() });
 
+/**
+ * How an institute came to Jantrik (self-serve step 4a, SS-4a.1; `tenant_origin`): created by the
+ * platform, or signed up from the website (step 6). The trial's lapse holds only for SELF_SERVE.
+ */
+export const TENANT_ORIGINS = ['PLATFORM', 'SELF_SERVE'] as const;
+export type TenantOrigin = (typeof TENANT_ORIGINS)[number];
+
+/**
+ * The list's self-serve filter (SS-4a.8): every self-serve institute; those in trial; those whose
+ * trial lapsed (an open TRIAL_LAPSED exit); those lapsed and past the exit's delete date (the
+ * purge may run, by an admin's command only).
+ */
+export const SELF_SERVE_FILTERS = ['ALL', 'TRIAL', 'LAPSED', 'PAST_DELETE'] as const;
+export type SelfServeFilter = (typeof SELF_SERVE_FILTERS)[number];
+
 /** GET /platform/institutes. */
 export const platformInstituteListQuerySchema = z.object({
   search: z.string().trim().max(100).optional(),
@@ -309,6 +325,8 @@ export const platformInstituteListQuerySchema = z.object({
   trialEnded: z.stringbool().optional(),
   /** Has an invoice past its due date. */
   overdue: z.stringbool().optional(),
+  /** Self-serve institutes (SS-4a.8): all, in trial, lapsed, or lapsed and past the delete date. */
+  selfServe: z.enum(SELF_SERVE_FILTERS).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
 });
@@ -356,6 +374,10 @@ export interface PlatformInstituteListItem {
   /** Invoices past their due date, and what is still owed on them. */
   overdueCount: number;
   overduePaisa: number;
+  /** The self-serve marker (SS-4a.1). */
+  origin: TenantOrigin;
+  /** The open exit, if any: its kind and the day after which the purge may run (SS-4a.8). */
+  openExit: { kind: ExitKind; deleteAfter: IsoDate } | null;
 }
 
 export interface PlatformInstitutePage {
@@ -413,6 +435,8 @@ export interface PlatformInstituteDetail {
   timezone: string;
   defaultLocale: 'bn' | 'en';
   createdAt: string;
+  /** The self-serve marker (SS-4a.1). */
+  origin: TenantOrigin;
   type: PlatformInstituteType;
   modules: { key: 'CORE' | PlatformModule; enabled: boolean; enabledAt: string | null }[];
   /** Null: created before plans existed (no plan, no limits). */
@@ -612,7 +636,23 @@ export interface PlatformSettings {
   modulePrices: PlatformModulePrice[];
   /** Which ways an owner may pay on /billing (SS-2c.7); nothing reads it before step 4b. */
   billingModels: BillingModels;
+  /** A self-serve trial's length and SMS a day (SS-4a.2); nothing reads them before step 6. */
+  trialDays: number;
+  trialSmsDailyCap: number;
 }
+
+/** A self-serve trial's length (SS-7): 7 to 60 days. */
+export const TRIAL_DAYS_MIN = 7;
+export const TRIAL_DAYS_MAX = 60;
+/** A self-serve trial's SMS a day (SS-8, SS-4a.2): 0 (none) to 100. */
+export const TRIAL_SMS_DAILY_CAP_MAX = 100;
+
+/** PUT /platform/settings/trial (self-serve step 4a, SS-4a.2): both at once. */
+export const platformTrialSettingsSchema = z.strictObject({
+  trialDays: z.number().int().min(TRIAL_DAYS_MIN).max(TRIAL_DAYS_MAX),
+  trialSmsDailyCap: z.number().int().min(0).max(TRIAL_SMS_DAILY_CAP_MAX),
+});
+export type PlatformTrialSettingsInput = z.input<typeof platformTrialSettingsSchema>;
 
 export const BILLING_MODELS_VALUES = ['MODULES', 'PACKAGES', 'BOTH'] as const;
 export type BillingModels = (typeof BILLING_MODELS_VALUES)[number];
