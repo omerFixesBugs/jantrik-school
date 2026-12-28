@@ -668,6 +668,10 @@ own.
   - no monthly minimum (as FLAT); yearly: 12 × the lines, then the existing discount;
   - PER_STUDENT and FLAT word for word; an institute on PACKAGE without a band (not possible
     through the functions) is skipped as `noPackage`.
+  - the institute's lock and its plan's read are two statements, as 2b's (SS-2b.6), the package's
+    names and modules among what is read. A run that waits for a save of package A → B bills B
+    whole: its name, its modules and its band (a db test holds the save open while the run
+    waits).
   - **A band of ৳0 writes its PACKAGE line of ৳0:** it names the package the institute is on and
     explains the MODULE lines beside it. A total of ৳0 still issues nothing (`free`, as before).
 - **SS-2c.7 Which models an owner may choose later.** Default: `platform_settings.billing_models`
