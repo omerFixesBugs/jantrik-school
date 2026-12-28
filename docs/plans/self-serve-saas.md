@@ -180,7 +180,8 @@ generation"). No route, no job and no queue: step 5 adds the monthly job.
   - `platform_generate_invoices(p_month, p_issued_on, p_ip)` keeps its signature and its session
     check, and calls the helper as ADMIN.
   - The billing stays word for word: the checks of the month and the date, the locks, the skips,
-    idempotency, PER_STUDENT, FLAT and PACKAGE. Only the actor and the audit lines change (the
+    idempotency, PER_STUDENT, FLAT and PACKAGE. Only the actor, the audit lines and one skip that
+    holds for SYSTEM alone (`voided`, SS-3.3) change; an admin's run is the same as before (the
     migration's header says how to diff it against `20261228135700`'s).
   - The audit: both platform rows (`INVOICE_ISSUE`, `INVOICES_GENERATE`) take the actor, the admin
     (NULL for SYSTEM), the ip, and `cause` in `details` for SYSTEM. The institute's own
@@ -192,9 +193,16 @@ generation"). No route, no job and no queue: step 5 adds the monthly job.
   `{created, skipped}` like the button. A definer function owned by `jantrik_platform`, EXECUTE for
   `jantrik_platform_app` only (granted before `OWNER TO`), `search_path` pinned.
   - Why it is safe: it takes no price, status, module list or even a month from the caller. The
-    most a caller can do is issue this month's invoices before the 1st's job would.
+    most a caller can do is issue this month's invoices before the 1st's job would. It never
+    bills again a month an admin voided.
   - It is idempotent like the button: a second run creates nothing, and neither does the button
     after it (or it after the button).
+  - **A voided month (the review of #212).** It skips an institute whose month has a VOID invoice
+    and no live one (overlapping the new invoice's range, as for "already invoiced"). The skip
+    reason is `voided`, counted in `skipped` like the others. An admin who voids a month (a
+    waiver, a wrong price) decides whether it is billed again: only an admin's button run bills
+    that month again. So a retry, a catch-up run or a later caller never bills it again. The
+    branch holds only for SYSTEM: the admin's path is unchanged.
 - **SS-3.4 schema-safety.** Default: a `SYSTEM_PLATFORM` list (today
   `platform_system_generate_invoices` only) is the only exception beside `PRE_SESSION_PLATFORM`
   to "needs a session". A test checks that the `platform_system_*` definer functions are exactly
@@ -218,6 +226,11 @@ generation"). No route, no job and no queue: step 5 adds the monthly job.
   (sign-up, using step 4's trial settings); `platform_system_record_online_payment` with step 7
   (SSLCommerz). Each adds its function to `SYSTEM_PLATFORM`, its cause to
   `PLATFORM_SYSTEM_CAUSES`, and the cause's label to the audit list.
+  - **Step 5's work (the review of #212).** `platform_system_generate_invoices()` bills every due
+    institute. Step 5's monthly job runs it on the 1st, and a retry after a failure is safe: a
+    second run creates nothing and never bills again a month an admin voided. 4c's "subscribing
+    invoices the current month at once" bills one institute, so it needs its own per-institute
+    system function, built with step 5.
 - **SS-3.8 Deploy.** Default: `migrate` does not need the API stopped. The previous release calls
   `platform_generate_invoices` with the same arguments and gets the same invoices and audit rows,
   reads the audit log through `platform_list_audit` (the actor as text), and no SYSTEM row exists

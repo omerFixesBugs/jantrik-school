@@ -14,18 +14,21 @@
 --   * platform_system_generate_invoices() (SS-3.3): new. No parameters and no session: this month
 --     in Asia/Dhaka, issued today, as SYSTEM with cause MONTHLY_INVOICES. A definer owned by
 --     jantrik_platform, EXECUTE for jantrik_platform_app only, granted before OWNER TO
---     (docs/database.md → definer rules, docs/platform.md).
+--     (docs/database.md → definer rules, docs/platform.md). It never bills again a month an admin
+--     voided (skipped as `voided`): only the admin's button does.
 --
 -- The billing is word for word 20261228135700's: the month and date checks, the locks, the skips,
--- idempotency, PER_STUDENT, FLAT and PACKAGE. Only the actor and the audit lines change. To check,
--- from packages/db/prisma/migrations:
+-- idempotency, PER_STUDENT, FLAT and PACKAGE. Only the actor, the audit lines and one skip for
+-- SYSTEM alone (`voided`) change; the admin's run is the same as before. To check, from
+-- packages/db/prisma/migrations:
 --   diff <(sed -n '/^CREATE OR REPLACE FUNCTION platform_generate_invoices/,/^END \$\$;/p' \
 --          20261228135700_platform_packages/migration.sql) \
 --        <(sed -n '/^CREATE FUNCTION generate_invoices/,/^END \$\$;/p' \
 --          20261228164400_platform_system_actor/migration.sql)
 -- shows only: the name, the three new parameters and no SECURITY DEFINER; v_admin from p_admin
--- (it was the session's admin) and v_cause; the actor check at the top; and the three audit
--- INSERTs (the actor, `|| v_cause`, the institute row's `via`).
+-- (it was the session's admin) and v_cause; the actor check at the top; the `voided` skip, a
+-- WHEN after `exists` that holds only when p_actor is SYSTEM; and the three audit INSERTs (the
+-- actor, `|| v_cause`, the institute row's `via`).
 
 -- ─────────────────────────── A SYSTEM row (SS-3.1) ───────────────────────────
 -- No admin, no ip, and a cause: a fixed key (capitals, digits and underscores). NULL never
@@ -43,6 +46,9 @@ ALTER TABLE "platform_audit_logs"
 -- A yearly invoice can start in any month that is not covered, so a skipped month (no students
 -- yet, suspended) only moves the year, and a change of cycle never bills a month twice.
 -- Idempotent. Only institutes that may be invoiced are locked, and re-read under the lock.
+-- For SYSTEM only, a month that has a VOID invoice and no live one (overlapping the new invoice's
+-- range, as for `exists`) is skipped as `voided`: the admin who voided it decides whether it is
+-- billed again, with the button (SS-3.3). For ADMIN that skip never applies.
 -- Per student (self-serve 2b): one MODULE line per enabled module (CORE always) whose price is
 -- above 0, in module_key's order, but none for a module whose required module is off
 -- (`module_needs()`, SS-2b.10); below the institute's monthly minimum, a MINIMUM line adds the
@@ -138,6 +144,12 @@ BEGIN
         WHEN EXISTS (SELECT 1 FROM public.platform_invoices i
                      WHERE i.tenant_id = c.id AND i.status <> 'VOID'
                        AND i.period_start <= v_end AND i.period_end >= v_period) THEN 'exists'
+        -- SYSTEM only (SS-3.3): a month an admin voided, with no live invoice, is billed again
+        -- only by an admin's button run, never by a system run.
+        WHEN p_actor = 'SYSTEM'
+             AND EXISTS (SELECT 1 FROM public.platform_invoices i
+                         WHERE i.tenant_id = c.id AND i.status = 'VOID'
+                           AND i.period_start <= v_end AND i.period_end >= v_period) THEN 'voided'
       END;
     END IF;
     IF v_reason IS NULL THEN
@@ -303,8 +315,9 @@ GRANT EXECUTE ON FUNCTION generate_invoices(date, date, text, uuid, platform_act
 -- This month in Asia/Dhaka (as the button's month), issued today (no date given, as the button
 -- without one: today in each institute's timezone), as SYSTEM with cause MONTHLY_INVOICES. It takes
 -- nothing from the caller: no month, price, status or module list. Idempotent like the button (a
--- second run, or the button after it, creates nothing). No session: step 5's monthly job (4c)
--- calls it through PlatformSystemService.
+-- second run, or the button after it, creates nothing), and it never bills again a month an admin
+-- voided (`voided`; only the button does), so a retry or a catch-up run is safe. No session:
+-- step 5's monthly job (4c) calls it through PlatformSystemService.
 CREATE FUNCTION platform_system_generate_invoices() RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN

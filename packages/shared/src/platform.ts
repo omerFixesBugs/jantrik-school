@@ -469,6 +469,7 @@ export const GENERATE_SKIP_REASONS = [
   'free',
   'tooLarge',
   'noPackage',
+  'voided',
 ] as const;
 export type GenerateSkipReason = (typeof GENERATE_SKIP_REASONS)[number];
 
@@ -477,7 +478,8 @@ export interface PlatformGenerateResult {
   /**
    * Why institutes got none: trial, suspended (or archived), noPlan, notStarted, exists (a live
    * invoice already covers those months), free (nothing to pay), tooLarge (check the prices),
-   * noPackage (PACKAGE pricing without a band to bill by).
+   * noPackage (PACKAGE pricing without a band to bill by), voided (the system run only: a month
+   * an admin voided, with no live invoice; only the admin's button bills it again, SS-3.3).
    */
   skipped: Partial<Record<GenerateSkipReason, number>>;
 }

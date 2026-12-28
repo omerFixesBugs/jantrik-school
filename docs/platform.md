@@ -139,8 +139,9 @@ enforced only by code).
     them through `PlatformSystemService` (`src/platform/platform-system.ts`), each in its own
     transaction on the platform login with no session set; it logs counts only. Today there is one:
     - `platform_system_generate_invoices()`: this month's invoices, as the admin's button (below,
-      "Subscriptions and billing"), cause `MONTHLY_INVOICES`. Step 5's monthly job calls it; until
-      then nothing does (no route, no job).
+      "Subscriptions and billing"), except that it never bills again a month an admin voided;
+      cause `MONTHLY_INVOICES`. Step 5's monthly job calls it; until then nothing does (no route,
+      no job).
 
     The others come with the steps that define their rules (SS-3.7): `platform_system_lapse` and
     `platform_system_lift` (step 4), `platform_system_register_institute` (step 6),
@@ -227,7 +228,9 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     it, and each is a definer owned by `jantrik_platform`, pinned, run by `jantrik_platform_app`
     only, never asks for a session, and takes exactly the parameters listed (none for
     `platform_system_generate_invoices`). The billing helper they share with the button
-    (`generate_invoices`) runs as its caller, and only `jantrik_platform` may run it.
+    (`generate_invoices`) runs as its caller, and only `jantrik_platform` may run it. Only
+    `platform_generate_invoices` and `platform_system_generate_invoices` call it: a third
+    function whose body calls `generate_invoices(` fails the test (the review of #212).
   - These are the only definer functions allowed to take an id parameter.
 
 ## Institutes (part 2)
@@ -396,7 +399,8 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   month not covered yet (a skipped month, e.g. no students yet, only moves the year), and changing
   the cycle or the first month never bills a month twice. Skipped otherwise, and counted by reason
   (trial, suspended or archived, no plan, not started, already invoiced, nothing to pay, amount too
-  large, a package plan without bands); one mispriced institute does not stop the others. An institute that may be invoiced is
+  large, a package plan without bands, and for the system run only a month an admin voided); one
+  mispriced institute does not stop the others. An institute that may be invoiced is
   locked and re-read while it is checked and invoiced.
   - **Amounts** (integer paisa): per student = active students now × the institute's price of
     each module that is on (CORE always), one MODULE line per module whose price is above ৳0, in
@@ -425,13 +429,18 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     button without one), audited as `actor = SYSTEM` with cause `MONTHLY_INVOICES`; the
     institute's own entry says `via: system` instead of the admin's id. Both share one SQL
     (`generate_invoices`, an invoker helper), so they bill alike and are idempotent with each
-    other: whichever runs first issues the month, the other finds it invoiced. Step 5's monthly
-    job (the 1st at 06:00 Dhaka) calls it; the button keeps working.
+    other: whichever runs first issues the month, the other finds it invoiced. One difference
+    (the review of #212): the system run never bills again a month an admin voided. An
+    institute whose month has a VOID invoice and no live one is skipped as `voided`, so a retry,
+    a catch-up run or a later caller cannot undo a waiver; only the admin's button bills that
+    month again. Step 5's monthly job (the 1st at 06:00 Dhaka) calls it; the button keeps
+    working.
 - **Payments** (`POST /platform/invoices/:id/payments`): cash, bKash or bank, with an optional
   reference and the date paid (not in the future). Never more than is left; the invoice is PAID
   once payments reach its total. Recorded by the signed-in admin, append-only.
 - **Void** (`POST /platform/invoices/:id/void`, a reason required): only an unpaid invoice with
-  no payments. The period can then be invoiced again.
+  no payments. The period can then be invoiced again, by the admin's button only: the system run
+  never bills a voided month again (`voided`, SS-3.3).
 - **Overdue** = ISSUED and past its due date (computed). The institute list can filter on it and
   shows the amount; the detail and the billing page show it. No automatic suspension.
 - **The owner's notice:** `GET /me/billing-notice` (institute API, OWNER only) reads the

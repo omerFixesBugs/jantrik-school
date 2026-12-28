@@ -3084,8 +3084,10 @@ monthly invoice run. No table.
 - `20261228164400_platform_system_actor`: the CHECK `platform_audit_logs_system_actor` (a SYSTEM
   row has no admin, no ip, and a cause in `details.cause`: capitals, digits and underscores;
   NULL never passes). `generate_invoices(p_month, p_issued_on, p_ip, p_admin, p_actor, p_cause)`:
-  `platform_generate_invoices`' body from `20261228135700`, word for word but the actor and the
-  audit lines (the migration's header gives the `diff` to check it); an invoker helper (no
+  `platform_generate_invoices`' body from `20261228135700`, word for word but the actor, the
+  audit lines and one skip for SYSTEM alone (`voided`: a month an admin voided, with no live
+  invoice, is billed again only by the button; the migration's header gives the `diff` to check
+  it); an invoker helper (no
   `SECURITY DEFINER`), pinned, owned by the migration's role as `package_snapshot` is, EXECUTE for
   `jantrik_platform` only; it refuses an actor that does not fit (`PLATFORM_BAD_ACTOR`: ADMIN
   needs an admin and no cause, SYSTEM no admin, no ip and a cause). `platform_generate_invoices`
@@ -3096,9 +3098,11 @@ monthly invoice run. No table.
   `search_path` pinned. The previous release keeps working through `migrate`: nothing it calls
   changes its arguments or results, and no SYSTEM row exists until step 5's job.
 - Tests: `platform-billing.test.ts` (the system run bills as the button for every pricing, the two
-  are idempotent with each other, the SYSTEM audit rows and the institute's `via`, who may run it,
-  the helper's actor check), `platform-functions.test.ts` (the CHECK; `PLATFORM_ACTORS` against
-  the enum), `schema-safety.test.ts` (`SYSTEM_PLATFORM` and the helper).
+  are idempotent with each other, it never bills again a voided month but the button does, the
+  SYSTEM audit rows and the institute's `via`, who may run it, the helper's actor check; every
+  system run there is rolled back, so none bills this month for the shared database's
+  institutes), `platform-functions.test.ts` (the CHECK; `PLATFORM_ACTORS` against the enum),
+  `schema-safety.test.ts` (`SYSTEM_PLATFORM`, the helper, and its only two callers).
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
