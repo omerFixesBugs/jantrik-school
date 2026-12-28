@@ -17,8 +17,10 @@
 --     change: one MODULE line per enabled module (CORE always) whose institute price is above 0,
 --     in module_key's order (CORE first); a MINIMUM line when the month's modules come to less
 --     than the institute's minimum (12 of them on a yearly plan, before the discount); the
---     DISCOUNT line's sort_order 901 (it was 9, which the eleventh module would pass). FLAT, the
---     skips, the locks, idempotency and the audit are word for word.
+--     DISCOUNT line's sort_order 901 (it was 9, which the eleventh module would pass). A module
+--     on while the module it needs is off (`module_needs()`, MODULE_NEEDS in @jantrik/shared) is
+--     not billed and does not count towards the minimum (the owner, 28 Dec 2026, SS-2b.10). FLAT,
+--     the skips, the locks, idempotency and the audit are word for word.
 
 -- ─────────────────────────── The plan: new signatures ───────────────────────────
 -- Dropped by their owner (only the owner may), so neither old overload nor its grant lingers.
@@ -234,13 +236,29 @@ BEGIN
   END LOOP;
 END $$;
 
+-- ─────────────────────────── Which module needs which ───────────────────────────
+-- A module that does nothing without another (SS-2a.5, SS-2a.6): the same pairs as MODULE_NEEDS in
+-- @jantrik/shared (platform-billing.test.ts pins that the two agree). On while the one it needs is
+-- off, it is not billed (the owner, 28 Dec 2026, SS-2b.10). Invoker rights, no table read; only
+-- jantrik_platform (the generator's owner) and the owner may run it.
+CREATE FUNCTION module_needs()
+RETURNS TABLE (module_key public.module_key, needs public.module_key)
+LANGUAGE sql IMMUTABLE PARALLEL SAFE
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+  VALUES ('ONLINE_PAYMENTS'::public.module_key, 'FEES'::public.module_key),
+         ('ADMISSION_CRM'::public.module_key, 'ADMISSION'::public.module_key)
+$$;
+REVOKE ALL ON FUNCTION module_needs() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION module_needs() TO jantrik_platform;
+
 -- ─────────────────────────── Replaced in place by their owner ───────────────────────────
 -- (grants and settings are kept)
 SET ROLE jantrik_platform;
 
 -- The settings: the SMS rate, the list's monthly minimum, who changed the row last and when, and
 -- the list price of every module in module_key's order (CORE first; a missing row: 0, never
--- changed).
+-- changed). A price no admin has changed has no time either (the migration's own is not one).
 CREATE OR REPLACE FUNCTION platform_get_settings() RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT jsonb_build_object(
@@ -249,7 +267,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_te
     'updatedAt', s.updated_at, 'updatedBy', a.name,
     'modulePrices', (SELECT jsonb_agg(jsonb_build_object('module', k.key,
                                                          'unitPaisa', coalesce(p.unit_paisa, 0),
-                                                         'updatedAt', p.updated_at,
+                                                         'updatedAt',
+                                                           CASE WHEN p.updated_by_id IS NULL
+                                                                THEN NULL ELSE p.updated_at END,
                                                          'updatedBy', pa.name)
                                       ORDER BY k.key)
                      FROM unnest(enum_range(NULL::public.module_key)) AS k (key)
@@ -385,7 +405,8 @@ END $$;
 -- yet, suspended) only moves the year, and a change of cycle never bills a month twice.
 -- Idempotent. Only institutes that may be invoiced are locked, and re-read under the lock.
 -- Per student (self-serve 2b): one MODULE line per enabled module (CORE always) whose price is
--- above 0, in module_key's order; below the institute's monthly minimum, a MINIMUM line adds the
+-- above 0, in module_key's order, but none for a module whose required module is off
+-- (`module_needs()`, SS-2b.10); below the institute's monthly minimum, a MINIMUM line adds the
 -- difference (each month of a year, before the discount). Flat: the flat price, no minimum.
 CREATE OR REPLACE FUNCTION platform_generate_invoices(p_month date, p_issued_on date, p_ip text)
 RETURNS jsonb
@@ -460,6 +481,8 @@ BEGIN
           jsonb_build_object('kind', 'FLAT', 'active', NULL, 'unit', c.flat_paisa, 'sort', 0));
       ELSE
         -- CORE always; the other modules while enabled. A price of 0 (or no row) is free: no line.
+        -- A module whose required module is off does nothing and is not billed (the owner, 28 Dec
+        -- 2026, SS-2b.10), so the minimum below is compared without it.
         -- In module_key's order (CORE first, then PLATFORM_MODULES'), sorted by the key's place.
         SELECT coalesce(jsonb_agg(jsonb_build_object(
                           'kind', 'MODULE', 'module', p.module_key, 'active', v_active,
@@ -472,7 +495,12 @@ BEGIN
           AND (p.module_key = 'CORE'
                OR EXISTS (SELECT 1 FROM public.tenant_modules tm
                           WHERE tm.tenant_id = c.id AND tm.module_key = p.module_key
-                            AND tm.enabled));
+                            AND tm.enabled))
+          AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
+                          WHERE n.module_key = p.module_key
+                            AND NOT EXISTS (SELECT 1 FROM public.tenant_modules tm
+                                            WHERE tm.tenant_id = c.id AND tm.module_key = n.needs
+                                              AND tm.enabled));
         -- Below the monthly minimum, a MINIMUM line adds the difference (for each month).
         SELECT coalesce(sum((l->>'unit')::bigint * (l->>'active')::bigint), 0)
         INTO v_month_paisa FROM jsonb_array_elements(v_lines) l;

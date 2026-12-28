@@ -147,7 +147,11 @@ transaction sets `app.platform_session` (the session token's hash);
   `module_key` (a platform table: no `tenant_id`, no RLS). Only `jantrik_platform` has rights
   (SELECT, INSERT, UPDATE); `PUBLIC` none. Read only by `platform_get_settings` and written only
   by `platform_set_module_prices`; no function reads it together with `tenant_module_prices`
-  (tested), so a list change never reaches an institute.
+  (tested), so a list change never reaches an institute. **A migration that adds a `module_key`
+  inserts its row here too** (`unit_paisa` 0, as `20261228102206_module_prices` did for every key):
+  `platform_set_module_prices` locks the rows it names and inserts a missing one unlocked, which
+  is safe only because every key has its row. If the new module needs another, add the pair to
+  `module_needs()` (a new migration redefines it) and to `MODULE_NEEDS`; a test pins the two.
 - **`onboarding_progress`** (part 5, tenant table, at most one row per institute): the new
   owner's setup wizard. Provisioning writes it for institutes the platform creates; `jantrik_app`
   may SELECT, INSERT and UPDATE its own row (no DELETE). `steps` is a jsonb object whose keys are
@@ -2979,7 +2983,12 @@ and billing functions are redefined.
   `platform_get_invoice` and `platform_generate_invoices` are replaced from their latest
   definitions: the generator's per-student lines are one `MODULE` line per module that is on
   (CORE always) with a price above 0, in `module_key` order, and a `MINIMUM` line (sort 900) when
-  they come to less than the institute's minimum; `DISCOUNT` moves to sort 901. FLAT, the skips,
+  they come to less than the institute's minimum; `DISCOUNT` moves to sort 901. A module on while
+  the module it needs is off gets no line and does not count towards the minimum (the owner, 28
+  Dec 2026, SS-2b.10): the pairs are `module_needs()`, an IMMUTABLE invoker function of this
+  migration (no table read; EXECUTE for `jantrik_platform` only), which `platform-billing.test.ts`
+  pins against `MODULE_NEEDS`. `platform_get_settings` gives a list price that no admin changed
+  no `updatedAt` (null with `updatedBy`, not the migration's time). FLAT, the skips,
   the locks, idempotency and the audit are word for word. `platform-billing.test.ts` pins
   `['CORE', ...PLATFORM_MODULES]` against the enum's order.
 - `20261228102400_module_prices_copy_existing` (SS-2b.4): as `jantrik_platform` (`SET ROLE`),
