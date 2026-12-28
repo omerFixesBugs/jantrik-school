@@ -35,7 +35,7 @@ the template.
 | `jantrik_platform_app` | The API's platform module (`DATABASE_PLATFORM_URL`)              | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the `platform_*` functions (`jantrik_app` has none), and that is all it has: not a member of `jantrik_app`, no table grants, so it never reads an institute's rows.                                                                                                                                                                                                                               |
 | `jantrik_ingest`       | Owner of the `ingest_*` functions (the device receiver)          | Same rules as `jantrik_auth`, with `TO jantrik_ingest` policies on the device tables and by column on tenants, modules and attendance settings. See "Devices (step 11)" below.                                                                                                                                                                                                                                                                                                     |
 | `jantrik_ingest_app`   | The device receiver (`DATABASE_INGEST_URL`)                      | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the six `ingest_*` functions (`jantrik_app` has none), and that is all it has: a member of no role, no table, column or sequence grants. Its statements stop after 5 s (`statement_timeout`, decision #79): set on the role and sent by the receiver's pool.                                                                                                                                      |
-| `jantrik_admission`    | Owner of the `admission_*` functions (the public admission form) | Same rules as `jantrik_auth`, with `TO jantrik_admission` policies and column grants on tenants, institute profiles, years, classes, groups and the admission tables only (pinned by `schema-safety.test.ts`). `jantrik_app` may run its three functions but is **not** a member. Sprint 1 P3b.                                                                                                                                                                                    |
+| `jantrik_admission`    | Owner of the `admission_*` functions (the public admission form) | Same rules as `jantrik_auth`, with `TO jantrik_admission` policies and column grants on tenants, institute profiles, years, classes, groups, the admission tables and `tenant_modules (tenant_id, module_key, enabled)` (self-serve 2a) only (pinned by `schema-safety.test.ts`). `jantrik_app` may run its three functions but is **not** a member. Sprint 1 P3b.                                                                                                                 |
 | `jantrik_payments`     | Owner of `payment_signal_record` (the gateway's return and IPN)  | Same rules as `jantrik_auth`, with `TO jantrik_payments` policies and column grants on `tenants (id, slug)`, `payment_intents (tenant_id, id, student_id, tran_id)` (read) and RETURN/IPN rows of `payment_gateway_events` (insert) only, and may run `app_verified_context()` (an INSERT checks the `tenant_isolation` policy too; it answers "no institute") (pinned by `schema-safety.test.ts`). `jantrik_app` may run its one function but is **not** a member. Sprint 1 P7a2. |
 | `jantrik_verify`       | Owner of `document_verify` (the public document verification)    | Same rules as `jantrik_auth`, with `TO jantrik_verify` SELECT policies and column grants on `issued_documents` (the public columns, the kind, student, hash and revocation time), `tenants (id, name, status)`, `students (tenant_id, id, status, deleted_at)` and `exit_document_codes` only, and EXECUTE on `document_validity` (pinned by `schema-safety.test.ts`). `jantrik_app` may run its one function but is **not** a member. Sprint 1 P9a.                               |
 | `jantrik_login_app`    | The password login (`DATABASE_LOGIN_URL`, P1-J)                  | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on `auth_find_user_for_password_login`, the one way to a password hash (`jantrik_app` has none), and on `auth_context_key()` (P1-J8, the request context key, read once at start-up), and that is all it has: a member of no role, no table, column or sequence grants. Used by `AuthService.loginWithPassword` and the key load only (`LoginPrismaService`).                                        |
@@ -909,7 +909,10 @@ wrapped and composite foreign keys `ON UPDATE/DELETE RESTRICT`:
   for any institute with any phone and any `p_now`, without the phone's code or Turnstile (those
   live in the API). What it can reach is what the form can: submit an application (the duplicate
   and per-phone rules still hold) or read the status of an application whose number and phone it
-  already knows. `p_now` stays a parameter so tests can move time (decision P3-b13).
+  already knows. `p_now` stays a parameter so tests can move time (decision P3-b13). Since
+  self-serve step 2a, `admission_public_form` lists no cycle and `admission_submit` answers
+  `CLOSED` while the institute's `ADMISSION` module is off (`admission_lookup` unchanged); see
+  Module keys for admission, notices, documents and online payments.
 - **The admission test** (P4): new columns on the three admission tables, UPDATE granted by
   column; CHECKs with `IS [NOT] NULL` first (a waitlist position needs a `WAITLISTED` draft; a
   published version needs its time and full marks; the published snapshot only with a version);
@@ -2905,6 +2908,35 @@ policy, grant, role or column changes.
   Tested by
   `module-keys-backfill.test.ts` (the file's SQL, in a rolled-back owner transaction).
 
+### Module keys for admission, notices, documents and online payments (self-serve step 2a)
+
+[plans/self-serve-saas.md](plans/self-serve-saas.md) → "4a as built" (SS-2a), Tier C: admission,
+notices and broadcasts, and documents leave CORE, and online payments FEES, for keys of their own,
+as #176 did for the four above. No table or column; one grant and one policy for
+`jantrik_admission`.
+
+- `20261228053621_module_keys_self_serve`: `module_key` + `ADMISSION`, `NOTICES`, `DOCUMENTS`,
+  `ONLINE_PAYMENTS`, alone. Never invoiced (`UNPRICED_MODULES`, SS-2a.7; priced in step 2b).
+- `20261228053631_platform_module_keys_self_serve`: `platform_set_module` from its latest
+  definition (`20261220124930`) with the four added to the list, its body otherwise word for word.
+- `20261228053641_module_keys_self_serve_on_for_existing` (SS-2a.2): the backfill of
+  `20261222064700` for the four, word for word otherwise (`SET ROLE jantrik_platform`, every
+  institute not `DELETED`, `ON CONFLICT DO NOTHING`, audited in both logs as "via migration").
+  `ONLINE_PAYMENTS` is switched on even where FEES is off: it does nothing without FEES
+  (SS-2a.5). `ACCESS_CACHE_GENERATION` is 4; the API and worker stop before `migrate`, as for
+  #176. Tested by `module-keys-backfill.test.ts`, which runs both backfills.
+- `20261228053651_admission_public_form_module` (SS-2a.4): `jantrik_admission` gets
+  `SELECT (tenant_id, module_key, enabled)` on `tenant_modules` and a permissive `admission_read`
+  policy for itself (as `jantrik_ingest` has, `20261029000000_devices`; schema-safety pins the
+  grant), and `admission_public_form` (CREATE OR REPLACE under `SET ROLE jantrik_admission`,
+  `CREATE` on `public` granted back for the migration only) lists no cycle while `ADMISSION` is
+  off: the form answers as a closed admission.
+- `20261228053661_admission_submit_module` (SS-2a.4, the security review of the first draft):
+  `admission_submit` from its definition in `20261117110100`, word for word but one check after
+  the institute is found: no enabled `ADMISSION` row, `CLOSED`, nothing written. A phone token
+  issued before the switch cannot submit. Same ownership dance; `search_path` and grants as they
+  were. `admission_lookup` is unchanged: the status page keeps working.
+
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
 One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and
@@ -3197,7 +3229,8 @@ opens (`packages/db/src/tenancy/isolation.ts`):
   an admin saves the settings). The one exception so far is a platform table that the platform
   role may already write for every institute: `SET ROLE jantrik_platform` with its existing
   policies and grants (nothing added), with a test that runs the migration's SQL and checks the
-  rows (`20261222064700_module_keys_on_for_existing`, `module-keys-backfill.test.ts`).
+  rows (`20261222064700_module_keys_on_for_existing` and
+  `20261228053641_module_keys_self_serve_on_for_existing`, `module-keys-backfill.test.ts`).
 - **A new CHECK on an existing tenant table is checked against every row** (RLS does not apply
   to that scan), so it fails on rows that break it. When it failed here (part 5, on the test
   database), the statements before the error had stayed applied: the old constraint was dropped

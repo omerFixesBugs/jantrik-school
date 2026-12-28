@@ -614,6 +614,12 @@ deploy/compose.sh up -d
 - The new API reads a new access-cache generation (3), so no modules list cached before the
   migration is used.
 
+**Upgrading to the self-serve module keys** (admission, notices, documents and online payments
+under their own keys, self-serve step 2a;
+`20261228053641_module_keys_self_serve_on_for_existing`) is the same: no new setting, the four on
+for every existing institute, and **the API and the worker stopped before `migrate`** (the steps
+above). The new API reads access-cache generation 4.
+
 **Upgrading to the kiosk logins (phase 2 item 9c)** needs no new setting. Its migration makes the
 signed request context name its kind (a person, a job or a kiosk login: `v2:…`) and refuses the
 older `v1:…` one, so an API or worker of the previous release fails every transaction after

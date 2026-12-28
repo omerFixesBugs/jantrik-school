@@ -9,10 +9,20 @@ Plan: `docs/plans/sprint-1-p3-admission.md` (PR #15). Decisions taken while buil
 
 ## Who and where
 
-- **Module and roles:** every route of admission itself is `@RequireModule('CORE')` and
+- **Module and roles:** every route of admission itself is `@RequireModule('ADMISSION')` (CORE
+  until self-serve step 2a, [plans/self-serve-saas.md](plans/self-serve-saas.md) → SS-2a) and
   `@Roles('OWNER', 'ADMIN')`. Teachers, accountants and guardians get 403; another institute's ids
-  are 404. The leads are not: module `ADMISSION_CRM`, OWNER/ADMIN for every lead and every other
-  staff role for the leads assigned to them ([Leads](#leads-the-admission-crm-phase-2-item-3)).
+  are 404. The leads are not: module `ADMISSION_CRM` (and `ADMISSION`), OWNER/ADMIN for every lead
+  and every other staff role for the leads assigned to them
+  ([Leads](#leads-the-admission-crm-phase-2-item-3)).
+- **While `ADMISSION` is off** (SS-2a.4, SS-2a.6): every admission route answers 403 "Module not
+  enabled"; the sidebar has no Admission item (nor the CRM's follow-ups); the pages show the
+  locked-module page; the dashboard has no "applications to review" row. The public form answers
+  as a closed admission: `admission_public_form` lists no cycle, and `admission_submit` answers
+  `CLOSED` on its own (so a phone token issued before the switch cannot submit), as does the API
+  for a class the form does not list. `jantrik_admission` reads three columns of `tenant_modules`
+  for it. The status page keeps working (`admission_lookup` unchanged). Nothing is deleted;
+  admission SMS already queued still go.
 - **Web:** `/admission` (cycles), `/admission/cycles/[id]` (`new` makes one),
   `/admission/applications` (list, search, CSV, bulk approval), `/admission/applications/new`
   (walk-ins), `/admission/applications/[id]` (detail, edit, status, photo, approve). The menu item
@@ -340,14 +350,16 @@ Enquiries before an application: who asked, about which class, where they heard 
 how far it got, and when to call next. Decisions: [plans/phase2.md](plans/phase2.md) → P2-3.1 to
 P2-3.11. No SMS, no money, no queue. Module `ADMISSION_CRM`: its own key since the owner's
 decision of 20 Dec 2026 ([plans/phase2.md](plans/phase2.md) → Module keys), switched on by the
-platform and free for now; admission itself (cycles, applications, approval, the public form) stays
-CORE.
+platform and free for now; admission itself (cycles, applications, approval, the public form) has
+its own key, `ADMISSION`, since self-serve step 2a. The CRM needs it too (SS-2a.6): its forms read
+admission's cycles and classes, and converting makes an application, so its routes require both and
+its pages lock on `ADMISSION` while that is off.
 
 - **While the CRM is off:** every lead and lead-source route answers 403 "Module not enabled"; the
   sidebar has no follow-ups item; the lead pages show the locked-module page (the new, report and
   sources pages to OWNER/ADMIN only, as before); `/admission` has no Enquiries link, and
   `/admission/applications/new?lead=<id>` shows the locked-module page. What stays: the
-  applications made from leads (CORE), a class level's count of its leads (a class that leads name
+  applications made from leads (ADMISSION), a class level's count of its leads (a class that leads name
   is still not deleted), and the leads themselves, back as they were when the module is on again.
 
 - **Who:** OWNER/ADMIN see and manage every lead (add, edit, assign a counselor, convert, CSV,

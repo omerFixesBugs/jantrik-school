@@ -364,6 +364,10 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
   `@RequireModule` takes several keys, all needed. `ACCESS_CACHE_GENERATION` goes to 4, as in
   #176: the backfill cannot bump the modules cache, and a list cached before it would lock the four.
 - **Web:** nav items, page gates, `/plan` and the locked-module page; the platform's module lists.
+  A nav item may need modules besides its own (`needs`: the CRM's follow-ups need ADMISSION), and
+  a page may need more than its item (`PageGate needs`: the fees area's online pages need
+  ONLINE_PAYMENTS, exams' marksheets DOCUMENTS); a missing one hides the item and shows the
+  locked-module page.
 
 **Decisions** (the owner's go-ahead of 28 Dec 2026; pre-approved defaults):
 

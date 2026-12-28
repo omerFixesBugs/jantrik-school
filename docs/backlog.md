@@ -85,6 +85,13 @@ Sprint 1 puts admission, notices and documents under CORE, and online payments u
 new module keys. **Module keys for admission, notices, documents and online payments must exist
 before the first paid invoice to any institute,** so each can be priced and switched on or off.
 
+**The keys are done** (self-serve step 2a, 28 Dec 2026,
+[plans/self-serve-saas.md](plans/self-serve-saas.md) → "4a as built", SS-2a): `ADMISSION`,
+`NOTICES`, `DOCUMENTS` and `ONLINE_PAYMENTS` are keys with their platform switches, guards and
+pages, on for every institute that existed (the backfill), and free for now (`UNPRICED_MODULES`).
+**Their prices come in step 2b** (module prices as rows and the monthly minimum, set by a platform
+admin), with those of the other unpriced keys below.
+
 **HIFZ** (the Hifz tracker, madrasa pack 1b, decision MP-14) already is a key with its platform
 switch, guards and pages, but it has **no price yet**: no `hifz_paisa` column in
 `tenant_subscriptions`, no `HIFZ` in `invoice_line_kind`, and `platform_generate_invoices` prices
