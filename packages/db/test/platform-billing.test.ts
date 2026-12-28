@@ -1603,6 +1603,91 @@ describe('platform billing', () => {
     expect(seen.afterButton).toEqual(['ISSUED']);
   });
 
+  // SS-3.3, review round 3 of #212 (N1, defence in depth): platform_audit lets an admin session
+  // write an ADMIN row with any action, entity and id. One that names a system-issued invoice must
+  // not lift a hold: only the INVOICE_ISSUE row written with the invoice, in the invoice's own
+  // transaction (so with its created_at), says an admin issued it.
+  it('a forged ADMIN INVOICE_ISSUE row naming a system-issued invoice does not lift a hold', async () => {
+    // Two years back: no other institute is billed from that far, so the committed button run
+    // below bills X alone.
+    const voidedMonth = month(-24);
+    const systemMonth = month(-23);
+    const today = todayIn('Asia/Dhaka');
+    const x = await school({ modules: ['ATTENDANCE'], students: 1 });
+    // 1. One committed platform transaction: X's voided month issued by the button and voided,
+    // then X parked with no plan (as voidedYear does).
+    await asPlatform(async (tx) => {
+      await planIn(tx, x.id, { billingStartsOn: voidedMonth });
+      await buttonIn(tx, voidedMonth);
+      const [inv] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM platform_list_invoices(${x.id}::uuid, NULL, NULL, NULL, 0, 10)`;
+      await tx.$executeRaw`SELECT platform_void_invoice(${inv!.id}::uuid, 'waived that month',
+        NULL)`;
+      await planIn(tx, x.id, { planName: null });
+    });
+    // 2. X's following month as a system run issues it (the invoice and its SYSTEM INVOICE_ISSUE row,
+    // what the hold reads), committed in a transaction of its own after the void. Written as
+    // jantrik_platform, the billing's own role: a committed system run would bill every due
+    // institute of the shared database and leave a SYSTEM run row, which the API's e2e and the
+    // audit test below read. And the invoice must not share the forged row's transaction (its
+    // created_at): a forged row from an admin's session never does.
+    const issued = randomUUID();
+    await owner.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+      await tx.$executeRaw`
+        INSERT INTO platform_invoices (id, tenant_id, period_start, period_end, cycle, issued_on,
+                                       due_on, total_paisa)
+        VALUES (${issued}::uuid, ${x.id}::uuid, ${systemMonth}::date,
+                (${systemMonth}::date + interval '1 month' - interval '1 day')::date, 'MONTHLY',
+                ${today}::date, ${today}::date + 10, 1500)`;
+      await tx.$executeRaw`
+        INSERT INTO platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,
+                                         entity_id, details, ip)
+        VALUES (gen_random_uuid(), NULL, 'SYSTEM', 'INVOICE_ISSUE', ${x.id}::uuid,
+                'platform_invoice', ${issued},
+                jsonb_build_object('periodStart', ${systemMonth}::date, 'totalPaisa', 1500,
+                                   'issuedOn', ${today}::date, 'activeStudents', 1,
+                                   'cause', 'MONTHLY_INVOICES'), NULL)`;
+    });
+    // 3, 4. On the owner login as jantrik_platform, rolled back: the forged row through
+    // platform_audit with the admin's session, X's plan back, then the system run of the voided
+    // month (the helper, called as the system function calls it).
+    const seen = await rolledBack(owner, async (tx) => {
+      await asPlatformRole(tx);
+      await sessionIn(tx);
+      await tx.$queryRaw`SELECT platform_audit('INVOICE_ISSUE', ${x.id}::uuid, 'platform_invoice',
+        ${issued}, ${JSON.stringify({ periodStart: systemMonth })}::jsonb, '127.0.0.1')`;
+      const rows = await tx.platformAuditLog.findMany({
+        where: { targetTenantId: x.id, action: 'INVOICE_ISSUE', entityId: issued },
+      });
+      const invoice = await tx.platformInvoice.findUniqueOrThrow({ where: { id: issued } });
+      await planIn(tx, x.id, { billingStartsOn: voidedMonth });
+      await noSessionIn(tx);
+      const [run] = await tx.$queryRaw<
+        { v: { created: number; skipped: Record<string, number> } }[]
+      >`
+        SELECT generate_invoices(${voidedMonth}::date, NULL, NULL, NULL, 'SYSTEM',
+          'MONTHLY_INVOICES') AS v`;
+      const live = await tx.platformInvoice.findMany({
+        where: { tenantId: x.id, status: { not: 'VOID' }, periodStart: new Date(voidedMonth) },
+      });
+      const row = (await runRowsIn(tx)).find(
+        (r) => r.actor === 'SYSTEM' && r.details['month'] === voidedMonth,
+      );
+      return { rows, invoice, run: run!.v, live, row };
+    });
+    // The system's own row and the forged one, which is the admin's, after the void, and not of
+    // the invoice's transaction.
+    expect(seen.rows.map((l) => l.actor).sort()).toEqual(['ADMIN', 'SYSTEM']);
+    const forged = seen.rows.find((l) => l.actor === 'ADMIN')!;
+    expect(forged.adminId).toBe(session.adminId);
+    expect(forged.createdAt.getTime()).toBeGreaterThan(seen.invoice.createdAt.getTime());
+    // The system run of the voided month still holds X.
+    expect(seen.run.skipped['voided']).toBeGreaterThanOrEqual(1);
+    expect(seen.live).toEqual([]);
+    expect(seen.row?.details['voidedTenants']).toContain(x.id);
+  });
+
   interface ListedAudit {
     id: string;
     created_at: Date;
