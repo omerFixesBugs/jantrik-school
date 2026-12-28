@@ -13,13 +13,20 @@ Module `DOCUMENTS` (CORE until self-serve step 2a, S3; one constant, `DOCUMENTS_
 `MODULE_DISABLED`; their presets and templates are not listed without it).
 
 **While `DOCUMENTS` is off:** every route here answers 403 "Module not enabled", the guardian's
-requests (`/me/children/:id/document-requests`) and issuing an exam's marksheets
-(`POST /exams/:id/classes/:examClassId/marksheets` needs EXAMS and DOCUMENTS) included; the sidebar
-has no Documents item, the pages and the marksheets page show the locked-module page, the exam
-results hide the marksheet links, a student's page has no documents card and a guardian's child
-card no documents line. Two things keep working: the print photos (`POST /documents/photos`, CORE,
-as exams' admit cards and report cards load them) and the public verification (`/v/<code>`): an
-issued paper stays verifiable. Nothing is deleted.
+requests (`/me/children/:id/document-requests`) included; the sidebar has no Documents item, the
+pages show the locked-module page, a student's page has no documents card and a guardian's child
+card no documents line. Three things keep working:
+
+- the print photos (`POST /documents/photos`, CORE, as exams' admit cards and report cards load
+  them);
+- the public verification (`/v/<code>`): an issued paper stays verifiable;
+- issuing an exam's marksheets, which needs EXAMS only (the owner's decision of 28 Dec 2026,
+  MK-1 to MK-5 in [plans/self-serve-saas.md](plans/self-serve-saas.md); Marksheets below). The
+  marksheets print with the institute's design, or the standard one; changing the design and the
+  register (its list, revoke and reissue) stay DOCUMENTS', so "replace" on the issue page is how a
+  marksheet is issued again.
+
+Nothing is deleted.
 
 ## A template is data, never markup
 
@@ -511,17 +518,27 @@ register (P9-O): `MS-2026-0001` and the verification QR.
   them). A body too long for the space moves the footer to a second page rather than being cut. On
   screen (a guardian's phone) the bands are strips scaled to the card's width above and below the
   phone's body. An unissued card prints its QR box empty.
-- **Issue** (`POST /exams/:id/classes/:examClassId/marksheets` `{sectionId?, templateId,
-replace}`, module EXAMS, OWNER/ADMIN, served by the documents module, `MarksheetIssueService`), in
-  one transaction:
+- **The designs** (`GET /exams/marksheets/designs`, module EXAMS only, OWNER/ADMIN, read only;
+  MK-2): the live `MARKSHEET` templates on A4 portrait, the default first, through
+  `TemplatesService.list`. Two segments, because `GET /exams/:id`, which the exams module
+  registers first, would take `/exams/marksheet-designs` for an exam's id.
+- **Issue** (`POST /exams/:id/classes/:examClassId/marksheets` `{sectionId?, templateId?,
+replace}`, module EXAMS only since the owner's decision of 28 Dec 2026 (MK-1), OWNER/ADMIN,
+  served by the documents module, `MarksheetIssueService`), in one transaction:
   1. the exam FOR SHARE, then its class FOR SHARE (`ExamDocumentsReader.lockPublishedClass`, the
      exams module's lock order: publish and unpublish take the class FOR UPDATE, so an issue and a
      publish take turns and an issue never mixes two versions); 404 for another exam's or
      institute's class; 422 `NOT_PUBLISHED`;
-  2. the template: a live `MARKSHEET` one (422 `KIND_MISMATCH`, 409 `TEMPLATE_ARCHIVED`) on A4
-     portrait (422 `TEMPLATE_PAGE`);
-  3. the class's (or section's) published cards through `ExamDocumentsReader.publishedCards`; more
-     than 100 is 422 `TOO_MANY {count, max}`;
+  2. the class's (or section's) published cards through `ExamDocumentsReader.publishedCards`; more
+     than 100 is 422 `TOO_MANY {count, max}`, before any template is read, so an issue refused for
+     its size saves no design and spends no slot of the create throttle;
+  3. the template: a live `MARKSHEET` one (422 `KIND_MISMATCH`, 409 `TEMPLATE_ARCHIVED`) on A4
+     portrait (422 `TEMPLATE_PAGE`). Without `templateId` (MK-3), under the institute's advisory
+     lock (`marksheet-design:<tenant>`, so two issues at once take turns): the default design if
+     it fits, else the first that fits (the designs' order); with none, the standard preset in the
+     institute's language (`marksheet-header-bn` or `-en`) is saved as its design through
+     `TemplatesService.create` (version 1, the audit and the create throttle as for any), made
+     the default (`makeDefault`, audited), and used. The report cards then print with it too;
   4. the students' rows FOR NO KEY UPDATE in id order (the TC's lock, P9b-x1), so two issues for
      one student take turns; deactivated students are `skipped`;
   5. the live marksheets of this exam (the register's partial unique index): `alreadyIssued`, or,
@@ -543,12 +560,16 @@ replace}`, module EXAMS, OWNER/ADMIN, served by the documents module, `Marksheet
   status, the registered institute, the kind, the serial, the student's names, the class at issue
   and the issue date; never marks, GPA, phone, photo, address or money (`document_verify` is
   unchanged: it reads only the register's public columns).
-- **The pages:** "নম্বরপত্র ইস্যু" on a published class's results and on each of its sections
-  (`/exams/[id]/marksheets?class=&section=`: the design, the default first; "also issue new ones to
-  those who already have one"; the result; the papers with their serials and QR, Print waiting for
-  the faces); the register's Print again prints a marksheet as issued
-  (`/documents/register/print?id=`); its panel and list mark one changed since issue. Marksheets
-  are corrected by issuing again with "replace", not by the register's Reissue.
+- **The pages:** "নম্বরপত্র ইস্যু" on a published class's results and on each of its sections, with
+  EXAMS alone (`/exams/[id]/marksheets?class=&section=`, gated on the exams item: the design, the
+  default first, from `GET /exams/marksheets/designs`; with none saved, a hint that they print
+  with the standard header and footer, and, with DOCUMENTS on, that the design can be changed on
+  the Documents page; Issue then sends no `templateId`; "also issue new ones to those who already
+  have one"; the result, whose link to the register shows only with DOCUMENTS on; the papers with
+  their serials and QR, Print waiting for the faces); the register's Print again prints a
+  marksheet as issued (`/documents/register/print?id=`); its panel and list mark one changed
+  since issue. Marksheets are corrected by issuing again with "replace", not by the register's
+  Reissue.
 
 ## Public verification (sprint 1 P9a)
 

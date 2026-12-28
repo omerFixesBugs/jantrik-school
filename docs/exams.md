@@ -267,8 +267,9 @@ The documents module reads exams only through it:
   template (sprint 1 P9b, S29) its header, footer and watermark frame the card on an exact A4 page
   (`doc-a4-p`), for the office, teachers and guardians alike; the head's signature and the seal
   print only for OWNER/ADMIN (F1). OWNER/ADMIN issue a published class's (or section's)
-  marksheets, with a serial and a QR, from the results tab ([documents.md](documents.md) →
-  Marksheets). Institute, exam, student, ID, class, section,
+  marksheets, with a serial and a QR, from the results tab, with module EXAMS alone (the owner's
+  decision of 28 Dec 2026): with no design saved, the first issue saves the standard one
+  ([documents.md](documents.md) → Marksheets). Institute, exam, student, ID, class, section,
   roll, group, photo; parents' names only where decision #19 allows (and to the guardian of their
   own child); each subject's parts, total, class highest, letter and point; total, GPA with and
   without the 4th subject, places, attendance, remarks, the grading key and signature lines. On a

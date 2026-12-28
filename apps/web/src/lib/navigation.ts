@@ -424,7 +424,8 @@ export const navItem = (key: NavKey): NavItem => NAV_ITEMS.find((i) => i.key ===
 
 /**
  * An item's page that needs more modules than the item (SS-2a): the fees area's online payments
- * (ONLINE_PAYMENTS), exams' marksheets (DOCUMENTS). Hidden and locked as the item is.
+ * (ONLINE_PAYMENTS). Hidden and locked as the item is. (Exams' marksheets need EXAMS only: the
+ * owner's decision of 28 Dec 2026.)
  */
 export const withNeeds = (item: NavItem, needs: ModuleKey[] = []): NavItem =>
   needs.length === 0 ? item : { ...item, needs: [...(item.needs ?? []), ...needs] };

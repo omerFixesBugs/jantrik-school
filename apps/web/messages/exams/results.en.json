@@ -145,7 +145,8 @@
     "hint": "Each student's marksheet is issued from the published results, with a serial number and the verification QR. If the results are published again later, an issued paper keeps the marks it was issued with.",
     "design": "Design",
     "mainDesign": "{name} (main design)",
-    "noDesign": "No marksheet design yet (A4 portrait). Add one on the Documents page.",
+    "standardDesign": "The marksheets print with the standard header and footer.",
+    "changeDesign": "You can change the design on the Documents page.",
     "openDocuments": "Open the Documents page",
     "replace": "Also issue new ones to those who already have one",
     "replaceHint": "Their earlier marksheets are revoked (replaced); their QR no longer shows as valid.",
@@ -154,6 +155,7 @@
     "nothingNew": "No new marksheet was issued.",
     "replaced": "{count} earlier marksheets revoked (replaced).",
     "alreadyIssued": "{count} already have one: print them again from the register, or turn on the option above to issue new ones.",
+    "alreadyIssuedNoRegister": "{count} already have one: turn on the option above to issue new ones.",
     "register": "Register",
     "skipped": "{count} deactivated students: not issued.",
     "tooMany": "At most 100 marksheets can be issued at a time: issue them section by section."

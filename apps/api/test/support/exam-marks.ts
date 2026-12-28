@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ExamDetail, MarkSheetView } from '@jantrik/shared';
-import { bearer, http, type Harness } from './harness.js';
+import type { ExamsSchool } from './exams.js';
+import { bearer, http, testToday, type Harness } from './harness.js';
 
 /** What to type for one cell: (subject code, component key, student id, roll) → '56' / 'a'. */
 export type MarkFn = (code: string, key: string, studentId: string, roll: number | null) => string;
@@ -49,4 +50,42 @@ export async function fillAndLock(
       .set(bearer(token))
       .expect(200);
   }
+}
+
+/**
+ * A half-yearly exam of `school`'s class 6, its two sections' marks entered (70 % each) and locked,
+ * then published (version 1). For tests that need a published class and nothing more.
+ */
+export async function publishedClass6(
+  h: Harness,
+  school: ExamsSchool,
+): Promise<{ exam: ExamDetail; examClassId: string }> {
+  const as = (method: 'post' | 'put', path: string, body: object = {}) =>
+    http(h)[method](path).set(bearer(school.tokens.admin)).send(body);
+  const today = testToday(h);
+  const made = (
+    await as('post', '/exams', {
+      academicYearId: school.yearId,
+      kind: 'HALF_YEARLY',
+      nameBn: 'অর্ধবার্ষিক',
+      nameEn: 'Half-yearly',
+      startsOn: today,
+      endsOn: today,
+      resultMode: 'GPA',
+    }).expect(201)
+  ).body as ExamDetail;
+  await as('put', `/exams/${made.id}/classes`, { classLevelIds: [school.class6] }).expect(200);
+  const exam = (await as('post', `/exams/${made.id}/open`).expect(200)).body as ExamDetail;
+  const examClassId = exam.classes[0]!.id;
+  await fillAndLock(
+    h,
+    school.tokens.admin,
+    exam,
+    { [school.class6]: [school.sections.six, school.sections.sixB] },
+    (_code, key) => String(Math.round((key === 'CQ' ? 70 : key === 'MCQ' ? 30 : 100) * 0.7)),
+  );
+  await as('post', `/exams/${exam.id}/classes/${examClassId}/publish`, { baseVersion: 0 }).expect(
+    200,
+  );
+  return { exam, examClassId };
 }

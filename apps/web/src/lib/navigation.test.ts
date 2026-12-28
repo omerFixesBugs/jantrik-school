@@ -161,7 +161,7 @@ describe('admission, notices, documents and online payments under their own modu
     expect(canSee(navItem('admission'), ctx(['ADMISSION'], ['ADMIN']))).toBe(true);
   });
 
-  it('online payments and marksheets: pages of fees and exams that need a module more', () => {
+  it('online payments: a page of fees that needs a module more', () => {
     const online = withNeeds(navItem('fees'), ['ONLINE_PAYMENTS']);
     for (const role of ['OWNER', 'ADMIN', 'ACCOUNTANT'] as Role[]) {
       expect(canSee(online, ctx(['FEES'], [role])), role).toBe(false);
@@ -172,10 +172,18 @@ describe('admission, notices, documents and online payments under their own modu
     }
     // The rest of the fees area does not need it.
     expect(canSee(navItem('fees'), ctx(['FEES'], ['ACCOUNTANT']))).toBe(true);
-    const marksheets = withNeeds(navItem('exams'), ['DOCUMENTS']);
-    expect(lockedModule(marksheets, ctx(['EXAMS'], ['ADMIN']))).toBe('DOCUMENTS');
-    expect(canSee(marksheets, ctx(['EXAMS', 'DOCUMENTS'], ['ADMIN']))).toBe(true);
     // No needs: the item itself.
-    expect(withNeeds(navItem('exams'))).toBe(navItem('exams'));
+    expect(withNeeds(navItem('fees'))).toBe(navItem('fees'));
+  });
+
+  it('marksheets need EXAMS only (the owner’s decision of 28 Dec 2026, MK-4): DOCUMENTS off keeps them', () => {
+    // The marksheets page gates on the exams item as it is: no `needs`.
+    const exams = navItem('exams');
+    expect(exams.needs ?? []).toEqual([]);
+    for (const role of ['OWNER', 'ADMIN'] as Role[]) {
+      expect(canSee(exams, ctx(['EXAMS'], [role])), role).toBe(true);
+      expect(lockedModule(exams, ctx(['EXAMS'], [role])), role).toBeNull();
+      expect(lockedModule(exams, ctx(['DOCUMENTS'], [role])), role).toBe('EXAMS');
+    }
   });
 });

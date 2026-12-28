@@ -262,8 +262,8 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   Two need another (`MODULE_NEEDS`, SS-2a.5, SS-2a.6): ONLINE_PAYMENTS needs FEES, and
   ADMISSION_CRM needs ADMISSION. Their routes and pages require both; the institute page says
   "Needs …" next to the switch, and warns while one is on without the other (allowed; it does
-  nothing and is not billed until the other is on, SS-2b.10). The new-institute form starts with ATTENDANCE, ADMISSION,
-  NOTICES and DOCUMENTS ticked (`PLATFORM_NEW_INSTITUTE_MODULES`, SS-2a.3); ticking FEES ticks
+  nothing and is not billed until the other is on, SS-2b.10). The new-institute form starts with
+  ATTENDANCE, ADMISSION, NOTICES and DOCUMENTS ticked (`PLATFORM_NEW_INSTITUTE_MODULES`, SS-2a.3); ticking FEES ticks
   ONLINE_PAYMENTS too (`tickNewInstituteModule`), as FEES included online payments before 2a. An institute made before them has no row for them;
   switching one on creates it (`platform_set_module` upserts). The modules cache is
   versioned like the roles cache and bumped after commit, so a request that raced the change
