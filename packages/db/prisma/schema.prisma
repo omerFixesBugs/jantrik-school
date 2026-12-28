@@ -938,6 +938,7 @@ model Tenant {
   staffProfiles       StaffProfile[]
   subscription        TenantSubscription?
   modulePrices        TenantModulePrice[]
+  packageBands        TenantPackageBand[]
   onboarding          OnboardingProgress?
   invoices            PlatformInvoice[]
   invoiceLines        PlatformInvoiceLine[]
@@ -3092,6 +3093,7 @@ model PlatformAdmin {
   payments         PlatformPayment[]
   settingsEdits    PlatformSettings[]
   priceEdits       PlatformModulePrice[]
+  packageEdits     PlatformPackage[]
   exportsRequested InstituteExport[]
   exitsRequested   TenantExit[]              @relation("TenantExitRequestedBy")
   exitsCancelled   TenantExit[]              @relation("TenantExitCancelledBy")
@@ -3219,10 +3221,13 @@ model PlatformAuditLog {
   @@map("platform_audit_logs")
 }
 
-/// How a plan charges: per active student per month for each enabled module, or a flat price.
+/// How a plan charges: per active student per month for each enabled module, a flat price, or a
+/// package (self-serve step 2c: its band's monthly price, plus the modules on outside it).
 enum PlanPricing {
   PER_STUDENT
   FLAT
+  /// A package copied from the list (SS-2c.4): `tenant_package_bands` and the package columns.
+  PACKAGE
 
   @@map("plan_pricing")
 }
@@ -3266,12 +3271,22 @@ model TenantSubscription {
   smsDailyCap           Int?         @map("sms_daily_cap")
   /// The first month invoiced (its first day). Set on activation (the next month); NULL: not yet.
   billingStartsOn       DateTime?    @map("billing_starts_on") @db.Date
+  /// The institute's copy of a list package (self-serve step 2c, SS-2c.4): which package it came
+  /// from, its names and its modules (never CORE, always included), copied by the plan's functions
+  /// so a later list change never touches it. Its bands are `tenant_package_bands`. Kept while the
+  /// pricing is not PACKAGE (a switch back keeps it); NULL and empty: never on a package.
+  packageId             String?      @map("package_id") @db.Uuid
+  packageNameBn         String?      @map("package_name_bn")
+  packageNameEn         String?      @map("package_name_en")
+  packageModules        ModuleKey[]  @default([]) @map("package_modules")
   createdAt             DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  package PlatformPackage? @relation(fields: [packageId], references: [id], onDelete: Restrict)
 
   @@unique([tenantId, id])
+  @@index([packageId])
   @@map("tenant_subscriptions")
 }
 
@@ -3291,6 +3306,28 @@ model TenantModulePrice {
 
   @@unique([tenantId, moduleKey])
   @@map("tenant_module_prices")
+}
+
+/// A band of the institute's package (self-serve step 2c, SS-2c.4): copied from the list with the
+/// plan, so a later list change never touches it. The invoice picks the first band whose
+/// `up_to_students` reaches the active students, else the open band (NULL, the last). The
+/// institute may read its own; only the platform functions write (a new copy replaces the old one
+/// whole). No DELETE for the app.
+model TenantPackageBand {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  /// The band's highest active-student count (1 to 1,000,000); NULL: the open top band.
+  upToStudents Int?     @map("up_to_students")
+  /// A month, whole paisa (0 to 100,000,000).
+  pricePaisa   Int      @map("price_paisa")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, upToStudents])
+  /// One open band per institute (NULLs are distinct in the unique key above).
+  @@unique([tenantId], map: "tenant_package_bands_one_open", where: raw("up_to_students IS NULL"))
+  @@map("tenant_package_bands")
 }
 
 /// The new owner's setup wizard (step 8, part 5): one row per institute the platform creates.
@@ -3387,6 +3424,9 @@ enum InvoiceLineKind {
   MODULE
   /// What the modules came to below the institute's monthly minimum.
   MINIMUM
+  /// A package's band price for the month (self-serve step 2c, SS-2c.6): the line names the
+  /// package and the band.
+  PACKAGE
 
   @@map("invoice_line_kind")
 }
@@ -3430,18 +3470,25 @@ model PlatformInvoice {
 }
 
 model PlatformInvoiceLine {
-  id             String          @id @default(uuid(7)) @db.Uuid
-  tenantId       String          @map("tenant_id") @db.Uuid
-  invoiceId      String          @map("invoice_id") @db.Uuid
-  kind           InvoiceLineKind
+  id               String          @id @default(uuid(7)) @db.Uuid
+  tenantId         String          @map("tenant_id") @db.Uuid
+  invoiceId        String          @map("invoice_id") @db.Uuid
+  kind             InvoiceLineKind
   /// MODULE lines only: which module (SS-2b.5).
-  moduleKey      ModuleKey?      @map("module_key")
+  moduleKey        ModuleKey?      @map("module_key")
+  /// PACKAGE lines only (self-serve step 2c, SS-2c.6): the package's names as the institute had
+  /// them, and the band: its lowest count (0, or the band below's upper count + 1) and its highest
+  /// (NULL: the open band).
+  packageNameBn    String?         @map("package_name_bn")
+  packageNameEn    String?         @map("package_name_en")
+  bandFromStudents Int?            @map("band_from_students")
+  bandToStudents   Int?            @map("band_to_students")
   /// Per-student lines: the active students counted when the invoice was made.
-  activeStudents Int?            @map("active_students")
-  unitPaisa      Int             @map("unit_paisa")
-  months         Int             @db.SmallInt
-  amountPaisa    Int             @map("amount_paisa")
-  sortOrder      Int             @default(0) @map("sort_order") @db.SmallInt
+  activeStudents   Int?            @map("active_students")
+  unitPaisa        Int             @map("unit_paisa")
+  months           Int             @db.SmallInt
+  amountPaisa      Int             @map("amount_paisa")
+  sortOrder        Int             @default(0) @map("sort_order") @db.SmallInt
 
   tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   invoice PlatformInvoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
@@ -3474,14 +3521,17 @@ model PlatformPayment {
 /// institute's): no tenant_id, no RLS. The app reads only the SMS rate; only the platform
 /// functions change it (audited).
 model PlatformSettings {
-  id                     Int      @id @default(1) @db.SmallInt
+  id                     Int           @id @default(1) @db.SmallInt
   /// What one SMS segment costs Jantrik, copied onto every SMS when it is sent.
-  smsCostPerSegmentPaisa Int      @default(30) @map("sms_cost_per_segment_paisa")
+  smsCostPerSegmentPaisa Int           @default(30) @map("sms_cost_per_segment_paisa")
   /// The list's monthly minimum (self-serve step 2b, SS-2b.2): no price is written in code, so 0
   /// until a platform admin sets it.
-  monthlyMinimumPaisa    Int      @default(0) @map("monthly_minimum_paisa")
-  updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-  updatedById            String?  @map("updated_by_id") @db.Uuid
+  monthlyMinimumPaisa    Int           @default(0) @map("monthly_minimum_paisa")
+  /// Which models an owner may choose on /billing (self-serve step 2c, SS-2c.7). Nothing reads it
+  /// until step 4b.
+  billingModels          BillingModels @default(BOTH) @map("billing_models")
+  updatedAt              DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  updatedById            String?       @map("updated_by_id") @db.Uuid
 
   updatedBy PlatformAdmin? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
 
@@ -3502,6 +3552,54 @@ model PlatformModulePrice {
   updatedBy PlatformAdmin? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
 
   @@map("platform_module_prices")
+}
+
+/// What an owner may choose on /billing (self-serve step 2c, SS-2c.7): per-module prices, packages,
+/// or both (SS-11).
+enum BillingModels {
+  MODULES
+  PACKAGES
+  BOTH
+
+  @@map("billing_models")
+}
+
+/// A package of the list (self-serve step 2c, SS-2c.1): a named bundle of modules with a monthly
+/// price per active-student band (`platform_package_bands`). Global (no tenant_id, no RLS): only
+/// jantrik_platform has rights on it. Never deleted: off sale, it is not offered for a new plan;
+/// an institute on it keeps its copy. No package is written in code: the list starts empty.
+model PlatformPackage {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  nameBn      String      @map("name_bn")
+  nameEn      String      @map("name_en")
+  /// Never CORE (always included); in module_key's order, no duplicates.
+  modules     ModuleKey[] @default([])
+  onSale      Boolean     @default(false) @map("on_sale")
+  sortOrder   Int         @default(0) @map("sort_order")
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  updatedById String?     @map("updated_by_id") @db.Uuid
+
+  updatedBy     PlatformAdmin?        @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+  bands         PlatformPackageBand[]
+  subscriptions TenantSubscription[]
+
+  @@map("platform_packages")
+}
+
+/// A band of a list package (SS-2c.1): its highest active-student count (NULL: the open top band,
+/// the last) and its monthly price. Replaced whole when the package is edited.
+model PlatformPackageBand {
+  id           String @id @default(uuid(7)) @db.Uuid
+  packageId    String @map("package_id") @db.Uuid
+  upToStudents Int?   @map("up_to_students")
+  pricePaisa   Int    @map("price_paisa")
+
+  package PlatformPackage @relation(fields: [packageId], references: [id], onDelete: Restrict)
+
+  @@unique([packageId, upToStudents])
+  @@unique([packageId], map: "platform_package_bands_one_open", where: raw("up_to_students IS NULL"))
+  @@map("platform_package_bands")
 }
 
 // ───────────────────────────── Fees (module FEES, step 9) ─────────────────────────────
