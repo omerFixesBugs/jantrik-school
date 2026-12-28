@@ -80,6 +80,14 @@ export interface TrialStatus {
   } | null;
 }
 
+/**
+ * GET /plan/package (OWNER, ADMIN, SS-2c.8): the institute's package, read only, while it pays by
+ * one (null otherwise). Its names and modules as copied; no price.
+ */
+export interface PlanPackageView {
+  package: { nameBn: string; nameEn: string; modules: LockableModule[] } | null;
+}
+
 /** Calendar days from `today` to the trial's last day (0 on that day, negative after it). */
 export function trialDaysLeft(today: IsoDate, endsOn: IsoDate): number {
   return Math.round(
