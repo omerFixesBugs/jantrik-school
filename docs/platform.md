@@ -130,6 +130,24 @@ enforced only by code).
     - `platform_complete_login(...)`: consumes the code, enrols, opens the session, audits
     - `platform_audit_login_failure(admin, reason, ip)`
     - `platform_session_admin(token_hash, idle_seconds)`: the guard's lookup and touch
+  - **Acting for no admin (the system functions, self-serve step 3,
+    [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Shared as built: the system actor
+    (3)"):** sign-up, the trial job and the monthly invoice job act for no admin, so their
+    functions need no session either. Each is named `platform_system_*`, does one fixed thing, takes
+    no price, status or module list (or, so far, anything) from its caller, and writes its audit
+    entries as `actor = SYSTEM` with no admin, no ip and its cause in `details.cause`. The API runs
+    them through `PlatformSystemService` (`src/platform/platform-system.ts`), each in its own
+    transaction on the platform login with no session set; it logs counts only. Today there is one:
+    - `platform_system_generate_invoices()`: this month's invoices, as the admin's button (below,
+      "Subscriptions and billing"), cause `MONTHLY_INVOICES`. Step 5's monthly job calls it; until
+      then nothing does (no route, no job).
+
+    The others come with the steps that define their rules (SS-3.7): `platform_system_lapse` and
+    `platform_system_lift` (step 4), `platform_system_register_institute` (step 6),
+    `platform_system_record_online_payment` (step 7). **Each new one joins `SYSTEM_PLATFORM` in
+    `schema-safety.test.ts`**, with its parameters, and its cause joins `PLATFORM_SYSTEM_CAUSES`
+    (`@jantrik/shared`) and the audit page's labels.
+
   - Every function pins `search_path = pg_catalog, public, pg_temp` and names its tables with
     `public.`: `pg_temp` searched last means a temporary table cannot stand in for a platform
     table (tested). The older definer functions (login, memberships, refresh token, find-or-create
@@ -203,7 +221,13 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   without an actor).
 - **`schema-safety.test.ts`:**
   - It checks that every `platform_*` function is owned by `jantrik_platform`, and that all but
-    the four login functions call `app_current_platform_admin_id()`.
+    the four login functions (`PRE_SESSION_PLATFORM`) and the system functions
+    (`SYSTEM_PLATFORM`) call `app_current_platform_admin_id()`.
+  - The system functions are exactly `SYSTEM_PLATFORM`: every `platform_system_*` function is on
+    it, and each is a definer owned by `jantrik_platform`, pinned, run by `jantrik_platform_app`
+    only, never asks for a session, and takes exactly the parameters listed (none for
+    `platform_system_generate_invoices`). The billing helper they share with the button
+    (`generate_invoices`) runs as its caller, and only `jantrik_platform` may run it.
   - These are the only definer functions allowed to take an id parameter.
 
 ## Institutes (part 2)
@@ -396,6 +420,13 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     MODULE lines (its prices were copied, SS-2b.4).
   - **Issue date:** today in the institute's timezone, or a date the admin picks (not in the
     future, at most about a year back) for invoices issued late. Due = issue date + days to pay.
+  - **The system run** (self-serve step 3, SS-3.3): `platform_system_generate_invoices()` is the
+    same billing with no admin: this month in Asia/Dhaka, issued today (no date given, as the
+    button without one), audited as `actor = SYSTEM` with cause `MONTHLY_INVOICES`; the
+    institute's own entry says `via: system` instead of the admin's id. Both share one SQL
+    (`generate_invoices`, an invoker helper), so they bill alike and are idempotent with each
+    other: whichever runs first issues the month, the other finds it invoiced. Step 5's monthly
+    job (the 1st at 06:00 Dhaka) calls it; the button keeps working.
 - **Payments** (`POST /platform/invoices/:id/payments`): cash, bKash or bank, with an optional
   reference and the date paid (not in the future). Never more than is left; the invoice is PAID
   once payments reach its total. Recorded by the signed-in admin, append-only.
@@ -651,6 +682,12 @@ the institute's screenshots (below).
 | ------------------------------------------------------------------------------------------ | -------------------------------------------------- |
 | `LOGIN` (with the method: ENROL, TOTP, BACKUP), `LOGIN_FAILED` (with the reason), `LOGOUT` | the login functions                                |
 | `ADMIN_CREATE`, `ADMIN_PASSWORD`, `ADMIN_DISABLE`, `ADMIN_ENABLE`, `ADMIN_RESET_2FA`       | the CLI (`actor = CLI`, with the OS user and host) |
+| `INVOICE_ISSUE`, `INVOICES_GENERATE` (cause `MONTHLY_INVOICES`)                            | a system function (`actor = SYSTEM`)               |
+
+A SYSTEM entry (self-serve step 3, SS-3.1) has no admin and no ip, and says why in
+`details.cause` (a CHECK, `platform_audit_logs_system_actor`, holds every SYSTEM row to that). The
+audit page shows it as "System" with the cause as a label ("Monthly invoices"), as it shows the
+CLI's as the server command. An admin's entries are as before.
 
 Platform actions on institutes (part 2 onwards): a change made by a platform function (status,
 modules, limits, an exit: `INSTITUTE_EXIT_RECORDED`, `INSTITUTE_EXIT_CANCELLED`; support:
