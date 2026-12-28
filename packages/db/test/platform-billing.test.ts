@@ -964,6 +964,27 @@ describe('platform billing', () => {
     expect(inv!.totalPaisa).toBe(115_560);
   });
 
+  it('PACKAGE past what an invoice can hold is skipped (tooLarge), not the whole run', async () => {
+    // The highest band price and FEES outside it at the highest price, 1 student, 12 months:
+    // ৳2,40,00,000, past an invoice's ৳2,14,74,836.47. The band alone (৳1,20,00,000) is fine.
+    const pkg = await listPackage({ bands: [{ upToStudents: null, pricePaisa: 100_000_000 }] });
+    const big = await school({ modules: ['FEES'], students: 1 });
+    await onPackage(big.id, pkg, {
+      fees: 100_000_000,
+      cycle: 'YEARLY',
+      billingStartsOn: month(-7),
+    });
+    const alone = await school({ students: 1 });
+    await onPackage(alone.id, pkg, { cycle: 'YEARLY', billingStartsOn: month(-7) });
+    const res = await generate(month(-7));
+    expect(res.skipped['tooLarge']).toBeGreaterThanOrEqual(1);
+    expect(await invoicesOf(big.id)).toEqual([]);
+    const [inv] = await invoicesOf(alone.id);
+    expect(inv!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([
+      ['PACKAGE', 1_200_000_000],
+    ]);
+  });
+
   it('a band of ৳0 writes its PACKAGE line of ৳0 beside the modules; alone, nothing is issued', async () => {
     // SS-2c.6: the line names the package the institute is on. A total of ৳0 issues nothing.
     const pkg = await listPackage({ bands: [{ upToStudents: null, pricePaisa: 0 }] });
