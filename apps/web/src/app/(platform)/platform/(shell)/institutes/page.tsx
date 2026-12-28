@@ -2,6 +2,7 @@
 
 import {
   INSTITUTE_STATUS_VALUES,
+  SELF_SERVE_FILTERS,
   formatBdPhone,
   formatCount,
   formatDate,
@@ -22,7 +23,11 @@ import { useLocale, useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { useState } from 'react';
 import { SelectField } from '@/components/form-kit';
-import { InstituteStatusBadge, OwnerStatusBadge } from '@/components/platform/institute-kit';
+import {
+  InstituteStatusBadge,
+  OwnerStatusBadge,
+  SelfServeBadge,
+} from '@/components/platform/institute-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button, ButtonLink } from '@/components/ui/button';
@@ -48,8 +53,9 @@ export default function PlatformInstitutesPage() {
   const [plan, setPlan] = useState('');
   const [trialEnded, setTrialEnded] = useState(false);
   const [overdue, setOverdue] = useState(false);
+  const [selfServe, setSelfServe] = useState('');
   // The page belongs to one set of filters: any change starts again at page 1.
-  const filterKey = JSON.stringify([debounced, type, status, plan, trialEnded, overdue]);
+  const filterKey = JSON.stringify([debounced, type, status, plan, trialEnded, overdue, selfServe]);
   const [paging, setPaging] = useState({ key: filterKey, page: 1 });
   const page = paging.key === filterKey ? paging.page : 1;
   const setPage = (next: number) => setPaging({ key: filterKey, page: next });
@@ -66,12 +72,15 @@ export default function PlatformInstitutesPage() {
   if (plan) params.set('plan', plan);
   if (trialEnded) params.set('trialEnded', 'true');
   if (overdue) params.set('overdue', 'true');
+  if (selfServe) params.set('selfServe', selfServe);
   const list = useQuery({
     queryKey: ['platform-institutes', params.toString()],
     queryFn: () => platformApi<PlatformInstitutePage>(`/platform/institutes?${params}`),
     placeholderData: keepPreviousData,
   });
-  const filtered = Boolean(debounced || type || status || plan || trialEnded || overdue);
+  const filtered = Boolean(
+    debounced || type || status || plan || trialEnded || overdue || selfServe,
+  );
   const typeName = (key: string) => {
     const found = options.data?.types.find((x) => x.key === key);
     return found ? (locale === 'bn' ? found.nameBn : found.nameEn) : key;
@@ -91,7 +100,7 @@ export default function PlatformInstitutesPage() {
       </div>
 
       <div
-        className="bg-card grid gap-3 rounded-xl border p-4 shadow-xs sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))_auto] lg:items-end"
+        className="bg-card grid gap-3 rounded-xl border p-4 shadow-xs sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))_auto] lg:items-end"
         data-testid="institute-filters"
       >
         <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2 lg:col-span-1">
@@ -138,6 +147,15 @@ export default function PlatformInstitutesPage() {
           onChange={setPlan}
           placeholder={t('anyPlan')}
           options={(options.data?.plans ?? []).map((p) => ({ value: p, label: p }))}
+        />
+        {/* Self-serve step 4a (SS-4a.8): institutes that signed themselves up. */}
+        <SelectField
+          id="institute-self-serve"
+          label={t('selfServe')}
+          value={selfServe}
+          onChange={setSelfServe}
+          placeholder={t('anyOrigin')}
+          options={SELF_SERVE_FILTERS.map((f) => ({ value: f, label: t(`selfServe_${f}`) }))}
         />
         <div className="flex flex-col gap-1 lg:gap-0">
           <label className="flex min-h-(--control-h) items-center gap-2 text-sm font-medium">
@@ -257,6 +275,7 @@ function InstituteCards({ items, locale, typeName }: ListProps) {
             </div>
             <span className="flex flex-col items-end gap-1">
               <InstituteStatusBadge status={i.status} trialEnded={i.trialEnded} />
+              <SelfServeBadge origin={i.origin} lapsed={i.openExit?.kind === 'TRIAL_LAPSED'} />
               <OverdueBadge item={i} />
             </span>
           </div>
@@ -342,6 +361,7 @@ function InstituteTable({ items, locale, typeName }: ListProps) {
               <td className="px-4 py-3">
                 <span className="flex flex-col items-start gap-1">
                   <InstituteStatusBadge status={i.status} trialEnded={i.trialEnded} />
+                  <SelfServeBadge origin={i.origin} lapsed={i.openExit?.kind === 'TRIAL_LAPSED'} />
                   <OverdueBadge item={i} />
                 </span>
               </td>

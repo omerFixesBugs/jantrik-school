@@ -2,8 +2,12 @@
 
 import {
   BILLING_MODELS_VALUES,
+  TRIAL_DAYS_MAX,
+  TRIAL_DAYS_MIN,
+  TRIAL_SMS_DAILY_CAP_MAX,
   formatDate,
   formatTime,
+  toAsciiDigits,
   type BillingModels as BillingModelsValue,
   type PlatformSettings,
   type PricedModule,
@@ -12,7 +16,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { ChoiceChip, SectionCard } from '@/components/form-kit';
+import { ChoiceChip, SectionCard, TextField } from '@/components/form-kit';
 import { usePlatformError } from '@/components/platform/institute-kit';
 import { MoneyField, TakaInput } from '@/components/platform/taka-field';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -31,8 +35,8 @@ import { platformApi } from '@/lib/platform/platform-api';
 
 /**
  * Platform settings (every change audited): the list price of every module and the monthly
- * minimum (self-serve step 2b: a plan starts from them, a change never touches a plan), and what
- * one SMS segment costs Jantrik.
+ * minimum (self-serve step 2b: a plan starts from them, a change never touches a plan), what
+ * one SMS segment costs Jantrik, and a self-serve trial's length and SMS a day (step 4a).
  */
 export default function PlatformSettingsPage() {
   const t = useTranslations('platformSettings');
@@ -59,6 +63,7 @@ export default function PlatformSettingsPage() {
           <MonthlyMinimum settings={q.data} />
           <BillingModels settings={q.data} />
           <SmsCost settings={q.data} />
+          <TrialSettings settings={q.data} />
         </>
       )}
     </div>
@@ -342,6 +347,79 @@ function SmsCost({ settings }: { settings: PlatformSettings }) {
           ? `${changedLine(settings.updatedBy, settings.updatedAt)} ${t('updatedShared')}`
           : t('updatedDefault')}
       </p>
+    </SectionCard>
+  );
+}
+
+/** A whole number from `min` to `max` (Bangla digits too), or null. */
+function wholeIn(value: string, min: number, max: number): number | null {
+  const v = toAsciiDigits(value.trim());
+  if (!/^\d{1,3}$/.test(v)) return null;
+  const n = Number(v);
+  return n >= min && n <= max ? n : null;
+}
+
+/**
+ * A self-serve trial (self-serve step 4a, SS-4a.2): its length and its SMS a day, saved together.
+ * Sign-up (step 6) reads them; a trial already running keeps its end date.
+ */
+function TrialSettings({ settings }: { settings: PlatformSettings }) {
+  const t = useTranslations('platformSettings');
+  const [days, setDays] = useState(String(settings.trialDays));
+  const [sms, setSms] = useState(String(settings.trialSmsDailyCap));
+  const [invalid, setInvalid] = useState<{ days: boolean; sms: boolean }>({
+    days: false,
+    sms: false,
+  });
+  const save = useSettingsSave(
+    '/platform/settings/trial',
+    (value: { trialDays: number; trialSmsDailyCap: number }) => value,
+    t('trialSaved'),
+    (next) => {
+      setDays(String(next.trialDays));
+      setSms(String(next.trialSmsDailyCap));
+    },
+  );
+  return (
+    <SectionCard id="settings-trial" title={t('trialTitle')} hint={t('trialHint')}>
+      <form
+        className="flex flex-col gap-3 sm:max-w-sm"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          const trialDays = wholeIn(days, TRIAL_DAYS_MIN, TRIAL_DAYS_MAX);
+          const trialSmsDailyCap = wholeIn(sms, 0, TRIAL_SMS_DAILY_CAP_MAX);
+          setInvalid({ days: trialDays === null, sms: trialSmsDailyCap === null });
+          if (trialDays === null || trialSmsDailyCap === null) return;
+          if (trialDays === settings.trialDays && trialSmsDailyCap === settings.trialSmsDailyCap) {
+            toast.info(t('noChanges'));
+          } else save.mutate({ trialDays, trialSmsDailyCap });
+        }}
+      >
+        <TextField
+          id="trial-days"
+          label={t('trialDays')}
+          hint={t('trialDaysHint')}
+          value={days}
+          onChange={setDays}
+          inputMode="numeric"
+          error={invalid.days ? t('errorTrialDays') : null}
+          data-testid="trial-days"
+        />
+        <TextField
+          id="trial-sms"
+          label={t('trialSms')}
+          hint={t('trialSmsHint')}
+          value={sms}
+          onChange={setSms}
+          inputMode="numeric"
+          error={invalid.sms ? t('errorTrialSms') : null}
+          data-testid="trial-sms"
+        />
+        <Button type="submit" className="w-fit" disabled={save.isPending} data-testid="save-trial">
+          {t('save')}
+        </Button>
+      </form>
     </SectionCard>
   );
 }

@@ -56,10 +56,22 @@ const KNOWN_ACTIONS = new Set([
   'TRIAL_REQUEST_CLOSED',
   // A ticket's screenshot opened (the owner's decision of 20 Dec 2026: each view is audited).
   'SUPPORT_SCREENSHOT_VIEW',
+  // The institute exit (X2) and its export; the system records one for a lapsed trial (4a).
+  'INSTITUTE_EXIT_RECORDED',
+  'INSTITUTE_EXIT_CANCELLED',
+  'INSTITUTE_EXPORT_REQUESTED',
+  // Self-serve step 4a: a self-serve trial's length and SMS a day.
+  'SETTINGS_TRIAL',
 ]);
 const MODULES = new Set<string>(PLATFORM_MODULES);
 const BILLING_MODELS = new Set<string>(BILLING_MODELS_VALUES);
 const PRICED = new Set<string>(PRICED_MODULES);
+/** SETTINGS_TRIAL's `from` and `to`: {trialDays, trialSmsDailyCap}. */
+const isTrial = (v: unknown): v is { trialDays: number; trialSmsDailyCap: number } =>
+  typeof v === 'object' &&
+  v !== null &&
+  typeof (v as Record<string, unknown>)['trialDays'] === 'number' &&
+  typeof (v as Record<string, unknown>)['trialSmsDailyCap'] === 'number';
 const isPrices = (v: unknown): v is Record<string, number> =>
   typeof v === 'object' &&
   v !== null &&
@@ -106,6 +118,14 @@ export function AuditList({ entries }: { entries: PlatformAuditEntry[] }) {
     ) {
       const from = typeof d['from'] === 'number' ? formatTaka(d['from'], locale) : '—';
       return `${from} → ${formatTaka(d['to'], locale)}`;
+    }
+    if (e.action === 'SETTINGS_TRIAL' && isTrial(d['from']) && isTrial(d['to'])) {
+      const trial = (v: { trialDays: number; trialSmsDailyCap: number }) =>
+        t('auditTrialSettings', {
+          days: formatCount(v.trialDays, locale),
+          sms: formatCount(v.trialSmsDailyCap, locale),
+        });
+      return `${trial(d['from'])} → ${trial(d['to'])}`;
     }
     if (e.action === 'PACKAGE_CREATE' || e.action === 'PACKAGE_UPDATE') {
       // {after: {name_bn, name_en, …}}: the package's name as it is after the change.

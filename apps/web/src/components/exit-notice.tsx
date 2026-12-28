@@ -11,7 +11,8 @@ import { useAuth } from '@/lib/auth/auth-provider';
 /**
  * For the institute's owners only: Jantrik recorded the institute's exit (docs/exit.md → The exit
  * lifecycle). Before access ends: the dates; from then on (read-only): what is left, the export
- * until its last day, and when the data is deleted.
+ * until its last day, and when the data is deleted. A self-serve trial that lapsed (self-serve
+ * step 4a) says the free trial ended instead of "Jantrik will close".
  */
 export function ExitNoticeBanner() {
   const t = useTranslations('dashboard');
@@ -40,7 +41,11 @@ export function ExitNoticeBanner() {
       <DoorOpenIcon aria-hidden className="text-warning mt-0.5 size-5 shrink-0" />
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="font-medium">
-          {exit.readOnly ? t('exitNoticeReadOnly', values) : t('exitNotice', values)}
+          {exit.kind === 'TRIAL_LAPSED'
+            ? t('exitNoticeTrial', values)
+            : exit.readOnly
+              ? t('exitNoticeReadOnly', values)
+              : t('exitNotice', values)}
         </span>
         <span className="text-muted-foreground text-sm">
           {exit.readOnly ? t('exitNoticeReadOnlyText', values) : t('exitNoticeText', values)}{' '}

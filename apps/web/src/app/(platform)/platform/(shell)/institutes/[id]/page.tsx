@@ -44,6 +44,7 @@ import { InstituteExportCard } from '@/components/platform/institute-export-card
 import {
   InstituteStatusBadge,
   OwnerStatusBadge,
+  SelfServeBadge,
   calendarDate,
   fieldErrorsOf,
   parseLimit,
@@ -111,6 +112,7 @@ export default function PlatformInstitutePage() {
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="font-heading text-2xl font-semibold break-words">{d.name}</h1>
           <InstituteStatusBadge status={d.status} trialEnded={d.trialEnded} />
+          <SelfServeBadge origin={d.origin} />
         </div>
         <p className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-sm">
           <span dir="ltr">{d.slug}</span>

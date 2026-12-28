@@ -30,7 +30,8 @@ const textareaClass =
 /**
  * The institute's exit from the platform side (docs/exit.md → The exit lifecycle): record one with
  * the link name typed to confirm, see its dates and whether read-only started, cancel it (X-M).
- * Nothing here deletes data: the purge is a separate command (X2b).
+ * Nothing here deletes data: the purge is a separate command (X2b). An exit the system recorded
+ * (a lapsed self-serve trial, self-serve step 4a) has no admin: it says "the system" and its kind.
  */
 export function InstituteExitCard({ d }: { d: PlatformInstituteDetail }) {
   const t = useTranslations('platformInstitutes');
@@ -90,6 +91,11 @@ export function InstituteExitCard({ d }: { d: PlatformInstituteDetail }) {
                   })
                 : t('exitNotYet')}
             </Badge>
+            {open.kind !== 'ADMIN' && (
+              <Badge variant="secondary" data-testid="exit-kind">
+                {t(`exitKind_${open.kind}`)}
+              </Badge>
+            )}
           </p>
           <p>
             {t('exitOpen', {
@@ -98,12 +104,17 @@ export function InstituteExitCard({ d }: { d: PlatformInstituteDetail }) {
               deleteAfter: date(open.deleteAfter),
             })}
           </p>
-          <p className="text-muted-foreground">
-            {t('exitRecordedBy', {
-              who: open.requestedBy,
-              date: formatDate(new Date(open.requestedAt), locale, 'medium'),
-              reason: open.reason,
-            })}
+          <p className="text-muted-foreground" data-testid="exit-recorded-by">
+            {open.requestedBy === null
+              ? t('exitRecordedBySystem', {
+                  date: formatDate(new Date(open.requestedAt), locale, 'medium'),
+                  reason: open.reason,
+                })
+              : t('exitRecordedBy', {
+                  who: open.requestedBy,
+                  date: formatDate(new Date(open.requestedAt), locale, 'medium'),
+                  reason: open.reason,
+                })}
           </p>
         </div>
       )}
@@ -112,7 +123,7 @@ export function InstituteExitCard({ d }: { d: PlatformInstituteDetail }) {
           <span className="font-medium">{t('exitHistory')}</span>
           {earlier.map((e) => (
             <span key={e.id} className="text-muted-foreground">
-              {t('exitHistoryItem', {
+              {t(e.requestedBy === null ? 'exitHistoryItemSystem' : 'exitHistoryItem', {
                 date: formatDate(new Date(e.requestedAt), locale, 'medium'),
                 cancelled: e.cancelledAt
                   ? formatDate(new Date(e.cancelledAt), locale, 'medium')
@@ -134,6 +145,7 @@ export function InstituteExitCard({ d }: { d: PlatformInstituteDetail }) {
       {dialog === 'cancel' && open && (
         <CancelExitDialog
           d={d}
+          kind={open.kind}
           readOnly={open.archivedAt !== null}
           back={open.previousStatus}
           onClose={() => setDialog(null)}
@@ -266,6 +278,7 @@ function RecordExitDialog({
 
 function CancelExitDialog({
   d,
+  kind,
   readOnly,
   back,
   onClose,
@@ -273,6 +286,7 @@ function CancelExitDialog({
   explain,
 }: {
   d: PlatformInstituteDetail;
+  kind: PlatformInstituteExit['kind'];
   readOnly: boolean;
   back: PlatformInstituteExit['previousStatus'];
   onClose: () => void;
@@ -311,6 +325,15 @@ function CancelExitDialog({
       onSubmit={submit}
       testId="exit-cancel-dialog"
     >
+      {/* SS-4a.6: the next daily run lapses the trial again while its end date is still past. */}
+      {kind === 'TRIAL_LAPSED' && (
+        <p
+          className="border-warning/40 bg-warning-soft rounded-lg border px-3 py-2 text-sm"
+          data-testid="exit-cancel-trial-note"
+        >
+          {t('exitCancelTrialNote')}
+        </p>
+      )}
       <Field
         id="exit-cancel-reason"
         label={t('reason')}
