@@ -1419,9 +1419,10 @@ describe('platform billing', () => {
 
   /**
    * A yearly plan for `tenantId`, its year from month(-3) (month(-3) … month(8), so this month too)
-   * issued by the button and voided, in one committed platform transaction: past months only, and
-   * at no moment between is the institute due this month, so a system run another test file
-   * commits meanwhile cannot bill it. Returns the voided invoice.
+   * issued by the button and voided, in one committed platform transaction (past months only).
+   * Then its billing moves to next month, so no run another test file commits (the API's e2e
+   * runs beside these in CI) bills the institute, or lifts the hold with an admin's invoice; each
+   * test moves it back in its own rolled-back transaction. Returns the voided invoice.
    */
   const voidedYear = (tenantId: string) =>
     asPlatform(async (tx) => {
@@ -1432,6 +1433,7 @@ describe('platform billing', () => {
         FROM platform_list_invoices(${tenantId}::uuid, NULL, NULL, NULL, 0, 10)`;
       await tx.$executeRaw`SELECT platform_void_invoice(${year!.id}::uuid, 'waived this year',
         NULL)`;
+      await planIn(tx, tenantId, { cycle: 'YEARLY', billingStartsOn: month(1) });
       return year!;
     });
   /** This transaction's own rows of the platform audit log (as jantrik_platform, which reads them all). */
@@ -1465,7 +1467,8 @@ describe('platform billing', () => {
         )
           .map((i) => [iso(i.period_start), i.cycle, i.status])
           .sort();
-      // 1. X moves to MONTHLY. No admin billed it since the void: the system run still holds it.
+      // 1. X moves to MONTHLY (billed from month(-12) again). No admin billed it since the void:
+      // the system run still holds it.
       await planIn(tx, x.id);
       const held = await systemIn(tx);
       const afterHeld = await xInvoices();
@@ -1495,11 +1498,12 @@ describe('platform billing', () => {
     // jantrik_platform, which reads the stored rows; rolled back.
     const seen = await rolledBack(owner, async (tx) => {
       await asPlatformRole(tx);
+      await sessionIn(tx);
+      await planIn(tx, x.id, { cycle: 'YEARLY' }); // billed from month(-12) again; no invoice
       const res = await systemIn(tx);
       const xLive = await tx.platformInvoice.findMany({
         where: { tenantId: x.id, status: { not: 'VOID' } },
       });
-      await sessionIn(tx);
       await buttonIn(tx, thisMonth);
       return { res, xLive, rows: await runRowsIn(tx) };
     });
