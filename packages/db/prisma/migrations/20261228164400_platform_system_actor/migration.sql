@@ -18,7 +18,9 @@
 --     (docs/database.md → definer rules, docs/platform.md). A VOID invoice holds it off that
 --     institute, for the periods the void covered, until an admin bills the institute again: a
 --     live invoice issued by an admin (the button) after the void (skipped as `voided`, and
---     named in the run's audit row; SS-3.3, review round 2).
+--     named in the run's audit row; SS-3.3, review round 2). Only the invoice's own ADMIN
+--     INVOICE_ISSUE row counts, the one with its created_at: a later one written through
+--     platform_audit does not (review round 3).
 --
 -- The billing is word for word 20261228135700's: the month and date checks, the locks, the skips,
 -- idempotency, PER_STUDENT, FLAT and PACKAGE. Only the actor, the audit lines, a READ COMMITTED
@@ -171,8 +173,11 @@ BEGIN
         -- SYSTEM only (SS-3.3): a VOID invoice over these months holds the institute until an
         -- admin bills it again: until a live invoice of it is created after the void by an
         -- admin's run (its INVOICE_ISSUE row, written with it, says ADMIN), never by a system
-        -- run. That row has the invoice's created_at and names the institute, so the audit
-        -- log's (target_tenant_id, created_at) index finds it.
+        -- run. That row is written in the invoice's own transaction, so it has the invoice's
+        -- created_at (both now()), and names the institute, so the audit log's
+        -- (target_tenant_id, created_at) index finds it. An ADMIN row with another created_at,
+        -- such as one an admin's session writes through platform_audit naming a system-issued
+        -- invoice, does not count (review round 3).
         WHEN p_actor = 'SYSTEM'
              AND EXISTS (SELECT 1 FROM public.platform_invoices i
                          WHERE i.tenant_id = c.id AND i.status = 'VOID'
@@ -181,6 +186,7 @@ BEGIN
                              SELECT 1 FROM public.platform_invoices l
                              JOIN public.platform_audit_logs a
                                ON a.target_tenant_id = c.id AND a.created_at > i.voided_at
+                              AND a.created_at = l.created_at
                               AND a.action = 'INVOICE_ISSUE' AND a.entity = 'platform_invoice'
                               AND a.entity_id = l.id::text AND a.actor = 'ADMIN'
                              WHERE l.tenant_id = c.id AND l.status <> 'VOID'
@@ -342,7 +348,8 @@ BEGIN
   VALUES (gen_random_uuid(), v_admin, p_actor, 'INVOICES_GENERATE', 'platform_invoice',
           jsonb_build_object('month', v_period, 'issuedOn', p_issued_on, 'created', v_created,
                              'skipped', v_skipped) || v_cause
-            -- SYSTEM only (SS-3.3): which institutes the run held, so an admin can see them.
+            -- SYSTEM only (SS-3.3): the ids of the institutes the run held, kept in its audit
+            -- details (no page shows them yet: SS-3.7).
             || CASE WHEN p_actor = 'SYSTEM' THEN jsonb_build_object('voidedTenants', v_voided)
                     ELSE '{}'::jsonb END, p_ip);
   RETURN jsonb_build_object('created', v_created, 'skipped', v_skipped);
