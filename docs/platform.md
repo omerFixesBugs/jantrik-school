@@ -343,6 +343,8 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     institute's must be on sale and as the form showed it (`packageListUpdatedAt`, else 409
     STALE). The institute's own is kept as copied unless "Use the list package" sends the list's
     time, which copies it again (off sale or not). A list change never reaches an institute.
+    `POST /platform/institutes` checks the package the same way before it makes the institute,
+    so a refused package leaves no institute behind.
     Module prices and the minimum stay stored for a switch back; another pricing keeps the copy.
     Setting a package switches no module on or off: the institute page and the plan form warn
     while a module the package includes is off.
