@@ -30,6 +30,7 @@ import {
   randomPhone,
   type Harness,
 } from './support/harness.js';
+import { platform, platformAdminCookie } from './support/platform.js';
 
 /** A Dhaka wall clock (UTC+6). */
 const dhaka = (local: string) => new Date(`${local}+06:00`);
@@ -564,6 +565,47 @@ describe('SMS broadcasts', () => {
     const alerts = (await api(admin).get('/broadcasts/alerts').expect(200))
       .body as BroadcastAlert[];
     expect(alerts.find((a) => a.id === b.id)?.status).toBe('EXPIRED');
+  });
+
+  it('SS-2a.6: with NOTICES off a due broadcast sends nothing and waits; still off 3 hours later, it expires', async () => {
+    const p = platform(h, await platformAdminCookie(h));
+    const notices = (enabled: boolean) =>
+      p.put(`/platform/institutes/${tenantId}/modules/NOTICES`).send({ enabled }).expect(200);
+    clock.set(dhaka('2026-11-27T09:00:00'));
+    const back = await create({ body: 'Module back on', recipients: 'STAFF' });
+    const gone = await create({ body: 'Module stays off', recipients: 'STAFF' });
+    for (const b of [back, gone]) {
+      await api(admin)
+        .post(`/broadcasts/${b.id}/schedule`, {
+          scheduledAt: '2026-11-27T10:00:00+06:00',
+          ...(await confirm(b.id)),
+        })
+        .expect(200);
+    }
+    await notices(false);
+    try {
+      clock.set(dhaka('2026-11-27T10:01:00'));
+      for (const b of [back, gone]) {
+        const waiting = await processor().send({ tenantId, broadcastId: b.id });
+        expect(waiting.kind, b.id).toBe('LATER');
+        expect(await logsOf(b.id)).toEqual([]);
+        expect(await statusOf(b.id)).toBe('SCHEDULED');
+      }
+      // Still off more than 3 hours after its time: expired, never sent.
+      clock.set(dhaka('2026-11-27T13:05:00'));
+      await expect(processor().send({ tenantId, broadcastId: gone.id })).resolves.toEqual({
+        kind: 'EXPIRED',
+      });
+      expect(await logsOf(gone.id)).toEqual([]);
+    } finally {
+      await notices(true);
+    }
+    // On again within the 3 hours (of the other one's own check at 10:01): it goes out.
+    clock.set(dhaka('2026-11-27T12:30:00'));
+    await expect(processor().send({ tenantId, broadcastId: back.id })).resolves.toMatchObject({
+      kind: 'SENT',
+    });
+    expect(await statusOf(back.id)).toBe('SENT');
   });
 
   it('B4: SMS of a sent broadcast whose jobs were lost are queued again by the next run', async () => {
