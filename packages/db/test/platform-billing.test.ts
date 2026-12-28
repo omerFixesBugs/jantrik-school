@@ -74,15 +74,15 @@ describe('platform billing', () => {
 
   const asPlatform = <T>(fn: (tx: TenantTx) => Promise<T>) =>
     withPlatformSession(platform, session.tokenHash, fn);
-  const setPlan = (tenantId: string, p: Plan = {}) =>
-    asPlatform(
-      (tx) => tx.$executeRaw`SELECT platform_set_plan(${tenantId}::uuid,
-        ${p.planName === undefined ? 'Standard' : p.planName}, ${p.pricing ?? 'PER_STUDENT'},
-        ${JSON.stringify(pricesOf(p))}::jsonb, ${p.minimum ?? 0}::int,
-        ${p.flat ?? 0}::int, ${p.cycle ?? 'MONTHLY'}, ${p.discount ?? 0}::int,
-        ${p.dueDays ?? 10}::int, NULL,
-        ${p.billingStartsOn === undefined ? month(-12) : p.billingStartsOn}::date, '127.0.0.1')`,
-    );
+  /** platform_set_plan in the caller's platform transaction. */
+  const planIn = (tx: TenantTx, tenantId: string, p: Plan = {}) =>
+    tx.$executeRaw`SELECT platform_set_plan(${tenantId}::uuid,
+      ${p.planName === undefined ? 'Standard' : p.planName}, ${p.pricing ?? 'PER_STUDENT'},
+      ${JSON.stringify(pricesOf(p))}::jsonb, ${p.minimum ?? 0}::int,
+      ${p.flat ?? 0}::int, ${p.cycle ?? 'MONTHLY'}, ${p.discount ?? 0}::int,
+      ${p.dueDays ?? 10}::int, NULL,
+      ${p.billingStartsOn === undefined ? month(-12) : p.billingStartsOn}::date, '127.0.0.1')`;
+  const setPlan = (tenantId: string, p: Plan = {}) => asPlatform((tx) => planIn(tx, tenantId, p));
   const setModule = (tenantId: string, module: ModuleKey, enabled: boolean) =>
     asPlatform(
       (tx) =>
@@ -388,6 +388,42 @@ describe('platform billing', () => {
       ['DISCOUNT', 0, 12, -3600],
     ]);
     expect(inv!.totalPaisa).toBe(32_400);
+  });
+
+  it('a plan saved while the run waits for the institute is billed whole, never mixed with the old one', async () => {
+    // Plan 1: CORE ৳10, minimum ৳30. Plan 2: CORE ৳20, minimum ৳60. The save holds the institute
+    // while the run reaches it; the run waits, then must bill plan 2 alone (CORE 2000 + MINIMUM
+    // 4000). Plan 1's minimum read before the wait with plan 2's price would give MINIMUM 1000.
+    const t = await school({ students: 1 });
+    await setPlan(t.id, { minimum: 3000 });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let inSave!: (pid: number) => void;
+    const savePid = new Promise<number>((r) => (inSave = r));
+    const save = asPlatform(async (tx) => {
+      await planIn(tx, t.id, { core: 2000, minimum: 6000 });
+      const [me] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      inSave(me!.pid);
+      await gate;
+    });
+    const pid = await savePid;
+    const run = generate(month(-2));
+    for (let i = 0; ; i++) {
+      const [w] = await owner.$queryRaw<{ waiting: boolean }[]>`
+        SELECT EXISTS (SELECT 1 FROM pg_stat_activity a
+                        WHERE ${pid}::int = ANY (pg_blocking_pids(a.pid))) AS waiting`;
+      if (w!.waiting) break;
+      if (i > 200) throw new Error('the run never waited for the save');
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    release();
+    await save;
+    await run;
+    const [inv] = await invoicesOf(t.id);
+    expect(inv!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([
+      ['CORE', 2000],
+      ['MINIMUM', 4000],
+    ]);
   });
 
   it('the old price columns are not read: rows only (SS-2b.4)', async () => {
