@@ -1,16 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MODULE_NEEDS,
   PLATFORM_MODULES,
   PRICED_MODULES,
   modulePricesSchema,
-  modulesNotBilled,
   platformCreateInstituteSchema,
   platformModulePricesSchema,
   platformMonthlyMinimumSchema,
   platformSetPlanSchema,
   zeroModulePrices,
 } from './platform.js';
+import { MODULE_NEEDS, modulesNotBilled } from './self-serve.js';
 
 // Self-serve step 2b (docs/plans/self-serve-saas.md → "4a as built: prices and the minimum (2b)"):
 // a price for every module, the monthly minimum, and the list's prices. No price is written in

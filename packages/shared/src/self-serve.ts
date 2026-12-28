@@ -120,6 +120,31 @@ export type LockableModule = (typeof LOCKABLE_MODULES)[number];
 export const isLockableModule = (key: string): key is LockableModule =>
   (LOCKABLE_MODULES as readonly string[]).includes(key);
 
+/**
+ * Modules that do nothing without another (SS-2a.5, SS-2a.6): their routes require both. The
+ * platform allows switching one on alone and says so next to the switch. On alone, it is not
+ * billed either (the owner, 28 Dec 2026, SS-2b.10): the database's `module_needs()` holds the same
+ * pairs (a db test pins them). Here, not in platform.ts, so /plan can use it without zod.
+ */
+export const MODULE_NEEDS: Readonly<Partial<Record<LockableModule, LockableModule>>> = {
+  ONLINE_PAYMENTS: 'FEES',
+  ADMISSION_CRM: 'ADMISSION',
+};
+
+/**
+ * The modules on while the module each needs is off (`MODULE_NEEDS`), in the modules' order: they
+ * do nothing and are not billed until it is on (SS-2b.10). The plan and billing screens warn about
+ * each one.
+ */
+export function modulesNotBilled(
+  enabled: readonly string[],
+): { module: LockableModule; needs: LockableModule }[] {
+  return LOCKABLE_MODULES.flatMap((module) => {
+    const needs = MODULE_NEEDS[module];
+    return needs && enabled.includes(module) && !enabled.includes(needs) ? [{ module, needs }] : [];
+  });
+}
+
 /** An open trial request (GET /plan/module-requests, OWNER and ADMIN). */
 export interface ModuleTrialRequestView {
   id: string;

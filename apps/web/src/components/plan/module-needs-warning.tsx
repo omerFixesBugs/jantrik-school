@@ -1,6 +1,6 @@
 'use client';
 
-import { modulesNotBilled, type PlatformModule } from '@jantrik/shared';
+import { modulesNotBilled, type LockableModule } from '@jantrik/shared';
 import { TriangleAlertIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
@@ -17,7 +17,7 @@ export function ModuleNeedsWarning({
   className,
 }: {
   enabled: readonly string[];
-  name: (module: PlatformModule) => string;
+  name: (module: LockableModule) => string;
   className?: string;
 }) {
   const t = useTranslations('modules');

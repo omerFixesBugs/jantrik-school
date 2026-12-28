@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MODULE_NEEDS,
   PLATFORM_MODULES,
   PLATFORM_NEW_INSTITUTE_MODULES,
   PRICED_MODULES,
@@ -8,6 +7,7 @@ import {
 } from './platform.js';
 import {
   LOCKABLE_MODULES,
+  MODULE_NEEDS,
   isLockableModule,
   setupChecklistStepsFor,
   setupChecklistSummary,

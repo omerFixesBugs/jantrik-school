@@ -111,29 +111,6 @@ export type ModulePrices = Record<PricedModule, number>;
 export const zeroModulePrices = (): ModulePrices =>
   Object.fromEntries(PRICED_MODULES.map((m) => [m, 0])) as ModulePrices;
 /**
- * Modules that do nothing without another (SS-2a.5, SS-2a.6): their routes require both. The
- * platform allows switching one on alone and says so next to the switch. On alone, it is not
- * billed either (the owner, 28 Dec 2026, SS-2b.10): the database's `module_needs()` holds the same
- * pairs (a db test pins them).
- */
-export const MODULE_NEEDS: Readonly<Partial<Record<PlatformModule, PlatformModule>>> = {
-  ONLINE_PAYMENTS: 'FEES',
-  ADMISSION_CRM: 'ADMISSION',
-};
-/**
- * The modules on while the module each needs is off (`MODULE_NEEDS`), in PLATFORM_MODULES' order:
- * they do nothing and are not billed until it is on (SS-2b.10). The plan and billing screens warn
- * about each one.
- */
-export function modulesNotBilled(
-  enabled: readonly string[],
-): { module: PlatformModule; needs: PlatformModule }[] {
-  return PLATFORM_MODULES.flatMap((module) => {
-    const needs = MODULE_NEEDS[module];
-    return needs && enabled.includes(module) && !enabled.includes(needs) ? [{ module, needs }] : [];
-  });
-}
-/**
  * The modules a new institute on the platform's form starts with ticked (SS-2a.3): ATTENDANCE as
  * before, and the three that were part of CORE until self-serve step 2a. ONLINE_PAYMENTS was part
  * of FEES, so it comes with FEES (`tickNewInstituteModule`) instead of being ticked alone.
