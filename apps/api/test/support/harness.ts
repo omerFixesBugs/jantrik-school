@@ -123,9 +123,7 @@ export async function createHarness(
   // Nor the diary's evening SMS (tests call DiaryProcessor.eveningAll).
   await app.get<Queue>(getQueueToken(DIARY_QUEUE)).removeJobScheduler(DIARY_EVENING_JOB);
   // Nor the platform's daily trial job (self-serve step 4a: tests call PlatformTrialsService.run).
-  await app
-    .get<Queue>(getQueueToken(PLATFORM_TRIALS_QUEUE))
-    .removeJobScheduler(TRIAL_DAILY_JOB);
+  await app.get<Queue>(getQueueToken(PLATFORM_TRIALS_QUEUE)).removeJobScheduler(TRIAL_DAILY_JOB);
   const prisma = createPrismaClient(process.env['DATABASE_URL']!);
   return {
     app,
