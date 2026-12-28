@@ -46,13 +46,14 @@ export const cycleWindow = (s: Pick<AdmissionSchool, 'year'>) => ({
 
 /**
  * An NCTB school with next year's year, two of its class-6 sections, and staff of every role;
- * with `modules` on besides CORE (the admission CRM and the library have their own keys).
+ * with `modules` on besides CORE (the admission CRM and the library have their own keys), and
+ * createTenant's MODULES_BEFORE_2A (ADMISSION among them) unless `bare`.
  */
 export async function admissionSchool(
   h: Harness,
-  opts: { modules?: NonNullable<Parameters<typeof createTenant>[1]>['modules'] } = {},
+  opts: Pick<NonNullable<Parameters<typeof createTenant>[1]>, 'modules' | 'bare'> = {},
 ): Promise<AdmissionSchool> {
-  const tenant = await createTenant(h, { modules: opts.modules });
+  const tenant = await createTenant(h, { modules: opts.modules, bare: opts.bare });
   const tenantId = tenant.id;
   const ids = await withTenant(h.prisma, tenantId, async (tx) => {
     const year = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });

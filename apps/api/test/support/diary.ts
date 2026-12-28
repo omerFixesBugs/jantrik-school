@@ -3,6 +3,7 @@ import { provisionTenant, withTenant } from '@jantrik/db';
 import { addDays, addMonths, dateToDb } from '@jantrik/shared';
 import {
   addMember,
+  MODULES_BEFORE_2A,
   otpLogin,
   randomPhone,
   testToday,
@@ -67,7 +68,8 @@ export async function diarySchool(
     name: 'আদর্শ উচ্চ বিদ্যালয়',
     instituteTypeKey: 'NCTB_SCHOOL_BN',
     status: 'ACTIVE',
-    modules: opts.modules ?? ['DIARY'],
+    // NOTICES among MODULES_BEFORE_2A: the diary's evening SMS is drafted as a broadcast.
+    modules: [...(opts.modules ?? ['DIARY']), ...MODULES_BEFORE_2A],
     academicYear: yearRange(testYear(h)),
   });
   const tenantId = tenant.id;

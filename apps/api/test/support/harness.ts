@@ -176,6 +176,13 @@ export const yearRange = (year: number) => ({
   endDate: new Date(`${year}-12-31`),
 });
 
+/**
+ * Admission, notices, documents and online payments: part of CORE and FEES until self-serve step
+ * 2a gave them their own keys (SS-2a.1). Tests written before then expect them, so createTenant
+ * switches them on unless `bare`.
+ */
+export const MODULES_BEFORE_2A = ['ADMISSION', 'NOTICES', 'DOCUMENTS', 'ONLINE_PAYMENTS'] as const;
+
 export async function createTenant(
   h: Pick<Harness, 'prisma'> & Partial<Pick<Harness, 'clock'>>,
   opts: {
@@ -194,17 +201,21 @@ export async function createTenant(
       | 'LIBRARY'
       | 'TRANSPORT'
       | 'ASSETS'
+      | (typeof MODULES_BEFORE_2A)[number]
     )[];
+    /** Exactly `modules` (and CORE), without MODULES_BEFORE_2A. */
+    bare?: boolean;
     /** An `institute_types.key` (template data); NCTB_SCHOOL_BN by default. */
     instituteTypeKey?: string;
   } = {},
 ) {
+  const modules = [...(opts.modules ?? []), ...(opts.bare ? [] : MODULES_BEFORE_2A)];
   return provisionTenant(h.prisma, {
     slug: `t-${Math.random().toString(36).slice(2, 10)}`,
     name: 'Test Institute',
     instituteTypeKey: opts.instituteTypeKey ?? 'NCTB_SCHOOL_BN',
     status: opts.status ?? 'ACTIVE',
-    modules: opts.modules ?? [],
+    modules: [...new Set(modules)],
     academicYear: yearRange(testYear(h)),
   });
 }

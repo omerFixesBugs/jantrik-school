@@ -243,7 +243,7 @@ describe('document print data and photos', () => {
         name: 'আলো কোচিং',
         instituteTypeKey: 'COACHING',
         status: 'ACTIVE',
-        modules: [],
+        modules: ['DOCUMENTS'],
         academicYear: yearRange(testYear(h)),
       });
       const owner = await login(c.id, ['OWNER']);

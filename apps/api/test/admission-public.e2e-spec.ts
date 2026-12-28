@@ -16,6 +16,7 @@ import {
   randomPhone,
   type Harness,
 } from './support/harness.js';
+import { platform, platformAdminCookie } from './support/platform.js';
 
 // The per-institute ceiling of codes is set low here, before the app reads its settings.
 vi.hoisted(() => {
@@ -491,6 +492,56 @@ describe('admission (public): form, codes, submit, status', () => {
       expect(h.sms.sentTo(stranger)).toEqual([]);
       // The application form itself stays closed.
       expect((await askCode(t.slug, randomPhone())).status).toBe(404);
+    });
+
+    it('SS-2a.4: with the ADMISSION module off the form is closed, a token issued before cannot submit, and the status page still works', async () => {
+      const t = await admissionSchool(h);
+      const c = await admissionCycle(h, t);
+      const cc = c.classes.find((x) => x.classLevel.id === t.class6)!.id;
+      const form = await getForm(t.slug);
+      const { phone, token } = await prove(t.slug);
+      clock.advance(20_000);
+      const no = (
+        await submit(t.slug, token, { cycleClassId: cc, ticket: form.formTicket }).expect(201)
+      ).body.applicationNo as string;
+      const switchAdmission = async (enabled: boolean) => {
+        const p = platform(h, await platformAdminCookie(h));
+        await p
+          .put(`/platform/institutes/${t.tenantId}/modules/ADMISSION`)
+          .send({ enabled })
+          .expect(200);
+      };
+      const count = () => withTenant(h.prisma, t.tenantId, (tx) => tx.admissionApplication.count());
+
+      await switchAdmission(false);
+      // The form: no cycle, as a closed admission; a code for it is refused.
+      expect((await getForm(t.slug)).cycles).toEqual([]);
+      const code = await askCode(t.slug, randomPhone());
+      expect([code.status, code.body.code]).toEqual([404, 'ADMISSION_CLOSED']);
+      // The phone token and the form ticket from before the switch: refused, nothing written.
+      const late = await submit(t.slug, token, {
+        cycleClassId: cc,
+        ticket: form.formTicket,
+        payload: fields({ nameBn: 'তানহা আহমেদ', dateOfBirth: '2019-08-01', gender: 'FEMALE' }),
+      });
+      expect([late.status, late.body.code]).toEqual([422, 'ADMISSION_CLOSED']);
+      expect(await count()).toBe(1);
+      // The status page keeps working for the application already made.
+      await new Promise((r) => setTimeout(r, 5_500)); // the phone's cooldown (Redis, real time)
+      const statusToken = await proveStatus(t.slug, phone, no);
+      const status = (
+        await http(h)
+          .post(pub(t.slug, '/status'))
+          .set('X-Forwarded-For', randomIp())
+          .set('X-Admission-Token', statusToken)
+          .send({ applicationNo: no })
+          .expect(200)
+      ).body as AdmissionPublicStatus;
+      expect(status.applicationNo).toBe(no);
+
+      // On again: the cycle is back on the form.
+      await switchAdmission(true);
+      expect((await getForm(t.slug)).cycles).toHaveLength(1);
     });
 
     it('N4: a decompression bomb is refused (422) without decoding it', async () => {
