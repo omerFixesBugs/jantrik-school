@@ -310,6 +310,7 @@ function PackageDialog({ pkg, onClose }: { pkg: PlatformPackage | null; onClose:
                     id={priceId}
                     value={b.price}
                     onChange={(v) => setBand(i, { price: v })}
+                    placeholder=""
                     invalid={priceWrong}
                     describedBy={[priceWrong ? `${priceId}-error` : null]}
                   />

@@ -70,7 +70,8 @@ export function removeBand(form: PackageForm, i: number): PackageForm {
  * The package to send; adds the paths of the fields that are not right (`nameBn`, `nameEn`,
  * `bands.<i>.upToStudents`, `bands.<i>.pricePaisa`: the API's paths too) to `invalid`. A count
  * is a whole number of students from 1 to 1,000,000, each above the one before; the last band is
- * open. A price is ৳0 to ৳10,00,000 ('' is ৳0).
+ * open. A price is ৳0 to ৳10,00,000, typed: one left empty is not right (a forgotten price would
+ * make a free band, which every institute put on the package copies); 0 typed is ৳0.
  */
 export function packageFromForm(
   form: PackageForm,
@@ -83,7 +84,7 @@ export function packageFromForm(
   const last = form.bands.length - 1;
   let before = 0;
   const bands = form.bands.map((row, i) => {
-    const price = priceOf(row.price);
+    const price = row.price.trim() === '' ? null : priceOf(row.price);
     if (price === null) invalid.add(`bands.${i}.pricePaisa`);
     if (i === last) return { upToStudents: null, pricePaisa: price ?? 0 };
     const count = /^\d{1,7}$/.test(row.upTo.trim()) ? Number(row.upTo.trim()) : NaN;

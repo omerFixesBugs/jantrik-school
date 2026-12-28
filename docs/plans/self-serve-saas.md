@@ -622,7 +622,9 @@ own.
   first): 1 to 20 bands; the upper counts whole and strictly rising; exactly one open band, the
   last; every price whole paisa from ৳0 to ৳10,00,000. Names trimmed, 1 to 60 characters; modules
   known keys, never CORE, no duplicates (none is allowed: CORE only). Anything else is
-  `PLATFORM_BAD_PACKAGE` (422 `BAD_PACKAGE`).
+  `PLATFORM_BAD_PACKAGE` (422 `BAD_PACKAGE`). The form needs every band's price typed: a blank
+  field is an error, never ৳0, so a forgotten price makes no free band (0 typed is ৳0; the review
+  of 2c).
 - **SS-2c.3 Editing.** Default: a "Packages" page in the platform shell (`/platform/packages`, after
   Billing): the settings page already holds three cards, and packages are a list with their own
   dialogs. Create, edit (names, modules, bands, on sale) and the order (up and down). Definer

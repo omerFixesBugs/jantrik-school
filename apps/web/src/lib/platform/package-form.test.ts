@@ -40,7 +40,8 @@ describe('the package form', () => {
     });
     const invalid = new Set<string>();
     packageFromForm(newPackageForm(), invalid);
-    expect([...invalid].sort()).toEqual(['nameBn', 'nameEn']);
+    // The names, and the open band's price: nothing is priced for the admin.
+    expect([...invalid].sort()).toEqual(['bands.0.pricePaisa', 'nameBn', 'nameEn']);
   });
 
   it('loads a package and sends it back as it was', () => {
@@ -103,11 +104,32 @@ describe('the package form', () => {
       'bands.5.upToStudents',
       'bands.6.pricePaisa',
     ]);
-    // A price left empty is ৳0.
-    const free = packageFromForm(
-      { ...packageFormOf(listed), bands: [{ upTo: '', price: '' }] },
-      new Set(),
+  });
+
+  it('every band needs its price typed: left empty is not right, 0 typed is ৳0', () => {
+    // A forgotten price is never a free band (every institute put on the package copies it).
+    const blank = new Set<string>();
+    packageFromForm(
+      {
+        ...packageFormOf(listed),
+        bands: [
+          { upTo: '200', price: ' ' },
+          { upTo: '', price: '' },
+        ],
+      },
+      blank,
     );
+    expect([...blank].sort()).toEqual(['bands.0.pricePaisa', 'bands.1.pricePaisa']);
+    // A new package's open band starts without a price: it must be typed.
+    const fresh = new Set<string>();
+    packageFromForm({ ...newPackageForm(), nameBn: 'ক', nameEn: 'A' }, fresh);
+    expect([...fresh]).toEqual(['bands.0.pricePaisa']);
+    const typed = new Set<string>();
+    const free = packageFromForm(
+      { ...packageFormOf(listed), bands: [{ upTo: '', price: '0' }] },
+      typed,
+    );
+    expect(typed.size).toBe(0);
     expect(free.bands).toEqual([{ upToStudents: null, pricePaisa: 0 }]);
   });
 });

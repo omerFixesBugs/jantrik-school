@@ -1927,7 +1927,7 @@
     "bandEveryone": "Any number of students",
     "bandTheRest": "More than the band above",
     "errorCount": "A whole number from 1 to 10,00,000, above the band before",
-    "errorPrice": "An amount in taka from ৳0 to ৳10,00,000, e.g. 1500 or 1500.50",
+    "errorPrice": "Type the price a month in taka, from ৳0 to ৳10,00,000 (0 for free), e.g. 1500 or 1500.50",
     "removeBand": "Remove this band",
     "addBand": "Add a band",
     "onSaleLabel": "On sale",

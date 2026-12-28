@@ -347,6 +347,7 @@ export function TakaInput({
   describedBy = [],
   label,
   testId,
+  placeholder = '0',
 }: {
   id: string;
   value: string;
@@ -356,6 +357,8 @@ export function TakaInput({
   /** An accessible name when there is no <label for={id}>. */
   label?: string;
   testId?: string;
+  /** '' where an empty field is not ৳0 (a package's band prices must be typed). */
+  placeholder?: string;
 }) {
   const described = describedBy.filter(Boolean).join(' ');
   return (
@@ -371,7 +374,7 @@ export function TakaInput({
         className="pl-7"
         inputMode="decimal"
         dir="ltr"
-        placeholder="0"
+        placeholder={placeholder || undefined}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         aria-label={label}
