@@ -357,8 +357,9 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
 - **Database:** one migration adds the four values and nothing else; a second redefines
   `platform_set_module` from #176's definition with the four added to its list; a third, run as
   `jantrik_platform`, switches the four on for every institute (a copy of
-  `20261222064700_module_keys_on_for_existing`). A fourth lets the public apply form see the
-  `ADMISSION` switch (SS-2a.4). No table; the RLS checklist does not apply.
+  `20261222064700_module_keys_on_for_existing`). A fourth and a fifth make the public apply form
+  and its submit see the `ADMISSION` switch (SS-2a.4). No table; the RLS checklist does not
+  apply.
 - **API:** the routes move from `@RequireModule('CORE')` (and `'FEES'`) to their keys.
   `@RequireModule` takes several keys, all needed. `ACCESS_CACHE_GENERATION` goes to 4, as in
   #176: the backfill cannot bump the modules cache, and a list cached before it would lock the four.
@@ -388,11 +389,15 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
   were part of CORE and FEES until now. Self-serve sign-up (step 6) has its own starting sets.
 - **SS-2a.4 Public routes.** Default:
   - With `ADMISSION` off, the apply form answers as a closed admission does: no cycle on the form,
-    and a code or a submission gets `ADMISSION_CLOSED`. The status page keeps working, as it does
-    with no cycle open. `admission_public_form` (a definer function owned by
-    `jantrik_admission`) leaves the cycles out; for that `jantrik_admission` gets SELECT on three
-    columns of `tenant_modules`, as `jantrik_ingest` has (`20261029000000_devices`). No request
-    opens an institute's transaction (P3-C stands).
+    and a code or a submission gets `ADMISSION_CLOSED`. `admission_public_form` leaves the cycles
+    out, and `admission_submit` answers `CLOSED` on its own, so a phone token issued before the
+    switch cannot submit (the security review of the first draft); the API also refuses a class
+    the form does not list. Both are definer functions owned by `jantrik_admission`, which gets
+    SELECT on three columns of `tenant_modules`, as `jantrik_ingest` has
+    (`20261029000000_devices`). No request opens an institute's transaction (P3-C stands).
+  - **The status page keeps working** with `ADMISSION` off (`admission_lookup` unchanged): an
+    applicant still sees the status, test details and result of an application already made, as
+    when no cycle is open.
   - Document verification (`/v/<code>`) keeps working with `DOCUMENTS` off: an issued
     certificate stays verifiable.
   - Gateway signals (IPN, return, cancel) and the reconciliation keep working with
