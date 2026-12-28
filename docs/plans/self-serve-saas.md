@@ -650,6 +650,13 @@ own.
     `packageId` null keeps the copy as it is (none stays none). `PACKAGE` pricing needs a package.
   - The institute's module prices and minimum stay stored and are sent with every plan, so
     switching back to per student keeps them; the package copy stays the same way.
+  - A new institute's package is checked before the institute is made
+    (`platform_check_package`, register's checks), and its row is held `FOR SHARE` in the
+    request's platform transaction until the plan is registered (the review of 2c): an edit or
+    move of it waits, so register cannot refuse it after provisioning has committed. No lock
+    order can deadlock: the check and register take only that share lock and the new
+    institute's row; a plan save takes its institute, then a package `FOR SHARE` (shares never
+    wait for each other); an edit or move takes only package rows and waits for no institute.
 - **SS-2c.5 Modules and the package.** Default: setting a package switches no module on or off
   (step 5 will). The institute page's plan card and the plan form say "<module>: included in the
   package but off" for each package module that is off.

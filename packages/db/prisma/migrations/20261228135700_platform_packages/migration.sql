@@ -13,6 +13,8 @@
 --   * platform_set_plan and platform_register_institute (SS-2c.4): + the package (`p_package_id`,
 --     `p_package_seen_at`). New signatures: the old overloads are dropped first, by their owner.
 --     The package is copied in SQL from the list, never from the request.
+--   * platform_check_package (the review of 2c): a new institute's package, checked and held
+--     FOR SHARE in the request's transaction until platform_register_institute.
 --   * platform_set_billing_models (SS-2c.7), audited as SETTINGS_BILLING_MODELS.
 --   * platform_get_settings, platform_get_institute and platform_get_invoice: the billing models,
 --     the institute's package, a PACKAGE line's package and band.
@@ -502,10 +504,35 @@ BEGIN
           p_tenant_id::text, p_details, p_ip);
 END $$;
 
+-- A new institute's package, checked before the institute is made (the review of 2c): in the
+-- list, on sale and as the form showed it (`p_seen_at`, its updatedAt; else PLATFORM_STALE), or
+-- PLATFORM_BAD_PACKAGE: platform_register_institute's checks. The package's row is held FOR SHARE
+-- until the caller's transaction ends. POST /platform/institutes calls it in its platform
+-- transaction, which stays open while the institute is provisioned (on another connection, which
+-- commits) until platform_register_institute: an edit of the package (platform_update_package's
+-- FOR UPDATE) or a move waits meanwhile, so register's own check cannot then refuse it and leave
+-- an institute without a plan. Plan saves take the same share lock and never wait for it. Nothing
+-- is written.
+CREATE FUNCTION platform_check_package(p_id uuid, p_seen_at timestamptz) RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v_admin uuid := public.app_current_platform_admin_id();
+  v_on_sale boolean;
+  v_at timestamptz;
+BEGIN
+  SELECT p.on_sale, p.updated_at INTO v_on_sale, v_at
+  FROM public.platform_packages p WHERE p.id = p_id FOR SHARE;
+  IF NOT FOUND OR p_seen_at IS NULL OR NOT v_on_sale THEN
+    RAISE EXCEPTION 'PLATFORM_BAD_PACKAGE';
+  END IF;
+  IF v_at <> p_seen_at THEN RAISE EXCEPTION 'PLATFORM_STALE'; END IF;
+END $$;
+
 DO $$
 DECLARE f text;
 BEGIN
   FOREACH f IN ARRAY ARRAY[
+    'platform_check_package(uuid, timestamp with time zone)',
     'platform_set_plan(uuid, text, text, jsonb, integer, integer, uuid, timestamp with time zone, text, integer, integer, date, date, text)',
     'platform_register_institute(uuid, text, text, jsonb, integer, integer, uuid, timestamp with time zone, text, integer, integer, date, integer, integer, jsonb, text)',
     'platform_list_packages()',

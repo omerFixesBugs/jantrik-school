@@ -343,8 +343,16 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     institute's must be on sale and as the form showed it (`packageListUpdatedAt`, else 409
     STALE). The institute's own is kept as copied unless "Use the list package" sends the list's
     time, which copies it again (off sale or not). A list change never reaches an institute.
-    `POST /platform/institutes` checks the package the same way before it makes the institute,
-    so a refused package leaves no institute behind.
+    `POST /platform/institutes` checks the package the same way (`platform_check_package`)
+    before it makes the institute, so a refused package leaves no institute behind. The check
+    holds the package's row (`FOR SHARE`) in the request's platform transaction, which stays open
+    while the institute is provisioned (in its own transaction, which commits) until its plan is
+    registered, 60 s at most. An edit or move of that package waits until then, so the plan
+    cannot be refused for its package once the institute exists; other admins' plan saves on the
+    package do not wait. Not covered: a request that fails after provisioning for another reason
+    (the 60 s limit, a lost connection) still leaves the institute in trial without a plan, its
+    owner invited, as before packages: set its plan on its page (the form again gets
+    `SLUG_TAKEN`).
     Module prices and the minimum stay stored for a switch back; another pricing keeps the copy.
     Setting a package switches no module on or off: the institute page and the plan form warn
     while a module the package includes is off.
