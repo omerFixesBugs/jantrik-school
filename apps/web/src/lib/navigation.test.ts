@@ -85,23 +85,25 @@ describe('every switchable module is named and described', () => {
 });
 
 describe('the admission CRM, the library, transport and the assets under their own modules', () => {
-  it.each<[NavKey, string]>([
-    ['admissionFollowUps', 'ADMISSION_CRM'],
-    ['library', 'LIBRARY'],
-    ['transport', 'TRANSPORT'],
-    ['assets', 'ASSETS'],
-  ])('%s belongs to %s: off hides it and locks its pages; on shows it', (key, module) => {
+  // The CRM also needs ADMISSION since self-serve 2a (SS-2a.1): its forms read the cycles.
+  it.each<[NavKey, string, string[]]>([
+    ['admissionFollowUps', 'ADMISSION_CRM', ['ADMISSION']],
+    ['library', 'LIBRARY', []],
+    ['transport', 'TRANSPORT', []],
+    ['assets', 'ASSETS', []],
+  ])('%s belongs to %s: off hides it and locks its pages; on shows it', (key, module, needs) => {
     const item = navItem(key);
     expect(item.module).toBe(module);
+    const on = [module, ...needs];
     for (const role of ['OWNER', 'ADMIN', 'TEACHER', 'ACCOUNTANT', 'STAFF'] as Role[]) {
-      expect(canSee(item, ctx([], [role])), role).toBe(false);
-      expect(lockedModule(item, ctx([], [role])), role).toBe(module);
-      expect(canSee(item, ctx([module], [role])), role).toBe(true);
-      expect(lockedModule(item, ctx([module], [role])), role).toBeNull();
+      expect(canSee(item, ctx(needs, [role])), role).toBe(false);
+      expect(lockedModule(item, ctx(needs, [role])), role).toBe(module);
+      expect(canSee(item, ctx(on, [role])), role).toBe(true);
+      expect(lockedModule(item, ctx(on, [role])), role).toBeNull();
     }
     // A guardian never had the page: "not available", not the plan's locked page.
-    expect(lockedModule(item, ctx([], ['GUARDIAN']))).toBeNull();
-    expect(canSee(item, ctx([module], ['GUARDIAN']))).toBe(false);
+    expect(lockedModule(item, ctx(needs, ['GUARDIAN']))).toBeNull();
+    expect(canSee(item, ctx(on, ['GUARDIAN']))).toBe(false);
   });
 
   it('the CRM’s OWNER/ADMIN pages (new, report, sources, converting): the module and a manager', () => {
