@@ -19,7 +19,8 @@ import {
 // institute of this file is ever committed eligible: each is committed platform-made (the only
 // origin jantrik_app can give it) or with its trial in the future, which the run's quick look
 // skips without locking it, and is made eligible only inside a transaction that is rolled back.
-// Every count below is of this file's institutes, never of everything a run returned.
+// Every count below is of this file's institutes, never of everything a run returned (its
+// `pending` lists the API's committed lapses too).
 
 const DENIED = /permission denied/i;
 const CHECK = /violates check constraint/i;
@@ -42,6 +43,8 @@ interface ListedAudit {
 
 interface Lapsed {
   lapsed: { tenantId: string; accessEndsOn: string }[];
+  /** Every open TRIAL_LAPSED exit not yet read-only, for the job's move (SF1). */
+  pending: { tenantId: string; accessEndsOn: string }[];
 }
 
 describe('self-serve step 4a: the trial lapse', () => {
@@ -105,6 +108,9 @@ describe('self-serve step 4a: the trial lapse', () => {
   };
   /** What a run lapsed of `ids`, in the run's order. */
   const mine = (run: Lapsed, ids: string[]) => run.lapsed.filter((l) => ids.includes(l.tenantId));
+  /** What a run gave the job to move of `ids`, in the run's order. */
+  const pendingOf = (run: Lapsed, ids: string[]) =>
+    run.pending.filter((l) => ids.includes(l.tenantId));
   /** The institutes' exits as stored (as jantrik_platform, which reads the table). */
   const exitsIn = async (tx: TenantTx, ids: string[]) => {
     await asPlatformRole(tx);
@@ -439,6 +445,8 @@ describe('self-serve step 4a: the trial lapse', () => {
       { tenantId: ids.yesterday, accessEndsOn: seen.today },
       { tenantId: ids.missedDays, accessEndsOn: seen.today },
     ]);
+    // For the job's move: the two lapsed now (the admin's exit is not the job's).
+    expect(pendingOf(seen.first, all)).toEqual(mine(seen.first, all));
     const exitOf = (id: string) => seen.exits.filter((e) => e.institute_id === id);
     for (const [id, trialEnd] of [
       [ids.yesterday, plus(seen.today, -1)],
@@ -487,6 +495,57 @@ describe('self-serve step 4a: the trial lapse', () => {
     expect([status[ids.yesterday], status[ids.missedDays]]).toEqual(['TRIAL', 'TRIAL']);
     expect(mine(seen.second, all)).toEqual([]);
     expect(seen.exitsAfter).toEqual(seen.exits);
+    // Not moved yet (rolled back before any move): the second run gives them to the job again.
+    expect(pendingOf(seen.second, all)).toEqual(mine(seen.first, all));
+  });
+
+  // The review of #213 (SF1): the move is the API's, after the lapse commits. A worker that stops
+  // after the commit, or a move that fails, would leave the institute in TRIAL with its access
+  // ended, and the next run would not lapse it again (its exit is open). So each run also returns
+  // every open TRIAL_LAPSED exit not yet read-only, as the move decides it.
+  it('returns every open TRIAL_LAPSED exit not yet read-only for the move, those it lapsed now among them', async () => {
+    const ids = {
+      earlier: await trialSchool(),
+      now: await trialSchool(),
+      moved: await trialSchool(),
+      extended: await trialSchool(),
+      adminExit: await trialSchool(),
+    };
+    const all = Object.values(ids);
+    const seen = await rolledBack(owner, async (tx) => {
+      const today = await todayIn(tx);
+      for (const id of all) await markSelfServe(tx, id);
+      for (const id of [ids.earlier, ids.moved, ids.extended]) {
+        await planIn(tx, id, plus(today, -1));
+      }
+      // An admin's exit, its access ending today and not moved yet: the platform route's move.
+      await planIn(tx, ids.adminExit, plus(today, 5));
+      const [slug] = await tx.$queryRaw<{ slug: string }[]>`
+        SELECT slug FROM tenants WHERE id = ${ids.adminExit}::uuid`;
+      await tx.$queryRaw`SELECT platform_record_exit(${ids.adminExit}::uuid, ${slug!.slug},
+        'leaving', ${today}::date, ${today}::date, NULL, NULL, '127.0.0.1')`;
+      const first = await lapseIn(tx);
+      // Read-only by the exit's move (in its own signed context, as the API makes it).
+      await asOwner(tx, ids.moved);
+      await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
+      const [move] = await tx.$queryRaw<{ archived: boolean }[]>`
+        SELECT archived FROM auth_archive_due_exit(${today}::date)`;
+      // The trial moved on, then the lapse cancelled (SS-4a.6).
+      await planIn(tx, ids.extended, plus(today, 10));
+      await tx.$queryRaw`SELECT platform_cancel_exit(${ids.extended}::uuid, 'more days', '127.0.0.1')`;
+      // A trial that ended yesterday, found by the next run.
+      await planIn(tx, ids.now, plus(today, -1));
+      const second = await lapseIn(tx);
+      return { today, first, moved: move!.archived, second };
+    });
+    const at = (id: string) => ({ tenantId: id, accessEndsOn: seen.today });
+    expect(mine(seen.first, all)).toEqual([ids.earlier, ids.moved, ids.extended].map(at));
+    expect(pendingOf(seen.first, all)).toEqual(mine(seen.first, all));
+    expect(seen.moved).toBe(true);
+    // The second run lapses one; the job moves it and the one the first run left unmoved, but
+    // not the one read-only, the cancelled one or the admin's.
+    expect(mine(seen.second, all)).toEqual([at(ids.now)]);
+    expect(pendingOf(seen.second, all)).toEqual([at(ids.earlier), at(ids.now)]);
   });
 
   it('audits each lapse as SYSTEM with cause TRIAL_LAPSED, and in the institute’s own log', async () => {
@@ -653,7 +712,7 @@ describe('self-serve step 4a: the trial lapse', () => {
       const [row] = await tx.$queryRaw<{ v: Lapsed }[]>`SELECT platform_system_lapse() AS v`;
       return row!.v;
     });
-    expect(res).toEqual({ lapsed: expect.any(Array) });
+    expect(res).toEqual({ lapsed: expect.any(Array), pending: expect.any(Array) });
     await expect(app.$queryRaw`SELECT platform_system_lapse()`).rejects.toThrow(DENIED);
     const [grants] = await owner.$queryRaw<{ who: string[] }[]>`
       SELECT ARRAY(SELECT r FROM unnest(ARRAY['public', 'jantrik_app', 'jantrik_platform_app',

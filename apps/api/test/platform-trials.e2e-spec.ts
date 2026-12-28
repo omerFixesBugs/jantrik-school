@@ -33,7 +33,9 @@ import { ownerClient, platform, platformAdminCookie } from './support/platform.j
 // platform-made institute past its trial end is left as it is, and a second run changes nothing.
 //
 // The real clock: the database counts the institute's day, so the trial ends two days before
-// today in Dhaka. Only this file's institutes are checked. CI runs the db tests beside these, and
+// today in Dhaka, and the lapse's dates are compared with the database's day read right after
+// the run (a run across 00:00 in Dhaka would otherwise fail). Only this file's institutes are
+// checked. CI runs the db tests beside these, and
 // their runs lock every institute they find: the self-serve one is parked (its trial in the
 // future, which a run's quick look skips without a lock) until just before this file's run.
 // So is the one whose move is lost after its lapse (the review of #213, SF1).
@@ -46,6 +48,12 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
   let trials: PlatformTrialsService;
   const p = () => platform(h, cookie);
   const today = (): IsoDate => testToday();
+  /** Today in Dhaka as the database counts it, the lapse's own expression (institutes here are in Dhaka). */
+  const dbToday = async (): Promise<IsoDate> => {
+    const [row] = await h.prisma.$queryRaw<{ d: IsoDate }[]>`
+      SELECT ((now() AT TIME ZONE 'Asia/Dhaka')::date)::text AS d`;
+    return row!.d;
+  };
 
   const login = async (phone: string) => {
     await h.redis.del(`rl:otp-phone-cooldown:${phone}`, `rl:otp-phone-15m:${phone}`);
@@ -119,6 +127,9 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
   };
   let made: { id: string; slug: string };
   let stalled: { id: string };
+  /** The self-serve trial's last day, and the day its run lapsed it (the database's). */
+  let trialEnded: IsoDate;
+  let lapsedOn: IsoDate;
 
   beforeAll(async () => {
     h = await createHarness();
@@ -167,22 +178,23 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
 
   it('lapses the self-serve trial: a TRIAL_LAPSED exit from the system, read-only today', async () => {
     // Its trial ended two days ago (an admin's plan save), then at once the day's run.
-    await plan(selfServe.id, addDays(today(), -2));
+    trialEnded = addDays(today(), -2);
+    await plan(selfServe.id, trialEnded);
     const run = await trials.run();
+    lapsedOn = await dbToday();
     expect(run.lapsed).toBeGreaterThanOrEqual(1);
     expect(run.readOnly).toBeGreaterThanOrEqual(1);
     expect(run.failures).toBe(0);
 
     const [exit, ...more] = await exitsOf(selfServe.id);
     expect(more).toEqual([]);
-    const ended = addDays(today(), -2);
     expect(exit).toMatchObject({
       kind: 'TRIAL_LAPSED',
       requestedBy: null,
-      reason: `The free trial ended on ${ended}.`,
-      accessEndsOn: today(),
-      exportUntil: addDays(today(), 30),
-      deleteAfter: addDays(today(), 30),
+      reason: `The free trial ended on ${trialEnded}.`,
+      accessEndsOn: lapsedOn,
+      exportUntil: addDays(lapsedOn, 30),
+      deleteAfter: addDays(lapsedOn, 30),
     });
     expect(exit!.archivedAt).not.toBeNull();
     expect((await detailOf(selfServe.id)).status).toBe('ARCHIVED');
@@ -190,7 +202,7 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
     const [item] = await listed(selfServe.slug, 'LAPSED');
     expect(item).toMatchObject({
       id: selfServe.id,
-      openExit: { kind: 'TRIAL_LAPSED', deleteAfter: addDays(today(), 30) },
+      openExit: { kind: 'TRIAL_LAPSED', deleteAfter: addDays(lapsedOn, 30) },
     });
     // Not past its delete date yet; nor in trial any more.
     expect(await listed(selfServe.slug, 'PAST_DELETE')).toEqual([]);
@@ -211,8 +223,8 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
       details: expect.objectContaining({
         cause: 'TRIAL_LAPSED',
         kind: 'TRIAL_LAPSED',
-        trialEndsOn: addDays(today(), -2),
-        accessEndsOn: today(),
+        trialEndsOn: trialEnded,
+        accessEndsOn: lapsedOn,
       }),
     });
     const owner = ownerClient();
@@ -250,7 +262,7 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
     expect(notice.exit).toMatchObject({
       kind: 'TRIAL_LAPSED',
       readOnly: true,
-      accessEndsOn: today(),
+      accessEndsOn: lapsedOn,
     });
     await http(h).get('/students').set(bearer(token)).expect(200);
     const write = await http(h)
@@ -327,13 +339,19 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
     };
     await plan(stalled.id, addDays(today(), -2));
     // The lapse alone, committed: as when the worker stops before the listing and the move.
-    await h.app.get(PlatformSystemService).lapseTrials();
+    const { lapsed, pending } = await h.app.get(PlatformSystemService).lapseTrials();
+    const on = await dbToday();
+    const mine = { tenantId: stalled.id, accessEndsOn: on };
+    expect(lapsed.filter((l) => l.tenantId === stalled.id)).toEqual([mine]);
+    expect(pending.filter((l) => l.tenantId === stalled.id)).toEqual([mine]);
     const [lapse] = await stateOf(stalled.id);
-    expect(lapse).toMatchObject({ status: 'TRIAL', kind: 'TRIAL_LAPSED', archived: false });
+    expect(lapse).toEqual({ status: 'TRIAL', kind: 'TRIAL_LAPSED', access: on, archived: false });
     expect(await h.redis.zscore(EXITS_OPEN_KEY, stalled.id.toLowerCase())).toBeNull();
 
+    // The next run lapses it no more (its exit is open), but moves it.
     const run = await trials.run();
     expect(run.failures).toBe(0);
+    expect(run.redriven).toBeGreaterThanOrEqual(1);
     expect(run.readOnly).toBeGreaterThanOrEqual(1);
     expect(await stateOf(stalled.id)).toEqual([{ ...lapse, status: 'ARCHIVED', archived: true }]);
     // Listed for the sweep too, as an admin's exit; and no second exit.

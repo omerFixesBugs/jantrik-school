@@ -5,11 +5,24 @@ import { PlatformPrismaService } from './platform-prisma.service.js';
 
 /** As the admin's button (`POST /platform/invoices/generate`): every institute in one transaction. */
 const GENERATE_TX_TIMEOUT_MS = 60_000;
+/** The trial lapse: every lapsing institute locked and recorded in one transaction, as the invoices. */
+const LAPSE_TX_TIMEOUT_MS = 60_000;
 
-/** One self-serve institute whose trial lapsed in this run, and the day its access ends. */
+/** A self-serve institute with an open TRIAL_LAPSED exit, and the day its access ends. */
 export interface LapsedTrial {
   tenantId: string;
   accessEndsOn: IsoDate;
+}
+
+/** What one lapse did, and what the job moves to read-only after it (SS-4a.4). */
+export interface TrialLapse {
+  /** The institutes lapsed by this run. */
+  lapsed: LapsedTrial[];
+  /**
+   * Every open TRIAL_LAPSED exit not yet read-only, those lapsed by this run among them: an
+   * earlier run's move that failed or never ran is made again (the review of #213, SF1).
+   */
+  pending: LapsedTrial[];
 }
 
 /**
@@ -41,7 +54,7 @@ export class PlatformSystemService {
       const [row] = await tx.$queryRaw<{ v: PlatformGenerateResult }[]>`
         SELECT public.platform_system_generate_invoices() AS v`;
       return row!.v;
-    });
+    }, GENERATE_TX_TIMEOUT_MS);
     const skipped = Object.entries(result.skipped)
       .map(([reason, count]) => `${reason} ${count}`)
       .join(', ');
@@ -54,19 +67,20 @@ export class PlatformSystemService {
   /**
    * The trial lapse (self-serve step 4a, SS-4a.4): every self-serve institute in TRIAL whose trial
    * ended before its own today and that has no open exit gets a TRIAL_LAPSED exit, audited as
-   * SYSTEM. Idempotent: a second run lapses nothing new. Returns the institutes it lapsed, for
-   * the caller's move to read-only (the exit's existing path); logs nothing of them.
+   * SYSTEM. Idempotent: a second run lapses nothing new. Returns the institutes it lapsed and
+   * every lapsed one not yet read-only, for the caller's move to read-only (the exit's existing
+   * path); logs nothing of them.
    */
-  async lapseTrials(): Promise<LapsedTrial[]> {
+  async lapseTrials(): Promise<TrialLapse> {
     return this.run(async (tx) => {
-      const [row] = await tx.$queryRaw<{ v: { lapsed: LapsedTrial[] } }[]>`
+      const [row] = await tx.$queryRaw<{ v: TrialLapse }[]>`
         SELECT public.platform_system_lapse() AS v`;
-      return row!.v.lapsed;
-    });
+      return row!.v;
+    }, LAPSE_TX_TIMEOUT_MS);
   }
 
   /** A system function's own transaction on the platform login: READ COMMITTED, checked first. */
-  private run<T>(fn: (tx: TenantTx) => Promise<T>): Promise<T> {
+  private run<T>(fn: (tx: TenantTx) => Promise<T>, timeout: number): Promise<T> {
     return this.prisma.client.$transaction(
       async (tx) => {
         // The system functions lock each institute, then read it: right only at READ COMMITTED.
@@ -83,7 +97,7 @@ export class PlatformSystemService {
         }
         return fn(tx as unknown as TenantTx);
       },
-      { timeout: GENERATE_TX_TIMEOUT_MS, maxWait: 5_000 },
+      { timeout, maxWait: 5_000 },
     );
   }
 }

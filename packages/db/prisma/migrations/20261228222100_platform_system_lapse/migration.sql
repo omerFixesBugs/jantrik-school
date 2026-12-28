@@ -3,12 +3,14 @@
 -- 20261228222051_trial_lapse_columns.
 --   * platform_system_lapse() (SS-4a.4): new. No parameters and no session: every self-serve
 --     institute in TRIAL whose trial_ends_on is before its own today and that has no open exit
---     gets a TRIAL_LAPSED exit (no requester; access from the day after the trial's end, never
---     before today; export 30 days after; deletable from that day), audited as SYSTEM with cause
---     TRIAL_LAPSED in the platform log and in the institute's own. A definer owned by
---     jantrik_platform, EXECUTE for jantrik_platform_app only, granted before OWNER TO, pinned;
---     READ COMMITTED only. The move to read-only is the API's existing one (the job calls it for
---     each institute returned).
+--     gets a TRIAL_LAPSED exit (no requester; access ends on the run's day, which is the day
+--     after the trial's end, or later after a missed run; export 30 days after; deletable from
+--     that day), audited as SYSTEM with cause TRIAL_LAPSED in the platform log and in the
+--     institute's own. A definer owned by jantrik_platform, EXECUTE for jantrik_platform_app
+--     only, granted before OWNER TO, pinned; READ COMMITTED only. The move to read-only is the
+--     API's existing one: the job makes it for every open TRIAL_LAPSED exit not yet read-only
+--     that the function returns (`pending`: those lapsed now and any whose move an earlier run
+--     did not make).
 --   * platform_set_trial_settings(p_days, p_cap, p_ip) (SS-4a.2): new, audited SETTINGS_TRIAL.
 --   * platform_get_settings: + trialDays, trialSmsDailyCap. platform_get_institute: + origin
 --     (word for word 20261228135700's otherwise; diff them as the header of 20261228164400 shows).
@@ -29,11 +31,20 @@
 -- end, an exit, a status change), which a read in the locking statement would not (step 3's
 -- lesson). "Today" is the institute's own day (its time zone), as the exit dates count it.
 -- The exit meets platform_record_exit's rules: TRIAL only; one open exit (the partial unique
--- index; the lock keeps another from being recorded meanwhile); access today or later (the day
--- after the trial's end, but never before today: a run that missed days); export 30 days after
--- access (SS-10, tenant_exits_export_window); delete_after the same day (tenant_exits_delete_after,
--- as platform_record_exit defaults it). Idempotent: the exit is open, so a second run lapses
--- nothing new. Returns {"lapsed": [{"tenantId", "accessEndsOn"}]}.
+-- index; the lock keeps another from being recorded meanwhile); access ends today, the run's day
+-- (the day after the trial's end, or later after a missed run: never in the past); export 30
+-- days after access (SS-10, tenant_exits_export_window); delete_after the same day
+-- (tenant_exits_delete_after, as platform_record_exit defaults it). Idempotent: the exit is open,
+-- so a second run lapses nothing new.
+-- Then every open TRIAL_LAPSED exit whose move to read-only has not happened, those lapsed now
+-- among them (the review of #213, SF1): the move is the API's, after this commits, so a worker
+-- that stops after the commit, or a move that fails, would otherwise leave the institute in
+-- TRIAL with its access ended until a member's next sign-in (a later run does not lapse it
+-- again: its exit is open). It is read as the move decides (auth_archive_due_exit, InstituteExitService.archiveIfDue): the exit
+-- open (not cancelled, not purged) and archived_at not set, the institute in TRIAL, ACTIVE or
+-- SUSPENDED, its access ended by its own today. A plain read with no lock: the move locks the
+-- institute and checks it all again.
+-- Returns {"lapsed": [{"tenantId", "accessEndsOn"}], "pending": [{"tenantId", "accessEndsOn"}]}.
 CREATE FUNCTION platform_system_lapse() RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
@@ -45,6 +56,7 @@ DECLARE
   v_reason text;
   v_id uuid;
   v_lapsed jsonb := '[]'::jsonb;
+  v_pending jsonb;
 BEGIN
   -- READ COMMITTED only, as the billing helper (SS-3.2): it locks, then reads. The API's
   -- transactions are READ COMMITTED and check it first.
@@ -74,7 +86,7 @@ BEGIN
                   WHERE e.institute_id = c.id AND e.cancelled_at IS NULL) THEN
       CONTINUE; -- changed while it waited for the lock
     END IF;
-    v_access := greatest(c.trial_ends_on + 1, v_today);
+    v_access := v_today; -- the run's day, after trial_ends_on (checked above)
     v_export := v_access + 30;
     v_reason := format('The free trial ended on %s.', to_char(c.trial_ends_on, 'YYYY-MM-DD'));
     v_id := gen_random_uuid();
@@ -101,7 +113,15 @@ BEGIN
     v_lapsed := v_lapsed || jsonb_build_array(jsonb_build_object('tenantId', c.id,
                                                                  'accessEndsOn', v_access));
   END LOOP;
-  RETURN jsonb_build_object('lapsed', v_lapsed);
+  SELECT coalesce(jsonb_agg(jsonb_build_object('tenantId', t.id, 'accessEndsOn', e.access_ends_on)
+                            ORDER BY t.created_at, t.id), '[]'::jsonb)
+  INTO v_pending
+  FROM public.tenant_exits e
+  JOIN public.tenants t ON t.id = e.institute_id
+  WHERE e.kind = 'TRIAL_LAPSED' AND e.cancelled_at IS NULL AND e.deleted_at IS NULL
+    AND e.archived_at IS NULL AND t.status IN ('TRIAL', 'ACTIVE', 'SUSPENDED')
+    AND e.access_ends_on <= (now() AT TIME ZONE t.timezone)::date;
+  RETURN jsonb_build_object('lapsed', v_lapsed, 'pending', v_pending);
 END $$;
 
 REVOKE ALL ON FUNCTION platform_system_lapse() FROM PUBLIC;

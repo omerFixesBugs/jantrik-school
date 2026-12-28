@@ -7,6 +7,15 @@ import { PlatformSystemService } from './platform-system.js';
 // runs READ COMMITTED only, read back inside the transaction as withPlatformSession does (MD-31,
 // docs/database.md → Querying). At any other level it refuses before the system function runs.
 
+/** What the lapse returns here: one lapsed now, one an earlier run left unmoved (SF1). */
+const lapse = {
+  lapsed: [{ tenantId: 't-1', accessEndsOn: '2027-01-02' }],
+  pending: [
+    { tenantId: 't-0', accessEndsOn: '2027-01-01' },
+    { tenantId: 't-1', accessEndsOn: '2027-01-02' },
+  ],
+};
+
 /** A platform client whose transaction reports `level` and whose system run returns `result`. */
 const service = (level: string, result = { created: 2, skipped: { exists: 1 } }) => {
   const queries: string[] = [];
@@ -17,10 +26,7 @@ const service = (level: string, result = { created: 2, skipped: { exists: 1 } })
       if (sql.includes('transaction_isolation')) return Promise.resolve([{ level }]);
       if (sql.includes('platform_system_generate_invoices'))
         return Promise.resolve([{ v: result }]);
-      if (sql.includes('platform_system_lapse'))
-        return Promise.resolve([
-          { v: { lapsed: [{ tenantId: 't-1', accessEndsOn: '2027-01-02' }] } },
-        ]);
+      if (sql.includes('platform_system_lapse')) return Promise.resolve([{ v: lapse }]);
       return Promise.reject(new Error(`unexpected query: ${sql}`));
     }),
   };
@@ -56,12 +62,10 @@ describe('PlatformSystemService', () => {
   });
 
   // Self-serve step 4a (SS-4a.4): the trial lapse, in the same kind of transaction.
-  it('runs the trial lapse in a READ COMMITTED transaction and returns the lapsed institutes', async () => {
+  it('runs the trial lapse in a READ COMMITTED transaction and returns the lapsed and the unmoved', async () => {
     const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     const { system, queries } = service('read committed');
-    await expect(system.lapseTrials()).resolves.toEqual([
-      { tenantId: 't-1', accessEndsOn: '2027-01-02' },
-    ]);
+    await expect(system.lapseTrials()).resolves.toEqual(lapse);
     expect(queries).toHaveLength(2);
     expect(queries[0]).toContain("current_setting('transaction_isolation')");
     expect(queries[1]).toContain('platform_system_lapse()');

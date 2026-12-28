@@ -10,27 +10,47 @@ import { PlatformSystemService } from './platform-system.js';
  */
 export const PLATFORM_TRIALS_QUEUE = 'platform-trials';
 export const TRIAL_DAILY_JOB = 'trial-daily';
+/**
+ * The daily job's options (review of #213, N5): a run that fails (the lapse's transaction) is
+ * tried twice more, a minute and then two minutes later. The run is idempotent, and a retry also
+ * makes the moves of a lapse that committed before the failure (its `pending`, SF1).
+ */
+export const TRIAL_DAILY_JOB_OPTS = {
+  attempts: 3,
+  backoff: { type: 'exponential' as const, delay: 60_000 },
+  removeOnComplete: true,
+  removeOnFail: 50,
+};
 
 /** What one run did, as counts (its log line). */
 export interface TrialRunResult {
+  /** Institutes lapsed by this run. */
   lapsed: number;
+  /** Lapsed by an earlier run but not yet read-only: their move made again (SF1). */
+  redriven: number;
+  /** Moved to read-only by this run. */
   readOnly: number;
+  /** Institutes whose listing for the sweep or move failed (each counted once). */
   failures: number;
 }
 
 /**
  * The daily trial job (docs/plans/self-serve-saas.md → "Part 3 as built: the trial lapse (4a)",
  * SS-4a.5): self-serve trials that have ended become read-only. `platform_system_lapse` records a
- * TRIAL_LAPSED exit for each (the system actor, through PlatformSystemService); then each lapsed
- * institute goes the way an admin's exit goes, with no new archive code (docs/exit.md →
- * Read-only): listed for the 00:05 sweep, and moved at once since its access ends today
- * (`InstituteExitService.archiveIfDue`: the status, sessions, devices, kiosks, gateway, SMS and
- * the dropped queues), as the platform route does after recording an exit that ends today.
+ * TRIAL_LAPSED exit for each (the system actor, through PlatformSystemService); then each
+ * institute with an open TRIAL_LAPSED exit not yet read-only (those lapsed now, and any whose
+ * move an earlier run did not make) goes the way an admin's exit goes, with no new archive code
+ * (docs/exit.md → Read-only): listed for the 00:05 sweep, and moved at once since its access has
+ * ended (`InstituteExitService.archiveIfDue`: the status, sessions, devices, kiosks, gateway, SMS
+ * and the dropped queues), as the platform route does after recording an exit that ends today.
  *
- * After the lapse's commit: a list or move that fails here is retried by the sweep, the next
- * sign-in, refresh or switch of any member (auth_my_pending_exits), or the platform's next look,
- * as for an admin's exit. Idempotent: a second run lapses nothing new, and the move is idempotent
- * itself. Logs counts only, never an institute's name or id. Step 4b adds the reminders here.
+ * The move runs after the lapse's commit. One that fails, or never runs (the worker stopped), is
+ * made by the next run (the review of #213, SF1), or before it by the sweep (once listed, here or
+ * by the platform's exit card) or the next sign-in, refresh or switch of any member
+ * (auth_my_pending_exits), as for an admin's exit. The listing and the move are tried apart, so
+ * either failing still tries the other. Idempotent: a second run lapses nothing new, and the
+ * move is idempotent itself. This job's own log lines carry counts only; the shared move logs the
+ * institute's id, as it does for an admin's exit. Step 4b adds the reminders here.
  */
 @Injectable()
 export class PlatformTrialsService {
@@ -42,23 +62,33 @@ export class PlatformTrialsService {
   ) {}
 
   async run(): Promise<TrialRunResult> {
-    const lapsed = await this.system.lapseTrials();
+    const { lapsed, pending } = await this.system.lapseTrials();
+    const lapsedNow = new Set(lapsed.map((l) => l.tenantId));
     let readOnly = 0;
     let failures = 0;
-    for (const trial of lapsed) {
+    for (const trial of pending) {
+      let failed = false;
+      // Not the messages: database errors can contain row values. No id either (counts only).
       try {
         await this.exits.track(trial.tenantId);
+      } catch (error) {
+        failed = true;
+        this.logger.error(`Trial lapse: a listing for the sweep failed: ${(error as Error).name}`);
+      }
+      try {
         if ((await this.exits.archiveIfDue(trial.tenantId)) === 'ARCHIVED') readOnly++;
       } catch (error) {
-        failures++;
-        // Not the message: database errors can contain row values. No id either (counts only).
+        failed = true;
         this.logger.error(`Trial lapse: a move to read-only failed: ${(error as Error).name}`);
       }
+      if (failed) failures++;
     }
+    const redriven = pending.filter((p) => !lapsedNow.has(p.tenantId)).length;
     this.logger.log(
-      `Trial lapse: ${lapsed.length} lapsed, ${readOnly} read-only, ${failures} failures`,
+      `Trial lapse: ${lapsed.length} lapsed, ${redriven} re-driven, ${readOnly} read-only, ` +
+        `${failures} failures`,
     );
-    return { lapsed: lapsed.length, readOnly, failures };
+    return { lapsed: lapsed.length, redriven, readOnly, failures };
   }
 }
 
@@ -72,12 +102,12 @@ export class PlatformTrialsProcessor extends WorkerHost implements OnModuleInit 
     super();
   }
 
-  /** 09:00 in Dhaka (SS-4a.5; 4b's reminders go out with it). */
+  /** 09:00 in Dhaka (SS-4a.5; 4b's reminders go out with it), with TRIAL_DAILY_JOB_OPTS' retries. */
   async onModuleInit(): Promise<void> {
     await this.queue.upsertJobScheduler(
       TRIAL_DAILY_JOB,
       { pattern: '0 9 * * *', tz: 'Asia/Dhaka' },
-      { name: TRIAL_DAILY_JOB, opts: { removeOnComplete: true, removeOnFail: 50 } },
+      { name: TRIAL_DAILY_JOB, opts: TRIAL_DAILY_JOB_OPTS },
     );
   }
 
