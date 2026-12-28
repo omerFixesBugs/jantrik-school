@@ -935,15 +935,25 @@ describe('schema safety net', () => {
   // The review of #212: only convention keeps other functions off the billing helper. Any
   // function jantrik_platform owns may run it, with any actor it likes, so its callers are pinned
   // here by what their bodies say (any schema, any case, quoted or not; the helper's own body is
-  // left out). A third caller fails until it is added here, in a reviewed migration.
+  // left out) or, for a SQL-standard body, by what they depend on. A third caller fails until it
+  // is added here, in a reviewed migration.
+  /**
+   * The functions that call the billing helper: by the body's text (plpgsql, or SQL kept as a
+   * string), or, for a SQL-standard body (`BEGIN ATOMIC`, `RETURN`, whose prosrc is empty), by its
+   * recorded dependency on the helper (review round 2 of #212).
+   */
   const helperCallers = async (client: PrismaClient) =>
     (
       await client.$queryRaw<{ fn: string }[]>`
         SELECT n.nspname || '.' || p.proname AS fn
         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-          AND p.prosrc ~* '\\mgenerate_invoices"?\\s*\\('
           AND p.oid <> 'generate_invoices(date, date, text, uuid, platform_actor, text)'::regprocedure
+          AND (p.prosrc ~* '\\mgenerate_invoices"?\\s*\\('
+               OR EXISTS (SELECT 1 FROM pg_depend d
+                          WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
+                            AND d.refclassid = 'pg_proc'::regclass
+                            AND d.refobjid = 'generate_invoices(date, date, text, uuid, platform_actor, text)'::regprocedure))
         ORDER BY 1`
     ).map((r) => r.fn);
   it('only platform_generate_invoices and platform_system_generate_invoices call the billing helper', async () => {
