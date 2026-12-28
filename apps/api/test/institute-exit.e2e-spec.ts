@@ -136,6 +136,7 @@ describe('institute exit: recording and cancelling (X2.1)', () => {
     );
     expect(await notice(t.ownerToken)).toEqual({
       exit: {
+        kind: 'ADMIN',
         accessEndsOn: addDays(today, 7),
         exportUntil: addDays(today, 60),
         deleteAfter: addDays(today, 60),
@@ -147,6 +148,7 @@ describe('institute exit: recording and cancelling (X2.1)', () => {
     const context = (await http(h).get('/me/context').set(bearer(t.ownerToken)).expect(200))
       .body as MeContext;
     expect(context.readOnly).toBe(false);
+    expect(context.readOnlyKind).toBeNull();
   });
 
   it('cancels the open exit, audited on both sides; then another may be recorded', async () => {

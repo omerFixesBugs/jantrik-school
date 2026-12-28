@@ -316,10 +316,12 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
       const context = (await http(h).get('/me/context').set(bearer(token)).expect(200))
         .body as MeContext;
       expect(context.readOnly).toBe(true);
+      // An admin's exit (self-serve step 4a, SS-4a.3: a lapsed trial says TRIAL_LAPSED).
+      expect(context.readOnlyKind).toBe('ADMIN');
       expect(
         ((await http(h).get('/me/exit-notice').set(bearer(token)).expect(200)).body as ExitNotice)
           .exit,
-      ).toMatchObject({ readOnly: true, accessEndsOn: '2027-03-02' });
+      ).toMatchObject({ kind: 'ADMIN', readOnly: true, accessEndsOn: '2027-03-02' });
       await http(h).get('/students').set(bearer(token)).expect(200);
       const write = await http(h)
         .post('/students')
