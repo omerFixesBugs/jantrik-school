@@ -25,10 +25,10 @@ import { TemplatesService } from './templates.service.js';
  *
  * One transaction, in this order: the exam and its class FOR SHARE (the exams module's lock order;
  * publish takes the class FOR UPDATE, so an issue and a publish take turns and an issue never mixes
- * two versions; 422 NOT_PUBLISHED); the template (a live MARKSHEET one on A4 portrait; without
- * `templateId`, the institute's own, else the standard one saved first: MK-3); the cards
- * through ExamDocumentsReader (the documents module never reads exam tables); at most 100 (422
- * TOO_MANY); the students' rows FOR NO KEY UPDATE in id order (two issues for one student take
+ * two versions; 422 NOT_PUBLISHED); the cards through ExamDocumentsReader (the documents module
+ * never reads exam tables); at most 100 (422 TOO_MANY); the template (a live MARKSHEET one on A4
+ * portrait; without `templateId`, the institute's own, else the standard one saved first: MK-3);
+ * the students' rows FOR NO KEY UPDATE in id order (two issues for one student take
  * turns; NO KEY, as the TC's, so a fee payment's key-share checks never wait on it); the live
  * marksheets of this exam (skipped, or revoked as REPLACED with `replace`); the issue.
  */
@@ -49,6 +49,15 @@ export class MarksheetIssueService {
     input: MarksheetIssueInput,
   ): Promise<MarksheetIssueResult> {
     await this.exams.lockPublishedClass(examId, examClassId);
+    const report = await this.exams.publishedCards(examClassId, input.sectionId);
+    if (report.cards.length > ISSUE_MAX) {
+      throw apiError(422, 'TOO_MANY', `At most ${ISSUE_MAX} students per issue`, {
+        count: report.cards.length,
+        max: ISSUE_MAX,
+      });
+    }
+    // After the count (review of MK-3): an issue refused for its size never saves the standard
+    // design, nor spends a slot of the templates' create throttle.
     const template = await this.templates.forPrint(
       input.templateId ?? (await this.designFor()),
       'MARKSHEET',
@@ -57,13 +66,6 @@ export class MarksheetIssueService {
       throw apiError(422, 'TEMPLATE_PAGE', 'A marksheet prints on A4 portrait', {
         page: template.page,
         orientation: template.orientation,
-      });
-    }
-    const report = await this.exams.publishedCards(examClassId, input.sectionId);
-    if (report.cards.length > ISSUE_MAX) {
-      throw apiError(422, 'TOO_MANY', `At most ${ISSUE_MAX} students per issue`, {
-        count: report.cards.length,
-        max: ISSUE_MAX,
       });
     }
     const ids = report.cards.map((c) => c.student.id);
