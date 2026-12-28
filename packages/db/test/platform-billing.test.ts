@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { addMonths, todayIn } from '@jantrik/shared';
+import {
+  PLATFORM_MODULES,
+  PRICED_MODULES,
+  addMonths,
+  todayIn,
+  zeroModulePrices,
+  type ModulePrices,
+} from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   withPlatformSession,
@@ -19,6 +26,8 @@ import {
 
 // Step 8, part 3: plans, monthly invoices, payments. Invoices are tenant rows the institute may
 // only read; every write goes through a platform function and is audited. See docs/platform.md.
+// Self-serve step 2b (SS-2b): a price for every module as rows, MODULE lines, the monthly minimum.
+// No price is written in code: these are the tests' own.
 
 const DENIED = /permission denied/i;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -33,6 +42,9 @@ interface Plan {
   core?: number;
   attendance?: number;
   fees?: number;
+  /** Any other module's price (0 when left out). */
+  prices?: Partial<ModulePrices>;
+  minimum?: number;
   flat?: number;
   cycle?: 'MONTHLY' | 'YEARLY';
   discount?: number;
@@ -40,6 +52,18 @@ interface Plan {
   billingStartsOn?: string | null;
   planName?: string | null;
 }
+
+/** Every module's price: CORE ৳10, ATTENDANCE ৳5, FEES ৳7 unless given, the others 0. */
+const pricesOf = (p: Plan): ModulePrices => ({
+  ...zeroModulePrices(),
+  CORE: p.core ?? 1000,
+  ATTENDANCE: p.attendance ?? 500,
+  FEES: p.fees ?? 700,
+  ...p.prices,
+});
+/** A line as the tests compare it: a MODULE line by its module, any other by its kind. */
+const nameOf = (l: { kind: string; moduleKey: string | null }) =>
+  l.kind === 'MODULE' ? l.moduleKey : l.kind;
 
 describe('platform billing', () => {
   let app: PrismaClient;
@@ -53,7 +77,7 @@ describe('platform billing', () => {
     asPlatform(
       (tx) => tx.$executeRaw`SELECT platform_set_plan(${tenantId}::uuid,
         ${p.planName === undefined ? 'Standard' : p.planName}, ${p.pricing ?? 'PER_STUDENT'},
-        ${p.core ?? 1000}::int, ${p.attendance ?? 500}::int, ${p.fees ?? 700}::int, 0,
+        ${JSON.stringify(pricesOf(p))}::jsonb, ${p.minimum ?? 0}::int,
         ${p.flat ?? 0}::int, ${p.cycle ?? 'MONTHLY'}, ${p.discount ?? 0}::int,
         ${p.dueDays ?? 10}::int, NULL,
         ${p.billingStartsOn === undefined ? month(-12) : p.billingStartsOn}::date, '127.0.0.1')`,
@@ -105,7 +129,7 @@ describe('platform billing', () => {
   it('every billing function refuses without a platform session', async () => {
     const id = randomUUID();
     for (const sql of [
-      `SELECT platform_set_plan('${id}', 'x', 'FLAT', 0, 0, 0, 0, 0, 'MONTHLY', 0, 10, NULL, NULL, NULL)`,
+      `SELECT platform_set_plan('${id}', 'x', 'FLAT', '{}', 0, 0, 'MONTHLY', 0, 10, NULL, NULL, NULL)`,
       `SELECT platform_generate_invoices('2026-01-01', NULL, NULL)`,
       `SELECT platform_record_payment('${id}', 1, 'CASH', NULL, '2026-01-01', NULL)`,
       `SELECT platform_void_invoice('${id}', 'reason', NULL)`,
@@ -132,11 +156,20 @@ describe('platform billing', () => {
       paidPaisa: 0,
     });
     expect(iso(inv!.periodStart)).toBe(m);
+    // MODULE lines with their module, in module_key's order (CORE, then PLATFORM_MODULES').
     expect(
-      inv!.lines.map((l) => [l.kind, l.activeStudents, l.unitPaisa, l.months, l.amountPaisa]),
+      inv!.lines.map((l) => [
+        l.kind,
+        l.moduleKey,
+        l.activeStudents,
+        l.unitPaisa,
+        l.months,
+        l.amountPaisa,
+        l.sortOrder,
+      ]),
     ).toEqual([
-      ['CORE', 3, 1000, 1, 3000],
-      ['ATTENDANCE', 3, 500, 1, 1500],
+      ['MODULE', 'CORE', 3, 1000, 1, 3000, 0],
+      ['MODULE', 'ATTENDANCE', 3, 500, 1, 1500, 1],
     ]);
     expect(iso(inv!.dueOn)).toBe(iso(new Date(inv!.issuedOn.getTime() + 10 * 86_400_000)));
     const logs = await owner.platformAuditLog.findMany({
@@ -149,22 +182,191 @@ describe('platform billing', () => {
     expect(own).toEqual([expect.objectContaining({ action: 'CREATE', actorUserId: null })]);
   });
 
-  it('HIFZ is free until the S3 billing change: no invoice line, the same total (MP-14)', async () => {
-    const t = await school({ modules: ['ATTENDANCE', 'HIFZ'], students: 2 });
-    await setPlan(t.id); // CORE 10, ATTENDANCE 5, FEES 7 (FEES off); HIFZ has no price
-    const m = month(-2);
-    await generate(m);
-    const [inv] = await invoicesOf(t.id);
-    expect(inv!.lines.map((l) => [l.kind, l.amountPaisa])).toEqual([
+  it('HIFZ is billed once it has a price (free until step 2b, MP-14); at 0 it has no line', async () => {
+    const priced = await school({ modules: ['ATTENDANCE', 'HIFZ'], students: 2 });
+    await setPlan(priced.id, { prices: { HIFZ: 300 } });
+    const free = await school({ modules: ['ATTENDANCE', 'HIFZ'], students: 2 });
+    await setPlan(free.id); // HIFZ at 0
+    await generate(month(-2));
+    const [inv] = await invoicesOf(priced.id);
+    expect(inv!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([
+      ['CORE', 2000],
+      ['ATTENDANCE', 1000],
+      ['HIFZ', 600],
+    ]);
+    expect(inv!.totalPaisa).toBe(3600);
+    const [same] = await invoicesOf(free.id);
+    expect(same!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([
       ['CORE', 2000],
       ['ATTENDANCE', 1000],
     ]);
-    expect(inv!.totalPaisa).toBe(3000);
+    expect(same!.totalPaisa).toBe(3000);
   });
 
-  it('flat price; yearly = 12 months minus the discount, then from the end of the last one', async () => {
+  it('module_key lists CORE, then PLATFORM_MODULES in order: the order of an invoice’s lines', async () => {
+    const [row] = await app.$queryRaw<{ keys: string[] }[]>`
+      SELECT enum_range(NULL::module_key)::text[] AS keys`;
+    expect(row!.keys).toEqual([...PRICED_MODULES]);
+  });
+
+  it('every module is billed while on and priced above 0, in that order; off or at 0, no line', async () => {
+    // Every module on; each priced by its place (CORE ৳0.01, ATTENDANCE ৳0.02…), but DIARY at 0;
+    // then LIBRARY switched off.
+    const t = await school({ modules: [...PLATFORM_MODULES], students: 1 });
+    const prices = Object.fromEntries(
+      PRICED_MODULES.map((m, i) => [m, m === 'DIARY' ? 0 : i + 1]),
+    ) as ModulePrices;
+    await setPlan(t.id, { prices });
+    await asPlatform(
+      (tx) => tx.$queryRaw`SELECT platform_set_module(${t.id}::uuid, 'LIBRARY', false, NULL)`,
+    );
+    await generate(month(-2));
+    const [inv] = await invoicesOf(t.id);
+    const billed = PRICED_MODULES.filter((m) => m !== 'DIARY' && m !== 'LIBRARY');
+    expect(inv!.lines.map((l) => [l.kind, l.moduleKey, l.unitPaisa, l.sortOrder])).toEqual(
+      billed.map((m) => ['MODULE', m, prices[m], PRICED_MODULES.indexOf(m)]),
+    );
+    expect(inv!.totalPaisa).toBe(billed.reduce((sum, m) => sum + prices[m], 0));
+  });
+
+  it('the monthly minimum: a MINIMUM line adds the difference; none when the modules reach it', async () => {
+    // 2 students × (CORE ৳10 + ATTENDANCE ৳5) = ৳30 a month, below a ৳50 minimum.
+    const below = await school({ modules: ['ATTENDANCE'], students: 2 });
+    await setPlan(below.id, { minimum: 5000 });
+    // ৳30 a month, above a ৳25 minimum: no line.
+    const above = await school({ modules: ['ATTENDANCE'], students: 2 });
+    await setPlan(above.id, { minimum: 2500 });
+    // No active student: the whole minimum.
+    const empty = await school({ modules: ['ATTENDANCE'] });
+    await setPlan(empty.id, { minimum: 5000 });
+    // Every module free: the minimum alone.
+    const free = await school({ students: 3 });
+    await setPlan(free.id, { core: 0, attendance: 0, fees: 0, minimum: 4000 });
+    await generate(month(-3));
+    const [b] = await invoicesOf(below.id);
+    expect(
+      b!.lines.map((l) => [nameOf(l), l.activeStudents, l.unitPaisa, l.months, l.amountPaisa]),
+    ).toEqual([
+      ['CORE', 2, 1000, 1, 2000],
+      ['ATTENDANCE', 2, 500, 1, 1000],
+      ['MINIMUM', null, 2000, 1, 2000],
+    ]);
+    expect(b!.lines.at(-1)).toMatchObject({ moduleKey: null, sortOrder: 900 });
+    expect(b!.totalPaisa).toBe(5000);
+    const [a] = await invoicesOf(above.id);
+    expect(a!.lines.map(nameOf)).toEqual(['CORE', 'ATTENDANCE']);
+    expect(a!.totalPaisa).toBe(3000);
+    const [e] = await invoicesOf(empty.id);
+    expect(e!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([
+      ['CORE', 0],
+      ['ATTENDANCE', 0],
+      ['MINIMUM', 5000],
+    ]);
+    expect(e!.totalPaisa).toBe(5000);
+    const [f] = await invoicesOf(free.id);
+    expect(f!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([['MINIMUM', 4000]]);
+  });
+
+  it('yearly with the minimum: 12 × (the modules and the minimum line), then the discount', async () => {
+    // 1 student × CORE ৳10 = ৳10 a month; the minimum ৳30 adds ৳20 a month. A year: 120 + 240
+    // = ৳360, minus 10% = ৳324.
+    const t = await school({ students: 1 });
+    await setPlan(t.id, {
+      minimum: 3000,
+      cycle: 'YEARLY',
+      discount: 10,
+      billingStartsOn: month(-4),
+    });
+    await generate(month(-4));
+    const [inv] = await invoicesOf(t.id);
+    expect(
+      inv!.lines.map((l) => [nameOf(l), l.unitPaisa, l.months, l.amountPaisa, l.sortOrder]),
+    ).toEqual([
+      ['CORE', 1000, 12, 12_000, 0],
+      ['MINIMUM', 2000, 12, 24_000, 900],
+      ['DISCOUNT', 0, 12, -3600, 901],
+    ]);
+    expect(inv!.totalPaisa).toBe(32_400);
+  });
+
+  it('the old price columns are not read: rows only (SS-2b.4)', async () => {
+    const t = await school({ modules: ['ATTENDANCE'], students: 1 });
+    await setPlan(t.id);
+    // As a release before 2b would have left them: other amounts in the four columns.
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantSubscription.update({
+        where: { tenantId: t.id },
+        data: { corePaisa: 99_900, attendancePaisa: 99_900, feesPaisa: 99_900, examsPaisa: 99_900 },
+      }),
+    );
+    await generate(month(-2));
+    const [inv] = await invoicesOf(t.id);
+    expect(inv!.lines.map((l) => [nameOf(l), l.amountPaisa])).toEqual([
+      ['CORE', 1000],
+      ['ATTENDANCE', 500],
+    ]);
+    // Nor written: a new plan leaves them as they were.
+    await setPlan(t.id, { core: 2000 });
+    const sub = await withTenant(app, t.id, (tx) => tx.tenantSubscription.findFirstOrThrow());
+    expect([sub.corePaisa, sub.attendancePaisa, sub.feesPaisa, sub.examsPaisa]).toEqual([
+      99_900, 99_900, 99_900, 99_900,
+    ]);
+  });
+
+  it('the plan: a price for every module, whole paisa in range, and the minimum; audited with them', async () => {
+    const t = await school({ students: 1 });
+    const call = (prices: unknown, minimum: number | null = 0) =>
+      asPlatform(
+        (tx) => tx.$executeRaw`SELECT platform_set_plan(${t.id}::uuid, 'Standard', 'PER_STUDENT',
+          ${JSON.stringify(prices)}::jsonb, ${minimum}::int, 0, 'MONTHLY', 0, 10, NULL, NULL,
+          NULL)`,
+      );
+    const all = pricesOf({});
+    const { HIFZ: _hifz, ...missing } = all;
+    for (const bad of [
+      missing,
+      { ...all, NOT_A_MODULE: 1 },
+      { ...all, CORE: 10.5 },
+      { ...all, CORE: -1 },
+      { ...all, CORE: 100_000_001 },
+      { ...all, CORE: '1000' },
+      [1000],
+    ]) {
+      await expect(call(bad)).rejects.toThrow(/PLATFORM_BAD_PRICES/);
+    }
+    for (const minimum of [-1, 100_000_001, null]) {
+      await expect(call(all, minimum)).rejects.toThrow(/PLATFORM_BAD_PRICES/);
+    }
+    await call(all, 1500);
+    await call({ ...all, CORE: 1200, HIFZ: 50 }, 2500);
+    const rows = await withTenant(app, t.id, (tx) =>
+      tx.tenantModulePrice.findMany({ orderBy: { moduleKey: 'asc' } }),
+    );
+    expect(rows.map((r) => [r.moduleKey, r.unitPaisa])).toEqual(
+      PRICED_MODULES.map((m) => [m, m === 'CORE' ? 1200 : m === 'HIFZ' ? 50 : all[m]]),
+    );
+    const sub = await withTenant(app, t.id, (tx) => tx.tenantSubscription.findFirstOrThrow());
+    expect(sub.minimumPaisa).toBe(2500);
+    const [, second] = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: t.id, action: 'INSTITUTE_PLAN' },
+      orderBy: { createdAt: 'asc' },
+    });
+    const details = second!.details as Record<string, Record<string, unknown>>;
+    expect(details['before']).toMatchObject({
+      minimum_paisa: 1500,
+      module_prices: { CORE: 1000, HIFZ: 0 },
+    });
+    expect(details['after']).toMatchObject({
+      minimum_paisa: 2500,
+      module_prices: { CORE: 1200, HIFZ: 50 },
+    });
+    expect(details['after']).not.toHaveProperty('core_paisa');
+    expect(details['before']).not.toHaveProperty('exams_paisa');
+  });
+
+  it('flat price (no minimum); yearly = 12 months minus the discount, then from the end of the last one', async () => {
     const flat = await school({ students: 2 });
-    await setPlan(flat.id, { pricing: 'FLAT', flat: 250_000 });
+    await setPlan(flat.id, { pricing: 'FLAT', flat: 250_000, minimum: 900_000 });
     const yearly = await school({ students: 4 });
     await setPlan(yearly.id, { cycle: 'YEARLY', discount: 10, billingStartsOn: month(-14) });
 
@@ -177,7 +379,7 @@ describe('platform billing', () => {
     const y = await invoicesOf(yearly.id);
     expect(y.map((i) => iso(i.periodStart))).toEqual([month(-14), month(-2)]);
     // 4 students × (CORE 10) × 12 months = 480; minus 10% = 432.
-    expect(y[1]!.lines.map((l) => [l.kind, l.months, l.amountPaisa])).toEqual([
+    expect(y[1]!.lines.map((l) => [nameOf(l), l.months, l.amountPaisa])).toEqual([
       ['CORE', 12, 4 * 1000 * 12],
       ['DISCOUNT', 12, -4800],
     ]);
@@ -388,109 +590,5 @@ describe('platform billing', () => {
         }),
       ),
     ).rejects.toThrow(DENIED);
-  });
-
-  it('DONATIONS is free until the S3 billing change: no invoice line, the same total (MD-2)', async () => {
-    const t = await school({ modules: ['ATTENDANCE', 'DONATIONS'], students: 2 });
-    await setPlan(t.id); // CORE 10, ATTENDANCE 5, FEES 7 (FEES off); DONATIONS has no price
-    const m = month(-2);
-    await generate(m);
-    const [inv] = await invoicesOf(t.id);
-    expect(inv!.lines.map((l) => [l.kind, l.amountPaisa])).toEqual([
-      ['CORE', 2000],
-      ['ATTENDANCE', 1000],
-    ]);
-    expect(inv!.totalPaisa).toBe(3000);
-  });
-
-  it('BOARDING is free until the S3 billing change: no invoice line, the same total (MB-2)', async () => {
-    const t = await school({ modules: ['ATTENDANCE', 'BOARDING'], students: 2 });
-    await setPlan(t.id);
-    const m = month(-2);
-    await generate(m);
-    const [inv] = await invoicesOf(t.id);
-    expect(inv!.lines.map((l) => [l.kind, l.amountPaisa])).toEqual([
-      ['CORE', 2000],
-      ['ATTENDANCE', 1000],
-    ]);
-    expect(inv!.totalPaisa).toBe(3000);
-  });
-
-  it('LESSON_EVAL is free until the S3 billing change: no invoice line, the same total (DL-1)', async () => {
-    const t = await school({ modules: ['ATTENDANCE', 'LESSON_EVAL'], students: 2 });
-    await setPlan(t.id);
-    const m = month(-2);
-    await generate(m);
-    const [inv] = await invoicesOf(t.id);
-    expect(inv!.lines.map((l) => [l.kind, l.amountPaisa])).toEqual([
-      ['CORE', 2000],
-      ['ATTENDANCE', 1000],
-    ]);
-    expect(inv!.totalPaisa).toBe(3000);
-  });
-
-  it('PAYROLL is free until the S3 billing change: no invoice line, the same total (PY-1)', async () => {
-    const t = await school({ modules: ['ATTENDANCE', 'PAYROLL'], students: 2 });
-    await setPlan(t.id);
-    const m = month(-2);
-    await generate(m);
-    const [inv] = await invoicesOf(t.id);
-    expect(inv!.lines.map((l) => [l.kind, l.amountPaisa])).toEqual([
-      ['CORE', 2000],
-      ['ATTENDANCE', 1000],
-    ]);
-    expect(inv!.totalPaisa).toBe(3000);
-  });
-
-  it('ACCOUNTS is free until the S3 billing change: no invoice line, the same total (AC-2)', async () => {
-    const t = await school({ modules: ['ATTENDANCE', 'ACCOUNTS'], students: 2 });
-    await setPlan(t.id);
-    const m = month(-2);
-    await generate(m);
-    const [inv] = await invoicesOf(t.id);
-    expect(inv!.lines.map((l) => [l.kind, l.amountPaisa])).toEqual([
-      ['CORE', 2000],
-      ['ATTENDANCE', 1000],
-    ]);
-    expect(inv!.totalPaisa).toBe(3000);
-  });
-
-  it('DIARY is free until the S3 billing change: no invoice line, the same total (HW-1)', async () => {
-    const t = await school({ modules: ['ATTENDANCE', 'DIARY'], students: 2 });
-    await setPlan(t.id);
-    const m = month(-2);
-    await generate(m);
-    const [inv] = await invoicesOf(t.id);
-    expect(inv!.lines.map((l) => [l.kind, l.amountPaisa])).toEqual([
-      ['CORE', 2000],
-      ['ATTENDANCE', 1000],
-    ]);
-    expect(inv!.totalPaisa).toBe(3000);
-  });
-
-  it('ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS (P2-MK.2), and ADMISSION, NOTICES, DOCUMENTS and ONLINE_PAYMENTS (SS-2a.7) are free until step 2b: no invoice line, the same total', async () => {
-    const t = await school({
-      modules: [
-        'ATTENDANCE',
-        'ADMISSION_CRM',
-        'LIBRARY',
-        'TRANSPORT',
-        'ASSETS',
-        'ADMISSION',
-        'NOTICES',
-        'DOCUMENTS',
-        'ONLINE_PAYMENTS',
-      ],
-      students: 2,
-    });
-    await setPlan(t.id);
-    const m = month(-2);
-    await generate(m);
-    const [inv] = await invoicesOf(t.id);
-    expect(inv!.lines.map((l) => [l.kind, l.amountPaisa])).toEqual([
-      ['CORE', 2000],
-      ['ATTENDANCE', 1000],
-    ]);
-    expect(inv!.totalPaisa).toBe(3000);
   });
 });
