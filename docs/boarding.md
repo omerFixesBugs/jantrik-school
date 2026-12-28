@@ -11,8 +11,8 @@ fees planner in [`fees.ts`](../packages/shared/src/fees.ts); shapes:
 [plans/sprint-2-madrasa-phase-2.md](plans/sprint-2-madrasa-phase-2.md).
 
 Kept light on purpose (MB-1): rooms, seats, meal plans, meal absences and monthly charges. No
-inventory or kitchen stock. The platform switches the module on (free until the S3 billing change,
-MB-2). Since build program item 8 the module also keeps the kitchen's bazar ledger (what was
+inventory or kitchen stock. The platform switches the module on (free until self-serve step 2b, MB-2;
+priced in the institute's plan since). Since build program item 8 the module also keeps the kitchen's bazar ledger (what was
 bought, for how much, with photos of the shop's memo): [The bazar ledger](#the-bazar-ledger).
 
 ## Who does what (MB-13)

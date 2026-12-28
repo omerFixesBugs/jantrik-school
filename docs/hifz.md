@@ -89,8 +89,8 @@ phone, guardian view)."
 | `GET /me/children/:id/hifz`              | GUARDIAN of that child (404 otherwise)     | the same report, read only (403 while the guardian view is off)        |
 
 A module that is off answers 403 (the module guard), as every module does. The platform switches
-HIFZ on or off ([platform.md](platform.md)); it is **free until the S3 billing change** (MP-14):
-no price column, never on an invoice, and the platform screen says so.
+HIFZ on or off ([platform.md](platform.md)). It was free until self-serve step 2b (MP-14); since
+then it has a price in the institute's plan, ৳0 until a platform admin sets one.
 
 ## Pace and projection
 

@@ -1,6 +1,6 @@
 # The class diary (build program item 10b, HW0 and HW1)
 
-Module `DIARY` (ডায়েরি / Diary; free, switched on per institute by the platform). Plans:
+Module `DIARY` (ডায়েরি / Diary; switched on and priced per institute by the platform). Plans:
 [plans/homework-diary.md](plans/homework-diary.md) (the sprint) and
 [plans/homework-diary-hw1.md](plans/homework-diary-hw1.md) (what this build did). API:
 [`apps/api/src/diary`](../apps/api/src/diary). Web:

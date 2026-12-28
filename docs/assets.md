@@ -1,7 +1,7 @@
 # The asset register (phase 2 item 6)
 
 Module `ASSETS` (its own key since the owner's decision of 20 Dec 2026, which replaced P2-6.1's
-CORE: [plans/phase2.md](plans/phase2.md) → Module keys; switched on by the platform, free for now).
+CORE: [plans/phase2.md](plans/phase2.md) → Module keys; switched on by the platform, priced in its plan).
 Plan and decisions P2-6.1 to P2-6.8: [plans/phase2.md](plans/phase2.md) → "Item 6. Asset register". API:
 [`apps/api/src/assets`](../apps/api/src/assets). Web:
 [`apps/web/src/app/(app)/assets`](<../apps/web/src/app/(app)/assets>),

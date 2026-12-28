@@ -88,37 +88,39 @@ before the first paid invoice to any institute,** so each can be priced and swit
 **The keys are done** (self-serve step 2a, 28 Dec 2026,
 [plans/self-serve-saas.md](plans/self-serve-saas.md) → "4a as built", SS-2a): `ADMISSION`,
 `NOTICES`, `DOCUMENTS` and `ONLINE_PAYMENTS` are keys with their platform switches, guards and
-pages, on for every institute that existed (the backfill), and free for now (`UNPRICED_MODULES`).
-**Their prices come in step 2b** (module prices as rows and the monthly minimum, set by a platform
-admin), with those of the other unpriced keys below.
+pages, on for every institute that existed (the backfill).
 
-**HIFZ** (the Hifz tracker, madrasa pack 1b, decision MP-14) already is a key with its platform
-switch, guards and pages, but it has **no price yet**: no `hifz_paisa` column in
-`tenant_subscriptions`, no `HIFZ` in `invoice_line_kind`, and `platform_generate_invoices` prices
-only CORE, ATTENDANCE, FEES and EXAMS, so an institute with HIFZ on is never billed for it (a
-test in `platform-billing.test.ts` pins that). The S3 change prices it with the others: the
-column, the line kind, the billing SQL and the plan form, and `UNPRICED_MODULES`
-(`packages/shared/src/platform.ts`) loses it.
+**The prices are done** (self-serve step 2b, 28 Dec 2026, same plan → "4a as built: prices and
+the minimum (2b)", SS-2b): every key (CORE, the four above, HIFZ, DONATIONS, DIARY, ADMISSION_CRM,
+LIBRARY, TRANSPORT, ASSETS and the rest) has a price per institute (`tenant_module_prices`), set
+in its plan, and a list price on `/platform/settings` with the monthly minimum; all start at ৳0
+and a platform admin sets them. `UNPRICED_MODULES` is gone; invoices have one MODULE line per
+priced module that is on, and a MINIMUM line. Adding a key no longer needs a billing change: the
+key's price row comes with the plan (a new key's row is written when a plan is next saved; until
+then it counts as ৳0).
+
+**Still open:**
+
+- **Packages** (self-serve step 2c): named bundles of modules with band prices.
+- **Drop the old price columns** one release after step 2b: `tenant_subscriptions.core_paisa`,
+  `attendance_paisa`, `fees_paisa` and `exams_paisa` were copied into `tenant_module_prices`
+  (`20261228102400_module_prices_copy_existing`) and are neither read nor written any more
+  (SS-2b.4). The old `CORE`, `ATTENDANCE`, `FEES` and `EXAMS` line kinds stay for old invoices.
+
 Adding a key touches:
 
-- the `module_key` enum and `PLATFORM_MODULES` (`packages/shared/src/platform.ts`);
+- the `module_key` enum and `PLATFORM_MODULES` (`packages/shared/src/platform.ts`), in the same
+  order (a test pins `['CORE', ...PLATFORM_MODULES]` against the enum, which orders the invoice
+  lines);
 - `platform_set_module`'s hard-coded list;
-- the per-module price columns in `tenant_subscriptions`, `InvoiceLineKind` and the billing SQL;
 - `@RequireModule` on the routes and pages that move;
 - `tenant_modules` rows for existing institutes, if they need one. Forced RLS hides tenant rows
   from the owner role and `provisioning_only` blocks the app, so a migration backfills them as
   `jantrik_platform` (`SET ROLE`), as `20261222064700_module_keys_on_for_existing` does. Such a
   release stops the API and worker before `migrate` (the old client cannot read the new enum
-  values) and bumps `ACCESS_CACHE_GENERATION` (docs/deploy.md → Upgrades).
-
-**DONATIONS** (madrasa pack 2a, decision MD-2) already has its key and its platform switch, and is
-free until this change: it needs its price column, `InvoiceLineKind` value and billing SQL here
-(`UNPRICED_MODULES` in `packages/shared/src/platform.ts` then loses it).
-
-**DIARY** (the class diary, build program item 10b, decision HW-1) is the same: a key with its
-platform switch and guards, free (`UNPRICED_MODULES`) until the owner prices it here. So are
-**ADMISSION_CRM**, **LIBRARY**, **TRANSPORT** and **ASSETS** (the owner's decision of 20 Dec 2026,
-[plans/phase2.md](plans/phase2.md) → Module keys, P2-MK.2).
+  values) and bumps `ACCESS_CACHE_GENERATION` (docs/deploy.md → Upgrades);
+- nothing for its price: a key with no `platform_module_prices` or `tenant_module_prices` row
+  counts as ৳0, and the first change writes the row.
 
 ## Diary photos: the retention job, DI-1b (owner: January 2027)
 
