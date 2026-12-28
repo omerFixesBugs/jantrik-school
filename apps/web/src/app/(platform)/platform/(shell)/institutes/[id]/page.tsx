@@ -51,13 +51,7 @@ import {
   parseLimit,
   usePlatformError,
 } from '@/components/platform/institute-kit';
-import {
-  PlanFields,
-  newPlanForm,
-  planFormOf,
-  planFromForm,
-  type PlanForm,
-} from '@/components/platform/plan-fields';
+import { PlanFields } from '@/components/platform/plan-fields';
 import { FormDialog } from '@/components/setup/setup-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, ButtonLink } from '@/components/ui/button';
@@ -65,6 +59,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { DateInput } from '@/components/date-input';
 import type { Locale } from '@/i18n/config';
 import { usePlatformToday } from '@/lib/platform/hooks';
+import { newPlanForm, planFormOf, planFromForm, type PlanForm } from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
 
 const textareaClass =

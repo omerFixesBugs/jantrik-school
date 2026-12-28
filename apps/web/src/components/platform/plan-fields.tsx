@@ -1,107 +1,17 @@
 'use client';
 
-import {
-  PRICED_MODULES,
-  type PlatformPlanInput,
-  type PlatformSettings,
-  type PlatformSubscription,
-  type PricedModule,
-} from '@jantrik/shared';
+import { PRICED_MODULES, type PlatformSettings } from '@jantrik/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { ListRestartIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { ChoiceChip, Field, TextField } from '@/components/form-kit';
-import { paisaToTaka, takaToPaisa, usePlatformError } from '@/components/platform/institute-kit';
+import { usePlatformError } from '@/components/platform/institute-kit';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { paisaToTaka, pricesAs, type PlanForm } from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
-
-/** The most a price or the minimum may be: ৳10,00,000 (the API's and the database's limit). */
-export const MAX_PRICE_PAISA = 100_000_000;
-
-/** A price as typed: '' is ৳0; null when it is not an amount from ৳0 to ৳10,00,000. */
-export function priceOf(raw: string): number | null {
-  if (raw.trim() === '') return 0;
-  const paisa = takaToPaisa(raw);
-  return paisa !== null && paisa <= MAX_PRICE_PAISA ? paisa : null;
-}
-
-/** A plan as typed (taka amounts and numbers as text). */
-export interface PlanForm {
-  planName: string;
-  pricing: 'PER_STUDENT' | 'FLAT';
-  /** Per active student a month, for every module (CORE first): self-serve step 2b. */
-  modulePrices: Record<PricedModule, string>;
-  minimum: string;
-  flat: string;
-  cycle: 'MONTHLY' | 'YEARLY';
-  yearlyDiscountPercent: string;
-  dueDays: string;
-}
-
-const pricesAs = (price: (m: PricedModule) => string) =>
-  Object.fromEntries(PRICED_MODULES.map((m) => [m, price(m)])) as Record<PricedModule, string>;
-
-export const newPlanForm = (): PlanForm => ({
-  planName: 'Standard',
-  pricing: 'PER_STUDENT',
-  modulePrices: pricesAs(() => ''),
-  minimum: '',
-  flat: '',
-  cycle: 'MONTHLY',
-  yearlyDiscountPercent: '0',
-  dueDays: '10',
-});
-
-export const planFormOf = (s: PlatformSubscription): PlanForm => ({
-  planName: s.planName ?? 'Standard',
-  pricing: s.pricing,
-  modulePrices: pricesAs((m) => paisaToTaka(s.modulePrices[m] ?? 0)),
-  minimum: paisaToTaka(s.minimumPaisa),
-  flat: paisaToTaka(s.flatPaisa),
-  cycle: s.cycle,
-  yearlyDiscountPercent: String(s.yearlyDiscountPercent),
-  dueDays: String(s.dueDays),
-});
-
-/**
- * The plan to send; adds the paths of fields that are not right (`plan.<field>`, the API's paths
- * too, e.g. `plan.modulePrices.CORE`) to `invalid`. A flat plan has no module prices and no
- * minimum: they are sent as 0, as before step 2b.
- */
-export function planFromForm(form: PlanForm, invalid: Set<string>): PlatformPlanInput {
-  if (!form.planName.trim()) invalid.add('plan.planName');
-  const price = (raw: string, path: string) => {
-    const paisa = priceOf(raw);
-    if (paisa === null) invalid.add(path);
-    return paisa ?? 0;
-  };
-  const prices =
-    form.pricing === 'FLAT'
-      ? { flatPaisa: price(form.flat, 'plan.flatPaisa') }
-      : {
-          modulePrices: Object.fromEntries(
-            PRICED_MODULES.map((m) => [m, price(form.modulePrices[m], `plan.modulePrices.${m}`)]),
-          ) as Record<PricedModule, number>,
-          minimumPaisa: price(form.minimum, 'plan.minimumPaisa'),
-        };
-  const discount = Number(form.yearlyDiscountPercent);
-  if (!Number.isInteger(discount) || discount < 0 || discount > 100) {
-    invalid.add('plan.yearlyDiscountPercent');
-  }
-  const due = Number(form.dueDays);
-  if (!Number.isInteger(due) || due < 1 || due > 90) invalid.add('plan.dueDays');
-  return {
-    planName: form.planName.trim(),
-    pricing: form.pricing,
-    ...prices,
-    cycle: form.cycle,
-    yearlyDiscountPercent: form.cycle === 'YEARLY' ? discount : 0,
-    dueDays: due,
-  };
-}
 
 /** The plan's fields: name, pricing (per module or flat), cycle and discount, days to pay. */
 export function PlanFields({

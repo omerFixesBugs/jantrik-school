@@ -6,12 +6,13 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { SectionCard } from '@/components/form-kit';
-import { paisaToTaka, takaToPaisa, usePlatformError } from '@/components/platform/institute-kit';
-import { MoneyField, TakaInput, priceOf } from '@/components/platform/plan-fields';
+import { usePlatformError } from '@/components/platform/institute-kit';
+import { MoneyField, TakaInput } from '@/components/platform/plan-fields';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { paisaToTaka, priceOf, takaToPaisa } from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
 
 /**

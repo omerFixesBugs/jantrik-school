@@ -22,17 +22,13 @@ import { useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { ChoiceChip, Field, SectionCard, SelectField, TextField } from '@/components/form-kit';
 import { fieldErrorsOf, parseLimit, usePlatformError } from '@/components/platform/institute-kit';
-import {
-  PlanFields,
-  newPlanForm,
-  planFromForm,
-  type PlanForm,
-} from '@/components/platform/plan-fields';
+import { PlanFields } from '@/components/platform/plan-fields';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { DateInput } from '@/components/date-input';
 import type { Locale } from '@/i18n/config';
 import { usePlatformToday } from '@/lib/platform/hooks';
+import { newPlanForm, planFromForm, type PlanForm } from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
 
 interface Form {
