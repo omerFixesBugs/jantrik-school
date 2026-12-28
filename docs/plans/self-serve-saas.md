@@ -635,7 +635,9 @@ own.
   the `updatedAt` its form loaded: a package changed meanwhile is 409 `STALE`, never overwritten.
 - **SS-2c.4 An institute on a package.** Default:
   - `plan_pricing` + `PACKAGE`, beside `PER_STUDENT` and `FLAT`. The plan (both endpoints) takes
-    `packageId` and `packageListUpdatedAt`, sent whichever pricing is chosen (as the prices are).
+    `packageId` and `packageListUpdatedAt` with any pricing; `PACKAGE` needs `packageId`. The
+    platform's plan form sends them on `PACKAGE` only, and `packageId: null` with another
+    pricing, which keeps the institute's copy as it is (below), ready for a switch back.
   - The copy: the names and modules on `tenant_subscriptions` (`package_id`, `package_name_bn`,
     `package_name_en`, `package_modules`), the bands in `tenant_package_bands`. The plan's one
     row already holds the institute's pricing, the institute already reads it under RLS, and the
