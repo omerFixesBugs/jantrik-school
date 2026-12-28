@@ -7,11 +7,11 @@ self-serve step 2a, [plans/self-serve-saas.md](plans/self-serve-saas.md) → SS-
 
 **While `NOTICES` is off:** every notice and broadcast route answers 403 "Module not enabled" to
 every role, guardians included; the sidebar has no Notices or SMS broadcasts item (nor the unread
-badge); the pages show the locked-module page ("Notices and SMS broadcasts", one module); the
-dashboard has no notices card and no broadcast alerts; the website builder has no "copy from a
-notice" (`POST /website/posts/from-notice/:id` needs NOTICES); a diary entry has no "send as SMS"
-link. Nothing is deleted, and a broadcast already scheduled or sending finishes (its job has no
-module check).
+badge); the pages show staff the locked-module page ("Notices and SMS broadcasts", one module) and a
+guardian "not available"; the dashboard has no notices card and no broadcast alerts; the website
+builder has no "copy from a notice" (`POST /website/posts/from-notice/:id` needs NOTICES); a diary
+entry has no "send as SMS" link. Nothing is deleted, and a broadcast already scheduled or sending
+finishes (its job has no module check).
 
 ## Who sees a notice
 

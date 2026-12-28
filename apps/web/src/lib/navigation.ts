@@ -409,13 +409,14 @@ export const roleAllowed = (item: NavItem, roles: Role[]): boolean =>
 /**
  * The module the institute has not got that keeps this person from the item, if that is all that
  * does (their role may open it): the page says it is not in the plan (phase 2 item 1, P2-1.5).
- * The item's own module first, then those it needs.
+ * The item's own module first, then those it needs. Only to staff: a guardian is told "not
+ * available" (the plan and asking for a trial are the institute's business, SS-2a).
  */
 export function lockedModule(
   item: NavItem,
   ctx: Pick<MeContext, 'modules' | 'roles'>,
 ): ModuleKey | null {
-  if (!roleAllowed(item, ctx.roles)) return null;
+  if (!roleAllowed(item, ctx.roles) || !isStaff(ctx.roles)) return null;
   return modulesOf(item).find((m) => !ctx.modules.includes(m)) ?? null;
 }
 

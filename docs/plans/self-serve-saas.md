@@ -377,7 +377,9 @@ P2-MK). Four values in `module_key`: `ADMISSION`, `NOTICES`, `DOCUMENTS`, `ONLIN
     `ADMISSION_CRM`. Pages: `/admission/*` but the leads; the dashboard's "applications to
     review" row.
   - `NOTICES`: `/notices/*` and `/broadcasts/*`. Pages: notices, SMS broadcasts; the dashboard's
-    notices card and broadcast alerts; the sidebar's unread badge.
+    notices card and broadcast alerts; the sidebar's unread badge. The board is the first page a
+    guardian has that a module can lock: a guardian is told "not available", as on every other
+    page they cannot open; the locked-module page (the plan, asking for a trial) is for staff.
   - `DOCUMENTS`: `/documents/*` (templates, print data, TC and testimonials, the register, ID
     cards, requests) and the guardian's `/me/children/:id/document-requests`. Pages:
     `/documents/*`, the guardian's `/children/:id/documents`; a student's documents card; the

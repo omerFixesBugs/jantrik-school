@@ -125,7 +125,7 @@ describe('admission, notices, documents and online payments under their own modu
   const STAFF_ROLES: Role[] = ['OWNER', 'ADMIN', 'TEACHER', 'ACCOUNTANT', 'STAFF'];
   it.each<[NavKey, string, Role[]]>([
     ['admission', 'ADMISSION', ['OWNER', 'ADMIN']],
-    ['notices', 'NOTICES', [...STAFF_ROLES, 'GUARDIAN']],
+    ['notices', 'NOTICES', STAFF_ROLES],
     ['broadcasts', 'NOTICES', ['OWNER', 'ADMIN']],
     ['documents', 'DOCUMENTS', ['OWNER', 'ADMIN']],
   ])('%s belongs to %s: off hides it and locks its pages; on shows it', (key, module, roles) => {
@@ -137,6 +137,13 @@ describe('admission, notices, documents and online payments under their own modu
       expect(canSee(item, ctx([module], [role])), role).toBe(true);
       expect(lockedModule(item, ctx([module], [role])), role).toBeNull();
     }
+  });
+
+  it('a guardian reads the notices while NOTICES is on; off, "not available", never the plan’s page', () => {
+    const item = navItem('notices');
+    expect(canSee(item, ctx(['NOTICES'], ['GUARDIAN']))).toBe(true);
+    expect(canSee(item, ctx([], ['GUARDIAN']))).toBe(false);
+    expect(lockedModule(item, ctx([], ['GUARDIAN']))).toBeNull();
   });
 
   it('the CRM needs ADMISSION too: without it the CRM’s pages lock on ADMISSION', () => {
