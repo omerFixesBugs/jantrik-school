@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { PLATFORM_MODULES, UNPRICED_MODULES } from './platform.js';
+import {
+  MODULE_NEEDS,
+  PLATFORM_MODULES,
+  PLATFORM_NEW_INSTITUTE_MODULES,
+  UNPRICED_MODULES,
+} from './platform.js';
 import {
   LOCKABLE_MODULES,
   isLockableModule,
@@ -55,24 +60,46 @@ describe('the trial', () => {
 });
 
 describe('modules not in the plan', () => {
+  it('the ones that need another name a switch of the platform; a new institute starts with the four of step 2a (SS-2a.3, SS-2a.5)', () => {
+    expect(MODULE_NEEDS).toEqual({ ONLINE_PAYMENTS: 'FEES', ADMISSION_CRM: 'ADMISSION' });
+    for (const [m, needs] of Object.entries(MODULE_NEEDS)) {
+      expect(PLATFORM_MODULES).toContain(m);
+      expect(PLATFORM_MODULES).toContain(needs);
+    }
+    expect([...PLATFORM_NEW_INSTITUTE_MODULES]).toEqual([
+      'ATTENDANCE',
+      'ADMISSION',
+      'NOTICES',
+      'DOCUMENTS',
+      'ONLINE_PAYMENTS',
+    ]);
+  });
+
   it('are the platform switches: every module but CORE (TRANSPORT since #165, P2-MK.5)', () => {
     expect([...LOCKABLE_MODULES]).toEqual([...PLATFORM_MODULES]);
-    // The four keys of the owner's decision of 20 Dec 2026: switches, free until the S3 change.
+    // The four keys of the owner's decision of 20 Dec 2026, and self-serve step 2a's (SS-2a):
+    // switches, free until step 2b prices them.
+    const keys = [
+      'ADMISSION_CRM',
+      'LIBRARY',
+      'TRANSPORT',
+      'ASSETS',
+      'ADMISSION',
+      'NOTICES',
+      'DOCUMENTS',
+      'ONLINE_PAYMENTS',
+    ];
     for (const list of [PLATFORM_MODULES, UNPRICED_MODULES]) {
-      expect(list).toEqual(
-        expect.arrayContaining(['ADMISSION_CRM', 'LIBRARY', 'TRANSPORT', 'ASSETS']),
-      );
+      expect(list).toEqual(expect.arrayContaining(keys));
     }
     expect(isLockableModule('HIFZ')).toBe(true);
-    for (const m of ['ADMISSION_CRM', 'LIBRARY', 'TRANSPORT', 'ASSETS']) {
-      expect(isLockableModule(m)).toBe(true);
-    }
+    for (const m of keys) expect(isLockableModule(m)).toBe(true);
     expect(isLockableModule('CORE')).toBe(false);
   });
 
   it('a trial request names one of them', () => {
     expect(moduleTrialRequestSchema.safeParse({ module: 'HIFZ' }).success).toBe(true);
-    for (const module of ['ADMISSION_CRM', 'LIBRARY', 'TRANSPORT', 'ASSETS']) {
+    for (const module of ['ADMISSION_CRM', 'LIBRARY', 'TRANSPORT', 'ASSETS', 'ONLINE_PAYMENTS']) {
       expect(moduleTrialRequestSchema.safeParse({ module }).success).toBe(true);
     }
     expect(moduleTrialRequestSchema.safeParse({ module: 'CORE' }).success).toBe(false);

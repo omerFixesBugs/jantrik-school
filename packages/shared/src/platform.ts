@@ -92,14 +92,19 @@ export const PLATFORM_MODULES = [
   'LIBRARY',
   'TRANSPORT',
   'ASSETS',
+  'ADMISSION',
+  'NOTICES',
+  'DOCUMENTS',
+  'ONLINE_PAYMENTS',
 ] as const;
 export type PlatformModule = (typeof PLATFORM_MODULES)[number];
 /**
  * Modules with no price yet: never on an invoice (the billing SQL prices CORE, ATTENDANCE, FEES
  * and EXAMS only). HIFZ (madrasa pack 1b, MP-14), DONATIONS (2a, MD-2), BOARDING (2b, MB-2),
  * LESSON_EVAL (build program item 2, DL-1), ACCOUNTS (item 3, AC-2), PAYROLL (item 4, PY-1),
- * DIARY (item 10b, HW-1), and ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS (phase 2, P2-MK.2) are
- * free until the S3 billing change (docs/backlog.md).
+ * DIARY (item 10b, HW-1), ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS (phase 2, P2-MK.2), and
+ * ADMISSION, NOTICES, DOCUMENTS and ONLINE_PAYMENTS (self-serve step 2a, SS-2a.7) are free until
+ * self-serve step 2b (the S3 billing change, docs/backlog.md) replaces this list with prices.
  */
 export const UNPRICED_MODULES: readonly PlatformModule[] = [
   'HIFZ',
@@ -113,6 +118,29 @@ export const UNPRICED_MODULES: readonly PlatformModule[] = [
   'LIBRARY',
   'TRANSPORT',
   'ASSETS',
+  'ADMISSION',
+  'NOTICES',
+  'DOCUMENTS',
+  'ONLINE_PAYMENTS',
+];
+/**
+ * Modules that do nothing without another (SS-2a.5, SS-2a.6): their routes require both. The
+ * platform allows switching one on alone and says so next to the switch.
+ */
+export const MODULE_NEEDS: Readonly<Partial<Record<PlatformModule, PlatformModule>>> = {
+  ONLINE_PAYMENTS: 'FEES',
+  ADMISSION_CRM: 'ADMISSION',
+};
+/**
+ * The modules a new institute on the platform's form starts with ticked (SS-2a.3): ATTENDANCE as
+ * before, and the four that were part of CORE and FEES until self-serve step 2a.
+ */
+export const PLATFORM_NEW_INSTITUTE_MODULES: readonly PlatformModule[] = [
+  'ATTENDANCE',
+  'ADMISSION',
+  'NOTICES',
+  'DOCUMENTS',
+  'ONLINE_PAYMENTS',
 ];
 export const INSTITUTE_STATUS_VALUES = [
   'TRIAL',

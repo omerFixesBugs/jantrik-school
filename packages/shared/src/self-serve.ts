@@ -110,6 +110,10 @@ export const LOCKABLE_MODULES = [
   'LIBRARY',
   'TRANSPORT',
   'ASSETS',
+  'ADMISSION',
+  'NOTICES',
+  'DOCUMENTS',
+  'ONLINE_PAYMENTS',
 ] as const satisfies readonly ModuleKey[];
 export type LockableModule = (typeof LOCKABLE_MODULES)[number];
 

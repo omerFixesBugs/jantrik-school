@@ -1,6 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { withContext, withTenant, type PrismaClient } from '../src/index.js';
-import { appClient, createTenant, platformClient, ingestClient, yearRange } from './helpers.js';
+import {
+  appClient,
+  createTenant,
+  ingestClient,
+  ownerClient,
+  platformClient,
+  yearRange,
+} from './helpers.js';
 
 // Sprint 1 P3b: the three public admission functions, run by jantrik_app with no request context
 // (as the API's public routes do), and the role that owns them (review focus 3 and 4).
@@ -18,7 +25,9 @@ interface School {
 }
 
 async function school(app: PrismaClient, opts: { status?: 'ACTIVE' | 'SUSPENDED' } = {}) {
+  // ADMISSION on (its own module since self-serve step 2a, SS-2a.1).
   const t = await createTenant(app, {
+    modules: ['ADMISSION'],
     academicYear: yearRange(NOW_YEAR),
     ...(opts.status ? { status: opts.status } : {}),
   });
@@ -152,6 +161,35 @@ describe('admission public functions', () => {
         await tx.classLevel.updateMany({ where: { code: 'CLASS_6' }, data: { isActive: false } });
       });
       expect((await form(c.slug))!.cycles).toEqual([]);
+    });
+
+    it('with the ADMISSION module off, no cycle: a closed admission (SS-2a.4); on again, the cycle is back', async () => {
+      const c = await school(app);
+      const owner = ownerClient();
+      const setAdmission = (enabled: boolean) =>
+        withTenant(owner, c.tenantId, (tx) =>
+          tx.tenantModule.updateMany({ where: { moduleKey: 'ADMISSION' }, data: { enabled } }),
+        );
+      try {
+        await setAdmission(false);
+        const off = (await form(c.slug))!;
+        expect(off.institute).toMatchObject({ name: 'Test Institute' });
+        expect(off.cycles).toEqual([]);
+        // An application already made stays readable on the status page.
+        await setAdmission(true);
+        const ph = phone();
+        const made = await submit(c.slug, c.class6, ph, payload());
+        await setAdmission(false);
+        expect(await lookup(c.slug, made.application_no!, ph)).toMatchObject({
+          applicationNo: made.application_no,
+        });
+        await setAdmission(true);
+        expect(
+          (await form(c.slug))!.cycles.map((x) => x.classes.map((k) => k.cycleClassId)),
+        ).toEqual([[c.class6]]);
+      } finally {
+        await owner.$disconnect();
+      }
     });
   });
 
