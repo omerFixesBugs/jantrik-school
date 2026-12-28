@@ -35,6 +35,15 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
   // Self-serve step 2b (SS-2b): a price for every module, each and the minimum ৳0 to ৳10,00,000.
   // The request schemas refuse these first.
   PLATFORM_BAD_PRICES: [422, 'BAD_PRICES', 'Each price must be from ৳0 to ৳10,00,000'],
+  // Self-serve step 2c (SS-2c.2, SS-2c.4): a package's names, modules or bands, or a plan's
+  // package (none for PACKAGE, or one off sale). The request schemas refuse most of these first.
+  PLATFORM_BAD_PACKAGE: [422, 'BAD_PACKAGE', 'Check the package: its names, modules and bands'],
+  PLATFORM_BAD_BILLING_MODELS: [
+    422,
+    'BAD_BILLING_MODELS',
+    'Modules, packages or both',
+    'billingModels',
+  ],
   PLATFORM_SETTINGS_MISSING: [500, 'SETTINGS_MISSING', 'The platform settings row is missing'],
   PLATFORM_INVOICE_CLOSED: [409, 'INVOICE_CLOSED', 'The invoice is already paid or void'],
   PLATFORM_INVOICE_HAS_PAYMENTS: [409, 'HAS_PAYMENTS', 'An invoice with payments cannot be voided'],

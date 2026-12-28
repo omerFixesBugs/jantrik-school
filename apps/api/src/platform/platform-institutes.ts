@@ -201,7 +201,8 @@ export class PlatformInstitutesService {
     await this.db.tx.$executeRaw`
       SELECT platform_register_institute(${tenantId}::uuid, ${p.planName}, ${p.pricing},
         ${JSON.stringify(p.modulePrices)}::jsonb, ${p.minimumPaisa}::int,
-        ${p.flatPaisa}::int, ${p.cycle}, ${p.yearlyDiscountPercent}::int, ${p.dueDays}::int,
+        ${p.flatPaisa}::int, ${p.packageId}::uuid, ${p.packageListUpdatedAt}::timestamptz,
+        ${p.cycle}, ${p.yearlyDiscountPercent}::int, ${p.dueDays}::int,
         ${input.trialEndsOn}::date, ${input.limits.studentLimit}::int,
         ${input.limits.smsDailyCap}::int, ${JSON.stringify(details)}::jsonb, ${ip})`.catch(
       platformDbError,
@@ -313,14 +314,16 @@ export class PlatformInstitutesService {
   }
 
   /**
-   * The plan (pricing: a price for every module and the monthly minimum, or a flat price; cycle,
-   * trial end, first month invoiced); limits are separate.
+   * The plan (pricing: a price for every module and the monthly minimum, a flat price, or a
+   * package; cycle, trial end, first month invoiced); limits are separate. The package is copied
+   * from the list in SQL (SS-2c.4): a new one, or "Use the list package" (a list time sent).
    */
   async setPlan(id: string, plan: z.output<typeof platformSetPlanSchema>, ip: string) {
     await this.db.tx.$executeRaw`
       SELECT platform_set_plan(${id}::uuid, ${plan.planName}, ${plan.pricing},
         ${JSON.stringify(plan.modulePrices)}::jsonb, ${plan.minimumPaisa}::int,
-        ${plan.flatPaisa}::int, ${plan.cycle},
+        ${plan.flatPaisa}::int, ${plan.packageId}::uuid, ${plan.packageListUpdatedAt}::timestamptz,
+        ${plan.cycle},
         ${plan.yearlyDiscountPercent}::int, ${plan.dueDays}::int, ${plan.trialEndsOn}::date,
         ${plan.billingStartsOn}::date, ${ip})`.catch(platformDbError);
     return this.detail(id);
