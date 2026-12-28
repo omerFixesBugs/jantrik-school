@@ -520,7 +520,10 @@ function Profile() {
 
       {isAdmin && context?.modules.includes('ATTENDANCE') && <CardsPart studentId={p.id} />}
 
-      {isAdmin && <StudentDocumentsCard studentId={p.id} />}
+      {/* The register's card: module DOCUMENTS (SS-2a.1). */}
+      {isAdmin && context?.modules.includes('DOCUMENTS') && (
+        <StudentDocumentsCard studentId={p.id} />
+      )}
 
       {dialog === 'edit' && <EditDialog profile={p} onClose={close} />}
       {dialog === 'photo' && <PhotoDialog profile={p} name={name} onClose={close} />}

@@ -1,7 +1,9 @@
 'use client';
 
 import {
+  MODULE_NEEDS,
   PLATFORM_MODULES,
+  PLATFORM_NEW_INSTITUTE_MODULES,
   UNPRICED_MODULES,
   formatCount,
   instituteSlugSchema,
@@ -64,7 +66,8 @@ export default function NewInstitutePage() {
     name: '',
     slug: '',
     instituteTypeKey: '',
-    modules: ['ATTENDANCE'],
+    // ATTENDANCE, and the four that were CORE and FEES until self-serve step 2a (SS-2a.3).
+    modules: [...PLATFORM_NEW_INSTITUTE_MODULES],
     ownerName: '',
     ownerNameBn: '',
     ownerPhone: '',
@@ -243,6 +246,15 @@ export default function NewInstitutePage() {
               ))}
             </div>
             <p className="text-muted-foreground text-sm">{t('modulesHint')}</p>
+            {/* A ticked module that needs one not ticked (SS-2a.5): allowed, and it does nothing. */}
+            {PLATFORM_MODULES.filter((m) => {
+              const needs = MODULE_NEEDS[m];
+              return needs && form.modules.includes(m) && !form.modules.includes(needs);
+            }).map((m) => (
+              <p key={m} className="text-warning text-sm" data-testid={`needs-hint-${m}`}>
+                {t('needsMissing', { module: tModules(m), needs: tModules(MODULE_NEEDS[m]!) })}
+              </p>
+            ))}
             {form.modules.some((m) => UNPRICED_MODULES.includes(m)) && (
               <p className="text-muted-foreground text-sm" data-testid="unpriced-hint">
                 {t('unpricedHint', {

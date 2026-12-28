@@ -74,6 +74,7 @@ export function ChildCards({
           showLessonEval={modules.includes('LESSON_EVAL')}
           showDiary={modules.includes('DIARY')}
           showTransport={modules.includes('TRANSPORT')}
+          showDocuments={modules.includes('DOCUMENTS')}
         />
       ))}
     </ul>
@@ -89,6 +90,7 @@ function ChildCard({
   showLessonEval,
   showDiary,
   showTransport,
+  showDocuments,
 }: {
   child: GuardianChild;
   showAttendance: boolean;
@@ -98,6 +100,8 @@ function ChildCard({
   showLessonEval: boolean;
   showDiary: boolean;
   showTransport: boolean;
+  /** The guardian's TC and testimonial requests (module DOCUMENTS, SS-2a.1). */
+  showDocuments: boolean;
 }) {
   const t = useTranslations('guardian');
   const tStudents = useTranslations('students');
@@ -154,7 +158,7 @@ function ChildCard({
       {showHifz && <ChildHifzLine childId={child.id} />}
       {showLessonEval && <ChildLessonEvalLine childId={child.id} />}
       {showDiary && <ChildDiaryLine childId={child.id} />}
-      <ChildDocumentsLine childId={child.id} />
+      {showDocuments && <ChildDocumentsLine childId={child.id} />}
       {showAttendance && <ChildCalendar studentId={child.id} />}
       {!showExams && (
         <p className="bg-canvas text-muted-foreground flex items-center gap-2 border-t px-4 py-3 text-sm sm:px-5">

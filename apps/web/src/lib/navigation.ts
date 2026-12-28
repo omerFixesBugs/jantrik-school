@@ -76,6 +76,11 @@ export interface NavItem {
   group: NavGroup;
   /** Product module the page belongs to (CLAUDE.md rule 3). */
   module: ModuleKey;
+  /**
+   * Modules it needs besides its own (SS-2a.6): the admission CRM's pages read admission's cycles
+   * and classes, so it needs ADMISSION too. Missing one hides the item and locks its pages.
+   */
+  needs?: ModuleKey[];
   /** Roles that may open it; undefined = any member. */
   roles?: Role[];
   /** A module whose screens are not built yet: the sidebar says "soon" (never a dead end). */
@@ -108,12 +113,13 @@ export const NAV_ITEMS: NavItem[] = [
     module: 'CORE',
   },
   {
-    // Every member reads the board; managing it is OWNER/ADMIN (the pages check).
+    // Every member reads the board; managing it is OWNER/ADMIN (the pages check). Module NOTICES
+    // since self-serve step 2a (SS-2a.1), with the SMS broadcasts.
     key: 'notices',
     href: '/notices',
     icon: MegaphoneIcon,
     group: 'overview',
-    module: 'CORE',
+    module: 'NOTICES',
     roles: [...STAFF_ROLES, 'GUARDIAN'],
   },
   {
@@ -131,7 +137,7 @@ export const NAV_ITEMS: NavItem[] = [
     href: '/broadcasts',
     icon: MessageSquareTextIcon,
     group: 'overview',
-    module: 'CORE',
+    module: 'NOTICES',
     roles: ['OWNER', 'ADMIN'],
   },
   {
@@ -143,22 +149,25 @@ export const NAV_ITEMS: NavItem[] = [
     roles: STAFF,
   },
   {
+    // Admission cycles, applications, tests and offers: module ADMISSION (SS-2a.1).
     key: 'admission',
     href: '/admission',
     icon: ClipboardPenLineIcon,
     group: 'academic',
-    module: 'CORE',
+    module: 'ADMISSION',
     roles: ['OWNER', 'ADMIN'],
   },
   {
     // The admission CRM's follow-ups (phase 2 item 3, P2-3.10): every staff role, as a counselor
     // may be anyone who works here; the API narrows them to the enquiries assigned to them. Module
-    // ADMISSION_CRM (the owner's decision of 20 Dec 2026); the leads' pages gate on this item.
+    // ADMISSION_CRM (the owner's decision of 20 Dec 2026), and ADMISSION too (SS-2a.6); the leads'
+    // pages gate on this item.
     key: 'admissionFollowUps',
     href: '/admission/follow-ups',
     icon: PhoneForwardedIcon,
     group: 'academic',
     module: 'ADMISSION_CRM',
+    needs: ['ADMISSION'],
     roles: STAFF_ROLES,
   },
   {
@@ -306,12 +315,13 @@ export const NAV_ITEMS: NavItem[] = [
     roles: STAFF_ROLES,
   },
   {
-    // Document templates and ID cards (sprint 1 P8): module CORE (S3), OWNER/ADMIN (P8-E).
+    // Document templates and ID cards (sprint 1 P8), OWNER/ADMIN (P8-E): module DOCUMENTS since
+    // self-serve step 2a (CORE before, S3; SS-2a.1).
     key: 'documents',
     href: '/documents',
     icon: IdCardIcon,
     group: 'academic',
-    module: 'CORE',
+    module: 'DOCUMENTS',
     roles: ['OWNER', 'ADMIN'],
   },
   {
@@ -384,8 +394,11 @@ export const NAV_ITEMS: NavItem[] = [
   },
 ];
 
+/** The item's module and those it needs (SS-2a.6), in that order. */
+const modulesOf = (item: NavItem): ModuleKey[] => [item.module, ...(item.needs ?? [])];
+
 export function canSee(item: NavItem, ctx: Pick<MeContext, 'modules' | 'roles'>): boolean {
-  if (!ctx.modules.includes(item.module)) return false;
+  if (!modulesOf(item).every((m) => ctx.modules.includes(m))) return false;
   return roleAllowed(item, ctx.roles);
 }
 
@@ -396,15 +409,24 @@ export const roleAllowed = (item: NavItem, roles: Role[]): boolean =>
 /**
  * The module the institute has not got that keeps this person from the item, if that is all that
  * does (their role may open it): the page says it is not in the plan (phase 2 item 1, P2-1.5).
+ * The item's own module first, then those it needs.
  */
 export function lockedModule(
   item: NavItem,
   ctx: Pick<MeContext, 'modules' | 'roles'>,
 ): ModuleKey | null {
-  return !ctx.modules.includes(item.module) && roleAllowed(item, ctx.roles) ? item.module : null;
+  if (!roleAllowed(item, ctx.roles)) return null;
+  return modulesOf(item).find((m) => !ctx.modules.includes(m)) ?? null;
 }
 
 export const navItem = (key: NavKey): NavItem => NAV_ITEMS.find((i) => i.key === key)!;
+
+/**
+ * An item's page that needs more modules than the item (SS-2a): the fees area's online payments
+ * (ONLINE_PAYMENTS), exams' marksheets (DOCUMENTS). Hidden and locked as the item is.
+ */
+export const withNeeds = (item: NavItem, needs: ModuleKey[] = []): NavItem =>
+  needs.length === 0 ? item : { ...item, needs: [...(item.needs ?? []), ...needs] };
 
 const isManager = (roles: Role[]): boolean => roles.includes('OWNER') || roles.includes('ADMIN');
 

@@ -12,10 +12,11 @@ import { cn } from '@/lib/utils';
 
 type FeeTab = 'counter' | 'submissions' | 'online' | 'closing' | 'reports' | 'reminders' | 'setup';
 
-const TABS: { key: FeeTab; href: string; managersOnly?: boolean }[] = [
+/** `online`: only with the ONLINE_PAYMENTS module (SS-2a.1). */
+const TABS: { key: FeeTab; href: string; managersOnly?: boolean; online?: true }[] = [
   { key: 'counter', href: '/fees' },
   { key: 'submissions', href: '/fees/submissions' },
-  { key: 'online', href: '/fees/online-payments' },
+  { key: 'online', href: '/fees/online-payments', online: true },
   { key: 'closing', href: '/fees/closing' },
   { key: 'reports', href: '/fees/reports' },
   { key: 'reminders', href: '/fees/reminders', managersOnly: true },
@@ -30,17 +31,18 @@ export function FeesTabs() {
   const t = useTranslations('fees.common.tabs');
   const locale = useLocale() as Locale;
   const pathname = usePathname();
-  const { manages, collects } = useFeeRoles();
+  const { manages, collects, online } = useFeeRoles();
   const { client, session } = useAuth();
   // Online payments waiting for a person (P7b-M): a badge on their tab, refreshed with every fee
   // query (the key starts with 'fees').
   const toCheck = useQuery({
     queryKey: ['fees', 'online', session?.tenant?.id, 'count'],
     queryFn: () => client.api<{ count: number }>('/fees/online-payments/review/count'),
-    enabled: collects,
+    enabled: collects && online,
     staleTime: 60_000,
   });
   const waiting = toCheck.data?.count ?? 0;
+  const tabs = TABS.filter((tab) => (!tab.managersOnly || manages) && (!tab.online || online));
   const current = (href: string) =>
     href === '/fees'
       ? pathname === '/fees' ||
@@ -54,7 +56,7 @@ export function FeesTabs() {
       data-testid="fees-tabs"
     >
       <ul className="flex w-max gap-2 py-1">
-        {TABS.filter((tab) => !tab.managersOnly || manages).map((tab) => (
+        {tabs.map((tab) => (
           <li key={tab.key}>
             <Link
               href={tab.href}

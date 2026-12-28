@@ -120,7 +120,7 @@ export function TodayWork({ context }: { context: MeContext }) {
   const admissions = useQuery({
     queryKey: ['admission-applications', tenantId, 'summary'],
     queryFn: () => client.api<AdmissionApplicationsSummary>('/admission/applications/summary'),
-    enabled: on('CORE'),
+    enabled: on('ADMISSION'),
   });
   const birthdays = useQuery({
     queryKey: ['students-birthdays', tenantId, context.today],

@@ -41,6 +41,8 @@ export function useFeeRoles(): {
   manages: boolean;
   /** May use the counter (OWNER, ADMIN or ACCOUNTANT). */
   collects: boolean;
+  /** The institute has online payments (module ONLINE_PAYMENTS, SS-2a.1): their tabs and pages. */
+  online: boolean;
 } {
   const { data } = useMeContext();
   const roles = data?.roles ?? [];
@@ -52,5 +54,6 @@ export function useFeeRoles(): {
     isAdmin,
     manages: isOwner || isAdmin,
     collects: isOwner || isAdmin || roles.includes('ACCOUNTANT'),
+    online: data?.modules.includes('ONLINE_PAYMENTS') ?? false,
   };
 }
