@@ -1639,4 +1639,43 @@ describe('platform billing', () => {
       ).rejects.toThrow(/PLATFORM_BAD_ACTOR/);
     }
   });
+
+  // SS-3.2, review round 2 of #212: the billing locks each institute, then reads it, which sees a
+  // change committed meanwhile only at READ COMMITTED (MD-31). The API's transactions are READ
+  // COMMITTED and check it; the helper itself also refuses any other level, for the system run
+  // and the button alike. Each try is rolled back, whatever it does.
+  it('the billing refuses a transaction that is not READ COMMITTED, the system run’s and the button’s', async () => {
+    const runs = {
+      system: (tx: TenantTx) => systemIn(tx),
+      button: async (tx: TenantTx) => {
+        await sessionIn(tx);
+        return buttonIn(tx, month(0));
+      },
+    };
+    const at = (
+      level: 'ReadCommitted' | 'RepeatableRead' | 'Serializable',
+      run: keyof typeof runs,
+    ) =>
+      platform.$transaction(
+        async (tx) => {
+          const res = await runs[run](tx as unknown as TenantTx);
+          throw Object.assign(new Error('rolled back on purpose'), { res });
+        },
+        { isolationLevel: level },
+      );
+    for (const level of ['RepeatableRead', 'Serializable'] as const) {
+      for (const run of ['system', 'button'] as const) {
+        await expect(at(level, run), `${run} at ${level}`).rejects.toThrow(
+          /PLATFORM_READ_COMMITTED/,
+        );
+      }
+    }
+    // At READ COMMITTED both run.
+    for (const run of ['system', 'button'] as const) {
+      await expect(at('ReadCommitted', run), run).rejects.toMatchObject({
+        message: 'rolled back on purpose',
+        res: { created: expect.any(Number), skipped: expect.any(Object) },
+      });
+    }
+  });
 });
