@@ -4,7 +4,15 @@ import {
   type PlatformSubscription,
 } from '@jantrik/shared';
 import { describe, expect, it } from 'vitest';
-import { newPlanForm, planFormOf, planFromForm, priceOf } from './plan-form';
+import {
+  listPriceChanges,
+  listPriceInputs,
+  listPricesLoaded,
+  newPlanForm,
+  planFormOf,
+  planFromForm,
+  priceOf,
+} from './plan-form';
 
 // The platform's plan form (self-serve step 2b): what it sends for a plan. The API requires every
 // module's price and the minimum, for a flat plan too, so saving a flat plan never wipes the
@@ -70,5 +78,46 @@ describe('the plan form', () => {
     expect([...invalid]).toEqual(['plan.modulePrices.FEES']);
     expect(priceOf('')).toBe(0);
     expect(priceOf('10000000.01')).toBeNull();
+  });
+});
+
+describe('the list prices on /platform/settings', () => {
+  const loaded = { CORE: 1000, FEES: 0, HIFZ: 250 };
+  const typed = (over: Record<string, string> = {}) => ({
+    CORE: '10',
+    FEES: '0',
+    HIFZ: '2.50',
+    ...over,
+  });
+
+  it('sends only the prices typed differently from those the inputs were loaded with', () => {
+    expect(listPriceChanges(loaded, typed())).toEqual({ changed: {}, invalid: [] });
+    expect(listPriceChanges(loaded, typed({ CORE: '12', HIFZ: '' }))).toEqual({
+      changed: { CORE: 1200, HIFZ: 0 },
+      invalid: [],
+    });
+    expect(listPriceChanges(loaded, typed({ FEES: 'x', HIFZ: '10000000.01' }))).toEqual({
+      changed: {},
+      invalid: ['FEES', 'HIFZ'],
+    });
+  });
+
+  it('never sends a price another admin changed meanwhile', () => {
+    // Admin A loaded FEES at ৳0; admin B then set it to ৳300 (the page's query now says 300).
+    // A changes only CORE: FEES is compared with what A's inputs were loaded with, so it is not
+    // sent, and B's price stays.
+    expect(listPriceChanges(loaded, typed({ CORE: '11' }))).toEqual({
+      changed: { CORE: 1100 },
+      invalid: [],
+    });
+  });
+
+  it('after a save the inputs are the answer’s prices', () => {
+    const answer = [
+      { module: 'CORE' as const, unitPaisa: 1100, updatedAt: null, updatedBy: null },
+      { module: 'FEES' as const, unitPaisa: 30_000, updatedAt: null, updatedBy: null },
+    ];
+    expect(listPricesLoaded(answer)).toEqual({ CORE: 1100, FEES: 30_000 });
+    expect(listPriceInputs(answer)).toEqual({ CORE: '11', FEES: '300' });
   });
 });

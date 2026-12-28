@@ -1,5 +1,6 @@
 import {
   PRICED_MODULES,
+  type PlatformModulePrice,
   type PlatformPlanInput,
   type PlatformSubscription,
   type PricedModule,
@@ -107,4 +108,37 @@ export function planFromForm(form: PlanForm, invalid: Set<string>): PlatformPlan
     yearlyDiscountPercent: form.cycle === 'YEARLY' ? discount : 0,
     dueDays: due,
   };
+}
+
+/** The list prices as loaded into /platform/settings' inputs: paisa by module. */
+export const listPricesLoaded = (
+  prices: readonly PlatformModulePrice[],
+): Partial<Record<PricedModule, number>> =>
+  Object.fromEntries(prices.map((p) => [p.module, p.unitPaisa]));
+
+/** The same prices as the inputs show them (taka). */
+export const listPriceInputs = (
+  prices: readonly PlatformModulePrice[],
+): Partial<Record<PricedModule, string>> =>
+  Object.fromEntries(prices.map((p) => [p.module, paisaToTaka(p.unitPaisa)]));
+
+/**
+ * What a save of the list sends: only the prices typed differently from those the inputs were
+ * loaded with (`loaded`, never the page's latest copy of the list), so a price another admin
+ * changed meanwhile is not sent back as it was (review round 1 of #209). `invalid`: the modules
+ * whose input is not an amount from ৳0 to ৳10,00,000.
+ */
+export function listPriceChanges(
+  loaded: Partial<Record<PricedModule, number>>,
+  typed: Partial<Record<PricedModule, string>>,
+): { changed: Partial<Record<PricedModule, number>>; invalid: PricedModule[] } {
+  const changed: Partial<Record<PricedModule, number>> = {};
+  const invalid: PricedModule[] = [];
+  for (const m of PRICED_MODULES) {
+    if (!(m in loaded)) continue;
+    const paisa = priceOf(typed[m] ?? '');
+    if (paisa === null) invalid.push(m);
+    else if (paisa !== loaded[m]) changed[m] = paisa;
+  }
+  return { changed, invalid };
 }

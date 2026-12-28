@@ -12,7 +12,14 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
-import { paisaToTaka, priceOf, takaToPaisa } from '@/lib/platform/plan-form';
+import {
+  listPriceChanges,
+  listPriceInputs,
+  listPricesLoaded,
+  paisaToTaka,
+  priceOf,
+  takaToPaisa,
+} from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
 
 /**
@@ -64,8 +71,16 @@ function useChangedLine() {
   };
 }
 
-/** Saves a settings change and puts the answer in the page's query. */
-function useSettingsSave<T>(path: string, body: (value: T) => unknown, saved: string) {
+/**
+ * Saves a settings change and puts the answer in the page's query; `saved` resets the form's
+ * inputs from the answer (another admin's change made meanwhile shows then).
+ */
+function useSettingsSave<T>(
+  path: string,
+  body: (value: T) => unknown,
+  message: string,
+  saved?: (next: PlatformSettings) => void,
+) {
   const explain = usePlatformError();
   const queryClient = useQueryClient();
   return useMutation({
@@ -73,7 +88,8 @@ function useSettingsSave<T>(path: string, body: (value: T) => unknown, saved: st
       platformApi<PlatformSettings>(path, { method: 'PUT', json: body(value) }),
     onSuccess: (next) => {
       queryClient.setQueryData(['platform-settings'], next);
-      toast.success(saved);
+      saved?.(next);
+      toast.success(message);
     },
     onError: (e) => toast.error(explain(e)),
   });
@@ -83,14 +99,20 @@ function ModulePrices({ settings }: { settings: PlatformSettings }) {
   const t = useTranslations('platformSettings');
   const tModules = useTranslations('platformInstitutes.modules');
   const changedLine = useChangedLine();
-  const [values, setValues] = useState<Partial<Record<PricedModule, string>>>(() =>
-    Object.fromEntries(settings.modulePrices.map((p) => [p.module, paisaToTaka(p.unitPaisa)])),
-  );
+  // The inputs and the prices they were loaded with: a save sends only what differs from these,
+  // never from the page's latest list (another admin's change would be sent back), and resets
+  // both from the answer (review round 1 of #209).
+  const [values, setValues] = useState(() => listPriceInputs(settings.modulePrices));
+  const [loaded, setLoaded] = useState(() => listPricesLoaded(settings.modulePrices));
   const [invalid, setInvalid] = useState<Set<PricedModule>>(new Set());
   const save = useSettingsSave(
     '/platform/settings/module-prices',
     (prices: Partial<Record<PricedModule, number>>) => ({ prices }),
     t('pricesSaved'),
+    (next) => {
+      setValues(listPriceInputs(next.modulePrices));
+      setLoaded(listPricesLoaded(next.modulePrices));
+    },
   );
   return (
     <SectionCard id="settings-module-prices" title={t('pricesTitle')} hint={t('pricesHint')}>
@@ -99,15 +121,9 @@ function ModulePrices({ settings }: { settings: PlatformSettings }) {
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          const bad = new Set<PricedModule>();
-          const changed: Partial<Record<PricedModule, number>> = {};
-          for (const p of settings.modulePrices) {
-            const paisa = priceOf(values[p.module] ?? '');
-            if (paisa === null) bad.add(p.module);
-            else if (paisa !== p.unitPaisa) changed[p.module] = paisa;
-          }
-          setInvalid(bad);
-          if (bad.size > 0) return;
+          const { changed, invalid: bad } = listPriceChanges(loaded, values);
+          setInvalid(new Set(bad));
+          if (bad.length > 0) return;
           // Only the prices that changed are sent (and audited).
           if (Object.keys(changed).length === 0) toast.info(t('noChanges'));
           else save.mutate(changed);
@@ -171,6 +187,7 @@ function MonthlyMinimum({ settings }: { settings: PlatformSettings }) {
     '/platform/settings/monthly-minimum',
     (paisa: number) => ({ monthlyMinimumPaisa: paisa }),
     t('minimumSaved'),
+    (next) => setValue(paisaToTaka(next.monthlyMinimumPaisa)),
   );
   return (
     <SectionCard id="settings-minimum" title={t('minimumTitle')} hint={t('minimumHint')}>
