@@ -176,6 +176,17 @@ describe('platform billing', () => {
       packageSeenAt: pkg.updatedAt,
       ...p,
     });
+  /** Waits until another backend waits for `pid` (a lock it holds). */
+  const untilBlocking = async (pid: number) => {
+    for (let i = 0; ; i++) {
+      const [w] = await owner.$queryRaw<{ waiting: boolean }[]>`
+        SELECT EXISTS (SELECT 1 FROM pg_stat_activity a
+                        WHERE ${pid}::int = ANY (pg_blocking_pids(a.pid))) AS waiting`;
+      if (w!.waiting) return;
+      if (i > 200) throw new Error(`nothing ever waited for backend ${pid}`);
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
   /** A line as the PACKAGE tests compare it. */
   const packageLine = (l: {
     kind: string;
@@ -1006,6 +1017,46 @@ describe('platform billing', () => {
     ]);
     const bands = await withTenant(app, t.id, (tx) => tx.tenantPackageBand.findMany());
     expect(bands.map((b) => [b.upToStudents, b.pricePaisa])).toEqual([[null, 9900]]);
+  });
+
+  it('a package saved while the run waits for the institute is billed whole: B’s name, modules and band', async () => {
+    // A: ATTENDANCE inside, ৳10. B: FEES inside, ৳50. Both on, one student. The save of A → B
+    // holds the institute while the run reaches it; the run waits, then must bill B alone
+    // (PACKAGE B ৳50 + ATTENDANCE outside it). A's name and modules read before the wait with B's
+    // band would give PACKAGE "A" ৳50 + FEES.
+    const a = await listPackage({
+      nameEn: `A ${randomUUID().slice(0, 6)}`,
+      modules: ['ATTENDANCE'],
+      bands: [{ upToStudents: null, pricePaisa: 1000 }],
+    });
+    const b = await listPackage({
+      nameEn: `B ${randomUUID().slice(0, 6)}`,
+      modules: ['FEES'],
+      bands: [{ upToStudents: null, pricePaisa: 5000 }],
+    });
+    const t = await school({ modules: ['ATTENDANCE', 'FEES'], students: 1 });
+    await onPackage(t.id, a);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let inSave!: (pid: number) => void;
+    const savePid = new Promise<number>((r) => (inSave = r));
+    const save = asPlatform(async (tx) => {
+      await planIn(tx, t.id, { pricing: 'PACKAGE', packageId: b.id, packageSeenAt: b.updatedAt });
+      const [me] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      inSave(me!.pid);
+      await gate;
+    });
+    const pid = await savePid;
+    const run = generate(month(-2));
+    await untilBlocking(pid);
+    release();
+    await save;
+    await run;
+    const [inv] = await invoicesOf(t.id);
+    expect(inv!.lines.map(packageLine)).toEqual([
+      ['PACKAGE', b.nameEn, [0, null], 1, 5000, 1, 5000],
+      ['ATTENDANCE', 1, 500, 1, 500],
+    ]);
   });
 
   it('the plan’s package: needed for PACKAGE, on sale and as seen when new; audited with the copy', async () => {
