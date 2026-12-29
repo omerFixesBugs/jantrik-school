@@ -7,7 +7,12 @@ import {
 import { Reflector } from '@nestjs/core';
 import { from, lastValueFrom, type Observable } from 'rxjs';
 import type { Request } from 'express';
-import { ALLOWED_WHEN_READ_ONLY, OWN_TRANSACTION, USER_SCOPED } from '../common/decorators.js';
+import {
+  ALLOWED_WHEN_READ_ONLY,
+  ALLOWED_WHEN_TRIAL_LAPSED,
+  OWN_TRANSACTION,
+  USER_SCOPED,
+} from '../common/decorators.js';
 import { RequestContext } from '../common/request-context.js';
 import { RequestTransaction } from './request-transaction.service.js';
 
@@ -39,6 +44,8 @@ export class TenantContextInterceptor implements NestInterceptor {
       write: !['GET', 'HEAD', 'OPTIONS'].includes(method),
       allowedWhenReadOnly:
         this.reflector.getAllAndOverride<boolean>(ALLOWED_WHEN_READ_ONLY, targets) === true,
+      allowedWhenTrialLapsed:
+        this.reflector.getAllAndOverride<boolean>(ALLOWED_WHEN_TRIAL_LAPSED, targets) === true,
     });
     if (this.reflector.getAllAndOverride<boolean>(OWN_TRANSACTION, targets)) return next.handle();
     const userScoped = this.reflector.getAllAndOverride<boolean>(USER_SCOPED, targets);

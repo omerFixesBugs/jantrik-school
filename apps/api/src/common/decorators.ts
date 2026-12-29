@@ -60,6 +60,15 @@ export const ALLOWED_WHEN_READ_ONLY = 'jantrik:allowedWhenReadOnly';
  */
 export const AllowedWhenReadOnly = () => SetMetadata(ALLOWED_WHEN_READ_ONLY, true);
 
+export const ALLOWED_WHEN_TRIAL_LAPSED = 'jantrik:allowedWhenTrialLapsed';
+/**
+ * A write the owners of an institute made read-only by its lapsed trial may still make: choosing
+ * its plan (PUT /billing/subscription, self-serve step 5a, SS-5a.11). Only while the institute's
+ * open exit is TRIAL_LAPSED: read-only for any other exit (an admin's, UNPAID) refuses it as every
+ * other write. The database re-checks the rest itself.
+ */
+export const AllowedWhenTrialLapsed = () => SetMetadata(ALLOWED_WHEN_TRIAL_LAPSED, true);
+
 export const PLATFORM = 'jantrik:platform';
 
 /**

@@ -125,8 +125,10 @@ export class RequestTransaction {
  * A read-only institute (ARCHIVED: its exit's access has ended, docs/exit.md → Read-only) is open
  * to its owners only, and only to read: a write answers 403 INSTITUTE_READ_ONLY unless its route
  * is `@AllowedWhenReadOnly()` (the export, the person's own password, and opening a support ticket
- * or replying to one, P2-7b.7). This is the one place every institute request passes, the upload
- * routes included (RequestTransaction.run).
+ * or replying to one, P2-7b.7), or is `@AllowedWhenTrialLapsed()` (choosing the plan) while the
+ * open exit is the lapsed trial's (self-serve step 5a, SS-5a.11; the exit is read only then). This
+ * is the one place every institute request passes, the upload routes included
+ * (RequestTransaction.run).
  */
 async function assertTenantAccess(tx: TenantTx, access: RequestAccess): Promise<void> {
   const [row] = await tx.$queryRaw<{ status: string; member: boolean; owner: boolean }[]>`
@@ -141,6 +143,11 @@ async function assertTenantAccess(tx: TenantTx, access: RequestAccess): Promise<
   if (row?.member && ['ACTIVE', 'TRIAL'].includes(row.status)) return;
   if (row?.status === 'ARCHIVED' && row.owner) {
     if (!access.write || access.allowedWhenReadOnly) return;
+    if (access.allowedWhenTrialLapsed) {
+      const [exit] = await tx.$queryRaw<{ kind: string }[]>`
+        SELECT kind FROM public.auth_my_institute_exit()`;
+      if (exit?.kind === 'TRIAL_LAPSED') return;
+    }
     throw apiError(
       403,
       INSTITUTE_READ_ONLY,

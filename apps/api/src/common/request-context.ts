@@ -57,6 +57,11 @@ export interface RequestAccess {
    * support ticket (POST /support/tickets, POST /support/tickets/:id/messages; docs/exit.md).
    */
   allowedWhenReadOnly: boolean;
+  /**
+   * `@AllowedWhenTrialLapsed()`: choosing the plan (PUT /billing/subscription), while the
+   * read-only comes from a lapsed trial only (self-serve step 5a, SS-5a.11).
+   */
+  allowedWhenTrialLapsed: boolean;
 }
 
 /**
@@ -102,7 +107,7 @@ export class RequestContext {
   /** What the request does (TenantContextInterceptor); unset counts as a write. */
   get access(): RequestAccess {
     const access = this.cls.isActive() ? this.cls.get('access') : undefined;
-    return access ?? { write: true, allowedWhenReadOnly: false };
+    return access ?? { write: true, allowedWhenReadOnly: false, allowedWhenTrialLapsed: false };
   }
 
   setAccess(access: RequestAccess): void {
