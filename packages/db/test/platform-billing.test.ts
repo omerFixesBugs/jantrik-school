@@ -1441,8 +1441,10 @@ describe('platform billing', () => {
       const xMonth = () => tx.$queryRaw<{ id: string; status: string }[]>`
         SELECT id, status FROM platform_list_invoices(${x.id}::uuid, NULL, NULL, ${thisMonth}::date,
           0, 10)`;
-      // 1. The admin issues X's month, then voids it.
-      await buttonIn(tx, thisMonth);
+      // 1. The system run issues X's month (the button is step 3's alone: it locks every
+      // institute with a plan till the rollback, the review of #215, round 3, SF4); the admin
+      // voids it.
+      await systemIn(tx);
       const [issued] = await xMonth();
       const before = await systemIn(tx); // every due institute's month is invoiced now
       await tx.$executeRaw`SELECT platform_void_invoice(${issued!.id}::uuid, 'waived this month',
@@ -1960,8 +1962,11 @@ describe('platform billing', () => {
       await asAdmin();
       await planIn(tx, x.id, { billingStartsOn: m0, fees: 5000 }); // CORE alone on
       await movedTo(`${m0.slice(0, 8)}01 05:00:00+06`);
+      // m0 by the system's run (self-serve institutes only): the button, which locks every
+      // institute with a plan till the rollback, is m1's alone, at the end (the review of #215,
+      // round 3, SF4).
+      await systemRunIn(tx, m0);
       await asAdmin();
-      await buttonIn(tx, m0);
       await tx.$queryRaw`SELECT platform_set_module(${x.id}::uuid, 'FEES', true, NULL)`;
       await movedTo(day(10));
       await asAdmin();
@@ -2138,13 +2143,15 @@ describe('platform billing', () => {
         await feesIn(tx, t.id, false, dayOf(m0, 20));
       }
       for (const t of [none, part]) await studentsIn(tx, t.id, true);
+      const sweep = await systemRunIn(tx, null); // part: final
+      const monthRun = await systemRunIn(tx, m0); // none and zero: final
+      // none and zero: m1, with m0's catch-up; part: its first part month, at ৳0, final.
+      await systemRunIn(tx, m1);
+      const again = await systemRunIn(tx, m1);
+      // The button last: it locks every institute with a plan till the rollback (the review of
+      // #215, round 3, SF4).
       await asAdminIn(tx);
       const button = await buttonIn(tx, m0); // none and zero: final
-      const sweep = await systemRunIn(tx, null); // part: final
-      const monthRun = await systemRunIn(tx, m0);
-      await asAdminIn(tx);
-      await buttonIn(tx, m1); // none and zero: m1, with m0's catch-up; part: not started
-      const again = await buttonIn(tx, m1);
       return {
         button,
         sweep,
@@ -2158,7 +2165,7 @@ describe('platform billing', () => {
     expect(seen.button.skipped['exists']).toBeGreaterThanOrEqual(2);
     expect(seen.sweep.skipped['exists']).toBeGreaterThanOrEqual(1);
     expect(seen.monthRun.skipped['exists']).toBeGreaterThanOrEqual(2);
-    expect(seen.again.skipped['exists']).toBeGreaterThanOrEqual(2);
+    expect(seen.again.skipped['exists']).toBeGreaterThanOrEqual(3);
     // m0's FEES days (11) on m1's invoice, priced at m0's own count, once (the review of #215,
     // round 2, MF1): zero's 2 students; none had no student active, so its catch-up (at 0) is
     // nothing, though marked billed all the same (the count at a run is the open item before
@@ -2247,12 +2254,14 @@ describe('platform billing', () => {
       await asAdminIn(tx);
       await buttonIn(tx, m0);
       const reissued = await billedOf(tx, t.id);
-      // Final: neither the month's run nor the button bills it again.
+      // Final: neither the month's run nor the button bills it again. m1 by the system's run:
+      // the button, which locks every institute with a plan, again only at the end (the review
+      // of #215, round 3, SF4).
       await systemRunIn(tx, m0);
+      await systemRunIn(tx, m1); // m1: ৳0 of its own, and m0's catch-up
       await asAdminIn(tx);
-      await buttonIn(tx, m0);
-      await buttonIn(tx, m1); // m1: ৳0 of its own, and m0's catch-up
-      return { issued, reissued, after: await billedOf(tx, t.id) };
+      const final = await buttonIn(tx, m0);
+      return { issued, reissued, final, after: await billedOf(tx, t.id) };
     });
     expect(seen.issued).toEqual({
       ledger: [
@@ -2261,6 +2270,7 @@ describe('platform billing', () => {
       ],
       invoices: [[m0, feesByDays(ma, 11), ['CATCH_UP']]],
     });
+    expect(seen.final.skipped['exists']).toBeGreaterThanOrEqual(1);
     // Billed again at ৳0: no invoice, the row at ৳0 (its catch-up not billed yet).
     expect(seen.reissued).toEqual({
       ledger: [
@@ -2301,11 +2311,12 @@ describe('platform billing', () => {
         await feesIn(tx, t.id, false, dayOf(m0, 20));
         await plan(t.id, 'YEARLY');
       }
-      await asAdminIn(tx);
-      const over = await buttonIn(tx, m0); // both: `exists`
+      // The system's runs (self-serve institutes only), not the button, which locks every
+      // institute with a plan till the rollback (the review of #215, round 3, SF4). It checks
+      // `exists` before `voided`, as the button has no `voided`.
+      const over = await systemRunIn(tx, m0); // both: `exists`
       const afterOver = [await billedOf(tx, voided.id), await billedOf(tx, free.id)];
-      await asAdminIn(tx);
-      await buttonIn(tx, m1); // the year from m1
+      await systemRunIn(tx, m1); // the year from m1
       return {
         over,
         afterOver,
