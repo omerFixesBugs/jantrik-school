@@ -1203,8 +1203,9 @@ describe('schema safety net', () => {
   // The security review of #215: the billing ledger (tenant_billing_periods: each monthly period's
   // baseline, its paid setting and count, set once; its invoice or reason at ৳0; its catch-up
   // mark) is written by generate_invoices alone; jantrik_platform may update its invoice (a
-  // voided month billed again), its catch-up mark and, for SF4's exception, the baseline; never
-  // its reason, institute or period's end, and nobody deletes a row.
+  // voided month billed again), its reason (one billed again at ৳0: the review of #215, round 2,
+  // N3), its catch-up mark and, for SF4's exception, the baseline; never its institute or period's
+  // end, and nobody deletes a row.
   it('only the definers write the setting history and the billing ledger; nobody changes the history', async () => {
     const rows = await app.$queryRaw<{ col: string; updaters: string[] }[]>`
       SELECT c.tbl || '.' || c.col AS col,
@@ -1235,7 +1236,7 @@ describe('schema safety net', () => {
       { col: 'tenant_billing_periods.active_students', updaters: platformOnly },
       { col: 'tenant_billing_periods.caught_up_by', updaters: platformOnly },
       { col: 'tenant_billing_periods.created_at', updaters: [] },
-      { col: 'tenant_billing_periods.free_reason', updaters: [] },
+      { col: 'tenant_billing_periods.free_reason', updaters: platformOnly },
       { col: 'tenant_billing_periods.id', updaters: [] },
       { col: 'tenant_billing_periods.invoice_id', updaters: platformOnly },
       { col: 'tenant_billing_periods.period_end', updaters: [] },

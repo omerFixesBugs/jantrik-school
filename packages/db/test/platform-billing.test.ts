@@ -2225,6 +2225,60 @@ describe('platform billing', () => {
     expect(seen.dropped.invoices).toEqual([[m1, 2000, ['MODULE']]]);
   });
 
+  // The review of #215, round 2 (N3): a month whose own setting is ৳0 is invoiced when it carries
+  // an earlier month's catch-up. Voided, its baseline comes to ৳0 again at the button (the catch-up
+  // stays billed by the voided invoice: SS-5a.14's "a void never resets it"), so no invoice is
+  // issued: its row becomes a ৳0 row (final), and its own catch-up is still billed, once.
+  it('charging by days: a voided month billed again at ৳0 becomes a ৳0 month, final, and its own catch-up is still billed once (the review of #215, round 2, N3)', async () => {
+    const [ma, m0, m1] = [month(-3), month(-2), month(-1)];
+    const t = await subscriber({ students: 2 });
+    const seen = await rolledBack(owner, async (tx) => {
+      await asAdminIn(tx);
+      await planIn(tx, t.id, { billingStartsOn: ma, core: 0, attendance: 0, fees: 5000 });
+      await movedIn(tx, t.id, `${ma.slice(0, 8)}01 05:00:00+06`);
+      await systemRunIn(tx, ma); // ma at ৳0
+      await feesIn(tx, t.id, true, dayOf(ma, 10));
+      await feesIn(tx, t.id, false, dayOf(ma, 20));
+      await systemRunIn(tx, m0); // m0: ৳0 of its own, and ma's catch-up
+      const issued = await billedOf(tx, t.id);
+      await feesIn(tx, t.id, true, dayOf(m0, 5));
+      await feesIn(tx, t.id, false, dayOf(m0, 15));
+      await voidIn(tx, t.id, m0);
+      await asAdminIn(tx);
+      await buttonIn(tx, m0);
+      const reissued = await billedOf(tx, t.id);
+      // Final: neither the month's run nor the button bills it again.
+      await systemRunIn(tx, m0);
+      await asAdminIn(tx);
+      await buttonIn(tx, m0);
+      await buttonIn(tx, m1); // m1: ৳0 of its own, and m0's catch-up
+      return { issued, reissued, after: await billedOf(tx, t.id) };
+    });
+    expect(seen.issued).toEqual({
+      ledger: [
+        [ma, 'SETTING_FREE', m0, null, null],
+        [m0, null, null, m0, 'ISSUED'],
+      ],
+      invoices: [[m0, feesByDays(ma, 11), ['CATCH_UP']]],
+    });
+    // Billed again at ৳0: no invoice, the row at ৳0 (its catch-up not billed yet).
+    expect(seen.reissued).toEqual({
+      ledger: [
+        [ma, 'SETTING_FREE', m0, null, null],
+        [m0, 'SETTING_FREE', null, null, null],
+      ],
+      invoices: [],
+    });
+    expect(seen.after).toEqual({
+      ledger: [
+        [ma, 'SETTING_FREE', m0, null, null],
+        [m0, 'SETTING_FREE', m1, null, null],
+        [m1, null, null, m1, 'ISSUED'],
+      ],
+      invoices: [[m1, feesByDays(m0, 11), ['CATCH_UP']]],
+    });
+  });
+
   it('charging by days: a yearly invoice never covers a month the ledger holds (voided or at ৳0); a year after it carries the ended months’ catch-up', async () => {
     const [m0, m1] = [month(-2), month(-1)];
     // voided: m0's invoice voided; free: m0 at ৳0 by its setting (CORE at ৳0 then; a month at ৳0
