@@ -2103,6 +2103,71 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(seen.caughtUp).toEqual({ [m0]: m1 });
   }, 60_000);
 
+  it('a period’s baseline is set once: a part month at ৳0 for want of students, caught up, then billed after a downgrade is billed at its stored setting; nothing missed, nothing twice (the security review of #215, scan 4)', async () => {
+    const t = await school({ status: 'ACTIVE', students: S });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const previous = plus(monthStart(today), -1);
+      const startsOn = plus(monthStart(previous), 15);
+      await listIn(tx, { prices: { CORE: 1000 } });
+      await billedFromIn(tx, t, startsOn, { CORE: 1000, FEES: 5000, EXAMS: 8000 });
+      await chooseAt(tx, t, at(plus(startsOn, -1), '13:00'), { modules: ['FEES'] });
+      const students = async (status: 'ACTIVE' | 'INACTIVE') => {
+        await asOwnerRole(tx, t.id);
+        await tx.$executeRaw`
+          UPDATE students SET status = ${status}::student_status WHERE tenant_id = ${t.id}::uuid`;
+      };
+      await students('INACTIVE');
+      await firstInvoicesIn(tx); // the part month at ৳0, for want of students: CORE and FEES
+      // EXAMS on for 4 days of the part month.
+      await chooseAt(tx, t, at(plus(startsOn, 4)), { modules: ['FEES', 'EXAMS'] });
+      await chooseAt(tx, t, at(plus(startsOn, 7)), { modules: ['FEES'] });
+      await students('ACTIVE');
+      await runFor(tx, monthStart(today)); // this month, with the part month's catch-up
+      await subscribeIn(tx, t, { modules: [] }); // the owner's downgrade
+      await firstInvoicesIn(tx); // the part month billed after all, at its stored setting
+      return { today, previous, startsOn, ...(await billedIn(tx, t)) };
+    });
+    const thisMonth = monthStart(seen.today);
+    const n = daysOf(seen.previous);
+    const days = n - 15;
+    expect(
+      seen.invoices.map((i) => [
+        i.period_start,
+        i.total_paisa,
+        i.lines.map((l) => [l.kind, l.module_key, l.amount_paisa]),
+      ]),
+    ).toEqual([
+      [
+        seen.startsOn,
+        byDaysOf(S * 1000, days, n) + byDaysOf(S * 5000, days, n),
+        [
+          ['MODULE', 'CORE', byDaysOf(S * 1000, days, n)],
+          ['MODULE', 'FEES', byDaysOf(S * 5000, days, n)],
+        ],
+      ],
+      [
+        thisMonth,
+        S * 6000 + byDaysOf(S * 8000, 4, n),
+        [
+          ['MODULE', 'CORE', S * 1000],
+          ['MODULE', 'FEES', S * 5000],
+          ['CATCH_UP', null, byDaysOf(S * 8000, 4, n)],
+        ],
+      ],
+    ]);
+    expect(linesOf(seen.catchUps)).toEqual([
+      [
+        thisMonth,
+        plus(seen.startsOn, 4),
+        plus(seen.startsOn, 7),
+        S * 8000,
+        byDaysOf(S * 8000, 4, n),
+      ],
+    ]);
+    expect(seen.caughtUp).toEqual({ [seen.startsOn]: thisMonth, [thisMonth]: null });
+  }, 60_000);
+
   it('no day before billing starts: not before the first invoice’s billing start, nor a trial’s setting on the day its owner subscribed', async () => {
     // first: a dearer setting before its billing start; then FEES from the 6th day of billing.
     const first = await school({ status: 'ACTIVE', students: S });

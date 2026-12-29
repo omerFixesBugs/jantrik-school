@@ -2223,6 +2223,101 @@ describe('platform billing', () => {
     }
   });
 
+  // The security review of #215, scan 4: a year's invoice settles the ledger's months inside it
+  // (no catch-up of their own: the month is billed once, by the year); a month whose catch-up was
+  // billed on a live invoice, against its own baseline, cannot be billed by a year.
+  it('charging by days: a month free for want of students, later billed by a year, is billed once; a month caught up on a live invoice is not billed by a year', async () => {
+    const [mA, m0] = [month(-2), month(-1)];
+    const day = (k: number) => `${m0.slice(0, 8)}${String(k).padStart(2, '0')} 12:00:00+06`;
+    // linked: m0 at ৳0, then billed by a year; caught: m0 at ৳0, its catch-up on a live invoice.
+    const linked = await subscriber({ students: 2 });
+    const caught = await subscriber({ students: 2 });
+    const seen = await rolledBack(owner, async (tx) => {
+      const movedTo = (tenantId: string, moment: string) =>
+        ownRows(
+          tx,
+          tenantId,
+          () => tx.$executeRaw`
+            UPDATE tenant_billing_settings SET effective_at = ${moment}::timestamptz
+            WHERE tenant_id = ${tenantId}::uuid
+              AND effective_at = (SELECT max(effective_at) FROM tenant_billing_settings
+                                  WHERE tenant_id = ${tenantId}::uuid)`,
+        );
+      const asAdmin = async () => {
+        await asPlatformRole(tx);
+        await sessionIn(tx);
+      };
+      const plan = async (tenantId: string, cycle: 'MONTHLY' | 'YEARLY') => {
+        await asAdmin();
+        await planIn(tx, tenantId, { billingStartsOn: mA, attendance: 0, fees: 5000, cycle });
+      };
+      const voidOf = async (tenantId: string, m: string) => {
+        await asAdmin();
+        const [{ id }] = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM platform_list_invoices(${tenantId}::uuid, NULL, NULL, ${m}::date, 0, 10)`;
+        await tx.$executeRaw`SELECT platform_void_invoice(${id}::uuid, 'issued by mistake', NULL)`;
+      };
+      for (const t of [linked, caught]) {
+        await plan(t.id, 'MONTHLY');
+        await movedTo(t.id, `${mA.slice(0, 8)}01 05:00:00+06`);
+      }
+      await systemRunIn(tx, mA); // both: mA's invoice, CORE
+      for (const t of [linked, caught]) await studentsIn(tx, t.id, false);
+      await systemRunIn(tx, m0); // both: m0 at ৳0, for want of students
+      for (const t of [linked, caught]) {
+        await asAdmin();
+        await tx.$queryRaw`SELECT platform_set_module(${t.id}::uuid, 'FEES', true, NULL)`;
+        await movedTo(t.id, day(10));
+        await asAdmin();
+        await tx.$queryRaw`SELECT platform_set_module(${t.id}::uuid, 'FEES', false, NULL)`;
+        await movedTo(t.id, day(20));
+        await studentsIn(tx, t.id, true);
+      }
+      // caught: its mA invoice voided and billed again, carrying m0's catch-up (FEES, 11 days).
+      await voidOf(caught.id, mA);
+      await asAdmin();
+      await buttonIn(tx, mA);
+      for (const t of [linked, caught]) await plan(t.id, 'YEARLY');
+      await asAdmin();
+      const year = await buttonIn(tx, m0); // linked: the year from m0; caught: `exists`
+      // linked: its mA invoice voided and billed again, monthly: m0 is not caught up again.
+      await voidOf(linked.id, mA);
+      await plan(linked.id, 'MONTHLY');
+      await asAdmin();
+      await buttonIn(tx, mA);
+      const out: Record<string, unknown> = {};
+      for (const [name, t] of Object.entries({ linked, caught })) {
+        await asAdmin();
+        const invoices = await liveIn(tx, t.id);
+        out[name] = { ledger: await ledgerIn(tx, t.id), invoices };
+      }
+      return { year, ...out } as {
+        year: { skipped: Record<string, number> };
+        linked: { ledger: unknown[]; invoices: unknown[] };
+        caught: { ledger: unknown[]; invoices: unknown[] };
+      };
+    });
+    const n = new Date(Date.UTC(Number(m0.slice(0, 4)), Number(m0.slice(5, 7)), 0)).getUTCDate();
+    const catchUp = Math.floor((2 * 2 * 5000 * 11 + n) / (2 * n)); // FEES for 2, 11 days
+    expect(seen.year.skipped['exists']).toBeGreaterThanOrEqual(1); // caught
+    // linked: m0 billed by the year (CORE for 2, twelve months), its own invoice and mark; mA's
+    // invoice billed again with no catch-up of m0's FEES days: billed once, by the year.
+    expect(seen.linked.ledger).toEqual([
+      [mA, null, m0, mA, 'ISSUED'],
+      [m0, null, m0, m0, 'ISSUED'],
+    ]);
+    expect(seen.linked.invoices).toEqual([
+      [mA, 2000, ['MODULE']],
+      [m0, 24_000, ['MODULE']],
+    ]);
+    // caught: m0's FEES days on mA's second invoice; m0 itself still at ৳0, the year refused.
+    expect(seen.caught.ledger).toEqual([
+      [mA, null, null, mA, 'ISSUED'],
+      [m0, 'NO_STUDENTS', mA, null, null],
+    ]);
+    expect(seen.caught.invoices).toEqual([[mA, 2000 + catchUp, ['MODULE', 'CATCH_UP']]]);
+  });
+
   // SS-3.2, review round 2 of #212: the billing locks each institute, then reads it, which sees a
   // change committed meanwhile only at READ COMMITTED (MD-31). The API's transactions are READ
   // COMMITTED and check it; the helper itself also refuses any other level, for the system run
