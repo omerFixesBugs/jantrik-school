@@ -75,7 +75,7 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 | –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                                       | B (merged)                                                                    | nothing                                             | done         |
 | 2    | Module keys and prices (part 4a, backlog S3)                                | 2a merged (#208, 28 Dec 2026); 2b merged (#209, 28 Dec 2026); 2c merged (#211, 28 Dec 2026) | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
 | 3    | System actor (shared, below)                                                | Merged (#212, 28 Dec 2026)                                                                  | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
-| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a built (the lapse, below; Tier C draft); 4b (reminders, `trial_set_modules`) after it     | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
+| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a: #213, Tier C draft; building 4b (reminders, `trial_set_modules`; below)                 | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
 | 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | Not built                                                                                   | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
 | 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                                                   | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
 | 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                   | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
@@ -585,6 +585,170 @@ institute, and the tests make their own.
   database client never reads the new columns. No exit without a requester exists until the new
   release's job runs. The two functions dropped and made again (the list, the owners' exit
   reader) are made again in the same migration, right after the drop. No deploy.md paragraph.
+
+### Part 3 as built: reminders and switching modules (4b)
+
+**Tier C draft (the owner merges), stacked on 4a (#213).** The reminders (the owners' dashboard
+card, and the SMS 7, 3 and 1 days before the end and on the last day) and `trial_set_modules` with
+its switches on `/plan`. Every rule holds **only for self-serve institutes** (SS-15). Until step 6
+none exists, so nothing changes for any institute, and the tests make their own. Platform-created
+institutes keep today's trial banner and "Request a trial". Not here: sign-up (step 6, which sets
+the trial's `sms_daily_cap`), `/billing`, subscribing, paying and lifting (step 5).
+
+- **Database:** two migrations. `platform_sms_purpose` + `TRIAL_REMINDER`, alone (a new enum value
+  cannot be used in the transaction that adds it); then the claim table
+  `platform_trial_reminders`, `platform_system_trial_reminders()`, `trial_set_modules(modules)` and
+  the grants and policies they need.
+- **API:** the reminders in the daily trial job; `PUT /plan/modules` (OWNER); `GET /plan/trial`
+  gains `selfServe`.
+- **Web:** the dashboard card (the trial banner, for owners only, "Choose your plan"); the switches
+  on `/plan`, with a confirm before one is switched off; the platform audit's new cause. bn and en.
+
+**Decisions** (the owner asleep on 28–29 Dec 2026: the safest default each, as asked):
+
+- **SS-4b.1 Which days.** Default: days left is `trial_ends_on` minus the institute's own today
+  (its time zone, as the lapse counts it). A reminder goes when it is 7, 3, 1 or 0 (the last day),
+  to a self-serve institute in TRIAL with no open exit (an admin's exit means it is leaving: no
+  "choose your plan"). A missed run sends nothing for its day; the next due day still sends.
+  - Default, owner to confirm: **no catch-up SMS** (a run on day 6 after a missed day 7 sends
+    nothing).
+- **SS-4b.2 The SMS.** Default: a platform SMS, Jantrik's own like login codes: `SmsService` (the
+  `sms` queue), logged in `platform_sms_logs` with the new purpose `TRIAL_REMINDER`.
+  - **To** every ACTIVE OWNER, at the phone their staff profile holds (the number the platform's
+    institute page shows; the platform role reads no `users` row). An owner without one gets none.
+  - **Not the institute's:** not in its `sms_logs`, and **not counted against its
+    `sms_daily_cap`**. Jantrik pays, as for login codes. The platform's usage page counts it with
+    the login codes ("Login codes and trial reminders").
+  - **The text:** `trialReminderSmsText` in `packages/shared`, in bn or en by the institute's
+    `default_locale` (bn otherwise). It is the institute's language because the platform role
+    reads no person's. bn: "জান্ত্রিক: ফ্রি ট্রায়াল আর ৩ দিন বাকি। প্ল্যান বেছে নিন: <link>", and on
+    the last day "জান্ত্রিক: ফ্রি ট্রায়ালের আজই শেষ দিন। …". en: "Jantrik: 3 days left in your free
+    trial. Choose your plan: <link>". The count is in Bangla digits in bn (`formatCount`, as every
+    SMS's counts); the link stays ASCII.
+  - **Short:** the institute's name goes in only if it adds no segment. The link is
+    `WEB_PUBLIC_URL` + `/plan` when that line is set (the existing line; no new one), else none.
+    Without a link both languages fit one segment. With a link, en still fits one; bn is two (a
+    Bangla SMS holds 70 characters, and the link alone is about 30).
+- **SS-4b.3 At most once a day, across retries and instances.** Default: a claim row per
+  institute, `trial_ends_on` and days left (`platform_trial_reminders`), made before any SMS.
+  `platform_system_trial_reminders()` inserts each due institute's row with
+  `ON CONFLICT DO NOTHING` and returns only the rows it inserted, each with its owners' phones. The
+  job sends only those, after the claims' commit.
+  - **Why this shape:** it is the smallest that claims before sending. A second run, a retry or a
+    stalled job's re-run (SS-4a.5) finds the rows and sends nothing. A second instance's insert
+    waits for the first's uncommitted row, then does nothing: READ COMMITTED, checked
+    (`PLATFORM_READ_COMMITTED` otherwise). Columns on `platform_sms_logs` would not do: the SMS
+    worker writes its rows after the send, one per phone, so they cannot claim the day first.
+  - **A moved `trial_ends_on`** (an admin extends the trial) is a new key, so the new date's
+    reminders go, the same day too if one is due.
+  - Default, owner to confirm: **a claimed send that then fails is not retried that day**:
+    missing one SMS is safer than sending two. The claim stays when an SMS cannot be queued (a
+    failure the job counts; its retry claims nothing new). A reminder is sent in one attempt: a
+    gateway error logs it FAILED in `platform_sms_logs`. Login codes keep their three attempts.
+  - **The table:** Jantrik's own, with `institute_id` like `tenant_exits` (no `tenant_id`, no
+    RLS). Only `jantrik_platform` has rights: SELECT and INSERT. Nothing updates or deletes a row.
+    No foreign key: its check would lock each institute's row (`FOR KEY SHARE`) while the claims
+    are made. The function inserts only institutes it has just read, and an institute's row is
+    never deleted (the purge keeps a tombstone). Exit class `JANTRIK`: kept, never exported.
+  - **The function:** no parameters and no session; a definer owned by `jantrik_platform`, EXECUTE
+    for `jantrik_platform_app` only (granted before `OWNER TO`), `search_path` pinned; in
+    `SYSTEM_PLATFORM`. It locks no institute, only its own new rows. So it cannot deadlock with the
+    lapse, the billing run or a plan save. A plan saved meanwhile can at worst remind of the old
+    date once. No audit row: it runs daily, the rows are the record, and the job's log line has
+    the counts.
+- **SS-4b.4 In the job.** Default: `PlatformTrialsService.run` sends the reminders after the lapse
+  and the moves: `PlatformSystemService.trialReminders()` (its own transaction, as the lapse's),
+  then one `SmsService.send` per owner.
+  - **Failures:** a failed claim counts one failure (nothing was claimed, so the retry claims and
+    sends). Each SMS that cannot be queued counts one. Any failure fails the job after the run, so
+    BullMQ retries it (`TRIAL_DAILY_JOB_OPTS`); the claims make the retry safe.
+  - **Nothing stops the rest:** one institute's failure stops none of the others. A failed lapse
+    no longer stops the reminders either: it is counted, and the job still fails for its retry.
+  - **The log line** carries counts only: lapsed, re-driven, read-only, institutes reminded, SMS
+    queued, failures.
+- **SS-4b.5 The dashboard card.** Default: the existing trial banner, so there is never a second
+  one. For a self-serve trial it shows **to owners only**; admins of a platform-made institute
+  keep seeing it, as today. It reads "Free trial: N days left" with "Choose your plan", every day
+  of the trial, the count through `formatCount`. `GET /plan/trial` gains `selfServe`
+  (`tenants.origin`, which the app's role reads).
+  - Default: `/billing` does not exist yet, so "Choose your plan" opens `/plan` until step 5 builds
+    `/billing`.
+- **SS-4b.6 `trial_set_modules(modules)`.** Default: a definer, EXECUTE for `jantrik_app` only
+  (REVOKE and GRANT before `OWNER TO`), `search_path` pinned. It is scoped by
+  `(SELECT app_current_tenant_id())` and `(SELECT app_current_user_id())`, and takes no tenant or
+  uuid parameter: only a `text[]` of the modules to be on.
+  - Default, owner to confirm: **owned by `jantrik_auth`**. It runs for `jantrik_app` in the
+    institute's signed context. `jantrik_platform`'s functions are for the platform login only
+    (schema-safety), and a role of its own would need the roles scripts (Docker, deploy), which
+    this step may not touch. `jantrik_auth` already makes the one other change an institute's own
+    request makes to its standing (the move to read-only). It gets only what this function needs,
+    held by a restrictive policy as the archive is (below). Step 5's `billing_subscribe` can share
+    it, or both can move to a role of their own.
+  - **It refuses:**
+    - no person in the context, or a person who is not an ACTIVE OWNER (`TRIAL_NOT_OWNER`);
+    - a key not in `module_key`, or a NULL (`TRIAL_BAD_MODULE`);
+    - an institute that is not self-serve, not in TRIAL, or has no trial end or is past it by its
+      own today (`TRIAL_CLOSED`);
+    - a transaction that is not READ COMMITTED (`TRIAL_READ_COMMITTED`).
+  - **What it sets:** CORE always stays on, listed or not. Every other module is on if listed and
+    off if not. A row changes only on a real switch, so its `updated_at` stays the switch's time
+    (`module_trial_requests` relies on it, P2-1.7).
+  - **Lock, then read:** the institute's row `FOR NO KEY UPDATE` first, as `platform_set_module`,
+    a plan save and the lapse take it; then its status and trial end in a separate statement, so a
+    lapse, plan save or switch committed meanwhile counts (step 3's lesson); then its module rows
+    `FOR UPDATE`.
+  - **What `jantrik_auth` gets:**
+    - on `tenant_modules`, SELECT `(tenant_id, module_key, enabled)` and UPDATE
+      `(enabled, enabled_at, updated_at)`, under a restrictive UPDATE policy
+      (`auth_trial_modules_only`): never CORE, and only while the row's institute is a self-serve
+      TRIAL whose trial has not ended;
+    - SELECT `(tenant_id, trial_ends_on)` on `tenant_subscriptions`;
+    - INSERT on `audit_logs` (its columns), and on `platform_audit_logs` without `admin_id` or
+      `ip`, so it cannot write an admin's row.
+
+    `tenant_isolation` applies to every role, so it reaches the signed institute's rows only.
+    `jantrik_app` still has no UPDATE on `tenant_modules` (tested).
+
+  - **Audited on both sides**, one row per module switched, as `platform_set_module` does:
+    - the institute's `audit_logs`: `tenant_module`, UPDATE, the owner as actor, `{module, enabled}`
+      before and after, `via: 'trial'`;
+    - the platform's: `INSTITUTE_MODULE_ON` or `_OFF`, the institute as the target.
+
+    Default, owner to confirm: **the platform row's actor is `SYSTEM`**, with cause
+    `TRIAL_MODULES` and the owner's user id in `details.userId`. No admin took it, and the existing
+    CHECK (no admin, no ip, a cause) fits as it is, with no new enum value. The platform's audit
+    list shows it as "System" with the cause "Owner's trial switch".
+
+  - **Returns** the modules switched on and off (`{on, off}`). Nothing changed, nothing written.
+- **SS-4b.7 Dependencies.** Default: as the platform's switch does. A module on without the module
+  it needs (Online payments without Fees, the CRM without Admission) is allowed. It is not billed
+  and does nothing until that module is on (SS-2b.10), and `/plan` shows the existing warning.
+  Switching Fees off leaves Online payments on, with the warning, as on the platform.
+- **SS-4b.8 The route.** Default: `PUT /plan/modules {modules}`, OWNER, with CORE's gate as `/plan`
+  has. The body is the full list of modules to be on (known keys, no repeats). It answers
+  `{on, off}`.
+  - After the commit it drops the institute's enabled-modules cache
+    (`invalidateModulesAfterCommit`, as the platform's switch does), so a switched-off module's
+    routes and pages are refused at once.
+  - **Errors:** 403 for staff (the role guard) and for `TRIAL_NOT_OWNER`; 409
+    `TRIAL_MODULES_CLOSED` once the trial has ended. A read-only institute gets the read-only
+    refusal (403 `INSTITUTE_READ_ONLY`) before the function runs.
+- **SS-4b.9 The switches on `/plan`.** Default: for a self-serve trial not yet ended, the owner sees
+  a switch for each module instead of "Request a trial".
+  - CORE is shown on and locked. Switching a module on saves at once.
+  - Switching a module off asks first, for every module, and says its data stays. Telling cheaply
+    whether a module has data is not possible, and the answer would be the same.
+  - An admin sees each module's state and "Only the owner can switch modules".
+  - Once the trial has ended (or the institute is read-only), the switches are gone, and a
+    self-serve institute shows no request button.
+  - Platform-created institutes keep `ModuleTrialAction` unchanged.
+- **SS-4b.10 After the trial.** Default: the function refuses once `trial_ends_on` is past (from
+  the day after the last day, before the 09:00 lapse too) and in any status but TRIAL, read-only
+  included. For a read-only institute the route's read-only refusal comes first.
+- **SS-4b.11 Deploy.** Default: `migrate` does not need the API stopped. The previous release never
+  reads a `TRIAL_REMINDER` row (the platform's usage sums every platform SMS regardless of the
+  purpose, and nothing else reads that table). It calls none of the new functions, its job sends no
+  reminders, and `GET /plan/trial`'s new field is additive. No deploy.md paragraph.
 
 ## Part 4. The subscription
 
