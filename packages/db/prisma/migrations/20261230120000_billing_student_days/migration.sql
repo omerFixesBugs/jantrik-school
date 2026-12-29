@@ -19,9 +19,14 @@
 --     in-advance invoice bills, the larger of the average over the month before `start` (SS-5a2.4,
 --     default; one small function, so the owner's alternative is a local change) and the students
 --     active now (the security scan of 30 Dec 2026, default, owner to confirm).
+--   * billing_student_days_covered(institute) and billing_raise_student_day(institute, day,
+--     count) (SS-5a2.2, SS-5a2.10): which institutes the days cover, and the one write of a day
+--     (insert it, or raise it: a day keeps its highest count), shared by the daily job and the
+--     trigger on students (20261230120100_billing_student_days_trigger).
 --   * billing_record_student_days(at) and platform_system_record_student_days() (SS-5a2.2): the
---     job's writes, as SYSTEM with cause STUDENT_DAYS; it samples once an hour, at a random
---     moment before :55 (the security scans of 30 Dec 2026), and a day keeps its highest sample.
+--     daily job, as SYSTEM with cause STUDENT_DAYS, at 23:00 Dhaka: the level of a day with no
+--     change (each change raises its day as it happens, the trigger; the fourth security scan of
+--     30 Dec 2026).
 --   * generate_invoices (made again: CREATE OR REPLACE, same signature, owner and grants): word
 --     for word 20261229120100's but the count, a self-serve institute's from
 --     billing_advance_students(institute, the invoice's first day), a platform-made one's from
@@ -67,11 +72,18 @@ ALTER TABLE tenant_student_days FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON tenant_student_days
   USING (tenant_id = (SELECT app_current_tenant_id()))
   WITH CHECK (tenant_id = (SELECT app_current_tenant_id()));
--- The institute reads its own (GET /billing's count through billing_advance_students, and the
--- export, as the ledger); it writes nothing.
-GRANT SELECT ON tenant_student_days TO jantrik_app;
--- The student-days job (billing_record_student_days, inside platform_system_record_student_days)
--- inserts a day and raises it on a later sample; the billing definers read it. Never the
+-- The institute reads its own past days' counts (GET /billing's estimate through
+-- billing_advance_students, and the export, as the ledger); it writes nothing. Never when a count
+-- was taken (recorded_at, created_at: no column grant, and the export leaves them out), nor
+-- today's row, which still moves (a restrictive policy): the fourth security scan of 30 Dec 2026,
+-- so an owner cannot watch the counts being taken (default, owner to confirm). The billing reads
+-- every day as jantrik_platform.
+GRANT SELECT (id, tenant_id, day, active_students) ON tenant_student_days TO jantrik_app;
+CREATE POLICY app_past_days ON tenant_student_days AS RESTRICTIVE FOR SELECT TO jantrik_app
+  USING (day < (SELECT (now() AT TIME ZONE 'Asia/Dhaka')::date));
+-- The student days' one write (billing_raise_student_day: the daily job, inside
+-- platform_system_record_student_days, and the trigger on students, a definer of
+-- jantrik_platform) inserts a day and raises it; the billing definers read it. Never the
 -- institute or the day.
 GRANT SELECT, INSERT ON tenant_student_days TO jantrik_platform;
 GRANT UPDATE (active_students, recorded_at) ON tenant_student_days TO jantrik_platform;
@@ -175,42 +187,19 @@ REVOKE ALL ON FUNCTION billing_advance_students(uuid, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_advance_students(uuid, date) TO jantrik_platform, jantrik_app;
 
 -- ─────────────────────────── The job (SS-5a2.2) ───────────────────────────
--- A sample of the day's counts, for the Asia/Dhaka day of `p_at` (the job passes now(), once an
--- hour at a random moment before :55: the security scans of 30 Dec 2026, so no time of day can be
--- planned around; a test, a moment at the day's edge): one row per institute covered, its
--- students counted by billing_active_students. A later sample the same day keeps the larger count
--- (ON CONFLICT … WHERE larger: GREATEST without a write): a day is never lowered, it holds its
--- highest sample, and every count kept was true at some moment of the day, as a day's setting is
--- its dearest at any moment (SS-5a.14).
--- The institutes covered (default, owner to confirm): self-serve ones in every state the billing
--- reads (TRIAL: a first invoice's window is the trial; ACTIVE; SUSPENDED; read-only under a
--- TRIAL_LAPSED or UNPAID exit). Not a DELETED one, nor one whose leaving has started: an open
--- exit of any other kind (an admin's), or one the purge has begun (deleted_at). It writes only
--- this table, in one order (the institute's creation, then its id), and locks no institute but
--- through the foreign key's KEY SHARE, which neither the month's run nor a plan, module, status or
--- exit change waits on (each locks the institute FOR NO KEY UPDATE): it can neither hold up a run
--- nor block or undo a deletion. READ COMMITTED only (PLATFORM_READ_COMMITTED): a rerun at the same time
--- waits for the first's rows, then raises or keeps them. Returns {day, institutes (covered),
--- written (rows inserted or raised)}. An invoker, search_path pinned, EXECUTE for
--- jantrik_platform only; its one caller is platform_system_record_student_days (pinned in
--- schema-safety.test.ts).
-CREATE FUNCTION billing_record_student_days(p_at timestamptz) RETURNS jsonb
-LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public, pg_temp AS $$
-DECLARE
-  v_day date := (p_at AT TIME ZONE 'Asia/Dhaka')::date;
-  v_institutes int;
-  v_written int;
-BEGIN
-  IF current_setting('transaction_isolation') <> 'read committed' THEN
-    RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: the student days are recorded under READ COMMITTED only';
-  END IF;
-  IF v_day IS NULL THEN
-    RAISE EXCEPTION 'PLATFORM_BAD_DATE';
-  END IF;
-  WITH c AS MATERIALIZED (
-    SELECT t.id, t.created_at, public.billing_active_students(t.id) AS n
-    FROM public.tenants t
-    WHERE t.origin = 'SELF_SERVE'
+-- The institutes the days cover (default, owner to confirm), for the job and the trigger alike:
+-- self-serve ones in every state the billing reads (TRIAL: a first invoice's window is the trial;
+-- ACTIVE; SUSPENDED; read-only under a TRIAL_LAPSED or UNPAID exit). Not a DELETED one, nor one
+-- whose leaving has started: an open exit of any other kind (an admin's, from the day it is
+-- recorded), or one the purge has begun (deleted_at): so neither the job nor the trigger writes a
+-- day once a purge may be removing the institute's rows. An invoker, search_path pinned, EXECUTE
+-- for jantrik_platform only.
+CREATE FUNCTION billing_student_days_covered(p_tenant uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.tenants t
+    WHERE t.id = p_tenant
+      AND t.origin = 'SELF_SERVE'
       AND t.status IN ('TRIAL', 'ACTIVE', 'SUSPENDED', 'ARCHIVED')
       AND NOT EXISTS (SELECT 1 FROM public.tenant_exits e
                       WHERE e.institute_id = t.id AND e.cancelled_at IS NULL
@@ -219,30 +208,84 @@ BEGIN
       -- Read-only only under the billing's own exits (above): never an admin's.
       AND (t.status <> 'ARCHIVED'
            OR EXISTS (SELECT 1 FROM public.tenant_exits e
-                      WHERE e.institute_id = t.id AND e.cancelled_at IS NULL))
-  ), w AS (
-    INSERT INTO public.tenant_student_days AS d (id, tenant_id, day, active_students,
-                                                 recorded_at)
-    SELECT gen_random_uuid(), c.id, v_day, c.n, now()
-    FROM c
-    ORDER BY c.created_at, c.id
-    ON CONFLICT (tenant_id, day) DO UPDATE
-      SET active_students = excluded.active_students, recorded_at = excluded.recorded_at
-      WHERE excluded.active_students > d.active_students
-    RETURNING 1
-  )
-  SELECT (SELECT count(*) FROM c), (SELECT count(*) FROM w) INTO v_institutes, v_written;
+                      WHERE e.institute_id = t.id AND e.cancelled_at IS NULL)))
+$$;
+
+REVOKE ALL ON FUNCTION billing_student_days_covered(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION billing_student_days_covered(uuid) TO jantrik_platform;
+
+-- A day's count raised to `p_students` (SS-5a2.2, SS-5a2.10): the day's row is inserted, or
+-- raised when `p_students` is larger (ON CONFLICT … WHERE larger: GREATEST without a write), never
+-- lowered; returns whether it wrote. So a day holds the highest count of any moment of it (each
+-- change's peak, the trigger; the day's level, the job), and every count kept was true at some
+-- moment of the day, as a day's setting is its dearest at any moment (SS-5a.14). A count no larger
+-- than the day's is skipped before the write, so most changes take no lock on the day's row (two
+-- that raise one institute's day at once: the second waits for the first's commit). The one write
+-- of tenant_student_days (pinned in schema-safety.test.ts, with its two callers). It locks no
+-- institute but through the foreign key's KEY SHARE, which neither the month's run nor a plan,
+-- module, status or exit change waits on (each locks the institute FOR NO KEY UPDATE). An
+-- invoker, search_path pinned, EXECUTE for jantrik_platform only.
+CREATE FUNCTION billing_raise_student_day(p_tenant uuid, p_day date, p_students integer)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.tenant_student_days d
+             WHERE d.tenant_id = p_tenant AND d.day = p_day AND d.active_students >= p_students) THEN
+    RETURN false;
+  END IF;
+  INSERT INTO public.tenant_student_days AS d (id, tenant_id, day, active_students, recorded_at)
+  VALUES (gen_random_uuid(), p_tenant, p_day, p_students, now())
+  ON CONFLICT (tenant_id, day) DO UPDATE
+    SET active_students = excluded.active_students, recorded_at = excluded.recorded_at
+    WHERE excluded.active_students > d.active_students;
+  RETURN FOUND;
+END $$;
+
+REVOKE ALL ON FUNCTION billing_raise_student_day(uuid, date, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION billing_raise_student_day(uuid, date, integer) TO jantrik_platform;
+
+-- The day's counts, for the Asia/Dhaka day of `p_at` (the job passes now(), at 23:00 Dhaka; a
+-- test, a moment at the day's edge): each institute covered, its students counted by
+-- billing_active_students, raised into its day (billing_raise_student_day). It records the level
+-- of a day with no change (the trigger raised every other day as each change happened), and a
+-- missed run leaves the day to the previous day's count. In one order (the institute's creation,
+-- then its id). READ COMMITTED only (PLATFORM_READ_COMMITTED): a rerun at the same time waits for
+-- the first's rows, then raises or keeps them. Returns {day, institutes (covered), written (rows
+-- inserted or raised)}. An invoker, search_path pinned, EXECUTE for jantrik_platform only; its
+-- one caller is platform_system_record_student_days (pinned in schema-safety.test.ts).
+CREATE FUNCTION billing_record_student_days(p_at timestamptz) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v_day date := (p_at AT TIME ZONE 'Asia/Dhaka')::date;
+  v_institutes int := 0;
+  v_written int := 0;
+  r record;
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: the student days are recorded under READ COMMITTED only';
+  END IF;
+  IF v_day IS NULL THEN
+    RAISE EXCEPTION 'PLATFORM_BAD_DATE';
+  END IF;
+  FOR r IN SELECT t.id FROM public.tenants t
+           WHERE t.origin = 'SELF_SERVE' AND public.billing_student_days_covered(t.id)
+           ORDER BY t.created_at, t.id
+  LOOP
+    v_institutes := v_institutes + 1;
+    IF public.billing_raise_student_day(r.id, v_day, public.billing_active_students(r.id)) THEN
+      v_written := v_written + 1;
+    END IF;
+  END LOOP;
   RETURN jsonb_build_object('day', v_day, 'institutes', v_institutes, 'written', v_written);
 END $$;
 
 REVOKE ALL ON FUNCTION billing_record_student_days(timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_record_student_days(timestamptz) TO jantrik_platform;
 
--- The job (SS-5a2.2): a sample of today's counts in Asia/Dhaka, as SYSTEM with cause STUDENT_DAYS,
--- once an hour at a random moment before :55 (the API's scheduler). No parameters and no session;
--- it takes nothing from its caller. Idempotent (a later sample writes a day only to raise it). Its
--- audit row (STUDENT_DAYS_RECORD: the day and the counts) only when it wrote a row (default): the
--- day's first sample, and any that raised one. READ COMMITTED only. A definer owned by
+-- The job (SS-5a2.2): today's counts in Asia/Dhaka, as SYSTEM with cause STUDENT_DAYS, at 23:00
+-- Dhaka (the API's scheduler). No parameters and no session; it takes nothing from its caller.
+-- Idempotent (a rerun writes a day only to raise it). Its audit row (STUDENT_DAYS_RECORD: the day
+-- and the counts) only when it wrote a row (default). READ COMMITTED only. A definer owned by
 -- jantrik_platform, EXECUTE for jantrik_platform_app only (PlatformSystemService).
 CREATE FUNCTION platform_system_record_student_days() RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$

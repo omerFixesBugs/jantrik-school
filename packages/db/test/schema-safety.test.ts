@@ -1132,7 +1132,22 @@ describe('schema safety net', () => {
       WHERE p.pronamespace = 'public'::regnamespace
         AND p.proowner = 'jantrik_platform'::regrole`;
     expect(rows.length).toBeGreaterThanOrEqual(9);
-    const others = rows.filter((r) => !AUTH_RUN_PLATFORM_FUNCTIONS.includes(r.fn));
+    // The trigger definers (TRIGGER_DEFINERS, SS-5a2.10) are run by students' triggers alone: no
+    // login, no grantee.
+    const triggers = rows.filter((r) => TRIGGER_DEFINERS.includes(r.fn.replace(/\(.*$/, '')));
+    expect(triggers).toEqual(
+      TRIGGER_DEFINERS.map((fn) => ({
+        fn: `${fn}()`,
+        app_exec: false,
+        platform_exec: false,
+        public_exec: false,
+        grantees: [],
+        runners: [],
+      })),
+    );
+    const others = rows.filter(
+      (r) => !AUTH_RUN_PLATFORM_FUNCTIONS.includes(r.fn) && !triggers.includes(r),
+    );
     expect(others.filter((r) => r.app_exec || r.public_exec || !r.platform_exec)).toEqual([]);
     expect(
       rows
@@ -1417,6 +1432,52 @@ describe('schema safety net', () => {
       { col: 'id', app: true },
       { col: 'recorded_at', app: false },
       { col: 'tenant_id', app: true },
+    ]);
+    const policies = await app.$queryRaw<
+      { name: string; permissive: string; cmd: string; roles: string[]; using: string | null }[]
+    >`
+      SELECT policyname::text AS name, permissive, cmd, roles::text[] AS roles, qual AS using
+      FROM pg_policies WHERE schemaname = 'public' AND tablename = 'tenant_student_days'
+      ORDER BY 1`;
+    expect(policies).toEqual([
+      // Today's row (Asia/Dhaka) is hidden from the app login, whatever else allows it.
+      {
+        name: 'app_past_days',
+        permissive: 'RESTRICTIVE',
+        cmd: 'SELECT',
+        roles: ['jantrik_app'],
+        using: expect.stringMatching(
+          /^\(day < \( SELECT \(\(now\(\) AT TIME ZONE 'Asia\/Dhaka'::text\)\)::date/,
+        ),
+      },
+      {
+        name: 'platform_insert',
+        permissive: 'PERMISSIVE',
+        cmd: 'INSERT',
+        roles: platformOnly,
+        using: null,
+      },
+      {
+        name: 'platform_read',
+        permissive: 'PERMISSIVE',
+        cmd: 'SELECT',
+        roles: platformOnly,
+        using: 'true',
+      },
+      {
+        name: 'platform_update',
+        permissive: 'PERMISSIVE',
+        cmd: 'UPDATE',
+        roles: platformOnly,
+        using: 'true',
+      },
+      {
+        name: 'tenant_isolation',
+        permissive: 'PERMISSIVE',
+        cmd: 'ALL',
+        roles: ['public'],
+        using: '(tenant_id = ( SELECT app_current_tenant_id() AS app_current_tenant_id))',
+      },
     ]);
     const writers = await app.$queryRaw<{ fn: string }[]>`
       SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn

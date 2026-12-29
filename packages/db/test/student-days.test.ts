@@ -1642,7 +1642,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       };
       const s0 = await scans();
       await tx.$executeRaw`
-        UPDATE students SET name_en = 'Renamed', leave_reason = 'None'
+        UPDATE students SET name_en = 'Renamed', present_address = 'Elsewhere'
         WHERE tenant_id = ${t.id}::uuid AND student_code = 'N-2'`;
       const s1 = await scans();
       await tx.$executeRaw`
@@ -1779,7 +1779,9 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
 
   // The cost on the busiest writes: 2,000 students added, then switched off, one statement each,
   // in a self-serve institute (the trigger counts once per statement) and a platform-made one
-  // (it stops at the cover check). The times are printed for the PR.
+  // (it stops at the cover check). Measured on a developer PC (30 Dec 2026, three runs): the
+  // INSERT 88–120 ms self-serve and 71–123 ms platform-made, the UPDATE 107–116 ms and 99–136 ms:
+  // the count is lost in the noise.
   it('a 2,000-student INSERT and a 2,000-student status UPDATE, one statement each, finish quickly', async () => {
     const t = await school();
     const p = await school();
@@ -1802,7 +1804,6 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       }
       return { ms, today: await todayOf(tx), rows: await recordedIn(tx, t) };
     });
-    console.log(`student days trigger, ms: ${JSON.stringify(seen.ms)}`);
     expect(seen.rows).toEqual([[seen.today, 2000]]);
     for (const { insert, update } of Object.values(seen.ms)) {
       expect(insert).toBeLessThan(5000);
