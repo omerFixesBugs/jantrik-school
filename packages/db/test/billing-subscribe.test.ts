@@ -1135,6 +1135,52 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(second).toMatch(/BILLING_CHANGED/);
   });
 
+  // The review of #215, round 3 (N-b): the page's notices speak of this month's paid period (no
+  // refund for this month; back within it at no extra cost). A page loaded before the month
+  // turned sent its choice into the next month under them. The version now holds the paid period
+  // (the ledger's row over the institute's today, or else its own month), so a choice made from a
+  // page of another period is refused as stale, and the page reloads.
+  it('a choice from a page of another paid period is refused (BILLING_CHANGED): the version holds the ledger’s row over today (the review of #215, round 3, N-b)', async () => {
+    const t = await school({ status: 'ACTIVE', students: S });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const thisMonth = monthStart(today);
+      const lastMonth = addMonths(thisMonth, -1);
+      await listIn(tx, { prices: { CORE: 1000 } });
+      await billedFromIn(tx, t, thisMonth, { CORE: 1000, FEES: 500 });
+      await runFor(tx, thisMonth); // this month paid: the ledger's row over today
+      const page = await versionIn(tx, t.id);
+      const paid = await paidIn(tx, t.id);
+      const again = await versionIn(tx, t.id);
+      // The month turned (as on a 1st before its month's run): the row is the month before's,
+      // and none is over today. Nothing else changed.
+      await asOwnerRole(tx, t.id);
+      await tx.$executeRaw`
+        UPDATE tenant_billing_periods
+        SET period_start = ${lastMonth}::date, period_end = ${plus(thisMonth, -1)}::date
+        WHERE tenant_id = ${t.id}::uuid`;
+      const turned = await versionIn(tx, t.id);
+      const offerVersion = (await offerIn(tx)).version;
+      return {
+        page,
+        again,
+        paid,
+        turned,
+        stale: await attempt(tx, () =>
+          subscribeIn(tx, t, { modules: ['FEES'], version: page, offerVersion }),
+        ),
+        fresh: await attempt(tx, () =>
+          subscribeIn(tx, t, { modules: ['FEES'], version: turned, offerVersion }),
+        ),
+      };
+    });
+    expect(seen.paid.own).not.toBeNull();
+    expect(seen.again).toBe(seen.page);
+    expect(seen.turned).not.toBe(seen.page);
+    expect(seen.stale).toMatch(/BILLING_CHANGED/);
+    expect(seen.fresh).toBeNull();
+  }, 60_000);
+
   it('only READ COMMITTED: both functions refuse another level', async () => {
     const t = await school();
     for (const level of ['RepeatableRead', 'Serializable'] as const) {
