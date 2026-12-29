@@ -37,6 +37,8 @@ describe('schema safety net', () => {
         // and its billing ledger (the security review of #215).
         'tenant_billing_settings',
         'tenant_billing_periods',
+        // Self-serve step 5a-2 (SS-5a2.1): each day's active students (the daily average).
+        'tenant_student_days',
         'platform_invoices',
         'platform_invoice_lines',
         'platform_payments',
@@ -882,6 +884,8 @@ describe('schema safety net', () => {
     // subscription; (SS-5a.10) the offer an owner may choose from, for GET /billing (no write).
     platform_system_first_invoices: '',
     platform_system_billing_offer: '',
+    // Self-serve step 5a-2 (SS-5a2.2): the day's active students, for the daily student-days job.
+    platform_system_record_student_days: '',
   };
 
   it('every platform function is owned by jantrik_platform and (after login) needs a session', async () => {
@@ -1341,6 +1345,123 @@ describe('schema safety net', () => {
       { fn: 'function platform_set_institute_status(uuid,text,text,text)', actor: 'ADMIN' },
       { fn: 'function platform_set_module(uuid,text,boolean,text)', actor: 'ADMIN' },
       { fn: planForm, actor: 'ADMIN' },
+    ]);
+  });
+
+  // Self-serve step 5a-2 (SS-5a2.1 to SS-5a2.3): each day's active students (tenant_student_days)
+  // are what a self-serve institute's per-student bill is priced from, so only the daily job writes
+  // them: jantrik_platform inserts a day and raises its count (billing_record_student_days, run by
+  // platform_system_record_student_days alone); nobody changes a day's institute or date, and
+  // nobody deletes one. The institute reads its own (GET /billing's count). The count's functions
+  // are invokers read under the caller's RLS, pinned, their callers pinned too: a new caller fails
+  // here until a reviewed migration adds it.
+  it('the student days (5a-2): written by the daily job alone, never deleted; the count’s functions and their callers are pinned', async () => {
+    const rows = await app.$queryRaw<{ col: string; updaters: string[] }[]>`
+      SELECT 'tenant_student_days.' || c.col AS col,
+             ARRAY(SELECT r.rolname::text FROM pg_roles r
+                   WHERE r.rolname LIKE 'jantrik%'
+                     AND r.oid <> (SELECT k.relowner FROM pg_class k
+                                   WHERE k.oid = 'tenant_student_days'::regclass)
+                     AND has_column_privilege(r.oid, 'tenant_student_days', c.col, 'UPDATE')
+                   ORDER BY 1) AS updaters
+      FROM unnest(ARRAY['id', 'tenant_id', 'day', 'active_students', 'recorded_at',
+                        'created_at']) AS c (col)
+      ORDER BY 1`;
+    const platformOnly = ['jantrik_platform'];
+    expect(rows).toEqual([
+      { col: 'tenant_student_days.active_students', updaters: platformOnly },
+      { col: 'tenant_student_days.created_at', updaters: [] },
+      { col: 'tenant_student_days.day', updaters: [] },
+      { col: 'tenant_student_days.id', updaters: [] },
+      { col: 'tenant_student_days.recorded_at', updaters: platformOnly },
+      { col: 'tenant_student_days.tenant_id', updaters: [] },
+    ]);
+    const privileges = await app.$queryRaw<{ privilege: string; roles: string[] }[]>`
+      SELECT p.p AS privilege,
+             ARRAY(SELECT r.rolname::text FROM pg_roles r
+                   WHERE r.rolname LIKE 'jantrik%'
+                     AND r.oid <> (SELECT k.relowner FROM pg_class k
+                                   WHERE k.oid = 'tenant_student_days'::regclass)
+                     AND has_table_privilege(r.oid, 'tenant_student_days', p.p)
+                   ORDER BY 1) AS roles
+      FROM unnest(ARRAY['DELETE', 'INSERT', 'SELECT', 'TRUNCATE']) AS p (p)
+      ORDER BY 1`;
+    expect(privileges).toEqual([
+      { privilege: 'DELETE', roles: [] },
+      { privilege: 'INSERT', roles: platformOnly },
+      { privilege: 'SELECT', roles: ['jantrik_app', 'jantrik_platform'] },
+      { privilege: 'TRUNCATE', roles: [] },
+    ]);
+    const writers = await app.$queryRaw<{ fn: string }[]>`
+      SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+        AND p.prosrc ~* '(insert\\s+into|update)\\s+(public\\.)?"?tenant_student_days\\M'
+      ORDER BY 1`;
+    expect(writers.map((r) => r.fn)).toEqual([
+      'function billing_record_student_days(timestamp with time zone)',
+    ]);
+    const billingHelper =
+      'function generate_invoices(date,date,text,uuid,platform_actor,text,boolean,uuid)';
+    expect(
+      await callersOf(
+        app,
+        'billing_record_student_days(timestamptz)',
+        'billing_record_student_days',
+      ),
+    ).toEqual(['function platform_system_record_student_days()']);
+    expect(
+      await callersOf(app, 'billing_advance_students(uuid, date)', 'billing_advance_students'),
+    ).toEqual([billingHelper]);
+    expect(
+      await callersOf(
+        app,
+        'billing_average_students(uuid, date, date)',
+        'billing_average_students',
+      ),
+    ).toEqual(['function billing_advance_students(uuid,date)']);
+    expect(
+      await callersOf(app, 'billing_student_days(uuid, date, date)', 'billing_student_days'),
+    ).toEqual([
+      'function billing_average_students(uuid,date,date)',
+      'function billing_catch_up(uuid,jsonb,date,date,bigint)',
+    ]);
+    expect(
+      await callersOf(app, 'billing_active_students(uuid)', 'billing_active_students'),
+    ).toEqual([
+      'function billing_average_students(uuid,date,date)',
+      'function billing_record_student_days(timestamp with time zone)',
+      billingHelper,
+    ]);
+    const fns = await app.$queryRaw<
+      { fn: string; definer: boolean; temp_last: boolean; runners: string[]; platform: boolean }[]
+    >`
+      SELECT p.proname::text AS fn, p.prosecdef AS definer,
+             'search_path=pg_catalog, public, pg_temp' = ANY(p.proconfig) AS temp_last,
+             ARRAY(SELECT l FROM unnest(${RUNTIME_LOGINS}::text[]) AS l
+                   WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners,
+             has_function_privilege('jantrik_platform', p.oid, 'EXECUTE') AS platform
+      FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace
+        AND p.proname IN ('billing_active_students', 'billing_student_days',
+                          'billing_average_students', 'billing_advance_students',
+                          'billing_record_student_days')
+      ORDER BY 1`;
+    // GET /billing runs billing_advance_students as the app login (its own institute's days and
+    // students, under RLS), so it and what it calls are the app's to run; the job's write is not.
+    const read = { definer: false, temp_last: true, runners: ['jantrik_app'], platform: true };
+    expect(fns).toEqual([
+      { fn: 'billing_active_students', ...read },
+      { fn: 'billing_advance_students', ...read },
+      { fn: 'billing_average_students', ...read },
+      {
+        fn: 'billing_record_student_days',
+        definer: false,
+        temp_last: true,
+        runners: [],
+        platform: true,
+      },
+      { fn: 'billing_student_days', ...read },
     ]);
   });
 

@@ -258,6 +258,9 @@ describe('platform institute functions', () => {
       // Self-serve step 2c (SS-2c.4): the institute's copy of its package's bands, written by the
       // plan functions (tenant-package-bands-rls.test.ts).
       'tenant_package_bands',
+      // Self-serve step 5a-2 (SS-5a2.1): each day's active students, written only by the daily
+      // job (billing_record_student_days inside platform_system_record_student_days).
+      'tenant_student_days',
       'tenant_subscriptions',
     ]);
     expect(row!.support).toHaveLength(6);

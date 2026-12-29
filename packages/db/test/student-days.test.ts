@@ -1,0 +1,1082 @@
+import { zeroModulePrices } from '@jantrik/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  EXIT_TABLES,
+  findOrCreateUser,
+  withTenant,
+  type PrismaClient,
+  type TenantTx,
+} from '../src/index.js';
+import {
+  appClient,
+  BILLING_RUN_TIMEOUT,
+  createTenant,
+  newPlatformSession,
+  ownerClient,
+  platformClient,
+  randomPhone,
+  serializeBillingRuns,
+  setSignedContext,
+} from './helpers.js';
+
+// Self-serve step 5a-2 (docs/plans/self-serve-saas.md → "Part 4 as built: the student count, a
+// daily average (5a-2)", SS-5a2.1 to SS-5a2.8). The owner's decision of 30 Dec 2026: "bill
+// PER_STUDENT on the average daily active student count over the billed period, rounded up. A
+// daily system job records each institute's active count once a day (idempotent, SYSTEM actor, its
+// own table with RLS as usual); a missing day uses the previous day's count. Catch-up lines use
+// the same average for their days. Tests: a one-day drop before the run barely changes the bill; a
+// mid-month swap of leaving and joining students is not double-charged; a missed day."
+//
+// As billing-subscribe.test.ts (whose ways this file shares): CI runs it beside the API's tests on
+// one database that is never wiped, so every institute here is committed platform-made with no
+// plan, and everything else (self-serve, the plan, the list, the days, the students, the runs, the
+// job) happens inside one owner transaction that is always rolled back, behind the db tests'
+// billing lock (serializeBillingRuns). The days are written as the owner role in the institute's
+// signed context (the job's own writes are tested apart), or by the job's SQL for a given moment.
+
+const DENIED = /permission denied/i;
+const ROLLBACK = new Error('rolled back on purpose');
+const plus = (date: string, days: number) =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const monthStart = (date: string) => `${date.slice(0, 7)}-01`;
+/** The last day of `date`'s month. */
+const monthEnd = (date: string) => {
+  const [y, m] = date.split('-').map(Number) as [number, number];
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+};
+const daysOf = (date: string) => Number(monthEnd(date).slice(8));
+/** The 1st of the month `k` months after `first`'s (before it when `k` is negative). */
+const addMonths = (first: string, k: number) => {
+  const [y, m] = first.split('-').map(Number) as [number, number];
+  return new Date(Date.UTC(y, m - 1 + k, 1)).toISOString().slice(0, 10);
+};
+/** A moment of an Asia/Dhaka day, as timestamptz text. */
+const at = (day: string, time = '12:00') => `${day} ${time}:00+06`;
+/** A line's amount by days, rounded half up (as the SQL's round() of a positive numeric). */
+const byDaysOf = (paisa: number, days: number, monthDays: number) =>
+  Math.floor((2 * paisa * days + monthDays) / (2 * monthDays));
+/** The days from `from` to `to`, each with `count(day)` (null: no row for that day). */
+const range = (from: string, to: string, count: (day: string) => number | null) => {
+  const out: [string, number][] = [];
+  for (let d = from; d <= to; d = plus(d, 1)) {
+    const n = count(d);
+    if (n !== null) out.push([d, n]);
+  }
+  return out;
+};
+
+interface Run {
+  created: number;
+  skipped: Record<string, number>;
+}
+interface School {
+  id: string;
+  ownerId: string;
+}
+
+describe('self-serve step 5a-2: the student count, a daily average', () => {
+  let app: PrismaClient;
+  let owner: PrismaClient;
+  let platform: PrismaClient;
+  let session: { adminId: string; tokenHash: string };
+
+  /** One owner transaction behind the billing lock, always rolled back; returns what `fn` did. */
+  const rolledBack = async <T>(fn: (tx: TenantTx) => Promise<T>) => {
+    let result: { value: T } | undefined;
+    await owner
+      .$transaction(
+        async (tx) => {
+          await serializeBillingRuns(tx as unknown as TenantTx);
+          result = { value: await fn(tx as unknown as TenantTx) };
+          throw ROLLBACK;
+        },
+        { timeout: BILLING_RUN_TIMEOUT },
+      )
+      .catch((error: unknown) => {
+        if (error !== ROLLBACK) throw error;
+      });
+    return result!.value;
+  };
+  /** What `fn` raised (its message), or null; either way the transaction goes on (a savepoint). */
+  const attempt = async (tx: TenantTx, fn: () => Promise<unknown>) => {
+    await tx.$executeRaw`SAVEPOINT attempt`;
+    try {
+      await fn();
+      await tx.$executeRaw`RELEASE SAVEPOINT attempt`;
+      return null;
+    } catch (error) {
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT attempt`;
+      return (error as Error).message;
+    }
+  };
+  const todayOf = async (tx: TenantTx) => {
+    const [row] = await tx.$queryRaw<{ d: string }[]>`
+      SELECT ((now() AT TIME ZONE 'Asia/Dhaka')::date)::text AS d`;
+    return row!.d;
+  };
+  /** As jantrik_platform with the test admin's session (the platform's forms and the button). */
+  const asPlatform = async (tx: TenantTx) => {
+    await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+    await tx.$executeRaw`SELECT set_config('app.platform_session', ${session.tokenHash}, true)`;
+  };
+  /** As jantrik_platform with no session (the system functions, as PlatformSystemService runs). */
+  const asSystem = async (tx: TenantTx) => {
+    await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+    await tx.$executeRaw`SELECT set_config('app.platform_session', '', true)`;
+  };
+  /** The owner role in the institute's signed context, as withTenant opens it. */
+  const asOwnerRole = async (tx: TenantTx, tenantId: string) => {
+    await tx.$executeRaw`SET LOCAL ROLE NONE`;
+    await setSignedContext(tx, { tenantId });
+  };
+
+  /** `count` students more, ACTIVE, their codes `prefix-1`…; the owner role. */
+  const studentsIn = async (tx: TenantTx, t: School, count: number, prefix = 'N') => {
+    await asOwnerRole(tx, t.id);
+    await tx.$executeRaw`
+      INSERT INTO students (id, tenant_id, student_code, name_en)
+      SELECT gen_random_uuid(), ${t.id}::uuid, ${prefix} || '-' || n, 'Student ' || n
+      FROM generate_series(1, ${count}::int) AS n`;
+  };
+  /** The students `prefix-from`…`prefix-to` leave (INACTIVE) or come back (ACTIVE). */
+  const statusOf = async (
+    tx: TenantTx,
+    t: School,
+    status: 'ACTIVE' | 'INACTIVE',
+    prefix: string,
+    from: number,
+    to: number,
+  ) => {
+    await asOwnerRole(tx, t.id);
+    await tx.$executeRaw`
+      UPDATE students SET status = ${status}::student_status
+      WHERE tenant_id = ${t.id}::uuid AND student_code IN (
+        SELECT ${prefix} || '-' || n FROM generate_series(${from}::int, ${to}::int) AS n)`;
+  };
+  /** Days recorded as the job would (the owner role, in the institute's context). */
+  const daysIn = async (tx: TenantTx, t: School, rows: [string, number][]) => {
+    await asOwnerRole(tx, t.id);
+    await tx.$executeRaw`
+      INSERT INTO tenant_student_days (id, tenant_id, day, active_students)
+      SELECT gen_random_uuid(), ${t.id}::uuid, r.day, r.n
+      FROM jsonb_to_recordset(${JSON.stringify(rows.map(([day, n]) => ({ day, n })))}::jsonb)
+        AS r (day date, n int)`;
+  };
+  /** The institute's recorded days, oldest first (the owner role, its context). */
+  const recordedIn = async (tx: TenantTx, t: School) => {
+    await asOwnerRole(tx, t.id);
+    const rows = await tx.$queryRaw<{ day: string; n: number }[]>`
+      SELECT day::text, active_students AS n FROM tenant_student_days
+      WHERE tenant_id = ${t.id}::uuid ORDER BY day`;
+    return rows.map((r) => [r.day, r.n]);
+  };
+  /** The daily job's SQL for the Asia/Dhaka day of `moment` (as SYSTEM). */
+  const recordAt = async (tx: TenantTx, moment: string) => {
+    await asSystem(tx);
+    const [row] = await tx.$queryRaw<{ v: { day: string; institutes: number; written: number } }[]>`
+      SELECT billing_record_student_days(${moment}::timestamptz) AS v`;
+    return row!.v;
+  };
+  /** billing_average_students as the billing reads it (jantrik_platform). */
+  const averageIn = async (tx: TenantTx, t: School, from: string, to: string) => {
+    await asSystem(tx);
+    const [row] = await tx.$queryRaw<{ v: number }[]>`
+      SELECT billing_average_students(${t.id}::uuid, ${from}::date, ${to}::date) AS v`;
+    return row!.v;
+  };
+  const advanceIn = async (tx: TenantTx, t: School, start: string) => {
+    await asSystem(tx);
+    const [row] = await tx.$queryRaw<{ v: number }[]>`
+      SELECT billing_advance_students(${t.id}::uuid, ${start}::date) AS v`;
+    return row!.v;
+  };
+  const studentDaysIn = async (tx: TenantTx, t: School, from: string, to: string) => {
+    await asSystem(tx);
+    const rows = await tx.$queryRaw<{ day: string; n: number | null }[]>`
+      SELECT day::text, students AS n
+      FROM billing_student_days(${t.id}::uuid, ${from}::date, ${to}::date)`;
+    return rows.map((r) => [r.day, r.n]);
+  };
+
+  /** The list: every module's price (the rest 0), no minimum, either model. */
+  const listIn = async (tx: TenantTx, prices: Partial<Record<string, number>>) => {
+    await asPlatform(tx);
+    await tx.$executeRaw`SELECT platform_set_module_prices(
+      ${JSON.stringify({ ...zeroModulePrices(), ...prices })}::jsonb, NULL)`;
+    await tx.$executeRaw`SELECT platform_set_monthly_minimum(0, NULL)`;
+    await tx.$executeRaw`SELECT platform_set_billing_models('BOTH', NULL)`;
+  };
+  /** The platform's plan form, per student unless said. */
+  const planIn = async (
+    tx: TenantTx,
+    tenantId: string,
+    p: {
+      prices: Partial<Record<string, number>>;
+      billingStartsOn: string | null;
+      cycle?: 'MONTHLY' | 'YEARLY';
+    },
+  ) => {
+    await asPlatform(tx);
+    await tx.$executeRaw`SELECT platform_set_plan(${tenantId}::uuid, 'Standard', 'PER_STUDENT',
+      ${JSON.stringify({ ...zeroModulePrices(), ...p.prices })}::jsonb, 0::int, 10000::int,
+      NULL::uuid, NULL::timestamptz, ${p.cycle ?? 'MONTHLY'}, 0::int, 10::int, NULL::date,
+      ${p.billingStartsOn}::date, '127.0.0.1')`;
+  };
+  /** Self-serve (as step 6's sign-up will mark it), in a trial that ends on `trialEndsOn`. */
+  const selfServeIn = async (tx: TenantTx, tenantId: string, trialEndsOn: string | null = null) => {
+    await asOwnerRole(tx, tenantId);
+    await tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${tenantId}::uuid`;
+    await tx.$executeRaw`
+      INSERT INTO tenant_subscriptions (id, tenant_id, trial_ends_on)
+      VALUES (gen_random_uuid(), ${tenantId}::uuid, ${trialEndsOn}::date)
+      ON CONFLICT (tenant_id) DO UPDATE SET trial_ends_on = excluded.trial_ends_on`;
+  };
+  const offerVersionIn = async (tx: TenantTx) => {
+    await asSystem(tx);
+    const [row] = await tx.$queryRaw<{ v: { version: string } }[]>`
+      SELECT platform_system_billing_offer() AS v`;
+    return row!.v.version;
+  };
+  /** An owner's choice on /billing, with the versions the page would have shown. */
+  const subscribeIn = async (tx: TenantTx, t: School, modules: string[]) => {
+    for (let tries = 1; ; tries++) {
+      await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+      await setSignedContext(tx, { tenantId: t.id });
+      const [v] = await tx.$queryRaw<{ v: string }[]>`SELECT billing_version() AS v`;
+      const offerVersion = await offerVersionIn(tx);
+      await tx.$executeRaw`SAVEPOINT subscribe`;
+      try {
+        await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
+        await setSignedContext(tx, { tenantId: t.id, userId: t.ownerId });
+        await tx.$queryRaw`
+          SELECT billing_subscribe(NULL::text, ${modules}::text[], ${v!.v}, ${offerVersion})::text`;
+        await tx.$executeRaw`RELEASE SAVEPOINT subscribe`;
+        return;
+      } catch (error) {
+        await tx.$executeRaw`ROLLBACK TO SAVEPOINT subscribe`;
+        // Another file changed the list meanwhile: the page reloads.
+        if (!/BILLING_CHANGED/.test((error as Error).message) || tries >= 5) throw error;
+      }
+    }
+  };
+  /** The institute's setting history, how many rows (the owner role). */
+  const historyCount = async (tx: TenantTx, tenantId: string) => {
+    await asOwnerRole(tx, tenantId);
+    const [row] = await tx.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM tenant_billing_settings WHERE tenant_id = ${tenantId}::uuid`;
+    return row!.n;
+  };
+  /** A change made as if at `moment`: the setting row `fn` recorded is moved to it. */
+  const changeAt = async (
+    tx: TenantTx,
+    tenantId: string,
+    moment: string,
+    fn: () => Promise<unknown>,
+  ) => {
+    const before = await historyCount(tx, tenantId);
+    await fn();
+    if ((await historyCount(tx, tenantId)) > before) {
+      await asOwnerRole(tx, tenantId);
+      await tx.$executeRaw`
+        UPDATE tenant_billing_settings SET effective_at = ${moment}::timestamptz
+        WHERE tenant_id = ${tenantId}::uuid
+          AND effective_at = (SELECT max(effective_at) FROM tenant_billing_settings
+                              WHERE tenant_id = ${tenantId}::uuid)`;
+    }
+  };
+  /** A self-serve ACTIVE subscriber billed from `start`, its plan saved the day before. */
+  const billedFromIn = async (
+    tx: TenantTx,
+    t: School,
+    start: string,
+    prices: Partial<Record<string, number>>,
+  ) => {
+    await selfServeIn(tx, t.id);
+    await changeAt(tx, t.id, at(plus(start, -1)), () =>
+      planIn(tx, t.id, { prices, billingStartsOn: start }),
+    );
+  };
+  /** The owner's change on /billing, as if made at `moment`. */
+  const chooseAt = (tx: TenantTx, t: School, moment: string, modules: string[]) =>
+    changeAt(tx, t.id, moment, () => subscribeIn(tx, t, modules));
+  /** A month's run as the system's monthly run bills it (any month, at most next month). */
+  const runFor = async (tx: TenantTx, month: string) => {
+    await asSystem(tx);
+    const [row] = await tx.$queryRaw<{ v: Run }[]>`
+      SELECT generate_invoices(${month}::date, NULL, NULL, NULL, 'SYSTEM', 'MONTHLY_INVOICES',
+                               false, NULL) AS v`;
+    return row!.v;
+  };
+  /** The institute's live invoices: [month, total, its lines as [kind, module, students, amount]]. */
+  const invoicesIn = async (tx: TenantTx, t: School) => {
+    await asOwnerRole(tx, t.id);
+    const rows = await tx.$queryRaw<
+      {
+        start: string;
+        cycle: string;
+        total: number;
+        lines: [string, string | null, number | null, number][];
+      }[]
+    >`
+      SELECT i.period_start::text AS start, i.cycle::text AS cycle, i.total_paisa AS total,
+             (SELECT coalesce(jsonb_agg(jsonb_build_array(l.kind, l.module_key, l.active_students,
+                                                          l.amount_paisa) ORDER BY l.sort_order),
+                              '[]'::jsonb)
+              FROM platform_invoice_lines l WHERE l.invoice_id = i.id) AS lines
+      FROM platform_invoices i
+      WHERE i.tenant_id = ${t.id}::uuid AND i.status <> 'VOID'
+      ORDER BY i.period_start, i.created_at`;
+    return rows;
+  };
+  /** The CATCH_UP lines as [the invoice's month, from, to, students, unit, amount]. */
+  const catchUpsIn = async (tx: TenantTx, t: School) => {
+    await asOwnerRole(tx, t.id);
+    const rows = await tx.$queryRaw<
+      { on: string; from: string; to: string; students: number; unit: number; amount: number }[]
+    >`
+      SELECT i.period_start::text AS "on", l.catch_up_from::text AS "from",
+             l.catch_up_to::text AS "to", l.active_students AS students, l.unit_paisa AS unit,
+             l.amount_paisa AS amount
+      FROM platform_invoice_lines l
+      JOIN platform_invoices i ON i.id = l.invoice_id
+      WHERE l.tenant_id = ${t.id}::uuid AND l.kind = 'CATCH_UP' AND i.status <> 'VOID'
+      ORDER BY i.period_start, l.sort_order`;
+    return rows.map((r) => [r.on, r.from, r.to, r.students, r.unit, r.amount]);
+  };
+  /** The ledger's periods: [first day, count, reason at ৳0 or null]. */
+  const ledgerIn = async (tx: TenantTx, t: School) => {
+    await asOwnerRole(tx, t.id);
+    const rows = await tx.$queryRaw<{ start: string; n: number; free: string | null }[]>`
+      SELECT period_start::text AS start, active_students AS n, free_reason::text AS free
+      FROM tenant_billing_periods WHERE tenant_id = ${t.id}::uuid ORDER BY period_start`;
+    return rows.map((r) => [r.start, r.n, r.free]);
+  };
+
+  /** A member of the institute (committed; harmless: the institute is platform-made, no plan). */
+  const ownerOf = (tenantId: string) =>
+    withTenant(app, tenantId, async (tx) => {
+      const userId = await findOrCreateUser(tx, randomPhone(), 'An OWNER');
+      await tx.membership.create({ data: { tenantId, userId, role: 'OWNER', status: 'ACTIVE' } });
+      return userId;
+    });
+  /** An institute committed platform-made with no plan, and its owner. */
+  const school = async (status: 'TRIAL' | 'ACTIVE' | 'SUSPENDED' = 'ACTIVE'): Promise<School> => {
+    const t = await createTenant(app, { status });
+    return { id: t.id, ownerId: await ownerOf(t.id) };
+  };
+
+  beforeAll(async () => {
+    app = appClient();
+    owner = ownerClient();
+    platform = platformClient();
+    session = await newPlatformSession(owner);
+  });
+
+  afterAll(async () => {
+    await Promise.all([app.$disconnect(), owner.$disconnect(), platform.$disconnect()]);
+  });
+
+  // ─────────────────────────── The average (SS-5a2.3) ───────────────────────────
+
+  it('the average: each day’s count, rounded up; a missed day is the day before’s; days before the first row do not count; with no row, the students active now', async () => {
+    const t = await school();
+    const filled = await school();
+    const seen = await rolledBack(async (tx) => {
+      await studentsIn(tx, t, 5);
+      const none = await averageIn(tx, t, '2027-01-01', '2027-01-31');
+      // 300.2 → 301 (rounded up); the institute's first row on the 10th.
+      await daysIn(tx, t, [
+        ['2027-01-10', 300],
+        ['2027-01-11', 300],
+        ['2027-01-12', 300],
+        ['2027-01-13', 300],
+        ['2027-01-14', 301],
+        // the 15th missed
+        ['2027-01-16', 400],
+      ]);
+      await daysIn(tx, filled, [
+        ['2027-01-14', 301],
+        ['2027-01-15', 301],
+        ['2027-01-16', 400],
+      ]);
+      return {
+        none,
+        rounded: await averageIn(tx, t, '2027-01-10', '2027-01-14'),
+        // The days before the first row (1st to 9th) are not counted: the same 301.
+        joined: await averageIn(tx, t, '2027-01-01', '2027-01-14'),
+        days: await studentDaysIn(tx, t, '2027-01-08', '2027-01-17'),
+        missed: await averageIn(tx, t, '2027-01-14', '2027-01-16'),
+        filled: await averageIn(tx, filled, '2027-01-14', '2027-01-16'),
+        // After the last row, its count goes on.
+        after: await averageIn(tx, t, '2027-01-16', '2027-01-20'),
+        // A window wholly before the first row: none recorded on or before its end.
+        before: await averageIn(tx, t, '2026-12-01', '2026-12-31'),
+      };
+    });
+    expect(seen.none).toBe(5);
+    expect(seen.rounded).toBe(301);
+    expect(seen.joined).toBe(301);
+    expect(seen.days).toEqual([
+      ['2027-01-08', null],
+      ['2027-01-09', null],
+      ['2027-01-10', 300],
+      ['2027-01-11', 300],
+      ['2027-01-12', 300],
+      ['2027-01-13', 300],
+      ['2027-01-14', 301],
+      ['2027-01-15', 301],
+      ['2027-01-16', 400],
+      ['2027-01-17', 400],
+    ]);
+    // The owner's missed day: as if that day had the day before's count.
+    expect(seen.missed).toBe(Math.ceil((301 + 301 + 400) / 3));
+    expect(seen.missed).toBe(seen.filled);
+    expect(seen.after).toBe(400);
+    expect(seen.before).toBe(5);
+  });
+
+  it('the in-advance window is the month before the invoice’s first day: February’s 29 days in a leap year, 28 otherwise', async () => {
+    const leap = await school();
+    const common = await school();
+    const seen = await rolledBack(async (tx) => {
+      // 100 each day of February but its last (0), and 0 on the days either side of it.
+      const february = (year: number, last: number) => [
+        [`${year}-01-01`, 7] as [string, number],
+        [`${year}-01-31`, 0] as [string, number],
+        ...range(`${year}-02-01`, `${year}-02-${last - 1}`, () => 100),
+        [`${year}-02-${last}`, 0] as [string, number],
+        [`${year}-03-01`, 0] as [string, number],
+      ];
+      await daysIn(tx, leap, february(2028, 29));
+      await daysIn(tx, common, february(2027, 28));
+      return {
+        leap: await advanceIn(tx, leap, '2028-03-01'),
+        common: await advanceIn(tx, common, '2027-03-01'),
+        leapDays: (await studentDaysIn(tx, leap, '2028-02-01', '2028-02-29')).length,
+        // A first invoice from the 15th: the 15th of the month before to the 14th.
+        mid: await advanceIn(tx, leap, '2028-02-15'),
+      };
+    });
+    // 2800 ÷ 29 → 97 (28 days would make 100; a window from 31 January, 94).
+    expect(seen.leap).toBe(97);
+    // 2700 ÷ 28 → 97 (a window from 31 January would make 94).
+    expect(seen.common).toBe(97);
+    expect(seen.leapDays).toBe(29);
+    // 15 to 30 January carry the 1st's 7 (16 days), the 31st is 0, 1 to 14 February 100.
+    expect(seen.mid).toBe(Math.ceil((7 * 16 + 0 + 100 * 14) / 31));
+  });
+
+  // ─────────────────────────── The owner's three tests ───────────────────────────
+
+  it('the owner’s one-day drop: 300 all month and 0 on its last day bills 291, not a ৳0 month; a drop and return between two daily records changes nothing', async () => {
+    const dodge = await school();
+    const back = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const m0 = addMonths(monthStart(today), -2);
+      const m1 = addMonths(m0, 1);
+      const end = monthEnd(m0);
+      await listIn(tx, { CORE: 1000 });
+      for (const t of [dodge, back]) {
+        await studentsIn(tx, t, 300);
+        await billedFromIn(tx, t, m1, { CORE: 1000 });
+      }
+      // dodge: every student INACTIVE for the last day (the job's 23:00 count), and still at the
+      // run (05:59 on the 1st): before 5a-2 the run counted 0, a ৳0 month (NO_STUDENTS), final.
+      await daysIn(
+        tx,
+        dodge,
+        range(m0, plus(end, -1), () => 300),
+      );
+      await statusOf(tx, dodge, 'INACTIVE', 'N', 1, 300);
+      await daysIn(tx, dodge, [[end, 0]]);
+      // back: the job records the day before the last (300); every student leaves and comes back
+      // before its next record (300).
+      await daysIn(
+        tx,
+        back,
+        range(m0, plus(end, -2), () => 300),
+      );
+      const before = await recordAt(tx, at(plus(end, -1), '23:00'));
+      await statusOf(tx, back, 'INACTIVE', 'N', 1, 300);
+      await statusOf(tx, back, 'ACTIVE', 'N', 1, 300);
+      const after = await recordAt(tx, at(end, '23:00'));
+      const run = await runFor(tx, m1);
+      return {
+        m0,
+        m1,
+        end,
+        before,
+        after,
+        run,
+        average: await averageIn(tx, dodge, m0, end),
+        dodge: { invoices: await invoicesIn(tx, dodge), ledger: await ledgerIn(tx, dodge) },
+        back: {
+          days: (await recordedIn(tx, back)).slice(-2),
+          invoices: await invoicesIn(tx, back),
+        },
+      };
+    });
+    const n = daysOf(seen.m0);
+    const dropped = Math.ceil((300 * (n - 1)) / n);
+    // The owner's example, a 31-day month: ceil((300 × 30 + 0) / 31) = 291.
+    if (n === 31) expect(dropped).toBe(291);
+    expect(seen.average).toBe(dropped);
+    expect(seen.dodge.invoices).toEqual([
+      {
+        start: seen.m1,
+        cycle: 'MONTHLY',
+        total: dropped * 1000,
+        lines: [['MODULE', 'CORE', dropped, dropped * 1000]],
+      },
+    ]);
+    expect(seen.dodge.ledger).toEqual([[seen.m1, dropped, null]]);
+    expect(seen.back.days).toEqual([
+      [plus(seen.end, -1), 300],
+      [seen.end, 300],
+    ]);
+    expect(seen.back.invoices).toEqual([
+      {
+        start: seen.m1,
+        cycle: 'MONTHLY',
+        total: 300 * 1000,
+        lines: [['MODULE', 'CORE', 300, 300 * 1000]],
+      },
+    ]);
+  }, 60_000);
+
+  it('the owner’s mid-month swap: 20 leave and 20 join on the 15th; the month bills 300, never 320, and its catch-up line counts one group', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const m0 = addMonths(monthStart(today), -2);
+      const m1 = addMonths(m0, 1);
+      const end = monthEnd(m0);
+      await listIn(tx, { CORE: 1000 });
+      await studentsIn(tx, t, 300);
+      await billedFromIn(tx, t, m0, { CORE: 1000, FEES: 5000 });
+      await runFor(tx, m0); // 300 (no day recorded before it: the students active now)
+      await chooseAt(tx, t, at(plus(m0, 9)), ['FEES']); // FEES from the 10th
+      await daysIn(
+        tx,
+        t,
+        range(m0, plus(m0, 13), () => 300),
+      );
+      // The 15th: 20 join, 20 leave; the job's record that night.
+      await studentsIn(tx, t, 20, 'J');
+      await statusOf(tx, t, 'INACTIVE', 'N', 1, 20);
+      const swap = await recordAt(tx, at(plus(m0, 14), '23:00'));
+      await daysIn(
+        tx,
+        t,
+        range(plus(m0, 15), end, () => 300),
+      );
+      await runFor(tx, m1);
+      return {
+        m0,
+        m1,
+        end,
+        swap,
+        days: await recordedIn(tx, t),
+        invoices: await invoicesIn(tx, t),
+        catchUps: await catchUpsIn(tx, t),
+      };
+    });
+    const n = daysOf(seen.m0);
+    expect(seen.days).toHaveLength(n);
+    expect(seen.days.every(([, count]) => count === 300)).toBe(true);
+    expect(seen.catchUps).toEqual([
+      [seen.m1, plus(seen.m0, 9), seen.end, 300, 300 * 5000, byDaysOf(300 * 5000, n - 9, n)],
+    ]);
+    expect(seen.invoices).toEqual([
+      {
+        start: seen.m0,
+        cycle: 'MONTHLY',
+        total: 300 * 1000,
+        lines: [['MODULE', 'CORE', 300, 300 * 1000]],
+      },
+      {
+        start: seen.m1,
+        cycle: 'MONTHLY',
+        total: 300 * 6000 + byDaysOf(300 * 5000, n - 9, n),
+        lines: [
+          ['MODULE', 'CORE', 300, 300 * 1000],
+          ['MODULE', 'FEES', 300, 300 * 5000],
+          ['CATCH_UP', null, 300, byDaysOf(300 * 5000, n - 9, n)],
+        ],
+      },
+    ]);
+  }, 60_000);
+
+  it('the owner’s missed day: billed as if it had the day before’s count', async () => {
+    const missed = await school();
+    const recorded = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const m0 = addMonths(monthStart(today), -2);
+      const m1 = addMonths(m0, 1);
+      const count = (day: string) => (day <= plus(m0, 10) ? 250 : 180);
+      await listIn(tx, { CORE: 1000 });
+      for (const t of [missed, recorded]) await billedFromIn(tx, t, m1, { CORE: 1000 });
+      // The 11th (250, the day before's) is missed for one, recorded for the other.
+      await daysIn(
+        tx,
+        missed,
+        range(m0, monthEnd(m0), (d) => (d === plus(m0, 10) ? null : count(d))),
+      );
+      await daysIn(tx, recorded, range(m0, monthEnd(m0), count));
+      await runFor(tx, m1);
+      return {
+        m0,
+        m1,
+        missed: await invoicesIn(tx, missed),
+        recorded: await invoicesIn(tx, recorded),
+      };
+    });
+    const n = daysOf(seen.m0);
+    const average = Math.ceil((250 * 11 + 180 * (n - 11)) / n);
+    expect(seen.missed).toEqual([
+      {
+        start: seen.m1,
+        cycle: 'MONTHLY',
+        total: average * 1000,
+        lines: [['MODULE', 'CORE', average, average * 1000]],
+      },
+    ]);
+    expect(seen.missed).toEqual(seen.recorded);
+  }, 60_000);
+
+  // ─────────────────────────── The invoices (SS-5a2.4, SS-5a2.5, SS-5a2.6) ───────────────────────────
+
+  it('a first invoice after a trial bills the trial days’ average', async () => {
+    const t = await school('TRIAL');
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const [w] = await tx.$queryRaw<{ d: string }[]>`
+        SELECT ((${today}::date - interval '1 month')::date)::text AS d`;
+      const from = w!.d;
+      await studentsIn(tx, t, 10);
+      await selfServeIn(tx, t.id, plus(today, -1));
+      // 40 for most of the trial; 10 for its last five days (the live count at the choice).
+      await daysIn(
+        tx,
+        t,
+        range(plus(today, -40), plus(today, -6), () => 40),
+      );
+      await daysIn(
+        tx,
+        t,
+        range(plus(today, -5), plus(today, -1), () => 10),
+      );
+      await listIn(tx, { CORE: 3000 });
+      await subscribeIn(tx, t, []); // billing from today; its first invoice issued with the choice
+      return { today, from, invoices: await invoicesIn(tx, t) };
+    });
+    const window = Math.round((Date.parse(seen.today) - Date.parse(seen.from)) / 86_400_000);
+    const average = Math.ceil((40 * (window - 5) + 10 * 5) / window);
+    const days = Number(monthEnd(seen.today).slice(8)) - Number(seen.today.slice(8)) + 1;
+    const amount = byDaysOf(average * 3000, days, daysOf(seen.today));
+    expect(seen.invoices).toEqual([
+      {
+        start: seen.today,
+        cycle: 'MONTHLY',
+        total: amount,
+        lines: [['MODULE', 'CORE', average, amount]],
+      },
+    ]);
+  }, 60_000);
+
+  it('a yearly plan from a 1st bills its year at the month before’s average', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const first = monthStart(today);
+      const previous = addMonths(first, -1);
+      await studentsIn(tx, t, 3);
+      await listIn(tx, { CORE: 1000 });
+      await selfServeIn(tx, t.id);
+      await planIn(tx, t.id, { prices: { CORE: 1000 }, cycle: 'YEARLY', billingStartsOn: first });
+      await daysIn(
+        tx,
+        t,
+        range(previous, monthEnd(previous), (d) => (d < plus(previous, 10) ? 100 : 130)),
+      );
+      await runFor(tx, first);
+      return { first, previous, invoices: await invoicesIn(tx, t) };
+    });
+    const n = daysOf(seen.previous);
+    const average = Math.ceil((100 * 10 + 130 * (n - 10)) / n);
+    expect(seen.invoices).toHaveLength(1);
+    expect(seen.invoices[0]).toMatchObject({ start: seen.first, cycle: 'YEARLY' });
+    expect(seen.invoices[0]!.lines[0]!.slice(0, 3)).toEqual(['MODULE', 'CORE', average]);
+  }, 60_000);
+
+  it('a catch-up line is priced at the average of its own days: a module on from the 20th, the students 100 → 200 from the 25th', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const m0 = addMonths(monthStart(today), -2);
+      const m1 = addMonths(m0, 1);
+      await studentsIn(tx, t, 100);
+      await listIn(tx, { CORE: 1000 });
+      await billedFromIn(tx, t, m0, { CORE: 1000, EXAMS: 3000 });
+      await runFor(tx, m0); // 100
+      await daysIn(
+        tx,
+        t,
+        range(m0, monthEnd(m0), (d) => (d >= plus(m0, 24) ? 200 : 100)),
+      );
+      await chooseAt(tx, t, at(plus(m0, 19)), ['EXAMS']);
+      await runFor(tx, m1);
+      return { m0, m1, invoices: await invoicesIn(tx, t), catchUps: await catchUpsIn(tx, t) };
+    });
+    const { m0, m1 } = seen;
+    const n = daysOf(m0);
+    // The 20th to the month's end: five days at 100, the rest at 200.
+    const line = Math.ceil((100 * 5 + 200 * (n - 24)) / (n - 19));
+    const month = Math.ceil((100 * 24 + 200 * (n - 24)) / n);
+    const amount = byDaysOf(line * 3000, n - 19, n);
+    expect(seen.catchUps).toEqual([[m1, plus(m0, 19), monthEnd(m0), line, line * 3000, amount]]);
+    expect(seen.invoices.map((i) => [i.start, i.total])).toEqual([
+      [m0, 100 * 1000],
+      [m1, month * 4000 + amount],
+    ]);
+  }, 60_000);
+
+  it('a catch-up of two lines prices each at its own days’ average', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const m0 = addMonths(monthStart(today), -2);
+      const m1 = addMonths(m0, 1);
+      await studentsIn(tx, t, 100);
+      await listIn(tx, { CORE: 1000 });
+      await billedFromIn(tx, t, m0, { CORE: 1000, EXAMS: 3000, FEES: 5000 });
+      await runFor(tx, m0);
+      // 100 to the 9th, 150 from the 10th, 200 from the 20th.
+      await daysIn(
+        tx,
+        t,
+        range(m0, monthEnd(m0), (d) => (d < plus(m0, 9) ? 100 : d < plus(m0, 19) ? 150 : 200)),
+      );
+      await chooseAt(tx, t, at(plus(m0, 4)), ['EXAMS']); // the 5th
+      await chooseAt(tx, t, at(plus(m0, 14)), ['EXAMS', 'FEES']); // the 15th
+      await chooseAt(tx, t, at(plus(m0, 25), '00:00'), []); // off from the 26th
+      await runFor(tx, m1);
+      return { m0, m1, invoices: await invoicesIn(tx, t), catchUps: await catchUpsIn(tx, t) };
+    });
+    const { m0, m1 } = seen;
+    const n = daysOf(m0);
+    // The 5th to the 14th: five days at 100, five at 150 → 125. The 15th to the 25th: five at
+    // 150, six at 200 → 177.27 → 178.
+    const first = 125;
+    const second = Math.ceil((150 * 5 + 200 * 6) / 11);
+    expect(second).toBe(178);
+    expect(seen.catchUps).toEqual([
+      [m1, plus(m0, 4), plus(m0, 13), first, first * 3000, byDaysOf(first * 3000, 10, n)],
+      [m1, plus(m0, 14), plus(m0, 24), second, second * 8000, byDaysOf(second * 8000, 11, n)],
+    ]);
+    const month = Math.ceil((100 * 9 + 150 * 10 + 200 * (n - 19)) / n);
+    expect(seen.invoices.map((i) => [i.start, i.total])).toEqual([
+      [m0, 100 * 1000],
+      [m1, month * 1000 + byDaysOf(first * 3000, 10, n) + byDaysOf(second * 8000, 11, n)],
+    ]);
+  }, 60_000);
+
+  it('an admin-managed (platform-made) institute is billed as before: the students active now, whatever days it has', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const first = monthStart(today);
+      const previous = addMonths(first, -1);
+      await studentsIn(tx, t, 7);
+      await planIn(tx, t.id, { prices: { CORE: 1000 }, billingStartsOn: first });
+      await daysIn(
+        tx,
+        t,
+        range(previous, monthEnd(previous), () => 300),
+      );
+      await asPlatform(tx);
+      await tx.$queryRaw`SELECT platform_generate_invoices(${first}::date, NULL, '127.0.0.1')::text`;
+      return { first, invoices: await invoicesIn(tx, t) };
+    });
+    expect(seen.invoices).toEqual([
+      {
+        start: seen.first,
+        cycle: 'MONTHLY',
+        total: 7 * 1000,
+        lines: [['MODULE', 'CORE', 7, 7 * 1000]],
+      },
+    ]);
+  }, 120_000);
+
+  // ─────────────────────────── The daily job (SS-5a2.2) ───────────────────────────
+
+  it('the job records the Asia/Dhaka day’s count once: a rerun keeps one row, raises it, never lowers it', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      await selfServeIn(tx, t.id);
+      await studentsIn(tx, t, 5);
+      const first = await recordAt(tx, at('2027-03-10', '12:00'));
+      const one = await recordedIn(tx, t);
+      await studentsIn(tx, t, 2, 'M');
+      await recordAt(tx, at('2027-03-10', '18:00'));
+      const raised = await recordedIn(tx, t);
+      await statusOf(tx, t, 'INACTIVE', 'N', 1, 4);
+      await recordAt(tx, at('2027-03-10', '23:00'));
+      const kept = await recordedIn(tx, t);
+      return { first, one, raised, kept };
+    });
+    expect(seen.first.day).toBe('2027-03-10');
+    expect(seen.first.institutes).toBeGreaterThanOrEqual(1);
+    expect(seen.first.written).toBeGreaterThanOrEqual(1);
+    expect(seen.one).toEqual([['2027-03-10', 5]]);
+    expect(seen.raised).toEqual([['2027-03-10', 7]]);
+    expect(seen.kept).toEqual([['2027-03-10', 7]]);
+  });
+
+  it('the job’s day is Asia/Dhaka’s at the UTC 18:00 edge, whatever the session’s time zone', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      await selfServeIn(tx, t.id);
+      await studentsIn(tx, t, 2);
+      await tx.$executeRaw`SET LOCAL TIME ZONE 'America/New_York'`;
+      const before = await recordAt(tx, '2027-03-10T17:59:59Z');
+      const after = await recordAt(tx, '2027-03-10T18:00:00Z');
+      return { before: before.day, after: after.day, days: await recordedIn(tx, t) };
+    });
+    expect(seen).toEqual({
+      before: '2027-03-10',
+      after: '2027-03-11',
+      days: [
+        ['2027-03-10', 2],
+        ['2027-03-11', 2],
+      ],
+    });
+  });
+
+  it('the job covers self-serve institutes in trial, active, suspended or read-only under a lapse or UNPAID; never a platform-made or deleted one, one an admin is closing, or one the purge began', async () => {
+    const names = [
+      'trial',
+      'active',
+      'suspended',
+      'lapsed',
+      'unpaid',
+      'cancelled',
+      'platformMade',
+      'deleted',
+      'adminExit',
+      'adminArchived',
+      'purging',
+    ] as const;
+    const made = Object.fromEntries(
+      await Promise.all(names.map(async (n) => [n, await school()] as const)),
+    ) as Record<(typeof names)[number], School>;
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const exitIn = async (
+        t: School,
+        kind: 'TRIAL_LAPSED' | 'UNPAID' | 'ADMIN',
+        o: { archived?: boolean; cancelled?: boolean; deleted?: boolean } = {},
+      ) => {
+        await asOwnerRole(tx, t.id);
+        const admin = session.adminId;
+        await tx.$executeRaw`
+          INSERT INTO tenant_exits (id, institute_id, requested_by, kind, reason, access_ends_on,
+                                    export_until, delete_after, archived_at, previous_status,
+                                    cancelled_at, cancelled_by, cancel_reason, deleted_at,
+                                    deleted_by)
+          VALUES (gen_random_uuid(), ${t.id}::uuid,
+                  ${kind === 'ADMIN' ? admin : null}::uuid, ${kind}::exit_kind,
+                  'Closed by the test.', ${today}::date, ${plus(today, 30)}::date,
+                  ${plus(today, 30)}::date,
+                  ${o.archived || o.deleted ? new Date() : null}::timestamptz,
+                  ${o.archived || o.deleted ? 'ACTIVE' : null}::tenant_status,
+                  ${o.cancelled ? new Date() : null}::timestamptz,
+                  ${o.cancelled ? admin : null}::uuid,
+                  ${o.cancelled ? 'Cancelled by the test.' : null},
+                  ${o.deleted ? new Date() : null}::timestamptz, ${o.deleted ? admin : null}::uuid)`;
+        if (o.archived || o.deleted) {
+          await tx.$executeRaw`UPDATE tenants SET status = 'ARCHIVED' WHERE id = ${t.id}::uuid`;
+        }
+      };
+      const statusIn = async (t: School, status: string) => {
+        await asOwnerRole(tx, t.id);
+        await tx.$executeRaw`
+          UPDATE tenants SET status = ${status}::tenant_status WHERE id = ${t.id}::uuid`;
+      };
+      for (const n of names) {
+        if (n !== 'platformMade') await selfServeIn(tx, made[n].id);
+        await studentsIn(tx, made[n], 3);
+      }
+      await statusIn(made.trial, 'TRIAL');
+      await statusIn(made.suspended, 'SUSPENDED');
+      await statusIn(made.deleted, 'DELETED');
+      await exitIn(made.lapsed, 'TRIAL_LAPSED', { archived: true });
+      await exitIn(made.unpaid, 'UNPAID', { archived: true });
+      await exitIn(made.cancelled, 'ADMIN', { cancelled: true });
+      await exitIn(made.adminExit, 'ADMIN');
+      await exitIn(made.adminArchived, 'ADMIN', { archived: true });
+      await exitIn(made.purging, 'TRIAL_LAPSED', { deleted: true });
+      await recordAt(tx, at('2027-03-10', '23:00'));
+      const out: Record<string, unknown> = {};
+      for (const n of names) out[n] = await recordedIn(tx, made[n]);
+      return out;
+    });
+    const recorded = [['2027-03-10', 3]];
+    expect(seen).toEqual({
+      trial: recorded,
+      active: recorded,
+      suspended: recorded,
+      lapsed: recorded,
+      unpaid: recorded,
+      cancelled: recorded,
+      platformMade: [],
+      deleted: [],
+      adminExit: [],
+      adminArchived: [],
+      purging: [],
+    });
+  }, 60_000);
+
+  it('the system function records today as SYSTEM with one audit row (STUDENT_DAYS); the job’s SQL needs READ COMMITTED', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await selfServeIn(tx, t.id);
+      await studentsIn(tx, t, 4);
+      await asSystem(tx);
+      const [first] = await tx.$queryRaw<
+        { v: { day: string; institutes: number; written: number } }[]
+      >`
+        SELECT platform_system_record_student_days() AS v`;
+      const [second] = await tx.$queryRaw<{ v: { written: number } }[]>`
+        SELECT platform_system_record_student_days() AS v`;
+      await tx.$executeRaw`SET LOCAL ROLE NONE`;
+      const audit = await tx.$queryRaw<
+        {
+          actor: string;
+          admin_id: string | null;
+          entity: string;
+          details: Record<string, unknown>;
+        }[]
+      >`
+        SELECT actor::text, admin_id::text, entity, details FROM platform_audit_logs
+        WHERE action = 'STUDENT_DAYS_RECORD' AND created_at = now()::timestamptz(3)
+        ORDER BY created_at`;
+      return { today, first: first!.v, second: second!.v, audit, days: await recordedIn(tx, t) };
+    });
+    expect(seen.first.day).toBe(seen.today);
+    expect(seen.first.written).toBeGreaterThanOrEqual(1);
+    expect(seen.days).toEqual([[seen.today, 4]]);
+    // Its audit row only when it wrote (a rerun that raised nothing writes none).
+    expect(seen.audit).toHaveLength(seen.second.written > 0 ? 2 : 1);
+    expect(seen.audit).toContainEqual({
+      actor: 'SYSTEM',
+      admin_id: null,
+      entity: 'tenant_student_days',
+      details: { ...seen.first, cause: 'STUDENT_DAYS' },
+    });
+    for (const level of ['RepeatableRead', 'Serializable'] as const) {
+      for (const sql of [
+        'SELECT platform_system_record_student_days()',
+        'SELECT billing_record_student_days(now())',
+      ]) {
+        await expect(
+          owner.$transaction(
+            async (tx) => {
+              await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+              await tx.$queryRawUnsafe(sql);
+            },
+            { isolationLevel: level },
+          ),
+          `${sql} at ${level}`,
+        ).rejects.toThrow(/PLATFORM_READ_COMMITTED/);
+      }
+    }
+  }, 60_000);
+
+  it('only the platform login runs the job; no login writes the days itself; the institute reads its own', async () => {
+    const t = await school();
+    const other = await school();
+    // The app login: neither function, and no write of its own (in its institute's context).
+    for (const sql of [
+      'SELECT platform_system_record_student_days()',
+      'SELECT billing_record_student_days(now())',
+    ]) {
+      await expect(app.$queryRawUnsafe(sql), sql).rejects.toThrow(DENIED);
+    }
+    const viaApp = (sql: string) =>
+      withTenant(app, t.id, (tx) => tx.$executeRawUnsafe(sql.replaceAll('$T', t.id)));
+    for (const sql of [
+      `INSERT INTO tenant_student_days (id, tenant_id, day, active_students)
+       VALUES (gen_random_uuid(), '$T', '2027-03-10', 1)`,
+      `UPDATE tenant_student_days SET active_students = 0 WHERE tenant_id = '$T'`,
+      `DELETE FROM tenant_student_days WHERE tenant_id = '$T'`,
+    ]) {
+      await expect(viaApp(sql), sql).rejects.toThrow(DENIED);
+    }
+    // The platform login: the system function only; no table right, nor the job's SQL.
+    for (const sql of [
+      `INSERT INTO tenant_student_days (id, tenant_id, day, active_students)
+       VALUES (gen_random_uuid(), '${t.id}', '2027-03-10', 1)`,
+      'SELECT count(*) FROM tenant_student_days',
+      'SELECT billing_record_student_days(now())',
+    ]) {
+      await expect(platform.$queryRawUnsafe(sql), sql).rejects.toThrow(DENIED);
+    }
+    // jantrik_platform (the definers) inserts and raises; it changes no institute or day, and
+    // deletes nothing.
+    const refused = await rolledBack(async (tx) => {
+      await daysIn(tx, t, [['2027-03-10', 3]]);
+      await asSystem(tx);
+      const out: (string | null)[] = [];
+      for (const sql of [
+        `UPDATE tenant_student_days SET day = '2027-03-11' WHERE tenant_id = '${t.id}'`,
+        `UPDATE tenant_student_days SET tenant_id = '${other.id}' WHERE tenant_id = '${t.id}'`,
+        `DELETE FROM tenant_student_days WHERE tenant_id = '${t.id}'`,
+        `UPDATE tenant_student_days SET active_students = -1 WHERE tenant_id = '${t.id}'`,
+      ]) {
+        out.push(await attempt(tx, () => tx.$executeRawUnsafe(sql)));
+      }
+      return out;
+    });
+    expect(refused.slice(0, 3)).toEqual([
+      expect.stringMatching(DENIED),
+      expect.stringMatching(DENIED),
+      expect.stringMatching(DENIED),
+    ]);
+    expect(refused[3]).toMatch(/tenant_student_days_students/);
+    // The institute reads its own days only (the app login in its context, as GET /billing): one
+    // committed day each for these two platform-made institutes (harmless: no run bills a
+    // platform-made institute by its days, and the job never writes one).
+    for (const [s, n] of [
+      [t, 3],
+      [other, 9],
+    ] as const) {
+      await owner.$transaction(async (tx) => {
+        await setSignedContext(tx as unknown as TenantTx, { tenantId: s.id });
+        await tx.$executeRaw`
+          INSERT INTO tenant_student_days (id, tenant_id, day, active_students)
+          VALUES (gen_random_uuid(), ${s.id}::uuid, '2027-03-10', ${n}::int)`;
+      });
+    }
+    const byApp = await withTenant(app, t.id, async (tx) => {
+      const own = await tx.$queryRaw<{ tenant_id: string; n: number }[]>`
+        SELECT tenant_id::text, active_students AS n FROM tenant_student_days
+        WHERE tenant_id IN (${t.id}::uuid, ${other.id}::uuid)`;
+      const [avg] = await tx.$queryRaw<{ mine: number; theirs: number }[]>`
+        SELECT billing_average_students(${t.id}::uuid, '2027-03-10', '2027-03-10') AS mine,
+               billing_average_students(${other.id}::uuid, '2027-03-10', '2027-03-10') AS theirs`;
+      return { own, avg: avg! };
+    });
+    expect(byApp.own).toEqual([{ tenant_id: t.id, n: 3 }]);
+    // Another institute's days and students are not the app's to see: its "average" is 0.
+    expect(byApp.avg).toEqual({ mine: 3, theirs: 0 });
+  });
+
+  it('the days are Jantrik’s accounts of the institute in its exit (JANTRIK_ACCOUNTS), as the ledger', () => {
+    expect(EXIT_TABLES['tenant_student_days']).toEqual(EXIT_TABLES['tenant_billing_periods']);
+    expect(EXIT_TABLES['tenant_student_days']).toEqual({ class: 'JANTRIK_ACCOUNTS' });
+  });
+});
