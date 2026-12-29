@@ -62,11 +62,13 @@
 -- 1). Written only by the definers (billing_apply_subscription sets them, generate_invoices clears
 -- them): jantrik_app has no UPDATE on either table (tested), jantrik_auth only its three module
 -- columns (4b), and jantrik_platform's table grants (20261022000000) cover the new columns.
---   * tenant_modules.bill_next_run: switched on by the owner since the last run. The next run bills
---     the module (and counts it as on for module_needs) even if it is off again by then.
---   * tenant_subscriptions.bill_next_packages: each package the owner chose since the last run, as
---     copied (id, names, modules, bands), in the order chosen; the next run bills the dearest of
---     them and the plan as it stands. A JSON array (CHECK); '[]': none.
+--   * tenant_modules.bill_next_run: switched on by the owner since the last run (beside a package or
+--     building one's own; a package's own modules go with the package), or, for a module that
+--     needs another, made usable since then. The next run bills the module even if it is off
+--     again by then.
+--   * tenant_subscriptions.bill_next_packages: each package the owner left since the last run, as
+--     the institute's copy (id, names, modules, bands), in the order left; the next run bills the
+--     dearest of them and the plan as it stands. A JSON array (CHECK); '[]': none.
 -- And when the owner last chose (the same review, SF5): tenant_subscriptions.subscribed_at, set by
 -- billing_apply_subscription only. A lapsed trial is billed (its first invoice) only when its
 -- owner chose after the lapse: a billing start a platform admin set on it issues nothing.
@@ -520,7 +522,7 @@ BEGIN
       SELECT count(*) INTO v_active FROM public.students st
       WHERE st.tenant_id = c.id AND st.status = 'ACTIVE' AND st.deleted_at IS NULL;
       -- The settings to bill by (SS-5a.14): the plan as it stands (0), then each package the owner
-      -- chose since the last run, in the order chosen (bill_next_packages). Each is worked out in
+      -- left since the last run, in the order left (bill_next_packages). Each is worked out in
       -- full, with the same students, the institute's own prices and minimum, and by days for a
       -- first invoice; the dearest total is billed, the plan on a tie. In every one, a module is
       -- billed when it was usable since the last run: flagged (bill_next_run: switched on by the
@@ -939,7 +941,7 @@ GRANT EXECUTE ON FUNCTION billing_version() TO jantrik_app, jantrik_platform;
 -- modules: CORE, the package's and the ones chosen on, every other off; each switch audited on
 -- both sides (the owner as the institute row's actor, the platform's row SYSTEM). A TRIAL (not
 -- lapsed) becomes ACTIVE (INSTITUTE_ACTIVATE, both sides). What it switches on and the package it
--- copies are kept for the next run (SS-5a.14). A first subscription whose billing has started
+-- leaves are kept for the next run (SS-5a.14). A first subscription whose billing has started
 -- gets its first invoice here, by generate_invoices for this institute alone (SF7). Returns
 -- {"status", "billingStartsOn", "modulesChanged", "firstInvoiceIssued"}. A definer owned by
 -- jantrik_platform, EXECUTE for jantrik_auth only (billing_subscribe is its only caller, pinned in
@@ -972,7 +974,7 @@ DECLARE
   v_want boolean;
   v_was boolean;
   v_changed int := 0;
-  -- The packages held for the next run (SS-5a.14), and the copy this choice adds.
+  -- The packages held for the next run (SS-5a.14), and the copy of the one this choice leaves.
   v_holds jsonb;
   v_copy jsonb;
   -- The modules this choice switches on (SS-5a.14).
@@ -1085,21 +1087,16 @@ BEGIN
     WHEN c.status = 'TRIAL' THEN greatest(coalesce(c.trial_ends_on + 1, v_today), v_today)
     ELSE coalesce(c.billing_starts_on, v_today)
   END;
-  PERFORM public.set_plan(
-    v_tenant, v_name, CASE WHEN v_package IS NULL THEN 'PER_STUDENT' ELSE 'PACKAGE' END,
-    v_prices, v_minimum, CASE WHEN v_first THEN 0 ELSE c.flat_paisa END,
-    v_package, v_seen, 'MONTHLY', CASE WHEN v_first THEN 0 ELSE c.yearly_discount_percent END,
-    CASE WHEN v_first THEN 10 ELSE c.due_days END, c.trial_ends_on, v_start,
-    NULL, NULL, 'SYSTEM', 'BILLING_SUBSCRIBE', v_user);
-  -- Billed since the last run (SS-5a.14): a package newly chosen is held, as copied, until the
-  -- next run that writes the institute's invoice (it bills the dearest of the plan and the held
-  -- ones, then clears them), so a dearer package chosen after a run and left before the next is
-  -- billed. The current package kept as it is adds nothing: chosen since the last run, it is held
-  -- already; in force at it, that run billed it. A lapsed trial's choice replaces its earlier
-  -- ones (read-only: none of them was ever in force).
+  -- Billed since the last run (SS-5a.14): the package this choice leaves (an ACTIVE subscriber's,
+  -- for build your own or another package) is held, as the institute's copy (names, modules,
+  -- bands), until the next run that writes the institute's invoice; that run bills the dearest of
+  -- the plan and every package held, then clears them. So a package in force at any time since
+  -- the last run is billed at the next, as a module switched on is. Read before set_plan
+  -- replaces the copy. The current package kept as it is leaves nothing. A lapsed trial's choice
+  -- replaces its earlier ones (read-only: none of them was ever in force).
   v_holds := CASE WHEN c.lapsed THEN '[]'::jsonb
                   ELSE coalesce(c.bill_next_packages, '[]'::jsonb) END;
-  IF v_package IS NOT NULL AND NOT v_keep THEN
+  IF NOT v_first AND c.pricing = 'PACKAGE' AND c.package_id IS NOT NULL AND NOT v_keep THEN
     SELECT jsonb_build_object(
              'id', s.package_id, 'nameBn', s.package_name_bn, 'nameEn', s.package_name_en,
              'modules', to_jsonb(s.package_modules),
@@ -1114,6 +1111,12 @@ BEGIN
       v_holds := v_holds || jsonb_build_array(v_copy);
     END IF;
   END IF;
+  PERFORM public.set_plan(
+    v_tenant, v_name, CASE WHEN v_package IS NULL THEN 'PER_STUDENT' ELSE 'PACKAGE' END,
+    v_prices, v_minimum, CASE WHEN v_first THEN 0 ELSE c.flat_paisa END,
+    v_package, v_seen, 'MONTHLY', CASE WHEN v_first THEN 0 ELSE c.yearly_discount_percent END,
+    CASE WHEN v_first THEN 10 ELSE c.due_days END, c.trial_ends_on, v_start,
+    NULL, NULL, 'SYSTEM', 'BILLING_SUBSCRIBE', v_user);
   -- When the owner chose (SF5): what makes a lapsed trial's plan a subscription for the billing.
   UPDATE public.tenant_subscriptions SET bill_next_packages = v_holds, subscribed_at = now()
   WHERE tenant_id = v_tenant;
@@ -1123,8 +1126,10 @@ BEGIN
   END IF;
   -- The modules: CORE (never switched here), the package's, and the ones chosen. A module
   -- switched on is flagged for the next run (SS-5a.14): billed then even if it is off again; one
-  -- switched off keeps its flag (on since the last run, it is billed at the next). A module that
-  -- needs another is flagged below, when it becomes usable, not here.
+  -- switched off keeps its flag (on since the last run, it is billed at the next). Not the
+  -- package's own: they go with the package (held when it is left), never billed per student
+  -- beside another setting. A module that needs another is flagged below, when it becomes
+  -- usable, not here.
   v_on := ARRAY(SELECT DISTINCT k FROM unnest(v_pkg_modules || p_modules::public.module_key[]) AS k);
   FOR v_key IN SELECT k.key FROM unnest(enum_range(NULL::public.module_key)) AS k (key)
                WHERE k.key <> 'CORE' ORDER BY k.key
@@ -1142,8 +1147,9 @@ BEGIN
     UPDATE public.tenant_modules
     SET enabled = v_want, enabled_at = CASE WHEN v_want THEN now() END, updated_at = now(),
         bill_next_run = bill_next_run
-                        OR (v_want AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
-                                                   WHERE n.module_key = v_key))
+                        OR (v_want AND NOT (v_key = ANY (v_pkg_modules))
+                            AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
+                                            WHERE n.module_key = v_key))
     WHERE tenant_id = v_tenant AND module_key = v_key;
     IF v_want THEN
       v_switched := v_switched || v_key;
@@ -1168,9 +1174,10 @@ BEGIN
   -- some time since the last one, whichever was switched on first; one on while a module it needs
   -- stays off does nothing and is not flagged (SS-2b.10). The module it needs is flagged only
   -- when switched on itself: on at the last run, that run billed it in advance. Nothing switched
-  -- on (an unchanged save): nothing flagged.
+  -- on (an unchanged save): nothing flagged. Not one of the package's own (above).
   UPDATE public.tenant_modules d SET bill_next_run = true
   WHERE d.tenant_id = v_tenant AND d.enabled AND NOT d.bill_next_run
+    AND NOT (d.module_key = ANY (v_pkg_modules))
     AND EXISTS (SELECT 1 FROM public.module_needs() n
                 WHERE n.module_key = d.module_key
                   AND (d.module_key = ANY (v_switched) OR n.needs = ANY (v_switched)))
