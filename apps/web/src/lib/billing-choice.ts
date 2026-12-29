@@ -143,8 +143,16 @@ export const modulesRemoved = (view: BillingView, choice: BillingChoice): Lockab
  * of 29 Dec 2026): nothing is ever refunded, and what this month's invoice paid for may come back
  * within the month at no extra cost. Null without this month's invoice (a trial, billing not
  * started: no day is billed yet), or when nothing billed goes off.
- * - `noRefund`: modules this month's invoice paid for (no refund for this month; on again within
- *   it costs nothing extra);
+ * - `noRefund`: modules this month's invoice paid for that come back within it at no extra cost
+ *   (no refund; on again within the month costs nothing extra);
+ * - `noRefundOnly`: modules it paid for whose way back would cost extra: no refund, and no promise.
+ *   The promise shows only where it is true (the owner's decision of 30 Dec 2026; the review of
+ *   #215, round 3, SF2): the database charges by days what a month's setting adds to what it paid
+ *   for, so a module comes back free only beside what billed it: the paid package kept (a module in
+ *   it, or billed beside it), or still building one's own (a module billed on its own). Moved to
+ *   another package, or from a package to building one's own, a module switched on again adds its
+ *   price to a different setting, and is billed by days. Also every module after a platform
+ *   admin's change since the month was settled (`backFree` false; round 2, S1);
  * - `byDays`: priced modules switched on after it (paid by days, only for the days they are on);
  * - `packageLeft`: the package it paid for, left for a cheaper month (no refund; back within the
  *   month costs nothing extra). Its own modules are not named again.
@@ -154,6 +162,7 @@ export const modulesRemoved = (view: BillingView, choice: BillingChoice): Lockab
  */
 export interface RemovalNotices {
   noRefund: LockableModule[];
+  noRefundOnly: LockableModule[];
   byDays: LockableModule[];
   packageLeft: BillingPackageOption | null;
   backFree: boolean;
@@ -171,13 +180,19 @@ export function removalNotices(view: BillingView, choice: BillingChoice): Remova
       : null;
   const removed = modulesRemoved(view, choice).filter((m) => !packageLeft?.modules.includes(m));
   const prices = choicePrices(view).modulePrices;
+  const paidOff = removed.filter((m) => paid.modules.includes(m));
+  const backFree = paid.backFree && choice.packageId === paid.packageId;
   const notices: RemovalNotices = {
-    noRefund: removed.filter((m) => paid.modules.includes(m)),
+    noRefund: backFree ? paidOff : [],
+    noRefundOnly: backFree ? [] : paidOff,
     byDays: removed.filter((m) => !paid.modules.includes(m) && (prices[m] ?? 0) > 0),
     packageLeft,
     backFree: paid.backFree,
   };
-  return notices.noRefund.length > 0 || notices.byDays.length > 0 || notices.packageLeft
+  return notices.noRefund.length > 0 ||
+    notices.noRefundOnly.length > 0 ||
+    notices.byDays.length > 0 ||
+    notices.packageLeft
     ? notices
     : null;
 }

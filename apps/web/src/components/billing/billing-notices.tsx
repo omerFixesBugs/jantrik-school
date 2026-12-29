@@ -10,7 +10,9 @@ import type { BillingPackageOption, RemovalNotices } from '@/lib/billing-choice'
 // back on within the month; a module switched on after that invoice is paid by days, only for the
 // days it is on. Nothing in a trial or before billing starts (removalNotices gives null then).
 // After a platform admin's change since the month was settled, only that nothing is refunded: no
-// promise the database would not keep (the review of #215, round 2, S1).
+// promise the database would not keep (the review of #215, round 2, S1). The same for a module
+// whose way back would be billed by days, beside another package or setting than the one that
+// paid for it (the owner's decision of 30 Dec 2026; the review of #215, round 3, SF2).
 
 export function BillingNotices({
   notices,
@@ -42,13 +44,17 @@ export function BillingNotices({
         <li className="flex gap-2">
           <InfoIcon aria-hidden className="text-primary-ink mt-0.5 size-4 shrink-0" />
           <span>
-            {notices.backFree
-              ? t('noticeNoRefund', {
-                  modules: names(notices.noRefund),
-                  count: notices.noRefund.length,
-                })
-              : t('noticeNoRefundOnly', { names: names(notices.noRefund) })}
+            {t('noticeNoRefund', {
+              modules: names(notices.noRefund),
+              count: notices.noRefund.length,
+            })}
           </span>
+        </li>
+      )}
+      {notices.noRefundOnly.length > 0 && (
+        <li className="flex gap-2">
+          <InfoIcon aria-hidden className="text-primary-ink mt-0.5 size-4 shrink-0" />
+          <span>{t('noticeNoRefundOnly', { names: names(notices.noRefundOnly) })}</span>
         </li>
       )}
       {notices.byDays.length > 0 && (
