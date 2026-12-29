@@ -3280,7 +3280,8 @@ columns and a line kind (below); no new role, and no Docker or deploy change.
       `billing_apply_subscription` (as OWNER), `platform_set_plan`, `platform_set_module` and
       `platform_set_institute_status` (as ADMIN; the callers and each one's actor pinned). A
       `starts` row (the first, a first subscription's, an admin's activation) begins billing: a
-      day is priced only from the latest one before its end. Append-only. `actor`
+      day is priced only from the latest one before its end. Append-only. READ COMMITTED only
+      (`BILLING_READ_COMMITTED`: it locks, then reads the latest row; N2). `actor`
       (`billing_setting_actor`: OWNER, ADMIN, SYSTEM; the review of #215, round 2, S1): who made
       the change; the paid package is restored only while every row since the month was settled
       is OWNER's.

@@ -596,8 +596,9 @@ GRANT EXECUTE ON FUNCTION billing_setting_month(jsonb, bigint) TO jantrik_platfo
 -- open exit, whose days are never billed, and every way out of that state into billing (a
 -- subscription, an activation, a lapsed trial's choice) writes a starting row. `p_actor` says who
 -- made the change (the review of #215, round 2, S1): OWNER from billing_apply_subscription only,
--- ADMIN from the platform's forms (pinned in schema-safety.test.ts); none is BILLING_BAD_ACTOR. An
--- invoker, search_path pinned, EXECUTE for jantrik_platform only.
+-- ADMIN from the platform's forms (pinned in schema-safety.test.ts); none is BILLING_BAD_ACTOR.
+-- READ COMMITTED only (BILLING_READ_COMMITTED, N2), as the billing. An invoker, search_path
+-- pinned, EXECUTE for jantrik_platform only.
 CREATE FUNCTION billing_record_setting(p_tenant uuid, p_starts boolean,
                                        p_actor public.billing_setting_actor)
 RETURNS void
@@ -607,6 +608,11 @@ DECLARE
   v_last jsonb;
   v_last_at timestamptz;
 BEGIN
+  -- It locks, then reads the latest row: at another level its snapshot could miss a row
+  -- committed meanwhile (the review of #215, round 2, N2).
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'BILLING_READ_COMMITTED: a setting is recorded under READ COMMITTED only';
+  END IF;
   IF p_actor IS NULL THEN
     RAISE EXCEPTION 'BILLING_BAD_ACTOR';
   END IF;
