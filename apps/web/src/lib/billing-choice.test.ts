@@ -18,6 +18,7 @@ import {
   modulesRemoved,
   monthEnd,
   packageOptions,
+  removalNotices,
   subscriptionBody,
 } from './billing-choice';
 
@@ -63,6 +64,7 @@ const view = (over: Partial<BillingView> = {}): BillingView => ({
   offer: offer(),
   version: 'b'.repeat(32),
   nextInvoiceOn: null,
+  paid: null,
   invoices: [],
   ...over,
 });
@@ -192,6 +194,35 @@ describe('the choice on /billing', () => {
       'EXAMS',
     ]);
     expect(modulesRemoved(active(), initialChoice(active()))).toEqual([]);
+  });
+
+  it('says what a change switching something off costs (SS-5a.14, the owner’s decisions of 29 Dec 2026)', () => {
+    // Paid this month: the package (ATTENDANCE in it) and EXAMS beside it; FEES on since (৳6).
+    const paidView = active({
+      modulesOn: ['ATTENDANCE', 'EXAMS', 'FEES'],
+      paid: { packageId: PKG, modules: ['ATTENDANCE', 'EXAMS'] },
+    });
+    // EXAMS off: paid for, no refund; FEES off: on since the invoice, paid by days.
+    expect(removalNotices(paidView, { packageId: PKG, modules: [] })).toEqual({
+      noRefund: ['EXAMS'],
+      byDays: ['FEES'],
+      packageLeft: null,
+    });
+    // The package left for a cheaper month: named once, its own module not again.
+    const left = removalNotices(paidView, { packageId: null, modules: [] });
+    expect(left?.packageLeft?.id).toBe(PKG);
+    expect(left?.noRefund).toEqual(['EXAMS']);
+    // A module at ৳0 on since the invoice costs nothing: no notice; nothing off, none.
+    expect(
+      removalNotices(active({ modulesOn: ['ATTENDANCE', 'LIBRARY'], paid: paidView.paid }), {
+        packageId: PKG,
+        modules: [],
+      }),
+    ).toBeNull();
+    expect(removalNotices(paidView, initialChoice(paidView))).toBeNull();
+    // No invoice this month (a trial, billing not started): no notice.
+    expect(removalNotices(view(), { packageId: null, modules: [] })).toBeNull();
+    expect(removalNotices(active(), { packageId: PKG, modules: [] })).toBeNull();
   });
 
   it('only a trial, a lapsed trial or a subscriber chooses, while plans are on sale', () => {

@@ -3,6 +3,7 @@ import {
   BILLED_MODULES,
   billingFirstInvoice,
   billingMonthly,
+  billingPaid,
   billingSubscriptionPayload,
 } from './billing.js';
 import { billingSubscriptionSchema } from './billing-schema.js';
@@ -152,6 +153,31 @@ describe('billingFirstInvoice', () => {
     expect(one(999, '2027-04-16')).toBe(500); // 499.5
     expect(one(1000, '2027-01-31')).toBe(32); // 32.26
     expect(one(0, '2027-01-31')).toBe(0);
+  });
+});
+
+describe('billingPaid (SS-5a.14)', () => {
+  it('reads what a month’s invoice paid for: its package and modules, the modules billed beside it or on their own', () => {
+    expect(
+      billingPaid({
+        pricing: 'PACKAGE',
+        package: { id: 'p1', nameBn: 'ক', nameEn: 'A', modules: ['FEES', 'ATTENDANCE'], bands: [] },
+        modules: { LIBRARY: 300 },
+      }),
+    ).toEqual({ packageId: 'p1', modules: ['ATTENDANCE', 'FEES', 'LIBRARY'] });
+    expect(
+      billingPaid({ pricing: 'PER_STUDENT', minimumPaisa: 0, modules: { CORE: 1000, EXAMS: 50 } }),
+    ).toEqual({ packageId: null, modules: ['EXAMS'] });
+    expect(billingPaid({ pricing: 'FLAT', flatPaisa: 100 })).toEqual({
+      packageId: null,
+      modules: [],
+    });
+  });
+
+  it('none for an invoice without a paid setting', () => {
+    expect(billingPaid(null)).toBeNull();
+    expect(billingPaid('x')).toBeNull();
+    expect(billingPaid([])).toBeNull();
   });
 });
 

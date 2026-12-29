@@ -236,6 +236,8 @@ describe('self-serve step 5a: /billing', () => {
         pricesFrom: 'list',
         nextInvoiceOn: null,
         invoices: [],
+        // Nothing billed yet (SS-5a.14): no paid setting, no removal notice.
+        paid: null,
       });
       expect(v.version).toMatch(/^[0-9a-f]{32}$/);
       expect(v.offer).toMatchObject({
@@ -393,6 +395,8 @@ describe('self-serve step 5a: /billing', () => {
         status: 'ARCHIVED',
         billingStartsOn: today,
         nextInvoiceOn: null,
+        // What this month was billed at (SS-5a.14): the package and its module.
+        paid: { packageId: pkg.id, modules: ['ATTENDANCE'] },
       });
       expect(v.invoices).toEqual([
         {
