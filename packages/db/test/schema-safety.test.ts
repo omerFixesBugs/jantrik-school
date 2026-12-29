@@ -946,45 +946,52 @@ describe('schema safety net', () => {
   // The review of #212: only convention keeps other functions off the billing helper. Any
   // function jantrik_platform owns may run it, with any actor it likes, so its callers are pinned
   // here by what their bodies say (any schema, any case, quoted or not; the helper's own body is
-  // left out) or, for a SQL-standard body, by what they depend on. A third caller fails until it
-  // is added here, in a reviewed migration.
+  // left out) or by any object's recorded dependency on it (a SQL-standard body, a policy, a
+  // DEFAULT, a CHECK, a trigger, a view). A third caller fails until it is added here, in a
+  // reviewed migration.
   /**
-   * The functions that call a helper (`helper`, its signature; `name`, its name): by the body's
-   * text (plpgsql, or SQL kept as a string), or, for a SQL-standard body (`BEGIN ATOMIC`,
-   * `RETURN`, whose prosrc is empty), by its recorded dependency on the helper (review round 2 of
-   * #212). The billing helper's, and since step 4b the trial switch's platform audit helper's.
+   * What calls a helper (`helper`, its signature; `name`, its name), each as pg_describe_object
+   * names it: a function whose body's text calls it (plpgsql, or SQL kept as a string), and every
+   * object with a recorded dependency on it. That is a SQL-standard body (`BEGIN ATOMIC`,
+   * `RETURN`, whose prosrc is empty; review round 2 of #212), and also what is no function: a
+   * policy, a column DEFAULT, a CHECK, a trigger's WHEN, a view (review of #214, round 2, N1: the
+   * check read pg_proc only, so a policy calling the helper passed). The billing helper's, and
+   * since step 4b the trial switch's platform audit helper's.
    */
   const callersOf = async (client: PrismaClient, helper: string, name: string) =>
     (
-      await client.$queryRaw<{ fn: string }[]>`
-        SELECT n.nspname || '.' || p.proname AS fn
+      await client.$queryRaw<{ caller: string }[]>`
+        SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS caller
         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
           AND p.oid <> ${helper}::regprocedure
-          AND (p.prosrc ~* ('\\m' || ${name} || '"?\\s*\\(')
-               OR EXISTS (SELECT 1 FROM pg_depend d
-                          WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
-                            AND d.refclassid = 'pg_proc'::regclass
-                            AND d.refobjid = ${helper}::regprocedure))
+          AND p.prosrc ~* ('\\m' || ${name} || '"?\\s*\\(')
+        UNION
+        SELECT pg_describe_object(d.classid, d.objid, d.objsubid)
+        FROM pg_depend d
+        WHERE d.refclassid = 'pg_proc'::regclass AND d.refobjid = ${helper}::regprocedure
         ORDER BY 1`
-    ).map((r) => r.fn);
+    ).map((r) => r.caller);
   const helperCallers = (client: PrismaClient) =>
     callersOf(
       client,
       'generate_invoices(date, date, text, uuid, platform_actor, text)',
       'generate_invoices',
     );
+  const BILLING_CALLERS = [
+    'function platform_generate_invoices(date,date,text)',
+    'function platform_system_generate_invoices()',
+  ];
   it('only platform_generate_invoices and platform_system_generate_invoices call the billing helper', async () => {
-    expect(await helperCallers(app)).toEqual([
-      'public.platform_generate_invoices',
-      'public.platform_system_generate_invoices',
-    ]);
+    expect(await helperCallers(app)).toEqual(BILLING_CALLERS);
   });
 
   // Review round 2 of #212: a SQL-standard body (`BEGIN ATOMIC`, `RETURN`) keeps no text in
   // prosrc, so the check must find such a caller another way. Probed in a rolled-back transaction,
-  // with a caller of each kind and one that only calls platform_generate_invoices.
-  it('the caller check finds a caller of the billing helper in every kind of body', async () => {
+  // with a caller of each kind and one that only calls platform_generate_invoices. The review of
+  // #214, round 2 (N1): and a caller that is no function, a policy (on a table of the probe's own,
+  // so no other test file waits on a real table's lock).
+  it('the caller check finds a caller of the billing helper in every kind of body, and a policy', async () => {
     const owner = ownerClient();
     class Rollback extends Error {}
     let found: string[] = [];
@@ -999,6 +1006,10 @@ describe('schema safety net', () => {
              BEGIN ATOMIC SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X'); END`,
           `CREATE FUNCTION ss3_probe_button() RETURNS jsonb LANGUAGE sql
              BEGIN ATOMIC SELECT platform_generate_invoices(now()::date, NULL, NULL); END`,
+          `CREATE TABLE ss3_probe_t (x int)`,
+          `CREATE POLICY ss3_probe_policy ON ss3_probe_t FOR SELECT TO jantrik_platform
+             USING ((SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X'))
+                    IS NOT NULL)`,
         ]) {
           await tx.$executeRawUnsafe(sql);
         }
@@ -1011,11 +1022,11 @@ describe('schema safety net', () => {
       await owner.$disconnect();
     }
     expect(found).toEqual([
-      'public.platform_generate_invoices',
-      'public.platform_system_generate_invoices',
-      'public.ss3_probe_atomic',
-      'public.ss3_probe_plpgsql',
-      'public.ss3_probe_return',
+      ...BILLING_CALLERS,
+      'function ss3_probe_atomic()',
+      'function ss3_probe_plpgsql()',
+      'function ss3_probe_return()',
+      'policy ss3_probe_policy on table ss3_probe_t',
     ]);
   });
 
@@ -1096,8 +1107,8 @@ describe('schema safety net', () => {
   });
 
   // The same review: any function jantrik_auth owns may run that helper, so its callers are pinned
-  // as the billing helper's are (by the body's text, or a recorded dependency). A second caller
-  // fails until it is added here, in a reviewed migration.
+  // as the billing helper's are (by the body's text, or any object's recorded dependency). A second
+  // caller fails until it is added here, in a reviewed migration.
   it('only trial_set_module calls the platform audit helper of a trial switch', async () => {
     expect(
       await callersOf(
@@ -1105,8 +1116,10 @@ describe('schema safety net', () => {
         'trial_module_platform_audit(module_key, boolean)',
         'trial_module_platform_audit',
       ),
-    ).toEqual(['public.trial_set_module']);
-    // The check finds a caller in every kind of body (probed in a rolled-back transaction).
+    ).toEqual(['function trial_set_module(text,boolean)']);
+    // The check finds a caller in every kind of body, and one that is no function (probed in a
+    // rolled-back transaction): the reviewer's policy for jantrik_auth (review of #214, round 2,
+    // N1), on a table of the probe's own, so no other test file waits on tenant_modules' lock.
     const owner = ownerClient();
     class Rollback extends Error {}
     let found: string[] = [];
@@ -1119,6 +1132,9 @@ describe('schema safety net', () => {
              RETURN trial_module_platform_audit('FEES', true)`,
           `CREATE FUNCTION ss4b_probe_atomic() RETURNS void LANGUAGE sql
              BEGIN ATOMIC SELECT trial_module_platform_audit('FEES', true); END`,
+          `CREATE TABLE ss4b_probe_t (x int)`,
+          `CREATE POLICY ss4b_probe_policy ON ss4b_probe_t AS PERMISSIVE FOR UPDATE TO jantrik_auth
+             USING ((SELECT public.trial_module_platform_audit('FEES', true)) IS NULL)`,
         ]) {
           await tx.$executeRawUnsafe(sql);
         }
@@ -1135,10 +1151,11 @@ describe('schema safety net', () => {
       await owner.$disconnect();
     }
     expect(found).toEqual([
-      'public.ss4b_probe_atomic',
-      'public.ss4b_probe_plpgsql',
-      'public.ss4b_probe_return',
-      'public.trial_set_module',
+      'function ss4b_probe_atomic()',
+      'function ss4b_probe_plpgsql()',
+      'function ss4b_probe_return()',
+      'function trial_set_module(text,boolean)',
+      'policy ss4b_probe_policy on table ss4b_probe_t',
     ]);
   });
 
