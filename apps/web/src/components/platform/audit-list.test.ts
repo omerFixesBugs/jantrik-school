@@ -104,6 +104,25 @@ describe('the platform audit list: who acted', () => {
     expect(html).toContain('Green School');
   });
 
+  // Self-serve 5a-2 (SS-5a2.2): the hourly sample of the day's student counts, as the system, with
+  // its day and counts, only when it wrote a row.
+  it('a student-days sample is "System", the cause STUDENT_DAYS, with its day and counts', () => {
+    const html = render(
+      entry({
+        actor: 'SYSTEM',
+        adminName: null,
+        ip: null,
+        action: 'STUDENT_DAYS_RECORD',
+        entity: 'tenant_student_days',
+        details: { day: '2027-01-15', institutes: 12, written: 3, cause: 'STUDENT_DAYS' },
+      }),
+    );
+    expect(actorOf(html)).toContain('platform.actorSystem');
+    expect(html).toContain('platform.cause_STUDENT_DAYS');
+    expect(html).toContain('platform.action_STUDENT_DAYS_RECORD');
+    expect(html).toContain('platform.auditStudentDays');
+  });
+
   it('a trial settings change shows both values', () => {
     const html = render(
       entry({

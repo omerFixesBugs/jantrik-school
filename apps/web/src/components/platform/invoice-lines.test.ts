@@ -1,0 +1,110 @@
+import type { PlatformInvoiceDetail, PlatformInvoiceLine } from '@jantrik/shared';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { InvoiceLines } from './invoice-dialog';
+
+// One invoice's lines in the platform's dialog (self-serve 5a-2, SS-5a2.7 and SS-5a2.9): a
+// self-serve institute's per-student lines bill an average daily count, and a month's own average
+// above its billed count is a line of its own. Messages: each call's namespace, key and values, as
+// text; dates and amounts through the shared formatters (en).
+
+vi.mock('next-intl', () => ({
+  useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
+    `${namespace}.${key}(${Object.entries(values ?? {})
+      .map(([k, v]) => `${k}=${String(v)}`)
+      .join(',')})`,
+  useLocale: () => 'en',
+}));
+
+const line = (over: Partial<PlatformInvoiceLine>): PlatformInvoiceLine => ({
+  kind: 'MODULE',
+  module: 'CORE',
+  package: null,
+  catchUp: null,
+  activeStudents: 128,
+  unitPaisa: 1000,
+  months: 1,
+  amountPaisa: 128_000,
+  ...over,
+});
+const invoice = (averageStudents: boolean, lines: PlatformInvoiceLine[]): PlatformInvoiceDetail =>
+  ({
+    id: 'inv-1',
+    averageStudents,
+    lines,
+    totalPaisa: lines.reduce((sum, l) => sum + l.amountPaisa, 0),
+    paidPaisa: 0,
+    payments: [],
+  }) as unknown as PlatformInvoiceDetail;
+const render = (inv: PlatformInvoiceDetail) =>
+  renderToStaticMarkup(createElement(InvoiceLines, { invoice: inv, locale: 'en' }));
+
+describe('the invoice dialog’s lines', () => {
+  it('a month’s students above its billed count: its own title, its days, the average and the unit', () => {
+    const html = render(
+      invoice(true, [
+        line({
+          kind: 'CATCH_UP_STUDENTS',
+          module: null,
+          catchUp: {
+            from: '2027-03-01',
+            to: '2027-03-31',
+            pricing: 'PER_STUDENT',
+            packageNameBn: null,
+            packageNameEn: null,
+          },
+          activeStudents: 125,
+          unitPaisa: 25_000,
+          amountPaisa: 25_000,
+        }),
+      ]),
+    );
+    expect(html).toContain('platformBilling.lineCatchUpStudents(from=1 Mar 2027,to=31 Mar 2027)');
+    expect(html).toContain('data-testid="catch-up-students-line-detail"');
+    expect(html).toContain('platformBilling.lineDetailCatchUp(unit=৳250,students=125,average=yes)');
+    // Not the setting change's title.
+    expect(html).not.toContain('lineCatchUp(');
+  });
+
+  it('a self-serve institute’s per-student, package and setting-change lines say the count is an average', () => {
+    const html = render(
+      invoice(true, [
+        line({}),
+        line({
+          kind: 'PACKAGE',
+          module: null,
+          package: { nameBn: 'মান', nameEn: 'Standard', fromStudents: 101, toStudents: 500 },
+          unitPaisa: 300_000,
+          amountPaisa: 300_000,
+        }),
+        line({
+          kind: 'CATCH_UP',
+          module: null,
+          catchUp: {
+            from: '2027-03-10',
+            to: '2027-03-31',
+            pricing: 'FLAT',
+            packageNameBn: null,
+            packageNameEn: null,
+          },
+          unitPaisa: 50_000,
+          amountPaisa: 35_484,
+        }),
+      ]),
+    );
+    expect(html).toContain(
+      'platformBilling.lineDetail(students=128,unit=৳10,months=1,average=yes)',
+    );
+    expect(html).toMatch(
+      /platformBilling\.lineDetailPackage\(band=[^)]*\),students=128,unit=৳3,000,months=1,average=yes\)/,
+    );
+    expect(html).toContain('platformBilling.lineDetailCatchUp(unit=৳500,students=128,average=yes)');
+    expect(html).not.toContain('average=no');
+  });
+
+  it('a platform-made institute’s lines count the students at the run, as before', () => {
+    const html = render(invoice(false, [line({})]));
+    expect(html).toContain('platformBilling.lineDetail(students=128,unit=৳10,months=1,average=no)');
+  });
+});
