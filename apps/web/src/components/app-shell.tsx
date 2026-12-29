@@ -447,9 +447,11 @@ function UserMenu({
 /**
  * A read-only institute (its exit's access has ended, docs/exit.md): its owners may read and
  * download the full data export, nothing else. On every page; the dashboard shows the dates. A
- * lapsed self-serve trial (self-serve step 4a) says the free trial ended.
+ * lapsed self-serve trial (self-serve step 4a) says the free trial ended, and links to /billing,
+ * where its owners choose their plan (self-serve step 5a, SS-5a.11).
  */
-function ReadOnlyStrip({ kind }: { kind: MeContext['readOnlyKind'] }) {
+function ReadOnlyStrip({ context }: { context: MeContext }) {
+  const kind = context.readOnlyKind;
   const t = useTranslations('shell');
   return (
     <div
@@ -463,6 +465,14 @@ function ReadOnlyStrip({ kind }: { kind: MeContext['readOnlyKind'] }) {
         <Link href="/setup/export" className="text-link underline-offset-4 hover:underline">
           {t('readOnlyExport')}
         </Link>
+        {kind === 'TRIAL_LAPSED' && context.selfServe && (
+          <>
+            {' · '}
+            <Link href="/billing" className="text-link underline-offset-4 hover:underline">
+              {t('readOnlyChoosePlan')}
+            </Link>
+          </>
+        )}
       </span>
     </div>
   );
@@ -688,7 +698,7 @@ function Shell({ context, children }: { context: MeContext; children: ReactNode 
           tabIndex={-1}
           className="flex w-full max-w-[1760px] flex-1 flex-col gap-(--section-gap) px-4 py-(--section-gap) outline-none sm:px-6"
         >
-          {context.readOnly && <ReadOnlyStrip kind={context.readOnlyKind} />}
+          {context.readOnly && <ReadOnlyStrip context={context} />}
           {children}
         </main>
       </div>

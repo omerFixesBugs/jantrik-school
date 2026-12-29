@@ -1,0 +1,105 @@
+import type { BillingInvoice } from '@jantrik/shared';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { BillingInvoices } from './billing-invoices';
+import { BillingTotal } from './billing-total';
+
+// /billing's month and invoices (self-serve step 5a, SS-5a.12), rendered as the server would.
+// Messages: each call's namespace, key and values, as text; the amounts through formatTaka (en).
+
+vi.mock('next-intl', () => ({
+  useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
+    `${namespace}.${key}(${Object.entries(values ?? {})
+      .map(([k, v]) => `${k}=${String(v)}`)
+      .join(',')})`,
+  useLocale: () => 'en',
+}));
+
+const text = (html: string) => html.replace(/<[^>]*>/g, '|').replace(/\|+/g, '|');
+
+describe('the month’s total', () => {
+  it('each line, then the total, with the students it counted', () => {
+    const html = renderToStaticMarkup(
+      createElement(BillingTotal, {
+        estimate: {
+          lines: [
+            {
+              kind: 'PACKAGE',
+              module: null,
+              students: 7,
+              unitPaisa: 100_000,
+              amountPaisa: 100_000,
+            },
+            { kind: 'MODULE', module: 'CORE', students: 7, unitPaisa: 1000, amountPaisa: 7000 },
+            { kind: 'MODULE', module: 'FEES', students: 7, unitPaisa: 650, amountPaisa: 4550 },
+            { kind: 'MINIMUM', module: null, students: null, unitPaisa: 950, amountPaisa: 950 },
+          ],
+          totalPaisa: 112_500,
+        },
+        activeStudents: 7,
+        packageName: 'Standard',
+        moduleName: (m) => `name:${m}`,
+      }),
+    );
+    const out = text(html);
+    expect(out).toContain('billing.linePackage(name=Standard,count=7,n=7)|');
+    expect(out).toContain('billing.lineModule(module=billing.core(),count=7,price=৳10)|৳70|');
+    expect(out).toContain('billing.lineModule(module=name:FEES,count=7,price=৳6.50)|৳45.50|');
+    expect(out).toContain('billing.lineMinimum()|৳9.50|');
+    expect(out).toContain('billing.total()|৳1,125|');
+    expect(out).toContain('billing.estimateNote(count=7,n=7)');
+    expect(html).toContain('data-testid="billing-line-MODULE-FEES"');
+  });
+
+  it('at ৳0: no invoice is issued, and it says so', () => {
+    const html = renderToStaticMarkup(
+      createElement(BillingTotal, {
+        estimate: { lines: [], totalPaisa: 0 },
+        activeStudents: 0,
+        packageName: null,
+        moduleName: (m) => m,
+      }),
+    );
+    expect(text(html)).toContain('billing.total()|৳0|');
+    expect(html).toContain('billing.totalFree()');
+    expect(html).not.toContain('estimateNote');
+  });
+});
+
+describe('the invoices', () => {
+  const invoice = (over: Partial<BillingInvoice> = {}): BillingInvoice => ({
+    id: 'inv-1',
+    periodStart: '2027-01-20',
+    periodEnd: '2027-01-31',
+    issuedOn: '2027-01-20',
+    dueOn: '2027-01-30',
+    status: 'ISSUED',
+    totalPaisa: 7742,
+    paidPaisa: 0,
+    ...over,
+  });
+
+  it('none yet', () => {
+    expect(renderToStaticMarkup(createElement(BillingInvoices, { invoices: [] }))).toContain(
+      'billing.invoicesEmpty()',
+    );
+  });
+
+  it('a first invoice’s part month, its status, total and due day; a part paid', () => {
+    const html = renderToStaticMarkup(
+      createElement(BillingInvoices, {
+        invoices: [invoice(), invoice({ id: 'inv-2', status: 'PAID', paidPaisa: 7742 })],
+      }),
+    );
+    const out = text(html);
+    expect(out).toContain('billing.invoicePeriod(from=20 Jan 2027,to=31 Jan 2027)|');
+    expect(out).toContain('billing.invoiceDue(date=30 Jan 2027)|');
+    expect(out).toContain('billing.status_ISSUED()|৳77.42|');
+    expect(out).toContain('billing.status_PAID()|৳77.42|');
+    const part = renderToStaticMarkup(
+      createElement(BillingInvoices, { invoices: [invoice({ paidPaisa: 5000 })] }),
+    );
+    expect(part).toContain('billing.invoicePaid(paid=৳50)');
+  });
+});

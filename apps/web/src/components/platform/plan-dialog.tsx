@@ -2,6 +2,7 @@
 
 import {
   addMonths,
+  formatDate,
   formatMonth,
   type IsoDate,
   type PlatformInstituteDetail,
@@ -43,6 +44,8 @@ export function InstitutePlanDialog({
   const [problems, setProblems] = useState<Set<string>>(new Set());
   const thisMonth = today.slice(0, 7);
   const months = Array.from({ length: 19 }, (_, i) => `${addMonths(thisMonth, i - 12)}-01`);
+  // A self-serve subscriber's start may be any day (its first invoice by days, SS-5a.6): kept as
+  // it is, shown as its date; a platform-made institute's is always the 1st of a month.
   if (billingStartsOn && !months.includes(billingStartsOn)) months.unshift(billingStartsOn);
   const save = useInstituteAction(
     d.id,
@@ -108,7 +111,12 @@ export function InstitutePlanDialog({
           value={billingStartsOn}
           onChange={setBillingStartsOn}
           placeholder={t('notBilledYet')}
-          options={months.map((m) => ({ value: m, label: formatMonth(m.slice(0, 7), locale) }))}
+          options={months.map((m) => ({
+            value: m,
+            label: m.endsWith('-01')
+              ? formatMonth(m.slice(0, 7), locale)
+              : formatDate(new Date(`${m}T12:00:00Z`), locale, 'medium'),
+          }))}
         />
       </div>
     </FormDialog>

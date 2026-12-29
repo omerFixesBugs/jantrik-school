@@ -96,6 +96,8 @@ export const ROUTE_MESSAGES = {
 
   /** The institute's plan (phase 2 item 1): the trial, the modules, the checklist's switch. */
   plan: ['plan', 'setup'],
+  /** The owner's billing (self-serve step 5a): the plan, the choice, the invoices. */
+  billing: ['billing', 'setup'],
 
   students: ['students'],
   /** Students needing attention (workload item d); the list's own words come from `students`. */

@@ -5,8 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TrialBanner } from './trial-banner';
 
 // The trial banner (phase 2 item 1, P2-1.3; self-serve step 4b, SS-4b.5): a self-serve
-// institute's is its owners' alone and asks them to choose their plan, on /plan until step 5 builds
-// /billing; a platform-made institute's shows to owners and admins as before. GET /plan/trial is a
+// institute's is its owners' alone and asks them to choose their plan on /billing (self-serve step
+// 5a); a platform-made institute's shows to owners and admins as before. GET /plan/trial is a
 // stand-in here. Messages: each call's namespace, key and values, as text.
 
 const status = vi.hoisted(() => ({ data: undefined as TrialStatus | undefined }));
@@ -44,12 +44,12 @@ describe('the trial banner', () => {
     status.data = undefined;
   });
 
-  it('a self-serve trial’s: for an owner only, “Choose your plan” to /plan', () => {
+  it('a self-serve trial’s: for an owner only, “Choose your plan” to /billing', () => {
     status.data = trial(true, 5);
     const html = render(true);
     expect(html).toContain('data-testid="trial-banner"');
     expect(html).toContain('plan.trial.daysLeft(days=5,n=5)');
-    expect(linkOf(html)).toEqual({ href: '/plan', text: 'plan.trial.choosePlan()' });
+    expect(linkOf(html)).toEqual({ href: '/billing', text: 'plan.trial.choosePlan()' });
     expect(html).not.toContain('plan.trial.seePlan');
     // Staff (an admin) see none.
     expect(render(false)).toBe('');

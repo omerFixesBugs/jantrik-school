@@ -1,0 +1,194 @@
+import {
+  billingMonthly,
+  addDays,
+  billingSubscriptionPayload,
+  LOCKABLE_MODULES,
+  type BillingEstimate,
+  type BillingPackageOffer,
+  type BillingSubscriptionInput,
+  type BillingView,
+  type IsoDate,
+  type LockableModule,
+  type ModulePrices,
+  type PlatformPackageBand,
+} from '@jantrik/shared';
+
+// The owner's /billing (self-serve step 5a, SS-5a.12): the choice, its prices, its month's total
+// and what may be sent, pure and tested apart (billing-choice.test.ts); the form uses them, the
+// requests are lib/billing.ts. No price is written here: every price is the view's (the list's,
+// or the institute's own).
+
+/** What the owner picks: a package (or build your own, null) and the modules beside it. */
+export interface BillingChoice {
+  packageId: string | null;
+  /** The modules on besides CORE and the package's own (each once, in the modules' order). */
+  modules: LockableModule[];
+}
+
+/** A package the form offers: on sale, or the institute's own kept as copied (SS-5a.2). */
+export interface BillingPackageOption extends BillingPackageOffer {
+  /** The institute's own copy: its own bands, kept on a change. */
+  own: boolean;
+}
+
+/** Choosing is possible in these states (SS-5a.3). */
+export const canChoose = (view: BillingView): boolean =>
+  (view.state === 'trial' || view.state === 'lapsed' || view.state === 'active') &&
+  view.offer !== null &&
+  view.offer.onSale;
+
+/** The institute keeps its own copy of its current package (an ACTIVE subscriber, SS-5a.2). */
+const ownPackage = (view: BillingView): BillingPackageOption | null =>
+  view.pricesFrom === 'own' && view.plan?.package ? { ...view.plan.package, own: true } : null;
+
+/**
+ * The packages to choose from: the institute's own first (kept as copied), then the list's on
+ * sale (the own one's list entry is not shown twice: choosing it keeps the copy).
+ */
+export function packageOptions(view: BillingView): BillingPackageOption[] {
+  const own = ownPackage(view);
+  const listed = (view.offer?.packages ?? [])
+    .filter((p) => p.id !== own?.id)
+    .map((p) => ({ ...p, own: false }));
+  return own ? [own, ...listed] : listed;
+}
+
+/** Whether building one's own, and modules beside a package, are on offer (`billing_models`). */
+export const modulesOnOffer = (view: BillingView): boolean => view.offer?.models !== 'PACKAGES';
+
+/**
+ * The page's first choice: what the institute has now. Its own package (when kept) with the
+ * modules beside it; otherwise build your own with the modules on, or, when only packages are
+ * offered, nothing chosen yet.
+ */
+export function initialChoice(view: BillingView): BillingChoice {
+  const own = ownPackage(view);
+  if (own) {
+    return { packageId: own.id, modules: view.modulesOn.filter((m) => !own.modules.includes(m)) };
+  }
+  return { packageId: null, modules: modulesOnOffer(view) ? view.modulesOn : [] };
+}
+
+/** The package a choice names, as the form offers it. */
+export const chosenPackage = (
+  view: BillingView,
+  choice: BillingChoice,
+): BillingPackageOption | null =>
+  choice.packageId === null
+    ? null
+    : (packageOptions(view).find((p) => p.id === choice.packageId) ?? null);
+
+/**
+ * The prices a choice is billed at (SS-5a.2): a first subscription's are the list's; an ACTIVE
+ * subscriber keeps its own module prices and minimum (a package newly chosen is the list's).
+ */
+export function choicePrices(view: BillingView): {
+  modulePrices: ModulePrices;
+  minimumPaisa: number;
+} {
+  if (view.pricesFrom === 'own' && view.plan) {
+    return { modulePrices: view.plan.modulePrices, minimumPaisa: view.plan.minimumPaisa };
+  }
+  return {
+    modulePrices: view.offer!.modulePrices,
+    minimumPaisa: view.offer!.minimumPaisa,
+  };
+}
+
+/** A choice's month, as the monthly invoice works it out (the shared function). */
+export function choiceEstimate(view: BillingView, choice: BillingChoice): BillingEstimate {
+  const pkg = chosenPackage(view, choice);
+  return billingMonthly({
+    activeStudents: view.activeStudents,
+    ...choicePrices(view),
+    pkg,
+    modules: choice.modules,
+  });
+}
+
+/** The modules on after the choice (CORE aside): the package's and those ticked. */
+export function choiceModules(view: BillingView, choice: BillingChoice): LockableModule[] {
+  const on = new Set<string>([...(chosenPackage(view, choice)?.modules ?? []), ...choice.modules]);
+  return LOCKABLE_MODULES.filter((m) => on.has(m));
+}
+
+/** The modules on now that the choice switches off (no refund, the data kept: SS-14). */
+export const modulesRemoved = (view: BillingView, choice: BillingChoice): LockableModule[] => {
+  const after = new Set(choiceModules(view, choice));
+  return view.modulesOn.filter((m) => !after.has(m));
+};
+
+/** Why the choice cannot be sent, or null when it can. */
+export function choiceProblem(
+  view: BillingView,
+  choice: BillingChoice,
+): 'closed' | 'pickPackage' | 'free' | 'unchanged' | null {
+  if (!canChoose(view)) return 'closed';
+  const pkg = chosenPackage(view, choice);
+  if (choice.packageId !== null && !pkg) return 'pickPackage';
+  if (!modulesOnOffer(view) && (pkg === null || choice.modules.length > 0)) return 'pickPackage';
+  // A lapsed trial's first invoice lifts its read-only once paid: at ৳0 none would be issued, so
+  // nothing would ever lift it (SS-5a.5).
+  if (view.state === 'lapsed' && choiceEstimate(view, choice).totalPaisa <= 0) return 'free';
+  if (view.state === 'active') {
+    const now = initialChoice(view);
+    const same =
+      now.packageId === choice.packageId &&
+      choiceModules(view, now).join() === choiceModules(view, choice).join();
+    if (same) return 'unchanged';
+  }
+  return null;
+}
+
+/** What PUT /billing/subscription is sent: the choice and the two versions the page showed. */
+export function subscriptionBody(
+  view: BillingView,
+  choice: BillingChoice,
+): BillingSubscriptionInput {
+  return billingSubscriptionPayload({
+    packageId: choice.packageId,
+    modules: choice.modules,
+    version: view.version,
+    offerVersion: view.offer!.version,
+  });
+}
+
+/**
+ * When billing starts if the choice is sent now, as billing_subscribe sets it (SS-5a.3): a lapsed
+ * trial today; a trial the day after it ends (today, once that has passed); a subscriber keeps
+ * its own.
+ */
+export function billingStartFor(view: BillingView): IsoDate {
+  if (view.state === 'lapsed') return view.today;
+  if (view.state === 'trial') {
+    const after = view.trialEndsOn ? addDays(view.trialEndsOn, 1) : view.today;
+    return after > view.today ? after : view.today;
+  }
+  return view.billingStartsOn ?? view.today;
+}
+
+/** A first invoice is issued as soon as the choice is saved (its billing has started). */
+export const firstInvoiceToday = (view: BillingView): boolean =>
+  (view.state === 'lapsed' || view.state === 'trial' || view.plan === null) &&
+  billingStartFor(view) <= view.today;
+
+/** The last day of `day`'s month: a first invoice's end (SS-5a.6). */
+export function monthEnd(day: IsoDate): IsoDate {
+  const [y, m] = day.split('-').map(Number) as [number, number];
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${day.slice(0, 8)}${String(last).padStart(2, '0')}`;
+}
+
+/**
+ * A package's bands as ranges of active students: `from` null for the first (up to its top),
+ * `to` null for the open one (from the band below's top + 1).
+ */
+export function bandRanges(
+  bands: readonly PlatformPackageBand[],
+): { from: number | null; to: number | null; pricePaisa: number }[] {
+  return bands.map((b, i) => ({
+    from: i === 0 ? null : (bands[i - 1]!.upToStudents ?? 0) + 1,
+    to: b.upToStudents,
+    pricePaisa: b.pricePaisa,
+  }));
+}

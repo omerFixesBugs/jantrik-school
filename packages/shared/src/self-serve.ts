@@ -187,7 +187,7 @@ export const TRIAL_REMINDER_DAYS = [7, 3, 1, 0] as const;
 
 /**
  * The trial reminder SMS to an owner (self-serve step 4b, SS-4b.2), in the institute's language;
- * the count in Bangla digits in bn, the link in ASCII. `link` is the web app's /plan, or null when
+ * the count in Bangla digits in bn, the link in ASCII. `link` is the web app's /billing, or null when
  * the server has no public web address (the text then asks without one). The institute's name goes
  * in only if it adds no segment: Jantrik pays for each.
  */

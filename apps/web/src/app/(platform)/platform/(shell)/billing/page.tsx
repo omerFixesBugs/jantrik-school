@@ -4,14 +4,17 @@ import {
   INVOICE_STATUS_VALUES,
   addMonths,
   formatCount,
+  formatDate,
   formatMonth,
   type PlatformGenerateResult,
   type PlatformInvoicePage,
+  type PlatformVoidHeld,
 } from '@jantrik/shared';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeftIcon, ChevronRightIcon, ReceiptTextIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { Field, SectionCard, SelectField } from '@/components/form-kit';
@@ -55,6 +58,7 @@ export default function PlatformBillingPage() {
         <p className="text-muted-foreground max-w-prose">{t('hint')}</p>
       </div>
       <Generate />
+      <VoidHeld />
       <Invoices />
     </div>
   );
@@ -146,6 +150,46 @@ function Generate() {
           )}
         </div>
       )}
+    </SectionCard>
+  );
+}
+
+/**
+ * The institutes a void holds off the monthly system run (self-serve step 5a, SS-3.7, SS-5a.9): the
+ * latest run's, by name, each a link to its page, until an admin bills it again with the button.
+ * Nothing shows until a run held one off.
+ */
+function VoidHeld() {
+  const t = useTranslations('platformBilling');
+  const locale = useLocale() as Locale;
+  const q = useQuery({
+    queryKey: ['platform-void-held'],
+    queryFn: () => platformApi<PlatformVoidHeld>('/platform/invoices/void-held'),
+  });
+  const held = q.data;
+  if (!held?.runAt || held.institutes.length === 0) return null;
+  return (
+    <SectionCard
+      id="billing-void-held"
+      title={t('voidHeldTitle')}
+      hint={t('voidHeldHint', {
+        month: formatMonth(held.month!.slice(0, 7), locale),
+        date: formatDate(new Date(held.runAt), locale, 'medium'),
+      })}
+    >
+      <ul className="flex flex-col divide-y rounded-lg border" data-testid="void-held">
+        {held.institutes.map((i) => (
+          <li key={i.id} className="px-3 py-2.5 text-sm">
+            <Link
+              href={`/platform/institutes/${i.id}`}
+              className="text-link font-medium underline-offset-4 hover:underline"
+            >
+              {i.name}
+            </Link>{' '}
+            <span className="text-muted-foreground">{i.slug}</span>
+          </li>
+        ))}
+      </ul>
     </SectionCard>
   );
 }

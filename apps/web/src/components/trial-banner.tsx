@@ -29,8 +29,8 @@ export function useTrial(enabled = true) {
  * not built); it links to the plan page. Nothing without a trial end date.
  *
  * A self-serve institute's (self-serve step 4b, SS-4b.5) is its owners' alone, and asks them to
- * choose their plan: on /plan until step 5 builds /billing. Platform-created institutes' admins
- * keep seeing it, as before.
+ * choose their plan on /billing (self-serve step 5a, SS-5a.12). Platform-created institutes' admins
+ * keep seeing it, linking to /plan, as before.
  */
 export function TrialBanner({
   owner,
@@ -82,7 +82,7 @@ export function TrialBanner({
       </div>
       {link && (
         <Link
-          href="/plan"
+          href={selfServe ? '/billing' : '/plan'}
           className="text-primary-ink inline-flex min-h-(--control-h) items-center gap-1 text-sm font-medium underline-offset-4 hover:underline"
         >
           {selfServe ? t('choosePlan') : t('seePlan')}
