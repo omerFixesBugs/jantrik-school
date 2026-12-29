@@ -1429,6 +1429,7 @@ describe('schema safety net', () => {
     expect(
       await callersOf(app, 'billing_active_students(uuid)', 'billing_active_students'),
     ).toEqual([
+      'function billing_advance_students(uuid,date)',
       'function billing_average_students(uuid,date,date)',
       'function billing_record_student_days(timestamp with time zone)',
       billingHelper,

@@ -711,6 +711,115 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     expect(seen.invoices[0]!.lines[0]!.slice(0, 3)).toEqual(['MODULE', 'CORE', average]);
   }, 60_000);
 
+  // The security scan of 30 Dec 2026 (default, owner to confirm): an in-advance invoice bills the
+  // larger of the trailing average and the students active now. With the average alone, a trial
+  // that recorded few or no students and imports them after subscribing got a cheap (or a ৳0 and
+  // final) first month, and a yearly plan 12 months at that average. A NO_STUDENTS period at ৳0
+  // is written only when both are 0.
+  it('an in-advance invoice bills the larger of the average and the students active now: a trial that recorded 0 and has 5 bills 5, not ৳0; a yearly plan too (the security scan, 30 Dec 2026)', async () => {
+    const trial = await school('TRIAL');
+    const yearly = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const first = monthStart(today);
+      await listIn(tx, { CORE: 3000 });
+      // trial: every trial day recorded at 0; 5 students imported before the choice.
+      await selfServeIn(tx, trial.id, plus(today, -1));
+      await daysIn(
+        tx,
+        trial,
+        range(plus(today, -40), plus(today, -1), () => 0),
+      );
+      await studentsIn(tx, trial, 5);
+      await subscribeIn(tx, trial, []);
+      // yearly: the month before its year recorded at 0; 4 students at the run.
+      await selfServeIn(tx, yearly.id);
+      await planIn(tx, yearly.id, {
+        prices: { CORE: 1000 },
+        cycle: 'YEARLY',
+        billingStartsOn: first,
+      });
+      await daysIn(
+        tx,
+        yearly,
+        range(addMonths(first, -1), plus(first, -1), () => 0),
+      );
+      await studentsIn(tx, yearly, 4);
+      await runFor(tx, first);
+      return {
+        today,
+        first,
+        trial: { invoices: await invoicesIn(tx, trial), ledger: await ledgerIn(tx, trial) },
+        yearly: await invoicesIn(tx, yearly),
+      };
+    });
+    const days = Number(monthEnd(seen.today).slice(8)) - Number(seen.today.slice(8)) + 1;
+    const amount = byDaysOf(5 * 3000, days, daysOf(seen.today));
+    expect(seen.trial.invoices).toEqual([
+      {
+        start: seen.today,
+        cycle: 'MONTHLY',
+        total: amount,
+        lines: [['MODULE', 'CORE', 5, amount]],
+      },
+    ]);
+    expect(seen.trial.ledger).toEqual([[seen.today, 5, null]]);
+    expect(seen.yearly).toHaveLength(1);
+    expect(seen.yearly[0]).toMatchObject({ start: seen.first, cycle: 'YEARLY' });
+    expect(seen.yearly[0]!.lines[0]!.slice(0, 3)).toEqual(['MODULE', 'CORE', 4]);
+  }, 60_000);
+
+  it('an honest institute that grows pays the students active now; one that shrinks pays its average (the security scan, 30 Dec 2026)', async () => {
+    const rising = await school();
+    const falling = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const m0 = addMonths(monthStart(today), -2);
+      const m1 = addMonths(m0, 1);
+      await listIn(tx, { CORE: 1000 });
+      for (const t of [rising, falling]) await billedFromIn(tx, t, m1, { CORE: 1000 });
+      // rising: 100, 150, then 200 through the month; 250 at the run.
+      await daysIn(
+        tx,
+        rising,
+        range(m0, monthEnd(m0), (d) => (d < plus(m0, 10) ? 100 : d < plus(m0, 20) ? 150 : 200)),
+      );
+      await studentsIn(tx, rising, 250);
+      // falling: 300, then 200 from the 21st; 150 at the run.
+      await daysIn(
+        tx,
+        falling,
+        range(m0, monthEnd(m0), (d) => (d < plus(m0, 20) ? 300 : 200)),
+      );
+      await studentsIn(tx, falling, 150);
+      await runFor(tx, m1);
+      return {
+        m0,
+        m1,
+        rising: await invoicesIn(tx, rising),
+        falling: await invoicesIn(tx, falling),
+      };
+    });
+    const n = daysOf(seen.m0);
+    const average = Math.ceil((300 * 20 + 200 * (n - 20)) / n);
+    expect(seen.rising).toEqual([
+      {
+        start: seen.m1,
+        cycle: 'MONTHLY',
+        total: 250 * 1000,
+        lines: [['MODULE', 'CORE', 250, 250 * 1000]],
+      },
+    ]);
+    expect(seen.falling).toEqual([
+      {
+        start: seen.m1,
+        cycle: 'MONTHLY',
+        total: average * 1000,
+        lines: [['MODULE', 'CORE', average, average * 1000]],
+      },
+    ]);
+  }, 60_000);
+
   it('a catch-up line is priced at the average of its own days: a module on from the 20th, the students 100 → 200 from the 25th', async () => {
     const t = await school();
     const seen = await rolledBack(async (tx) => {
@@ -812,27 +921,102 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
 
   // ─────────────────────────── The daily job (SS-5a2.2) ───────────────────────────
 
-  it('the job records the Asia/Dhaka day’s count once: a rerun keeps one row, raises it, never lowers it', async () => {
+  // The security scan of 30 Dec 2026 (default, owner to confirm): the job samples every hour at
+  // :30, not once at a time an owner could plan around, and a day keeps its highest sample: every
+  // count kept was true at some moment of the day, as a day's setting is its dearest.
+  it('the job samples each hour and keeps the day’s highest count: a drop seen by one sample but not another leaves the day at the higher; one row a day', async () => {
     const t = await school();
+    const u = await school();
     const seen = await rolledBack(async (tx) => {
-      await selfServeIn(tx, t.id);
-      await studentsIn(tx, t, 5);
-      const first = await recordAt(tx, at('2027-03-10', '12:00'));
-      const one = await recordedIn(tx, t);
-      await studentsIn(tx, t, 2, 'M');
-      await recordAt(tx, at('2027-03-10', '18:00'));
-      const raised = await recordedIn(tx, t);
+      for (const s of [t, u]) {
+        await selfServeIn(tx, s.id);
+        await studentsIn(tx, s, 7);
+      }
+      // u: four away before the 10:30 sample, back before 11:30's.
+      await statusOf(tx, u, 'INACTIVE', 'N', 1, 4);
+      const first = await recordAt(tx, at('2027-03-10', '10:30'));
+      const sampled = [await recordedIn(tx, t), await recordedIn(tx, u)];
+      // t: four away before the 11:30 sample; u's back.
       await statusOf(tx, t, 'INACTIVE', 'N', 1, 4);
-      await recordAt(tx, at('2027-03-10', '23:00'));
-      const kept = await recordedIn(tx, t);
-      return { first, one, raised, kept };
+      await statusOf(tx, u, 'ACTIVE', 'N', 1, 4);
+      await recordAt(tx, at('2027-03-10', '11:30'));
+      const after = [await recordedIn(tx, t), await recordedIn(tx, u)];
+      // t: six join (9, above the day's highest).
+      await studentsIn(tx, t, 6, 'M');
+      await recordAt(tx, at('2027-03-10', '12:30'));
+      return { first, sampled, after, raised: await recordedIn(tx, t) };
     });
     expect(seen.first.day).toBe('2027-03-10');
-    expect(seen.first.institutes).toBeGreaterThanOrEqual(1);
-    expect(seen.first.written).toBeGreaterThanOrEqual(1);
-    expect(seen.one).toEqual([['2027-03-10', 5]]);
-    expect(seen.raised).toEqual([['2027-03-10', 7]]);
-    expect(seen.kept).toEqual([['2027-03-10', 7]]);
+    expect(seen.first.institutes).toBeGreaterThanOrEqual(2);
+    expect(seen.first.written).toBeGreaterThanOrEqual(2);
+    expect(seen.sampled).toEqual([[['2027-03-10', 7]], [['2027-03-10', 3]]]);
+    // t's drop, seen at 11:30 only, leaves 7; u's, seen at 10:30 only, is raised back to 7.
+    expect(seen.after).toEqual([[['2027-03-10', 7]], [['2027-03-10', 7]]]);
+    expect(seen.raised).toEqual([['2027-03-10', 9]]);
+  });
+
+  // The security scan of 30 Dec 2026: an hourly job must never hold up the 06:00 month's run,
+  // which locks each institute FOR NO KEY UPDATE (as every plan, module or status change does).
+  it('the job takes no lock the month’s run waits on: it writes its own table only, and holds its institutes KEY SHARE (the foreign key) only', async () => {
+    const t = await school();
+    const added = await rolledBack(async (tx) => {
+      await selfServeIn(tx, t.id);
+      await studentsIn(tx, t, 2);
+      const locks = async () => {
+        const rows = await tx.$queryRaw<{ what: string }[]>`
+          SELECT c.relname || ' ' || l.mode AS what
+          FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+          WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND c.relkind = 'r'
+            AND l.mode <> 'AccessShareLock'`;
+        return rows.map((r) => r.what);
+      };
+      const before = new Set(await locks());
+      await recordAt(tx, at('2027-03-10', '10:30'));
+      return (await locks()).filter((w) => !before.has(w)).sort();
+    });
+    // Beyond what the test's own setup holds (its writes' foreign keys hold tenants RowShareLock
+    // already): a write lock on its own table, and nothing on any other.
+    expect(added).toEqual(['tenant_student_days RowExclusiveLock']);
+    // A day's row holds its institute KEY SHARE (its foreign key's check), which FOR NO KEY UPDATE
+    // does not wait on (FOR UPDATE, a key change or a delete, would): tried from a second
+    // connection while the row is not committed.
+    const second = ownerClient();
+    try {
+      let tried: { noKeyUpdate: string | null; update: string | null } | undefined;
+      await owner
+        .$transaction(async (a) => {
+          await setSignedContext(a as unknown as TenantTx, { tenantId: t.id });
+          await a.$executeRaw`
+            INSERT INTO tenant_student_days (id, tenant_id, day, active_students)
+            VALUES (gen_random_uuid(), ${t.id}::uuid, '2027-03-11', 1)`;
+          const lockFor = (mode: string) =>
+            second
+              .$transaction(async (b) => {
+                await setSignedContext(b as unknown as TenantTx, { tenantId: t.id });
+                await b.$queryRawUnsafe(
+                  `SELECT 1 FROM tenants WHERE id = '${t.id}' FOR ${mode} NOWAIT`,
+                );
+              })
+              .then(
+                () => null,
+                (error: Error) => error.message,
+              );
+          tried = {
+            noKeyUpdate: await lockFor('NO KEY UPDATE'),
+            update: await lockFor('UPDATE'),
+          };
+          throw ROLLBACK;
+        })
+        .catch((error: unknown) => {
+          if (error !== ROLLBACK) throw error;
+        });
+      expect(tried).toEqual({
+        noKeyUpdate: null,
+        update: expect.stringMatching(/could not obtain lock/),
+      });
+    } finally {
+      await second.$disconnect();
+    }
   });
 
   it('the job’s day is Asia/Dhaka’s at the UTC 18:00 edge, whatever the session’s time zone', async () => {

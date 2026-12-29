@@ -13,7 +13,8 @@ import type { PlatformSystemService } from './platform-system.js';
 
 // The monthly invoice job (self-serve step 5a, SS-5a.8): one scheduler at 06:00 Dhaka on the 1st,
 // retried as the daily trial job; a failed run fails the job by the error's name only. Since step
-// 5a-2 (SS-5a2.2) the same queue's daily student-days job, at 23:00 Dhaka, the same way.
+// 5a-2 (SS-5a2.2) the same queue's student-days job, every hour at :30 Dhaka (the security scan of
+// 30 Dec 2026: a single daily sample is predictable), the same way.
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -28,7 +29,7 @@ const jobWith = (
 };
 
 describe('PlatformInvoicesProcessor', () => {
-  it('is the platform-billing queue’s, and upserts 06:00 Dhaka on the 1st and 23:00 Dhaka daily, each with three attempts', async () => {
+  it('is the platform-billing queue’s, and upserts 06:00 Dhaka on the 1st and every hour at :30 Dhaka, each with three attempts', async () => {
     expect(PLATFORM_BILLING_QUEUE).toBe('platform-billing');
     expect(STUDENT_DAYS_JOB).toBe('student-days');
     const queue = { upsertJobScheduler: vi.fn(() => Promise.resolve()) };
@@ -51,7 +52,7 @@ describe('PlatformInvoicesProcessor', () => {
       ],
       [
         STUDENT_DAYS_JOB,
-        { pattern: '0 23 * * *', tz: 'Asia/Dhaka' },
+        { pattern: '30 * * * *', tz: 'Asia/Dhaka' },
         { name: STUDENT_DAYS_JOB, opts },
       ],
     ]);
