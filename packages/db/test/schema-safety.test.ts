@@ -343,8 +343,8 @@ describe('schema safety net', () => {
     'jantrik_app: retention_institutes',
     'jantrik_app: retention_sms_delete',
     'jantrik_app: retention_sms_redact',
-    // Self-serve step 4b (SS-4b.6): the modules switched, of the context's institute.
-    'jantrik_app: trial_set_modules',
+    // Self-serve step 4b (SS-4b.6): the module switched, of the context's institute.
+    'jantrik_app: trial_set_module',
     'jantrik_login_app: auth_context_key', // the request context key (P1-J8), not the hash
     'jantrik_login_app: auth_find_user_for_password_login', // the hash: the password login only
   ];
@@ -477,8 +477,11 @@ describe('schema safety net', () => {
       'retention_sms_delete',
       'retention_sms_redact',
       'search_student_ids',
-      // Self-serve step 4b (SS-4b.6): the context's institute and person only.
-      'trial_set_modules',
+      // Self-serve step 4b (SS-4b.6): the platform's audit row of a trial switch (owned by
+      // jantrik_platform, run by trial_set_module alone), and the switch: the context's
+      // institute and person only.
+      'trial_module_platform_audit',
+      'trial_set_module',
     ]);
     expect(scoped.filter((r) => !r.scoped)).toEqual([]);
   });
@@ -946,24 +949,31 @@ describe('schema safety net', () => {
   // left out) or, for a SQL-standard body, by what they depend on. A third caller fails until it
   // is added here, in a reviewed migration.
   /**
-   * The functions that call the billing helper: by the body's text (plpgsql, or SQL kept as a
-   * string), or, for a SQL-standard body (`BEGIN ATOMIC`, `RETURN`, whose prosrc is empty), by its
-   * recorded dependency on the helper (review round 2 of #212).
+   * The functions that call a helper (`helper`, its signature; `name`, its name): by the body's
+   * text (plpgsql, or SQL kept as a string), or, for a SQL-standard body (`BEGIN ATOMIC`,
+   * `RETURN`, whose prosrc is empty), by its recorded dependency on the helper (review round 2 of
+   * #212). The billing helper's, and since step 4b the trial switch's platform audit helper's.
    */
-  const helperCallers = async (client: PrismaClient) =>
+  const callersOf = async (client: PrismaClient, helper: string, name: string) =>
     (
       await client.$queryRaw<{ fn: string }[]>`
         SELECT n.nspname || '.' || p.proname AS fn
         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-          AND p.oid <> 'generate_invoices(date, date, text, uuid, platform_actor, text)'::regprocedure
-          AND (p.prosrc ~* '\\mgenerate_invoices"?\\s*\\('
+          AND p.oid <> ${helper}::regprocedure
+          AND (p.prosrc ~* ('\\m' || ${name} || '"?\\s*\\(')
                OR EXISTS (SELECT 1 FROM pg_depend d
                           WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
                             AND d.refclassid = 'pg_proc'::regclass
-                            AND d.refobjid = 'generate_invoices(date, date, text, uuid, platform_actor, text)'::regprocedure))
+                            AND d.refobjid = ${helper}::regprocedure))
         ORDER BY 1`
     ).map((r) => r.fn);
+  const helperCallers = (client: PrismaClient) =>
+    callersOf(
+      client,
+      'generate_invoices(date, date, text, uuid, platform_actor, text)',
+      'generate_invoices',
+    );
   it('only platform_generate_invoices and platform_system_generate_invoices call the billing helper', async () => {
     expect(await helperCallers(app)).toEqual([
       'public.platform_generate_invoices',
@@ -1038,21 +1048,98 @@ describe('schema safety net', () => {
 
   // By owner, not by name: a new platform function whose migration copies an old
   // `GRANT EXECUTE … TO jantrik_app` fails here.
-  it('only jantrik_platform_app may run functions owned by jantrik_platform', async () => {
+  // The one exception, by its exact signature (self-serve step 4b, review of #214, round 1):
+  // `trial_module_platform_audit` writes the platform's audit row of an owner's trial switch as
+  // jantrik_platform, so jantrik_auth needs no right on platform_audit_logs. It is run by
+  // trial_set_module (owned by jantrik_auth), so EXECUTE goes to jantrik_auth alone: never
+  // PUBLIC, jantrik_app, jantrik_platform_app or any other login.
+  const AUTH_RUN_PLATFORM_FUNCTION = 'trial_module_platform_audit(module_key,boolean)';
+  it('only jantrik_platform_app may run functions owned by jantrik_platform (but the one jantrik_auth runs)', async () => {
     const rows = await app.$queryRaw<
-      { fn: string; app_exec: boolean; platform_exec: boolean; public_exec: boolean }[]
+      {
+        fn: string;
+        app_exec: boolean;
+        platform_exec: boolean;
+        public_exec: boolean;
+        grantees: string[];
+        runners: string[];
+      }[]
     >`
       SELECT p.oid::regprocedure::text AS fn,
              has_function_privilege('jantrik_app', p.oid, 'EXECUTE') AS app_exec,
              has_function_privilege('jantrik_platform_app', p.oid, 'EXECUTE') AS platform_exec,
              COALESCE(EXISTS (SELECT 1 FROM aclexplode(p.proacl) a
                               WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'), true)
-               AS public_exec
+               AS public_exec,
+             ARRAY(SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END
+                   FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+                   WHERE a.privilege_type = 'EXECUTE' AND a.grantee <> p.proowner
+                   ORDER BY 1) AS grantees,
+             ARRAY(SELECT l FROM unnest(${RUNTIME_LOGINS}::text[]) AS l
+                   WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners
       FROM pg_proc p
       WHERE p.pronamespace = 'public'::regnamespace
         AND p.proowner = 'jantrik_platform'::regrole`;
     expect(rows.length).toBeGreaterThanOrEqual(9);
-    expect(rows.filter((r) => r.app_exec || r.public_exec || !r.platform_exec)).toEqual([]);
+    const others = rows.filter((r) => r.fn !== AUTH_RUN_PLATFORM_FUNCTION);
+    expect(others.filter((r) => r.app_exec || r.public_exec || !r.platform_exec)).toEqual([]);
+    expect(rows.filter((r) => r.fn === AUTH_RUN_PLATFORM_FUNCTION)).toEqual([
+      {
+        fn: AUTH_RUN_PLATFORM_FUNCTION,
+        app_exec: false,
+        platform_exec: false,
+        public_exec: false,
+        grantees: ['jantrik_auth'],
+        runners: [],
+      },
+    ]);
+  });
+
+  // The same review: any function jantrik_auth owns may run that helper, so its callers are pinned
+  // as the billing helper's are (by the body's text, or a recorded dependency). A second caller
+  // fails until it is added here, in a reviewed migration.
+  it('only trial_set_module calls the platform audit helper of a trial switch', async () => {
+    expect(
+      await callersOf(
+        app,
+        'trial_module_platform_audit(module_key, boolean)',
+        'trial_module_platform_audit',
+      ),
+    ).toEqual(['public.trial_set_module']);
+    // The check finds a caller in every kind of body (probed in a rolled-back transaction).
+    const owner = ownerClient();
+    class Rollback extends Error {}
+    let found: string[] = [];
+    try {
+      await owner.$transaction(async (tx) => {
+        for (const sql of [
+          `CREATE FUNCTION ss4b_probe_plpgsql() RETURNS void LANGUAGE plpgsql AS $$
+             BEGIN PERFORM public."trial_module_platform_audit" ('FEES', true); END $$`,
+          `CREATE FUNCTION ss4b_probe_return() RETURNS void LANGUAGE sql
+             RETURN trial_module_platform_audit('FEES', true)`,
+          `CREATE FUNCTION ss4b_probe_atomic() RETURNS void LANGUAGE sql
+             BEGIN ATOMIC SELECT trial_module_platform_audit('FEES', true); END`,
+        ]) {
+          await tx.$executeRawUnsafe(sql);
+        }
+        found = await callersOf(
+          tx as unknown as PrismaClient,
+          'trial_module_platform_audit(module_key, boolean)',
+          'trial_module_platform_audit',
+        );
+        throw new Rollback();
+      });
+    } catch (error) {
+      if (!(error instanceof Rollback)) throw error;
+    } finally {
+      await owner.$disconnect();
+    }
+    expect(found).toEqual([
+      'public.ss4b_probe_atomic',
+      'public.ss4b_probe_plpgsql',
+      'public.ss4b_probe_return',
+      'public.trial_set_module',
+    ]);
   });
 
   // The definer bodies use unqualified pg_catalog operators (enum =, text[] || text, …). A more

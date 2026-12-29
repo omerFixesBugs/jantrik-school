@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   findOrCreateUser,
   withContext,
+  withPlatformSession,
   withTenant,
   type PrismaClient,
   type TenantTx,
@@ -21,7 +22,7 @@ import {
 
 // Self-serve step 4b (docs/plans/self-serve-saas.md → "Part 3 as built: reminders and switching
 // modules (4b)"): the reminders' claims, platform_system_trial_reminders() (SS-4b.1, SS-4b.3), and
-// trial_set_modules() (SS-4b.6).
+// trial_set_module() with trial_module_platform_audit() (SS-4b.6).
 //
 // A claim acts on every due institute in the database, and CI runs this file beside the API's
 // tests on one database that is never wiped (the API's trial job commits claims). So no institute
@@ -47,8 +48,9 @@ interface Claimed {
   reminders: Reminder[];
 }
 interface Switched {
-  on: string[];
-  off: string[];
+  module: string;
+  enabled: boolean;
+  changed: boolean;
 }
 
 describe('self-serve step 4b: trial reminders and switching modules in the trial', () => {
@@ -422,11 +424,15 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
     );
   const onKeys = (rows: { key: string; enabled: boolean }[]) =>
     rows.filter((r) => r.enabled).map((r) => r.key);
-  const switchSql = (tx: TenantTx, modules: string[]) =>
-    tx.$queryRaw<{ v: Switched }[]>`SELECT trial_set_modules(${modules}::text[]) AS v`;
+  const switchSql = (tx: TenantTx, module: string | null, enabled: boolean | null) =>
+    tx.$queryRaw<
+      { v: Switched }[]
+    >`SELECT trial_set_module(${module}::text, ${enabled}::boolean) AS v`;
   /** The switch through the app's login, in the person's signed context at the institute. */
-  const switchAs = async (tenantId: string, userId: string, modules: string[]) => {
-    const [row] = await withContext(app, { tenantId, userId }, (tx) => switchSql(tx, modules));
+  const switchAs = async (tenantId: string, userId: string, module: string, enabled: boolean) => {
+    const [row] = await withContext(app, { tenantId, userId }, (tx) =>
+      switchSql(tx, module, enabled),
+    );
     return row!.v;
   };
   /**
@@ -444,42 +450,11 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
     const { userId } = await memberOf(id, 'OWNER');
     return { id, ownerId: userId };
   };
-
-  it('the owner switches: each module on exactly when listed, CORE always; only a real switch is written', async () => {
-    const { id, ownerId } = await liveTrial();
-    const before = await modulesOf(id);
-    expect(onKeys(before)).toEqual(['CORE', 'ATTENDANCE']);
-    expect(await switchAs(id, ownerId, ['CORE', 'FEES', 'EXAMS'])).toEqual({
-      on: ['FEES', 'EXAMS'],
-      off: ['ATTENDANCE'],
-    });
-    const after = await modulesOf(id);
-    expect(onKeys(after)).toEqual(['CORE', 'FEES', 'EXAMS']);
-    for (const row of after) {
-      const was = before.find((b) => b.key === row.key)!;
-      expect(row.since, row.key).toBe(row.enabled);
-      if (['ATTENDANCE', 'FEES', 'EXAMS'].includes(row.key)) {
-        expect(row.updated_at.getTime(), row.key).toBeGreaterThan(was.updated_at.getTime());
-      } else {
-        expect(row.updated_at, row.key).toEqual(was.updated_at);
-      }
-    }
-    // Nothing to switch: nothing written.
-    expect(await switchAs(id, ownerId, ['EXAMS', 'FEES'])).toEqual({ on: [], off: [] });
-    expect(await modulesOf(id)).toEqual(after);
-    // CORE unlisted stays on; everything else goes off.
-    expect(await switchAs(id, ownerId, [])).toEqual({ on: [], off: ['FEES', 'EXAMS'] });
-    expect(onKeys(await modulesOf(id))).toEqual(['CORE']);
-
-    // Audited on both sides, once for each module switched.
-    const sorted = <T>(rows: T[]) =>
-      rows
-        .map((r) => JSON.stringify(r))
-        .sort()
-        .map((r) => JSON.parse(r) as T);
-    const own = await withTenant(
+  /** The institute's audit rows of its modules, in no order (as the owner role). */
+  const ownAudit = (tenantId: string) =>
+    withTenant(
       owner,
-      id,
+      tenantId,
       (tx) =>
         tx.$queryRaw<
           {
@@ -493,23 +468,9 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
         SELECT actor_user_id::text, entity_id::text, action::text, old_values, new_values
         FROM audit_logs WHERE entity = 'tenant_module'`,
     );
-    const row = (module: string, enabled: boolean) => ({
-      actor_user_id: ownerId,
-      entity_id: id,
-      action: 'UPDATE',
-      old_values: { module, enabled: !enabled },
-      new_values: { module, enabled, via: 'trial' },
-    });
-    expect(sorted(own)).toEqual(
-      sorted([
-        row('ATTENDANCE', false),
-        row('FEES', true),
-        row('EXAMS', true),
-        row('FEES', false),
-        row('EXAMS', false),
-      ]),
-    );
-    const theirs = await owner.$queryRaw<
+  /** The platform's audit rows of the institute's modules, in no order. */
+  const platformAudit = (tenantId: string) =>
+    owner.$queryRaw<
       {
         admin_id: string | null;
         actor: string;
@@ -520,24 +481,139 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
       }[]
     >`
       SELECT admin_id::text, actor::text, action, entity_id, details, ip
-      FROM platform_audit_logs WHERE target_tenant_id = ${id}::uuid AND entity = 'tenant_module'`;
-    const platformRow = (module: string, enabled: boolean) => ({
-      admin_id: null,
-      actor: 'SYSTEM',
-      action: enabled ? 'INSTITUTE_MODULE_ON' : 'INSTITUTE_MODULE_OFF',
-      entity_id: module,
-      details: { module, cause: 'TRIAL_MODULES', userId: ownerId },
-      ip: null,
+      FROM platform_audit_logs WHERE target_tenant_id = ${tenantId}::uuid AND entity = 'tenant_module'`;
+  const sorted = <T>(rows: T[]) =>
+    rows
+      .map((r) => JSON.stringify(r))
+      .sort()
+      .map((r) => JSON.parse(r) as T);
+  /** An owner's switch as both audits record it. */
+  const ownRow = (userId: string, tenantId: string, module: string, enabled: boolean) => ({
+    actor_user_id: userId,
+    entity_id: tenantId,
+    action: 'UPDATE',
+    old_values: { module, enabled: !enabled },
+    new_values: { module, enabled, via: 'trial' },
+  });
+  const platformRow = (userId: string, module: string, enabled: boolean) => ({
+    admin_id: null,
+    actor: 'SYSTEM',
+    action: enabled ? 'INSTITUTE_MODULE_ON' : 'INSTITUTE_MODULE_OFF',
+    entity_id: module,
+    details: { module, cause: 'TRIAL_MODULES', userId },
+    ip: null,
+  });
+
+  it('the owner switches one module at a time; only a real switch is written, and audited on both sides', async () => {
+    const { id, ownerId } = await liveTrial();
+    const before = await modulesOf(id);
+    expect(onKeys(before)).toEqual(['CORE', 'ATTENDANCE']);
+    expect(await switchAs(id, ownerId, 'FEES', true)).toEqual({
+      module: 'FEES',
+      enabled: true,
+      changed: true,
     });
-    expect(sorted(theirs)).toEqual(
+    expect(await switchAs(id, ownerId, 'EXAMS', true)).toEqual({
+      module: 'EXAMS',
+      enabled: true,
+      changed: true,
+    });
+    expect(await switchAs(id, ownerId, 'ATTENDANCE', false)).toEqual({
+      module: 'ATTENDANCE',
+      enabled: false,
+      changed: true,
+    });
+    const after = await modulesOf(id);
+    expect(onKeys(after)).toEqual(['CORE', 'FEES', 'EXAMS']);
+    for (const row of after) {
+      const was = before.find((b) => b.key === row.key)!;
+      expect(row.since, row.key).toBe(row.enabled);
+      if (['ATTENDANCE', 'FEES', 'EXAMS'].includes(row.key)) {
+        expect(row.updated_at.getTime(), row.key).toBeGreaterThan(was.updated_at.getTime());
+      } else {
+        expect(row.updated_at, row.key).toEqual(was.updated_at);
+      }
+    }
+    // A call that matches the row: nothing written, on or off.
+    expect(await switchAs(id, ownerId, 'FEES', true)).toEqual({
+      module: 'FEES',
+      enabled: true,
+      changed: false,
+    });
+    expect(await switchAs(id, ownerId, 'ATTENDANCE', false)).toEqual({
+      module: 'ATTENDANCE',
+      enabled: false,
+      changed: false,
+    });
+    expect(await modulesOf(id)).toEqual(after);
+    expect(await switchAs(id, ownerId, 'FEES', false)).toMatchObject({ changed: true });
+    expect(await switchAs(id, ownerId, 'EXAMS', false)).toMatchObject({ changed: true });
+    expect(onKeys(await modulesOf(id))).toEqual(['CORE']);
+
+    // Audited on both sides, once for each real switch.
+    const switches: [string, boolean][] = [
+      ['FEES', true],
+      ['EXAMS', true],
+      ['ATTENDANCE', false],
+      ['FEES', false],
+      ['EXAMS', false],
+    ];
+    expect(sorted(await ownAudit(id))).toEqual(
+      sorted(switches.map(([m, on]) => ownRow(ownerId, id, m, on))),
+    );
+    expect(sorted(await platformAudit(id))).toEqual(
+      sorted(switches.map(([m, on]) => platformRow(ownerId, m, on))),
+    );
+  });
+
+  // The review of #214, round 1 (SF1): the full list each switch sent was the page's, up to 5
+  // minutes old, and every module not on it went off. So a second owner's switch, or an owner's
+  // after a platform admin's, undid the other's, and the audit named the wrong person. One module
+  // per call: each stands. (On the full-list design the second owner's list, read before the
+  // first owner's switch, turned Fees off again; this failed there.)
+  it('two owners, and an owner after a platform admin, each switch their own module: every switch stands', async () => {
+    const { id, ownerId: first } = await liveTrial();
+    const { userId: second } = await memberOf(id, 'OWNER');
+    // Both pages read Core and Attendance. One owner switches Fees on, the other then Exams.
+    expect(await switchAs(id, first, 'FEES', true)).toMatchObject({ changed: true });
+    expect(await switchAs(id, second, 'EXAMS', true)).toMatchObject({ changed: true });
+    expect(onKeys(await modulesOf(id))).toEqual(['CORE', 'ATTENDANCE', 'FEES', 'EXAMS']);
+    // A platform admin switches Hifz on; the first owner, whose page has not seen it, Exams off.
+    await withPlatformSession(
+      platform,
+      session.tokenHash,
+      (tx) => tx.$queryRaw`SELECT platform_set_module(${id}::uuid, 'HIFZ', true, NULL)`,
+    );
+    expect(await switchAs(id, first, 'EXAMS', false)).toMatchObject({ changed: true });
+    expect(onKeys(await modulesOf(id))).toEqual(['CORE', 'ATTENDANCE', 'FEES', 'HIFZ']);
+    // Each audit names the person who switched, and only what they switched.
+    const own = await ownAudit(id);
+    const viaTrial = (r: { new_values: unknown }) =>
+      (r.new_values as { via?: string }).via === 'trial';
+    expect(sorted(own.filter(viaTrial))).toEqual(
       sorted([
-        platformRow('ATTENDANCE', false),
-        platformRow('FEES', true),
-        platformRow('EXAMS', true),
-        platformRow('FEES', false),
-        platformRow('EXAMS', false),
+        ownRow(first, id, 'FEES', true),
+        ownRow(second, id, 'EXAMS', true),
+        ownRow(first, id, 'EXAMS', false),
       ]),
     );
+    expect(own.filter((r) => !viaTrial(r))).toEqual([
+      expect.objectContaining({
+        actor_user_id: null,
+        new_values: expect.objectContaining({ module: 'HIFZ', enabled: true, via: 'platform' }),
+      }),
+    ]);
+    const theirs = await platformAudit(id);
+    expect(sorted(theirs.filter((r) => r.actor === 'SYSTEM'))).toEqual(
+      sorted([
+        platformRow(first, 'FEES', true),
+        platformRow(second, 'EXAMS', true),
+        platformRow(first, 'EXAMS', false),
+      ]),
+    );
+    expect(theirs.filter((r) => r.actor !== 'SYSTEM')).toEqual([
+      expect.objectContaining({ actor: 'ADMIN', action: 'INSTITUTE_MODULE_ON', entity_id: 'HIFZ' }),
+    ]);
   });
 
   it('refuses anyone but an active owner of the institute, and a context without a person', async () => {
@@ -547,45 +623,41 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
     const disabled = await memberOf(id, 'OWNER', { status: 'DISABLED' });
     const before = await modulesOf(id);
     const NOT_OWNER = /TRIAL_NOT_OWNER/;
-    await expect(switchAs(id, admin.userId, ['FEES'])).rejects.toThrow(NOT_OWNER);
-    await expect(switchAs(id, disabled.userId, ['FEES'])).rejects.toThrow(NOT_OWNER);
+    await expect(switchAs(id, admin.userId, 'FEES', true)).rejects.toThrow(NOT_OWNER);
+    await expect(switchAs(id, disabled.userId, 'FEES', true)).rejects.toThrow(NOT_OWNER);
     // Another institute's owner, signed in at this one.
-    await expect(switchAs(id, other.ownerId, ['FEES'])).rejects.toThrow(NOT_OWNER);
+    await expect(switchAs(id, other.ownerId, 'FEES', true)).rejects.toThrow(NOT_OWNER);
     // A job's context (the institute, no person), a kiosk login's, a person with no institute
     // selected, and no context at all.
-    await expect(withTenant(app, id, (tx) => switchSql(tx, ['FEES']))).rejects.toThrow(NOT_OWNER);
-    await expect(asKiosk(app, id, (tx) => switchSql(tx, ['FEES']))).rejects.toThrow(NOT_OWNER);
+    await expect(withTenant(app, id, (tx) => switchSql(tx, 'FEES', true))).rejects.toThrow(
+      NOT_OWNER,
+    );
+    await expect(asKiosk(app, id, (tx) => switchSql(tx, 'FEES', true))).rejects.toThrow(
+      NOT_OWNER,
+    );
     await expect(
-      withContext(app, { userId: other.ownerId }, (tx) => switchSql(tx, ['FEES'])),
+      withContext(app, { userId: other.ownerId }, (tx) => switchSql(tx, 'FEES', true)),
     ).rejects.toThrow(NOT_OWNER);
-    await expect(app.$queryRaw`SELECT trial_set_modules(ARRAY['FEES'])`).rejects.toThrow(NOT_OWNER);
+    await expect(app.$queryRaw`SELECT trial_set_module('FEES', true)`).rejects.toThrow(NOT_OWNER);
     expect(await modulesOf(id)).toEqual(before);
   });
 
-  it('refuses a NULL list, a NULL key or a key that is no module', async () => {
+  it('refuses a NULL module or state, CORE, and a key that is no module', async () => {
     const { id, ownerId } = await liveTrial();
     const before = await modulesOf(id);
     const BAD = /TRIAL_BAD_MODULE/;
-    await expect(switchAs(id, ownerId, ['FEES', 'NOPE'])).rejects.toThrow(BAD);
-    await expect(switchAs(id, ownerId, ['fees'])).rejects.toThrow(BAD);
-    await expect(
-      withContext(
-        app,
-        { tenantId: id, userId: ownerId },
-        (tx) => tx.$queryRaw`SELECT trial_set_modules(NULL::text[])`,
-      ),
-    ).rejects.toThrow(BAD);
-    await expect(
-      withContext(
-        app,
-        { tenantId: id, userId: ownerId },
-        (tx) => tx.$queryRaw`SELECT trial_set_modules(ARRAY['FEES', NULL]::text[])`,
-      ),
-    ).rejects.toThrow(BAD);
+    const asOwnerOf = (module: string | null, enabled: boolean | null) =>
+      withContext(app, { tenantId: id, userId: ownerId }, (tx) => switchSql(tx, module, enabled));
+    await expect(asOwnerOf('NOPE', true)).rejects.toThrow(BAD);
+    await expect(asOwnerOf('fees', true)).rejects.toThrow(BAD);
+    await expect(asOwnerOf('CORE', false)).rejects.toThrow(BAD);
+    await expect(asOwnerOf('CORE', true)).rejects.toThrow(BAD);
+    await expect(asOwnerOf(null, true)).rejects.toThrow(BAD);
+    await expect(asOwnerOf('FEES', null)).rejects.toThrow(BAD);
     expect(await modulesOf(id)).toEqual(before);
   });
 
-  it('only in a self-serve institute’s trial, its last day included', async () => {
+  it('only in a self-serve institute’s trial, its last day included, and never with an open exit', async () => {
     // Committed platform-made with no plan; each state only inside a rolled-back transaction, the
     // switch as the function's owner (it runs alike for every caller it lets in) in the owner's
     // signed context.
@@ -597,7 +669,7 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
         await setup(tx);
         await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
         await setSignedContext(tx, { tenantId: id, userId });
-        const [row] = await switchSql(tx, ['ATTENDANCE', 'FEES']);
+        const [row] = await switchSql(tx, 'FEES', true);
         return row!.v;
       });
     const selfServe = (trialEndsOn: string | null) => async (tx: TenantTx) => {
@@ -610,8 +682,18 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
       await tx.$executeRaw`UPDATE tenants SET status = ${status}::tenant_status
         WHERE id = ${id}::uuid`;
     };
-    expect(await switchWhen(selfServe(today))).toEqual({ on: ['FEES'], off: [] });
-    expect(await switchWhen(selfServe(plus(today, 30)))).toEqual({ on: ['FEES'], off: [] });
+    /** An admin's exit, recorded today: in its notice period the institute stays in TRIAL. */
+    const exitRecorded = async (tx: TenantTx) => {
+      await selfServe(plus(today, 5))(tx);
+      const [slug] = await tx.$queryRaw<{ slug: string }[]>`
+        SELECT slug FROM tenants WHERE id = ${id}::uuid`;
+      await tx.$queryRaw`SELECT platform_record_exit(${id}::uuid, ${slug!.slug},
+        'leaving anyway', ${plus(today, 7)}::date, ${plus(today, 14)}::date, NULL, NULL,
+        '127.0.0.1')`;
+    };
+    const switched = { module: 'FEES', enabled: true, changed: true };
+    expect(await switchWhen(selfServe(today))).toEqual(switched);
+    expect(await switchWhen(selfServe(plus(today, 30)))).toEqual(switched);
     const CLOSED = /TRIAL_CLOSED/;
     await expect(switchWhen(selfServe(plus(today, -1)))).rejects.toThrow(CLOSED);
     await expect(switchWhen(selfServe(null))).rejects.toThrow(CLOSED);
@@ -626,6 +708,15 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
           'a test suspension', NULL)`;
       }),
     ).rejects.toThrow(CLOSED);
+    // The review of #214, round 1 (N3): an open exit, as the lapse and the reminders skip it.
+    await expect(switchWhen(exitRecorded)).rejects.toThrow(CLOSED);
+    // Cancelled, it no longer counts.
+    expect(
+      await switchWhen(async (tx) => {
+        await exitRecorded(tx);
+        await tx.$queryRaw`SELECT platform_cancel_exit(${id}::uuid, 'stays', '127.0.0.1')`;
+      }),
+    ).toEqual(switched);
     expect(onKeys(await modulesOf(id))).toEqual(['CORE', 'ATTENDANCE']);
   });
 
@@ -643,15 +734,13 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
     const [grants] = await owner.$queryRaw<{ who: string[] }[]>`
       SELECT ARRAY(SELECT r FROM unnest(ARRAY['public', 'jantrik_app', 'jantrik_platform_app',
                                               'jantrik_login_app', 'jantrik_ingest_app']) AS r
-                   WHERE has_function_privilege(r, 'trial_set_modules(text[])', 'EXECUTE')
+                   WHERE has_function_privilege(r, 'trial_set_module(text, boolean)', 'EXECUTE')
                    ORDER BY 1) AS who`;
     expect(grants!.who).toEqual(['jantrik_app']);
-    await expect(platform.$queryRaw`SELECT trial_set_modules(ARRAY['FEES'])`).rejects.toThrow(
-      DENIED,
-    );
+    await expect(platform.$queryRaw`SELECT trial_set_module('FEES', true)`).rejects.toThrow(DENIED);
     for (const level of ['REPEATABLE READ', 'SERIALIZABLE'] as const) {
       await expect(
-        withTenantAt(app, id, level, (tx) => switchSql(tx, ['FEES'])),
+        withTenantAt(app, id, level, (tx) => switchSql(tx, 'FEES', true)),
         level,
       ).rejects.toThrow(/TRIAL_READ_COMMITTED/);
     }
@@ -674,16 +763,162 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
     await expect(
       asAuth((tx) => tx.$executeRaw`UPDATE tenant_modules SET tenant_id = tenant_id`),
     ).rejects.toThrow(DENIED);
-    // Its trial over (yesterday, committed only inside the transaction): no row at all.
-    expect(
-      await rolledBack(owner, async (tx) => {
-        await asOwner(tx, id);
-        await tx.$executeRaw`UPDATE tenant_subscriptions SET trial_ends_on = ${plus(await todayIn(tx), -1)}::date
-          WHERE tenant_id = ${id}::uuid`;
+    // Its trial over (yesterday), or an open exit (N3), only inside the transaction: no row at all.
+    const noRowWhen = (setup: (tx: TenantTx) => Promise<void>) =>
+      rolledBack(owner, async (tx) => {
+        await setup(tx);
         await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
         await setSignedContext(tx, { tenantId: id, userId: ownerId });
         return tx.$executeRaw`UPDATE tenant_modules SET enabled = NOT enabled`;
+      });
+    expect(
+      await noRowWhen(async (tx) => {
+        await asOwner(tx, id);
+        await tx.$executeRaw`UPDATE tenant_subscriptions SET trial_ends_on = ${plus(await todayIn(tx), -1)}::date
+          WHERE tenant_id = ${id}::uuid`;
       }),
     ).toBe(0);
+    expect(
+      await noRowWhen(async (tx) => {
+        const today = await todayIn(tx);
+        await asPlatformRole(tx);
+        const [slug] = await tx.$queryRaw<{ slug: string }[]>`
+          SELECT slug FROM tenants WHERE id = ${id}::uuid`;
+        await tx.$queryRaw`SELECT platform_record_exit(${id}::uuid, ${slug!.slug},
+          'leaving anyway', ${plus(today, 7)}::date, ${plus(today, 14)}::date, NULL, NULL,
+          '127.0.0.1')`;
+        await tx.$executeRaw`SET LOCAL ROLE NONE`;
+      }),
+    ).toBe(0);
+  });
+
+  // ──────────── The platform's audit row: through the helper only (review of #214, SF2) ────────────
+
+  it('jantrik_auth writes no platform audit row itself: no right on the table at all', async () => {
+    // As the reviewer's probe: an admin's row for any institute, and a CLI row.
+    const insertAsAuth = (sql: (tx: TenantTx) => Promise<number>) =>
+      rolledBack(owner, async (tx) => {
+        await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
+        return sql(tx);
+      });
+    const { id } = await liveTrial();
+    await expect(
+      insertAsAuth(
+        (tx) => tx.$executeRaw`INSERT INTO platform_audit_logs (id, actor, action, target_tenant_id,
+          entity, entity_id, details)
+          VALUES (gen_random_uuid(), 'ADMIN', 'INSTITUTE_STATUS', ${id}::uuid, 'tenant', 'x',
+                  '{}'::jsonb)`,
+      ),
+    ).rejects.toThrow(DENIED);
+    await expect(
+      insertAsAuth(
+        (tx) => tx.$executeRaw`INSERT INTO platform_audit_logs (id, actor, action, entity, details)
+          VALUES (gen_random_uuid(), 'CLI', 'ANYTHING', 'x', '{}'::jsonb)`,
+      ),
+    ).rejects.toThrow(DENIED);
+    const [rights] = await owner.$queryRaw<{ table: boolean; column: boolean }[]>`
+      SELECT has_table_privilege('jantrik_auth', 'platform_audit_logs',
+               'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AS table,
+             has_any_column_privilege('jantrik_auth', 'platform_audit_logs',
+               'SELECT, INSERT, UPDATE, REFERENCES') AS column`;
+    expect(rights).toEqual({ table: false, column: false });
+  });
+
+  it('the helper writes the platform row from the signed context only, for a self-serve institute', async () => {
+    const { id, ownerId } = await liveTrial();
+    const made = await trialSchool();
+    /** The helper as jantrik_auth (trial_set_module's role), in a rolled-back transaction. */
+    const auditAsAuth = (
+      context: ((tx: TenantTx) => Promise<void>) | null,
+      module: string | null = 'FEES',
+      enabled: boolean | null = true,
+    ) =>
+      rolledBack(owner, async (tx) => {
+        await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
+        if (context) await context(tx);
+        await tx.$executeRaw`SELECT trial_module_platform_audit(${module}::module_key,
+          ${enabled}::boolean)`;
+      });
+    const NO_CONTEXT = /TRIAL_AUDIT_NO_CONTEXT/;
+    // No context, a job's (no person), a person with no institute: refused.
+    await expect(auditAsAuth(null)).rejects.toThrow(NO_CONTEXT);
+    await expect(auditAsAuth((tx) => setSignedContext(tx, { tenantId: id }))).rejects.toThrow(
+      NO_CONTEXT,
+    );
+    await expect(auditAsAuth((tx) => setSignedContext(tx, { userId: ownerId }))).rejects.toThrow(
+      NO_CONTEXT,
+    );
+    // An unsigned context, or one signed for another transaction: the signature is checked.
+    const forged = `v2:person:${id}:${ownerId}::1:1:${'0'.repeat(64)}`;
+    await expect(
+      auditAsAuth(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.context', ${forged}, true)`;
+      }),
+    ).rejects.toThrow(/invalid request context/);
+    const stale = await rolledBack(owner, async (tx) => {
+      await setSignedContext(tx, { tenantId: id, userId: ownerId });
+      const [row] = await tx.$queryRaw<{ v: string }[]>`
+        SELECT current_setting('app.context') AS v`;
+      return row!.v;
+    });
+    await expect(
+      auditAsAuth(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.context', ${stale}, true)`;
+      }),
+    ).rejects.toThrow(/invalid request context/);
+    // A platform-made institute's context: refused.
+    await expect(
+      auditAsAuth((tx) => setSignedContext(tx, { tenantId: made, userId: ownerId })),
+    ).rejects.toThrow(/TRIAL_AUDIT_NOT_SELF_SERVE/);
+    // NULL, or CORE: refused.
+    const signed = (tx: TenantTx) => setSignedContext(tx, { tenantId: id, userId: ownerId });
+    await expect(auditAsAuth(signed, null)).rejects.toThrow(/TRIAL_BAD_MODULE/);
+    await expect(auditAsAuth(signed, 'FEES', null)).rejects.toThrow(/TRIAL_BAD_MODULE/);
+    await expect(auditAsAuth(signed, 'CORE')).rejects.toThrow(/TRIAL_BAD_MODULE/);
+
+    // Signed: exactly the row it fixes, for the context's institute and person.
+    const written = await rolledBack(owner, async (tx) => {
+      await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
+      await signed(tx);
+      await tx.$executeRaw`SELECT trial_module_platform_audit('EXAMS', false)`;
+      await tx.$executeRaw`RESET ROLE`;
+      return tx.$queryRaw<{ target: string; row: unknown }[]>`
+        SELECT target_tenant_id::text AS target,
+               jsonb_build_object('admin_id', admin_id, 'actor', actor, 'action', action,
+                                  'entity', entity, 'entity_id', entity_id, 'details', details,
+                                  'ip', ip) AS row
+        FROM platform_audit_logs
+        WHERE target_tenant_id = ${id}::uuid AND entity = 'tenant_module'`;
+    });
+    expect(written).toEqual([
+      {
+        target: id,
+        row: {
+          admin_id: null,
+          actor: 'SYSTEM',
+          action: 'INSTITUTE_MODULE_OFF',
+          entity: 'tenant_module',
+          entity_id: 'EXAMS',
+          details: { module: 'EXAMS', cause: 'TRIAL_MODULES', userId: ownerId },
+          ip: null,
+        },
+      },
+    ]);
+    // Nobody but jantrik_auth may run it: no login, not PUBLIC.
+    const [runners] = await owner.$queryRaw<{ who: string[] }[]>`
+      SELECT ARRAY(SELECT r FROM unnest(ARRAY['public', 'jantrik_app', 'jantrik_platform_app',
+                                              'jantrik_login_app', 'jantrik_ingest_app',
+                                              'jantrik_auth']) AS r
+                   WHERE has_function_privilege(r,
+                           'trial_module_platform_audit(module_key, boolean)', 'EXECUTE')
+                   ORDER BY 1) AS who`;
+    expect(runners!.who).toEqual(['jantrik_auth']);
+    await expect(
+      withContext(
+        app,
+        { tenantId: id, userId: ownerId },
+        (tx) => tx.$executeRaw`SELECT trial_module_platform_audit('FEES', true)`,
+      ),
+    ).rejects.toThrow(DENIED);
   });
 });
