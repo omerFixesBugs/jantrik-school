@@ -248,7 +248,9 @@ describe('the choice on /billing', () => {
       backFree: true,
     });
     // The package left for a cheaper month: named once, its own module not again; EXAMS, billed
-    // beside the package, no longer beside it: no promise (the review of #215, round 3, SF2).
+    // beside the package, no longer beside it: no promise. Stricter than the database on purpose
+    // (EXAMS back beside a cheaper month may well cost nothing; the review of #215, round 3, SF2,
+    // and its short check).
     const left = removalNotices(paidView, { packageId: null, modules: [] });
     expect(left?.packageLeft?.id).toBe(PKG);
     expect(left?.noRefund).toEqual([]);

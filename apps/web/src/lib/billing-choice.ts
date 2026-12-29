@@ -147,12 +147,15 @@ export const modulesRemoved = (view: BillingView, choice: BillingChoice): Lockab
  *   (no refund; on again within the month costs nothing extra);
  * - `noRefundOnly`: modules it paid for whose way back would cost extra: no refund, and no promise.
  *   The promise shows only where it is true (the owner's decision of 30 Dec 2026; the review of
- *   #215, round 3, SF2): the database charges by days what a month's setting adds to what it paid
- *   for, so a module comes back free only beside what billed it: the paid package kept (a module in
- *   it, or billed beside it), or still building one's own (a module billed on its own). Moved to
- *   another package, or from a package to building one's own, a module switched on again adds its
- *   price to a different setting, and is billed by days. Also every module after a platform
- *   admin's change since the month was settled (`backFree` false; round 2, S1);
+ *   #215, round 3, SF2). The database compares the month's totals: a module switched on again
+ *   comes back free while the setting it is in costs no more than what the month paid for, and is
+ *   billed by days when it costs more (always so after a move to a dearer package). The page
+ *   promises only where the way back is free whatever the prices and the count: beside what
+ *   billed it, the paid package kept (a module in it, or billed beside it), or still building
+ *   one's own (a module billed on its own). It is stricter than the database on purpose: after a
+ *   move to another package a module may still come back free (the new package with it no
+ *   dearer), but the page does not promise it. Also every module after a platform admin's change
+ *   since the month was settled (`backFree` false; round 2, S1);
  * - `byDays`: priced modules switched on after it (paid by days, only for the days they are on);
  * - `packageLeft`: the package it paid for, left for a cheaper month (no refund; back within the
  *   month costs nothing extra). Its own modules are not named again.

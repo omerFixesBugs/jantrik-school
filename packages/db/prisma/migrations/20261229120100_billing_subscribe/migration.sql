@@ -826,7 +826,10 @@ RESET ROLE;
 --     at the row's baseline (as any voided month billed again), so SS-3.3 ("billed again only by
 --     the admin's button") holds for it too. It is billed as one month, a yearly plan's too (its
 --     year starts on the next 1st), and by the row's days after an admin moved the billing start
---     within the month (the review of #215, round 3, N-a).
+--     within the month (the review of #215, round 3, N-a). v_held matches any ledger row in the
+--     run's month, so it also covers a month the ledger settled in full whose billing start an
+--     admin later moved into it: voided, it is billed again the same way, once, at its row's
+--     baseline, as any voided month (the short check of round 3's fixes).
 --   * `exists`, with the ledger (SS-5a.14, the security review of #215): a live invoice over these
 --     days, or a ledger period over them that has a live invoice or is at ৳0; for a year, any
 --     ledger period over them (a year never covers a month the ledger holds). A period at ৳0 is
@@ -849,9 +852,10 @@ DECLARE
   c record;
   m record;
   v_months int;
-  -- A month's run over a self-serve institute's first part month the ledger settled already (its
-  -- billing start later in the run's month): billed again as that month, by its row's days, a
-  -- yearly plan's too (the review of #215, round 3, N-a).
+  -- A month's run over a self-serve institute's month the ledger settled already, its billing
+  -- start later in the run's month (a first part month, or a full month whose start an admin
+  -- moved into it): billed again as that month, by its row's days, a yearly plan's too (the
+  -- review of #215, round 3, N-a).
   v_held boolean;
   -- The invoice's first day: the run's month (v_period), or a first invoice's billing start.
   v_start date;
@@ -1014,8 +1018,9 @@ BEGIN
         v_start := c.billing_starts_on;
         v_end := (date_trunc('month', v_start) + interval '1 month - 1 day')::date;
       ELSE
-        -- The first part month the ledger settled (its row in the run's month, as the row lookup
-        -- below finds it), its billing start still later in that month: one month, whatever the
+        -- A month the ledger settled (its row in the run's month, as the row lookup below finds
+        -- it: a first part month, or a full month whose billing start an admin later moved into
+        -- it), its billing start still later in that month: one month, whatever the
         -- cycle (a yearly plan's year starts on the next 1st, SS-5a.7), and its row's days, even
         -- after an admin moved the billing start within the month (the review of #215, round 3,
         -- N-a).

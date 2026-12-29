@@ -1569,9 +1569,14 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
       (below); otherwise "{names}: No refund for this month." only. So a module in the paid
       package, gone with a move to a dearer package without it, gets no promise, and nor does a
       module billed beside the paid package when the choice moves to another package (a stricter
-      reading than round 2's "on its own: promise"; tested in the database: both are charged by
-      days when switched on again beside the new package, and the paid package kept costs
-      nothing).
+      reading than round 2's "on its own: promise"). The database compares the month's totals: a
+      module switched on again beside the new package is billed by days when the new package with
+      it costs more than what the month paid for (always so after a move to a dearer package;
+      tested in the database, as is the paid package kept costing nothing), and comes back free
+      when it costs no more (after a move to a cheaper package, checked by a probe in review). The
+      page is stricter than the database on purpose: it promises only where the way back is free
+      whatever the prices and the student count (from 5a-2 on, a catch-up is priced at the average
+      count of its own days, not known in advance), so it does not promise the second case.
     - **Going back to the paid package** (the review of #215, round 2, S1), so that notice holds:
       an ACTIVE subscriber that chooses again, within the same paid month, the package in this
       month's paid setting (the ledger's row over today, its invoice live or at ৳0) gets the

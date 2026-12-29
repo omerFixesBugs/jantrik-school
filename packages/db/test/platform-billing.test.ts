@@ -2315,16 +2315,27 @@ describe('platform billing', () => {
       // institute with a plan till the rollback (the review of #215, round 3, SF4). It checks
       // `exists` before `voided`, as the button has no `voided`.
       const over = await systemRunIn(tx, m0); // both: `exists`
+      // voided is held as `exists` (a year never covers the ledger's month), not as `voided`:
+      // were the ledger rule broken, the system run's own hold would still keep the year off,
+      // and only this tells the two apart (the short check of #215's round 3 fixes).
+      const heldAsVoided = (await runRowsIn(tx)).some(
+        (r) =>
+          r.actor === 'SYSTEM' &&
+          r.details['month'] === m0 &&
+          ((r.details['voidedTenants'] as string[] | undefined) ?? []).includes(voided.id),
+      );
       const afterOver = [await billedOf(tx, voided.id), await billedOf(tx, free.id)];
       await systemRunIn(tx, m1); // the year from m1
       return {
         over,
+        heldAsVoided,
         afterOver,
         voided: await billedOf(tx, voided.id),
         free: await billedOf(tx, free.id),
       };
     });
     expect(seen.over.skipped['exists']).toBeGreaterThanOrEqual(2);
+    expect(seen.heldAsVoided).toBe(false);
     expect(seen.afterOver).toEqual([
       { ledger: [[m0, null, null, m0, 'VOID']], invoices: [] },
       { ledger: [[m0, 'SETTING_FREE', null, null, null]], invoices: [] },
