@@ -2210,6 +2210,36 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     ]);
   });
 
+  // The review of #215, round 2 (N1): the days are counted as dates, whatever the session's time
+  // zone. A month's days stepped as timestamps in a zone whose clocks skip midnight (Havana's
+  // went from 00:00 to 01:00 on 10 March 2024) end past the last day's midnight and lose it.
+  it('counts every day of the month whatever the session’s time zone: a midnight skipped by a clock change loses none (the review of #215, round 2, N1)', async () => {
+    const t = await school({ status: 'ACTIVE' });
+    const lines = await rolledBack(async (tx) => {
+      await selfServeIn(tx, t.id);
+      const p = { pricing: 'PER_STUDENT', minimumPaisa: 0, modules: { CORE: 100 } };
+      const h = { pricing: 'PER_STUDENT', minimumPaisa: 0, modules: { CORE: 100, FEES: 31 } };
+      await asOwnerRole(tx, t.id);
+      for (const [moment, setting, starts] of [
+        ['2024-02-29 12:00+06', p, true],
+        ['2024-03-20 12:00+06', h, false],
+      ] as const) {
+        await tx.$executeRaw`INSERT INTO tenant_billing_settings (id, tenant_id, effective_at,
+                                                                  setting, starts, actor)
+          VALUES (gen_random_uuid(), ${t.id}::uuid, ${moment}::timestamptz,
+                  ${JSON.stringify(setting)}::jsonb, ${starts}, 'ADMIN')`;
+      }
+      await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+      await tx.$executeRaw`SET LOCAL TimeZone = 'America/Havana'`;
+      const [row] = await tx.$queryRaw<{ v: Record<string, unknown>[] }[]>`
+        SELECT billing_catch_up(${t.id}::uuid, ${JSON.stringify(p)}::jsonb, '2024-03-01'::date,
+                                '2024-03-31'::date, 1) AS v`;
+      return row!.v.map((l) => [l['catchUpFrom'], l['catchUpTo'], l['unit'], l['amount']]);
+    });
+    // The 20th to the 31st: 12 days of 31, 31 paisa a month more.
+    expect(lines).toEqual([['2024-03-20', '2024-03-31', 31, 12]]);
+  });
+
   it('the history: the first row, a first subscription and an activation start billing; each change records the setting once; an unchanged save, a ৳0 module and a platform-made institute record nothing', async () => {
     const t = await school({ modules: ['FEES'], students: 1 });
     const sub = await school({ modules: ['ATTENDANCE'] });
