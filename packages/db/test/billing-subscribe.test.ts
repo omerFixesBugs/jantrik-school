@@ -1451,7 +1451,8 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
   // ─────────────────────────── Billed since the last run (SS-5a.14) ───────────────────────────
   // The review of #215, round 1 (MF1): a run bills the highest setting in force since the last
   // run. A module an owner switched on since then is billed even if it is off again, and so is a
-  // package chosen since then; the run that writes the institute's invoice clears both.
+  // package left since then (held, the dearest billed); the run that writes the institute's
+  // invoice clears both.
 
   /** An institute's invoices as [period start, the module of each line (PACKAGE: its price)]. */
   const shapeOf = (invoices: Awaited<ReturnType<typeof invoicesIn>>) =>
@@ -1518,9 +1519,10 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     ]);
   });
 
-  it('a package chosen since the last run and left before the next is billed at it, the dearest; the run after bills the cheaper', async () => {
+  it('a package left since the last run is billed at the next, the dearest; the run after bills the cheaper; a package’s own modules go with it', async () => {
     const mover = await school({ status: 'ACTIVE', students: 10 });
     const downgrader = await school({ status: 'ACTIVE', students: 10 });
+    const tourist = await school({ status: 'ACTIVE', students: 10 });
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
       const previous = plus(monthStart(today), -1);
@@ -1538,18 +1540,24 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       for (const [t, first] of [
         [mover, cheap],
         [downgrader, dear],
+        [tourist, null],
       ] as const) {
         await selfServeIn(tx, t.id);
-        await planIn(tx, t.id, { prices: { CORE: 1000 }, billingStartsOn: startsOn });
-        await subscribeIn(tx, t, { packageId: first.id, modules: [] });
+        // FEES priced per student: billed so only when on beside a package or built one's own.
+        await planIn(tx, t.id, { prices: { CORE: 1000, FEES: 5000 }, billingStartsOn: startsOn });
+        await subscribeIn(tx, t, { packageId: first?.id ?? null, modules: [] });
       }
-      await firstInvoicesIn(tx); // run 1: the first invoices, each on its package
+      await firstInvoicesIn(tx); // run 1: the first invoices, each on its package (or CORE)
       // The mover: the dear package just after the run, back to the cheap one before the next.
       await subscribeIn(tx, mover, { packageId: dear.id, modules: [] });
       await subscribeIn(tx, mover, { packageId: cheap.id, modules: [] });
       const held = await holdsIn(tx, mover.id);
       // The downgrader: on the dear package at the run (billed by it), then the cheap one.
       await subscribeIn(tx, downgrader, { packageId: cheap.id, modules: [] });
+      // The tourist: building its own (CORE), the cheap package (FEES in it) and back.
+      await subscribeIn(tx, tourist, { packageId: cheap.id, modules: [] });
+      await subscribeIn(tx, tourist, { modules: [] });
+      const flags = [await flagsIn(tx, mover.id), await flagsIn(tx, tourist.id)];
       await monthRunIn(tx); // run 2
       await buttonIn(tx, next); // run 3
       return {
@@ -1559,24 +1567,36 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
         cheap,
         dear,
         held,
+        flags,
         mover: await invoicesIn(tx, mover.id),
         downgrader: await invoicesIn(tx, downgrader.id),
+        tourist: await invoicesIn(tx, tourist.id),
         heldAfter: await holdsIn(tx, mover.id),
       };
     });
-    expect(seen.held).toEqual([seen.dear.nameEn, seen.cheap.nameEn]);
+    // Each package left, in the order left.
+    expect(seen.held).toEqual([seen.cheap.nameEn, seen.dear.nameEn]);
+    // A package's own modules are not flagged: the package left is held with them.
+    expect(seen.flags).toEqual([[], []]);
     expect(shapeOf(seen.mover)).toEqual([
       [seen.startsOn, ['PACKAGE 30000']],
       [monthStart(seen.today), ['PACKAGE 90000']],
       [seen.next, ['PACKAGE 30000']],
     ]);
     expect(seen.mover.slice(1).map((i) => i.total_paisa)).toEqual([90_000, 30_000]);
-    // Moving to a cheaper package bills the cheaper one from the next run: the dear one was in
-    // force at the last run, which billed it (as a module on then and switched off since).
+    // Moving to a cheaper package: the next run still bills the dear one (in force since the last
+    // run), the run after it the cheap one.
     expect(shapeOf(seen.downgrader)).toEqual([
       [seen.startsOn, ['PACKAGE 90000']],
-      [monthStart(seen.today), ['PACKAGE 30000']],
+      [monthStart(seen.today), ['PACKAGE 90000']],
       [seen.next, ['PACKAGE 30000']],
+    ]);
+    // The package it tried is billed as the package (৳300), never its FEES per student beside
+    // CORE (৳100 + ৳500, a setting it never had).
+    expect(shapeOf(seen.tourist)).toEqual([
+      [seen.startsOn, ['CORE']],
+      [monthStart(seen.today), ['PACKAGE 30000']],
+      [seen.next, ['CORE']],
     ]);
     expect(seen.heldAfter).toEqual([]);
   });
