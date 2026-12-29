@@ -27,9 +27,12 @@ export interface BillingChoice {
   modules: LockableModule[];
 }
 
-/** A package the form offers: on sale, or the institute's own kept as copied (SS-5a.2). */
+/**
+ * A package the form offers: on sale, or the institute's own kept as copied (SS-5a.2), or the
+ * one this month paid for, as it was paid (the review of #215, round 2, S1).
+ */
 export interface BillingPackageOption extends BillingPackageOffer {
-  /** The institute's own copy: its own bands, kept on a change. */
+  /** The institute's own copy (its current package, or this month's paid one): its own bands. */
   own: boolean;
 }
 
@@ -44,15 +47,30 @@ const ownPackage = (view: BillingView): BillingPackageOption | null =>
   view.pricesFrom === 'own' && view.plan?.package ? { ...view.plan.package, own: true } : null;
 
 /**
- * The packages to choose from: the institute's own first (kept as copied), then the list's on
- * sale (the own one's list entry is not shown twice: choosing it keeps the copy).
+ * The package this month's invoice paid for, which an ACTIVE subscriber has left: offered again as
+ * it was paid (its bands), on sale or not, as the database restores it within the month (the
+ * review of #215, round 2, S1: "switching back to it within this month costs nothing extra").
+ */
+const paidPackage = (view: BillingView): BillingPackageOption | null => {
+  const paid = view.paid?.package ?? null;
+  return view.pricesFrom === 'own' && paid && paid.id !== ownPackage(view)?.id
+    ? { ...paid, own: true }
+    : null;
+};
+
+/**
+ * The packages to choose from: the institute's own first (kept as copied), then the one this
+ * month paid for (as it was paid), then the list's on sale (neither one's list entry is shown
+ * twice: choosing it keeps, or restores, the copy).
  */
 export function packageOptions(view: BillingView): BillingPackageOption[] {
-  const own = ownPackage(view);
+  const kept = [ownPackage(view), paidPackage(view)].filter(
+    (p): p is BillingPackageOption => p !== null,
+  );
   const listed = (view.offer?.packages ?? [])
-    .filter((p) => p.id !== own?.id)
+    .filter((p) => !kept.some((k) => k.id === p.id))
     .map((p) => ({ ...p, own: false }));
-  return own ? [own, ...listed] : listed;
+  return [...kept, ...listed];
 }
 
 /** Whether building one's own, and modules beside a package, are on offer (`billing_models`). */

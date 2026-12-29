@@ -120,20 +120,61 @@ export interface BillingView {
 export interface BillingPaid {
   /** Its package (null: built its own, or a flat price). */
   packageId: string | null;
+  /**
+   * That package as this month paid for it (its names, modules and bands). An ACTIVE subscriber
+   * that left it may choose it again within the month at these bands, on sale or not: the
+   * database restores it as it was paid (the review of #215, round 2, S1).
+   */
+  package: BillingPackageOffer | null;
   /** The modules it paid for: its package's and those billed beside it or on their own. */
   modules: LockableModule[];
 }
 
+/** A paid setting's package as /billing offers it again: its bands as the list writes them. */
+function paidPackage(p: {
+  id?: unknown;
+  nameBn?: unknown;
+  nameEn?: unknown;
+  modules?: unknown;
+  bands?: unknown;
+}): BillingPackageOffer | null {
+  if (
+    typeof p.id !== 'string' ||
+    typeof p.nameBn !== 'string' ||
+    typeof p.nameEn !== 'string' ||
+    !Array.isArray(p.bands)
+  ) {
+    return null;
+  }
+  const modules = Array.isArray(p.modules) ? (p.modules as unknown[]) : [];
+  return {
+    id: p.id,
+    nameBn: p.nameBn,
+    nameEn: p.nameEn,
+    modules: modules.filter((m): m is LockableModule => LOCKABLE_MODULES.includes(m as never)),
+    bands: (p.bands as { up_to_students?: unknown; price_paisa?: unknown }[]).map((b) => ({
+      upToStudents: typeof b.up_to_students === 'number' ? b.up_to_students : null,
+      pricePaisa: Number(b.price_paisa),
+    })),
+  };
+}
+
 /**
- * An invoice's paid setting (platform_invoices.setting, as billing_setting() wrote it) as /billing
- * reads it: its package and the modules it paid for; null for none (a platform-made institute's
- * invoice, or one written before charging by days).
+ * A month's paid setting (tenant_billing_periods.setting, as billing_setting() wrote it) as
+ * /billing reads it: its package (as it was paid) and the modules it paid for; null for none (a
+ * platform-made institute, or a month not settled in the ledger).
  */
 export function billingPaid(setting: unknown): BillingPaid | null {
   if (setting === null || typeof setting !== 'object' || Array.isArray(setting)) return null;
   const s = setting as {
     pricing?: unknown;
-    package?: { id?: unknown; modules?: unknown } | null;
+    package?: {
+      id?: unknown;
+      nameBn?: unknown;
+      nameEn?: unknown;
+      modules?: unknown;
+      bands?: unknown;
+    } | null;
     modules?: unknown;
   };
   const onPackage = s.pricing === 'PACKAGE' && typeof s.package?.id === 'string';
@@ -143,6 +184,7 @@ export function billingPaid(setting: unknown): BillingPaid | null {
   const paid = new Set<unknown>([...billed, ...inPackage]);
   return {
     packageId: onPackage ? (s.package!.id as string) : null,
+    package: onPackage ? paidPackage(s.package!) : null,
     modules: LOCKABLE_MODULES.filter((m) => paid.has(m)),
   };
 }

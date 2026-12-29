@@ -43,12 +43,13 @@
 --          20261228135700_platform_packages/migration.sql) \
 --        <(sed -n '/^CREATE FUNCTION set_plan(/,/^END \$\$;/p' \
 --          20261229120100_billing_subscribe/migration.sql)
--- shows only: the name, the four new parameters (p_admin, p_actor, p_cause, p_user) and no
--- SECURITY DEFINER; v_admin from p_admin and v_cause; the actor check at the top (as
--- generate_invoices'); the billing start check after the lock (PLATFORM_BAD_BILLING_START: a
--- platform-made institute's billing still starts on the 1st); and the two audit INSERTs (the
--- actor, `|| v_cause`, the institute row's actor and `via`). So the platform's form saves exactly
--- as before.
+-- shows only: the name, the five new parameters (p_admin, p_actor, p_cause, p_user,
+-- p_package_copy) and no SECURITY DEFINER; v_admin from p_admin and v_cause; the actor check at
+-- the top (as generate_invoices'); the billing start check after the lock
+-- (PLATFORM_BAD_BILLING_START: a platform-made institute's billing still starts on the 1st); the
+-- package restored from a paid copy (p_package_copy, SYSTEM only: the review of #215, round 2,
+-- S1), beside the list's copy; and the two audit INSERTs (the actor, `|| v_cause`, the institute
+-- row's actor and `via`). So the platform's form (which passes no copy) saves exactly as before.
 -- generate_invoices is word for word 20261228164400's but the first invoices and `platformMade`:
 --   diff <(sed -n '/^CREATE FUNCTION generate_invoices(/,/^END \$\$;/p' \
 --          20261228164400_platform_system_actor/migration.sql) \
@@ -226,7 +227,10 @@ ALTER TABLE platform_invoice_lines
 -- its details and the institute's row as its actor. Anything else is PLATFORM_BAD_ACTOR, before
 -- anything is read. Billing starts on the 1st of a month but for a self-serve institute
 -- (PLATFORM_BAD_BILLING_START, after the institute's lock), whose first invoice covers the rest of
--- its month by days (SS-5a.6). An invoker (not a definer: it acts only with the rights of the
+-- its month by days (SS-5a.6). `p_package_copy` (SYSTEM only; the review of #215, round 2, S1): an
+-- owner's return, within the month, to the package this month's invoice paid for: the package
+-- (`p_package_id`, no `p_package_seen_at`) is restored from that paid copy (the ledger's setting:
+-- names, modules, bands), on sale or not, never read from the list. An invoker (not a definer: it acts only with the rights of the
 -- definer that calls it), search_path pinned, EXECUTE for jantrik_platform only, owned like
 -- generate_invoices. Its name does not start with platform_: it needs no session itself (its
 -- callers decide who acts). Only platform_set_plan and billing_apply_subscription call it
@@ -235,7 +239,8 @@ CREATE FUNCTION set_plan(
   p_tenant_id uuid, p_plan_name text, p_pricing text, p_module_prices jsonb, p_minimum_paisa int,
   p_flat_paisa int, p_package_id uuid, p_package_seen_at timestamptz, p_cycle text,
   p_yearly_discount_percent int, p_due_days int, p_trial_ends_on date, p_billing_starts_on date,
-  p_ip text, p_admin uuid, p_actor public.platform_actor, p_cause text, p_user uuid)
+  p_ip text, p_admin uuid, p_actor public.platform_actor, p_cause text, p_user uuid,
+  p_package_copy jsonb)
 RETURNS void
 LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
@@ -247,6 +252,8 @@ DECLARE
   v_new jsonb;
   v_current uuid;
   v_copy boolean := false;
+  -- The package restored from this month's paid copy (p_package_copy), not from the list.
+  v_restore boolean := false;
   -- The package the plan row ends with: the institute's copy as it is (all NULL without one), or
   -- the list package being copied. The row written carries it either way: a CHECK is tested on the
   -- row an upsert proposes, before ON CONFLICT turns it into an update.
@@ -280,7 +287,16 @@ BEGIN
     RAISE EXCEPTION 'PLATFORM_BAD_PRICES';
   END IF;
   IF (p_pricing = 'PACKAGE' AND p_package_id IS NULL)
-     OR (p_package_id IS NULL AND p_package_seen_at IS NOT NULL) THEN
+     OR (p_package_id IS NULL AND p_package_seen_at IS NOT NULL)
+     -- A paid copy restored (S1): only an owner's choice (SYSTEM) passes one, for its package and
+     -- not seen in the list, with its bands.
+     OR (p_package_copy IS NOT NULL
+         AND NOT coalesce(p_actor = 'SYSTEM' AND p_package_seen_at IS NULL
+                          AND jsonb_typeof(p_package_copy) = 'object'
+                          AND p_package_copy ->> 'id' = p_package_id::text
+                          AND jsonb_typeof(p_package_copy -> 'modules') = 'array'
+                          AND jsonb_typeof(p_package_copy -> 'bands') = 'array'
+                          AND jsonb_array_length(p_package_copy -> 'bands') > 0, false)) THEN
     RAISE EXCEPTION 'PLATFORM_BAD_PACKAGE';
   END IF;
   PERFORM 1 FROM public.tenants WHERE id = p_tenant_id FOR NO KEY UPDATE;
@@ -315,8 +331,18 @@ BEGIN
                                                 '[]'::jsonb))
     INTO v_old FROM public.tenant_package_bands b WHERE b.tenant_id = p_tenant_id;
   END IF;
-  -- The package: copied from the list when it is a new choice or "Use the list package".
-  IF p_package_id IS NOT NULL
+  -- The package: restored from this month's paid copy (S1, above); or copied from the list when it
+  -- is a new choice or "Use the list package".
+  IF p_package_copy IS NOT NULL THEN
+    v_pkg_id := p_package_id;
+    v_pkg_name_bn := p_package_copy ->> 'nameBn';
+    v_pkg_name_en := p_package_copy ->> 'nameEn';
+    v_pkg_modules := ARRAY(SELECT m.key::public.module_key
+                           FROM jsonb_array_elements_text(p_package_copy -> 'modules')
+                                  WITH ORDINALITY AS m (key, n)
+                           ORDER BY m.n);
+    v_restore := true;
+  ELSIF p_package_id IS NOT NULL
      AND (p_package_id IS DISTINCT FROM v_current OR p_package_seen_at IS NOT NULL) THEN
     SELECT p.id, p.name_bn, p.name_en, p.modules, p.on_sale, p.updated_at
     INTO v_pkg_id, v_pkg_name_bn, v_pkg_name_en, v_pkg_modules, v_pkg_on_sale, v_pkg_at
@@ -352,12 +378,17 @@ BEGIN
   ON CONFLICT (tenant_id, module_key) DO UPDATE
     SET unit_paisa = excluded.unit_paisa, updated_at = now()
     WHERE p.unit_paisa <> excluded.unit_paisa;
-  -- A new copy of the bands replaces the old one whole.
+  -- A new copy of the bands replaces the old one whole: the list's, or the paid copy's (S1).
   IF v_copy THEN
     DELETE FROM public.tenant_package_bands WHERE tenant_id = p_tenant_id;
     INSERT INTO public.tenant_package_bands (id, tenant_id, up_to_students, price_paisa)
     SELECT gen_random_uuid(), p_tenant_id, b.up_to_students, b.price_paisa
     FROM public.platform_package_bands b WHERE b.package_id = p_package_id;
+  ELSIF v_restore THEN
+    DELETE FROM public.tenant_package_bands WHERE tenant_id = p_tenant_id;
+    INSERT INTO public.tenant_package_bands (id, tenant_id, up_to_students, price_paisa)
+    SELECT gen_random_uuid(), p_tenant_id, b.up_to_students, b.price_paisa
+    FROM jsonb_to_recordset(p_package_copy -> 'bands') AS b (up_to_students int, price_paisa int);
   END IF;
   SELECT (to_jsonb(s) - 'id' - 'tenant_id' - 'created_at' - 'updated_at' - 'student_limit'
           - 'sms_daily_cap' - 'core_paisa' - 'attendance_paisa' - 'fees_paisa' - 'exams_paisa'
@@ -391,10 +422,10 @@ END $$;
 
 REVOKE ALL ON FUNCTION set_plan(uuid, text, text, jsonb, integer, integer, uuid, timestamptz, text,
                                 integer, integer, date, date, text, uuid, platform_actor, text,
-                                uuid) FROM PUBLIC;
+                                uuid, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION set_plan(uuid, text, text, jsonb, integer, integer, uuid, timestamptz,
                                    text, integer, integer, date, date, text, uuid, platform_actor,
-                                   text, uuid)
+                                   text, uuid, jsonb)
   TO jantrik_platform;
 
 -- ─────────────────────────── A priced setting (SS-5a.14) ───────────────────────────
@@ -697,7 +728,7 @@ BEGIN
   PERFORM public.set_plan(p_tenant_id, p_plan_name, p_pricing, p_module_prices, p_minimum_paisa,
                           p_flat_paisa, p_package_id, p_package_seen_at, p_cycle,
                           p_yearly_discount_percent, p_due_days, p_trial_ends_on,
-                          p_billing_starts_on, p_ip, v_admin, 'ADMIN', NULL, NULL);
+                          p_billing_starts_on, p_ip, v_admin, 'ADMIN', NULL, NULL, NULL);
   PERFORM public.billing_record_setting(p_tenant_id, false);
 END $$;
 
@@ -1376,7 +1407,8 @@ GRANT EXECUTE ON FUNCTION billing_version() TO jantrik_app, jantrik_platform;
 --   * BILLING_NOT_OWNER: no person in the context, or one who is not an ACTIVE OWNER;
 --   * BILLING_BAD_CHOICE: a module list that is NULL, holds a NULL, CORE, an unknown key or a
 --     duplicate; a package id that is not a uuid, not in the list, or off sale (but the
---     institute's own current one, kept as it is); a model the billing models do not allow;
+--     institute's own current one, kept as it is, and the one this month's invoice paid for,
+--     restored as it was paid); a model the billing models do not allow;
 --   * BILLING_CLOSED: not self-serve; an open exit but TRIAL_LAPSED; a status other than TRIAL or
 --     ACTIVE (ARCHIVED or TRIAL with the lapse's exit); a lapsed trial whose first invoice is
 --     issued (it waits for the payment; 5b lifts it); an ACTIVE plan that is FLAT or YEARLY (a
@@ -1390,7 +1422,11 @@ GRANT EXECUTE ON FUNCTION billing_version() TO jantrik_app, jantrik_platform;
 -- cause BILLING_SUBSCRIBE and the owner; the first subscription (from a trial, a lapsed trial, or
 -- an ACTIVE institute without a plan) copies the list prices and minimum, MONTHLY, no discount,
 -- 10 days to pay; a later change keeps the institute's own prices, discount and days to pay, and
--- its current package as it is. Billing starts: a lapsed trial today; a trial the day after it
+-- its current package as it is. The package this month's invoice paid for (the billing ledger's
+-- row over today, its invoice live or at ৳0), chosen again within the month by an ACTIVE
+-- subscriber that left it, is restored as it was paid (its names, modules and bands, on sale or
+-- not; the review of #215, round 2, S1): the notice's "Switching back to it within this month
+-- costs nothing extra" holds. Billing starts: a lapsed trial today; a trial the day after it
 -- ends (today if that has passed); an ACTIVE institute where it started (today without one). The
 -- modules: CORE, the package's and the ones chosen on, every other off; each switch audited on
 -- both sides (the owner as the institute row's actor, the platform's row SYSTEM). A TRIAL (not
@@ -1417,6 +1453,10 @@ DECLARE
   v_pkg record;
   -- The list package chosen is in the list and on sale.
   v_listed boolean := false;
+  -- This month's paid setting (the ledger's row over today), and whether the package chosen is
+  -- its package, restored as it was paid (S1).
+  v_paid jsonb;
+  v_restore boolean := false;
   v_pkg_modules public.module_key[] := '{}';
   v_on public.module_key[];
   v_extra int;
@@ -1486,13 +1526,31 @@ BEGIN
   END IF;
   v_today := (now() AT TIME ZONE c.timezone)::date;
   v_first := c.lapsed OR c.status = 'TRIAL' OR c.plan_name IS NULL;
-  -- The package: the institute's own, kept as it is (an ACTIVE subscriber's current one), or the
-  -- list's, held FOR SHARE until it is copied.
+  -- The package: the institute's own, kept as it is (an ACTIVE subscriber's current one); the one
+  -- this month's invoice paid for, restored from the paid setting (S1: an ACTIVE subscriber that
+  -- left it within the month); or the list's, held FOR SHARE until it is copied.
   IF v_package IS NOT NULL THEN
     v_keep := NOT v_first AND c.pricing = 'PACKAGE' AND v_package = c.package_id;
+    IF NOT v_keep AND NOT v_first THEN
+      SELECT b.setting INTO v_paid
+      FROM public.tenant_billing_periods b
+      WHERE b.tenant_id = v_tenant AND b.period_start <= v_today AND b.period_end >= v_today
+        AND (b.invoice_id IS NULL
+             OR EXISTS (SELECT 1 FROM public.platform_invoices i
+                        WHERE i.tenant_id = v_tenant AND i.id = b.invoice_id
+                          AND i.status <> 'VOID'));
+      v_restore := coalesce(v_paid ->> 'pricing' = 'PACKAGE'
+                            AND v_paid -> 'package' ->> 'id' = v_package::text, false);
+    END IF;
     IF v_keep THEN
       v_pkg_modules := c.package_modules;
       v_name := c.package_name_en;
+    ELSIF v_restore THEN
+      v_pkg_modules := ARRAY(SELECT m.key::public.module_key
+                             FROM jsonb_array_elements_text(v_paid -> 'package' -> 'modules')
+                                    WITH ORDINALITY AS m (key, n)
+                             ORDER BY m.n);
+      v_name := v_paid -> 'package' ->> 'nameEn';
     ELSE
       SELECT p.name_en, p.modules, p.on_sale, p.updated_at INTO v_pkg
       FROM public.platform_packages p WHERE p.id = v_package FOR SHARE;
@@ -1516,8 +1574,8 @@ BEGIN
   -- The modules beside the package (or all of them, building one's own).
   SELECT count(*) INTO v_extra FROM unnest(p_modules) AS m (key)
   WHERE NOT (m.key::public.module_key = ANY (v_pkg_modules));
-  IF (v_package IS NOT NULL AND NOT v_keep AND NOT v_listed)
-     OR (v_package IS NOT NULL AND NOT v_keep AND v_offer ->> 'models' = 'MODULES')
+  IF (v_package IS NOT NULL AND NOT v_keep AND NOT v_restore
+      AND (NOT v_listed OR v_offer ->> 'models' = 'MODULES'))
      OR (v_package IS NULL AND v_offer ->> 'models' = 'PACKAGES')
      OR (v_extra > 0 AND v_offer ->> 'models' = 'PACKAGES') THEN
     RAISE EXCEPTION 'BILLING_BAD_CHOICE';
@@ -1541,7 +1599,8 @@ BEGIN
     v_prices, v_minimum, CASE WHEN v_first THEN 0 ELSE c.flat_paisa END,
     v_package, v_seen, 'MONTHLY', CASE WHEN v_first THEN 0 ELSE c.yearly_discount_percent END,
     CASE WHEN v_first THEN 10 ELSE c.due_days END, c.trial_ends_on, v_start,
-    NULL, NULL, 'SYSTEM', 'BILLING_SUBSCRIBE', v_user);
+    NULL, NULL, 'SYSTEM', 'BILLING_SUBSCRIBE', v_user,
+    CASE WHEN v_restore THEN v_paid -> 'package' END);
   -- When the owner chose (SF5): what makes a lapsed trial's plan a subscription for the billing.
   UPDATE public.tenant_subscriptions SET subscribed_at = now() WHERE tenant_id = v_tenant;
   -- The modules: CORE (never switched here), the package's, and the ones chosen.

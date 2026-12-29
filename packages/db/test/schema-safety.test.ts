@@ -1156,7 +1156,7 @@ describe('schema safety net', () => {
     expect(
       await callersOf(
         app,
-        'set_plan(uuid, text, text, jsonb, integer, integer, uuid, timestamptz, text, integer, integer, date, date, text, uuid, platform_actor, text, uuid)',
+        'set_plan(uuid, text, text, jsonb, integer, integer, uuid, timestamptz, text, integer, integer, date, date, text, uuid, platform_actor, text, uuid, jsonb)',
         'set_plan',
       ),
     ).toEqual([

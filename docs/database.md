@@ -3313,12 +3313,16 @@ columns and a line kind (below); no new role, and no Docker or deploy change.
     when the owner last chose on `/billing`, set by `billing_apply_subscription` only
     (`jantrik_platform` alone may update it). A lapsed trial is billed only for a choice after its
     lapse (below). It is left out of `set_plan`'s audit snapshots (bookkeeping, not the plan).
-  - **`set_plan(…, p_admin, p_actor, p_cause, p_user)`** (SS-5a.2): `platform_set_plan`'s body,
+  - **`set_plan(…, p_admin, p_actor, p_cause, p_user, p_package_copy)`** (SS-5a.2):
+    `platform_set_plan`'s body,
     moved into an invoker helper (as step 3 moved the billing SQL), EXECUTE for
     `jantrik_platform` only, owned by the migration's role. `platform_set_plan` keeps its
     signature, grants and session check and calls it as ADMIN; `billing_apply_subscription` calls
     it as SYSTEM with cause `BILLING_SUBSCRIBE` and the owner's id (the institute's own row names
-    the owner as its actor, `via: 'system'`).
+    the owner as its actor, `via: 'system'`). `p_package_copy` (SYSTEM only, else
+    `PLATFORM_BAD_PACKAGE`; the review of #215, round 2, S1): the package is restored from this
+    paid copy (the ledger's setting: names, modules, bands), never read from the list, on sale or
+    not; the platform's form passes none.
   - **`generate_invoices(…, p_first boolean, p_tenant uuid)`** (SS-5a.6 to SS-5a.8): two more
     arguments; the six-argument helper is dropped after its two callers are made again with
     `false, NULL`. With `p_first` (SYSTEM only, no month or date) it issues each due first
@@ -3368,7 +3372,10 @@ p_offer_version text)`** (SS-5a.1 to SS-5a.5): the choice's writes, re-checked f
     issued, an ACTIVE FLAT or yearly plan, or nothing on sale), both versions
     (`BILLING_CHANGED`), the models and the package (`BILLING_BAD_CHOICE`; the list package held
     `FOR SHARE` while it is copied). Then the plan through `set_plan` (a first subscription copies
-    the list's prices; an ACTIVE subscriber keeps its own; MONTHLY, due in 10 days on a first),
+    the list's prices; an ACTIVE subscriber keeps its own; MONTHLY, due in 10 days on a first;
+    the package this month's invoice paid for, chosen again within the month, is restored from
+    the ledger's paid setting, on sale or not, and passes the models check as keeping one's own
+    does: the review of #215, round 2, S1),
     every module but CORE as chosen (each switch audited on both sides), the setting history's
     row (SS-5a.14), `subscribed_at`, and TRIAL → ACTIVE (not for
     a lapsed trial). A first subscription whose billing has started (a lapsed trial, a trial past

@@ -1235,7 +1235,8 @@ payment UI here (5b), no price in code.
     (SS-2c.7, read here for the first time): a package needs `PACKAGES` or `BOTH`; build your own,
     and a module beside a package, need `MODULES` or `BOTH`.
   - Refused as a bad choice (400 `BILLING_BAD_CHOICE`): an unknown key, CORE, a duplicate, a
-    package not in the list or off sale (but the institute's own current one), a model the setting
+    package not in the list or off sale (but the institute's own current one, and within the
+    month the one this month's invoice paid for: SS-5a.14, round 2's S1), a model the setting
     does not allow.
 - **SS-5a.2 What subscribing sets.** Default: the plan, through the platform's own plan SQL:
   `platform_set_plan`'s body moves into an invoker helper `set_plan(…, p_admin, p_actor, p_cause,
@@ -1521,6 +1522,19 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     ("যত দিন চালু থাকে, শুধু তত দিনের টাকা দিনের হিসাবে দেবেন।"). No notice in a trial, before
     billing starts. Switching a paid module off and on again within its paid month (the same day
     too) adds no catch-up line (tested).
+    - **The package notice** adapts the owner's sentence to a package left (shown with its name,
+      as the module notice is): "{name}: No refund for this month. Switching back to it within
+      this month costs nothing extra." ("{name}: এই মাসের টাকা ফেরত হবে না। এই মাসের মধ্যে আবার
+      এতে ফিরলে বাড়তি কিছু লাগবে না।"). The module notices are shown as "{modules}: …" the same
+      way.
+    - **Going back to the paid package** (the review of #215, round 2, S1), so that notice holds:
+      an ACTIVE subscriber that chooses again, within the same paid month, the package in this
+      month's paid setting (the ledger's row over today, its invoice live or at ৳0) gets the
+      institute's copy restored from that paid setting (its names, modules and bands), not
+      copied from the list again; allowed even when the package is off sale now, or the models
+      no longer allow packages, as keeping the current package is (SS-5a.1). `/billing` offers it
+      again as it was paid ("Your package"). A raised list price adds no catch-up line, and the
+      months after are billed at the restored copy (tested).
   - **Who writes them:** the history, `billing_record_setting` alone; the ledger,
     `generate_invoices` alone, under the institute's lock (pinned in `schema-safety.test.ts`).
     Both are tenant tables (forced RLS): the institute reads its own; `jantrik_platform` inserts,
