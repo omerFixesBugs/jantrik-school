@@ -69,17 +69,17 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 
 ## Build order, tiers and what must come first
 
-| Step | Part                                                                        | State on 28 Dec 2026                                                                                                                                                                                                                                       | Tier                                                                          | Needs first                                         | Size         |
-| ---- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
-| 1    | Demo server (part 1)                                                        | Built ([deploy-demo.md](../deploy-demo.md)); the server is the owner's                                                                                                                                                                                     | C (merged)                                                                    | nothing                                             | done         |
-| –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                                                                                                                                                                                                      | B (merged)                                                                    | nothing                                             | done         |
-| 2    | Module keys and prices (part 4a, backlog S3)                                | 2a merged (#208, 28 Dec 2026); 2b merged (#209, 28 Dec 2026); 2c merged (#211, 28 Dec 2026)                                                                                                                                                                | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
-| 3    | System actor (shared, below)                                                | Merged (#212, 28 Dec 2026)                                                                                                                                                                                                                                 | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
-| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a merged (#213, 29 Dec 2026); 4b #214                                                                                                                                                                                                                     | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
-| 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | 5a (`/billing`, subscribing, the first invoice by days, the monthly job): built, Tier C draft stacked on #214; 5a-2 (the average daily student count) next; 5b (paying by bKash, checked by hand; the lift); 5c (the `UNPAID` grace, the invoice SMS) last | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
-| 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                                                                                                                                                                                                                  | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
-| 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                                                                                                                                                                                  | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
-| –    | "Start free trial" on Jantrik's website (SS-20)                             | Not built                                                                                                                                                                                                                                                  | none here if the website lives elsewhere; B if this repo gets a page          | the website and the domain                          | XS–S         |
+| Step | Part                                                                        | State on 28 Dec 2026                                                                                                                                                                                                                                                                     | Tier                                                                          | Needs first                                         | Size         |
+| ---- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
+| 1    | Demo server (part 1)                                                        | Built ([deploy-demo.md](../deploy-demo.md)); the server is the owner's                                                                                                                                                                                                                   | C (merged)                                                                    | nothing                                             | done         |
+| –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                                                                                                                                                                                                                                    | B (merged)                                                                    | nothing                                             | done         |
+| 2    | Module keys and prices (part 4a, backlog S3)                                | 2a merged (#208, 28 Dec 2026); 2b merged (#209, 28 Dec 2026); 2c merged (#211, 28 Dec 2026)                                                                                                                                                                                              | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
+| 3    | System actor (shared, below)                                                | Merged (#212, 28 Dec 2026)                                                                                                                                                                                                                                                               | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
+| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a merged (#213, 29 Dec 2026); 4b #214                                                                                                                                                                                                                                                   | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
+| 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | 5a (`/billing`, subscribing, the first invoice by days, the monthly job): built, Tier C draft stacked on #214; 5a-2 (the average daily student count): built, Tier C draft stacked on 5a; 5b (paying by bKash, checked by hand; the lift); 5c (the `UNPAID` grace, the invoice SMS) last | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
+| 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                                                                                                                                                                                                                                                | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
+| 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                                                                                                                                                                                                                | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
+| –    | "Start free trial" on Jantrik's website (SS-20)                             | Not built                                                                                                                                                                                                                                                                                | none here if the website lives elsewhere; B if this repo gets a page          | the website and the domain                          | XS–S         |
 
 **Tiers:** every PR of steps 2–7 is Tier C. Each is built as a draft and reviewed, then "ready:
 #N" goes to the owner, who merges it. Nothing in them is Tier B except a website page, if this
@@ -1310,7 +1310,8 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     invoice that month. A lapsed trial whose first invoice would be ৳0 gets none (`free`) and
     stays read-only (nothing lifts it), and may choose again; `/billing` keeps its Subscribe off
     at ৳0 and says why. (The database does not refuse it: the month's total depends on the active
-    students counted when the invoice is issued.) Since SS-5a.14 a self-serve ACTIVE institute's
+    students counted when the invoice is issued; since 5a-2, their average daily count over the
+    month before it, SS-5a2.4.) Since SS-5a.14 a self-serve ACTIVE institute's
     month at ৳0 is still billed, at ৳0, in the billing ledger (no invoice), for its catch-up.
 - **SS-5a.6 The first invoice, by days (SS-13).** Default:
   - **Covers** `billing_starts_on` to the end of that month: the invoice's `period_start` is the
@@ -1318,7 +1319,8 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     line (MODULE, PACKAGE, FLAT) is × days ÷ days in the month, and so is the MINIMUM line (the
     month's minimum less the month's modules, as the monthly run works it out, then by days).
   - **The students:** the active students counted when it is issued, as the monthly run counts
-    them.
+    them. Since 5a-2, a self-serve institute's average daily count over the month before its
+    billing start (SS-5a2.4).
   - Default, owner to confirm: **each line rounded to the nearest paisa, half up; the total is the
     sum of the lines.** Worked example: the trial ends on 19 Jan 2027, so billing starts on 20 Jan:
     12 of 31 days. 7 active students; CORE ৳10, ATTENDANCE ৳5, minimum ৳200. The full month's
@@ -1533,7 +1535,8 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     fixed when the period was settled (the review of #215, round 2, MF1; it replaces "the larger
     of the period's count and the writing run's", which could make a setting look dearer than it
     was while it was held, or bill students the month never counted). So changing the count
-    before the run changes no catch-up; the count dodge left is the month's own (below).
+    before the run changes no catch-up; the count dodge left is the month's own (below). Since
+    5a-2 each line is priced at the average daily count of its own days (SS-5a2.5).
   - **Once:** writing the invoice sets `caught_up_by` on every period it priced, lines or not, in
     the same transaction, and nothing clears it: a rerun, the button, a void or a reissue never
     bills a period's catch-up twice. Nothing marks a period caught up without pricing it. A
@@ -1617,7 +1620,8 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     Both are tenant tables (forced RLS): the institute reads its own; `jantrik_platform` inserts,
     and updates only the ledger's billing columns; nobody deletes. Exit class
     `JANTRIK_ACCOUNTS`, kept with the invoices.
-  - **The student count: decided (owner, 30 Dec 2026), built in 5a-2 (the next PR).** The
+  - **The student count: decided (owner, 30 Dec 2026), built in 5a-2 (below: "Part 4 as built:
+    the student count, a daily average (5a-2)"); this item is closed.** The
     owner's words: "bill PER_STUDENT on the average daily active student count over the billed
     period, rounded up. A daily system job records each institute's active count once a day
     (idempotent, SYSTEM actor, its own table with RLS as usual); a missing day uses the previous
@@ -1644,6 +1648,101 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     days.
   - **The deletion is not held.** Subscribing does not postpone the `TRIAL_LAPSED` exit's deletion
     date (`delete_after`). A possible fix in 5b: an open first invoice holds the deletion.
+
+### Part 4 as built: the student count, a daily average (5a-2)
+
+**Tier C draft (the owner merges), stacked on 5a (#215). Built 30 Dec 2026.** It closes the one
+count dodge 5a left (SS-5a.14, "The student count"): a per-student month billed on the students
+active at the moment its invoice is written. Self-serve institutes only; platform-made ones keep
+today's count at the run. No price in code, no new role, no new queue, no Docker or deploy change.
+
+- **Database:** one migration (`20261230120000_billing_student_days`): the table
+  `tenant_student_days`, the daily system function, the count helpers, and `generate_invoices`,
+  `billing_catch_up` and `platform_get_invoice` made again (`CREATE OR REPLACE`, signatures kept).
+- **API:** the daily job (a second scheduler on the `platform-billing` queue), and `GET /billing`'s
+  count from the same SQL.
+- **Web:** "average active students" on `/billing` and on the platform's invoice lines, bn and en.
+
+**The owner's decision (owner, 30 Dec 2026)**, word for word: "Student count (the open gaming
+issue): bill PER_STUDENT on the average daily active student count over the billed period, rounded
+up. A daily system job records each institute's active count once a day (idempotent, SYSTEM
+actor, its own table with RLS as usual); a missing day uses the previous day's count. Catch-up
+lines use the same average for their days. Tests: a one-day drop before the run barely changes
+the bill; a mid-month swap of leaving and joining students is not double-charged; a missed day."
+It replaces 5a's open item "must be decided before step 6" (the count at the run).
+
+**Decisions** (anything not in the owner's words is a default, marked):
+
+- **SS-5a2.1 The table.** `tenant_student_days`: the institute, the day (an Asia/Dhaka date), its
+  active students (≥ 0, CHECK) and when they were recorded; one row per institute and day. A
+  tenant table (forced RLS, `tenant_isolation`). `jantrik_app` reads its own (the `/billing`
+  estimate and the export); `jantrik_platform` reads, inserts and updates `active_students` and
+  `recorded_at` only; nobody deletes. Exit class `JANTRIK_ACCOUNTS`, with the ledger: it is what a
+  month was billed on.
+- **SS-5a2.2 The daily job** (the owner: once a day, idempotent, SYSTEM).
+  `platform_system_record_student_days()` writes each covered institute's count for today in
+  Asia/Dhaka: its `students` ACTIVE and not deleted, through `billing_active_students()`, the one
+  count every bill uses. A rerun the same day keeps the larger count (`GREATEST`): it never lowers
+  a day, and every count it keeps was true at some moment of the day, as a day's setting is its
+  dearest at any moment (SS-5a.14). Defaults, owner to confirm:
+  - **23:00 Asia/Dhaka** (`0 23 * * *`), so a month's last day is recorded before the next
+    morning's 06:00 run, and the two never overlap; retried as the other jobs.
+  - **A second scheduler on the `platform-billing` queue** (`student-days`), not a new queue: the
+    queue is kept at read-only (`KEPT_QUEUES`) and its jobs name no institute.
+  - **Which institutes:** self-serve ones in every state the billing reads: TRIAL (a first
+    invoice's window is the trial), ACTIVE, SUSPENDED, and read-only under a `TRIAL_LAPSED` or
+    `UNPAID` exit. Not a `DELETED` one, nor one whose leaving has started: an open admin's exit
+    (from the day it is recorded), or any exit the purge has begun. The job writes only its own
+    table and takes no lock but the foreign key's on the institute's row (`KEY SHARE`, which no
+    exit step waits on), so it can neither block nor undo a deletion.
+  - **Its audit row** (`STUDENT_DAYS_RECORD`, actor SYSTEM, cause `STUDENT_DAYS`, the day and the
+    counts) only when it wrote a row, as the daily first invoices.
+- **SS-5a2.3 The average** (`billing_average_students(institute, from, to)`). Each day of the
+  window, as dates (`from + i`, never timestamps: #215's N1), counts its own row, or **a missing
+  day the latest earlier row's count** (the owner). Then `ceil(sum ÷ days)`, **rounded up** (the
+  owner). Defaults, owner to confirm: **days before the institute's first row are not counted**
+  (the window starts at its first recorded day: an institute created inside it); with **no row on
+  or before the window's end, the students active now** (every institute until the job first runs
+  after the deploy).
+- **SS-5a2.4 In-advance invoices.** The owner said "over the billed period", but an invoice is
+  issued in advance, before its period's days have happened. Default, owner to confirm: **every
+  in-advance invoice of a self-serve institute (the monthly run, the first invoice, a yearly
+  invoice, the button's) bills the average over the month-length window that ends the day before
+  its period starts**, `[start − 1 month, start − 1]`: 1 to 31 January for a run on 1 February; 15
+  January to 14 February (the trial's days) for a first part month from 15 February. That is what
+  makes a one-day drop before the run barely change the bill. The window is one small function,
+  `billing_advance_students(institute, start)`, so the alternative is a local change: true up each
+  period to its own average on the next invoice, with a credit when it is lower. The count is the
+  ledger row's baseline, set once as in 5a; a voided month billed again keeps its first
+  settlement's. A ৳0 month for no students now means an average of 0, and stays final:
+  deactivating every student at 05:59 no longer makes a ৳0 month (tested).
+- **SS-5a2.5 Catch-up lines** (the owner: "Catch-up lines use the same average for their days").
+  For each day of an ended period, its dearest setting at any moment of the day is weighed against
+  the paid setting at that day's count; a line is a run of days with the same dearer setting, as
+  in 5a. Each line is priced at **the average of its own days, rounded up**, both settings at it:
+  (its month − the paid month) × days ÷ the month's days, half up; a line at ৳0 or less is left
+  out. It replaces 5a's "the period's own count" (MF1), and is still fixed by history: no change
+  before a run can lower it. Default, owner to confirm: **days with no row on or before them count
+  the period's own count** (the ledger's baseline), not the students active now, so the 05:59
+  dodge cannot lower a catch-up either before the job's first rows.
+- **SS-5a2.6 Self-serve only.** Default, owner to confirm: a platform-made institute's invoices
+  keep the students active at the run (as before 5a-2), and the job records no row for it.
+- **SS-5a2.7 The pages.** Defaults, owner to confirm: `/billing` shows the count the next invoice
+  would bill, from the same SQL (the average over its window, days not recorded yet taken as the
+  latest row), and calls it "average active students"; the platform's invoice dialog labels a
+  self-serve institute's per-student and catch-up lines "average active students". The platform's
+  usage counts ("Active students") stay the students active now: they are no estimate of an
+  invoice. bn and en, Bangla digits.
+- **SS-5a2.8 Deploy.** `migrate` needs no API stop: `generate_invoices`, `billing_catch_up` and
+  `platform_get_invoice` keep their signatures and grants, and with no row yet every count is the
+  live one, as before. The previous release never runs the new job. No deploy.md paragraph.
+
+**Tests:** `student-days.test.ts` (the owner's three: a one-day drop, a mid-month swap, a missed
+day; rounding up; an institute created inside the window; no rows; a first invoice after a trial;
+a yearly start; a catch-up line at its own days' average, and two lines with different averages;
+February in a leap year; a platform-made institute unchanged; the 05:59 dodge; the job: a rerun,
+the Dhaka day at 18:00 UTC, the institutes it skips, no direct write by a login), the schema
+checks, the job's schedule and the API's count.
 
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 
@@ -1741,8 +1840,9 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
 ## Decisions (settled 13 Dec 2026, updated 30 Dec 2026)
 
 "Owner" marks the owner's own answer; "default" marks a default the owner accepted. "Open" marks a
-default proposed on 28 Dec 2026 that waits for the owner's answer; the owner accepted all four
-the same day.
+default that waits for the owner's answer: the four of 28 Dec 2026 were accepted the same day;
+SS-5a2.4 (30 Dec 2026, 5a-2) waits, with 5a-2's other defaults ("Part 4 as built: the student
+count, a daily average (5a-2)").
 
 | #        | Decision                        | Settled                                                                                                                                                                                                                                                                    | By            |
 | -------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
@@ -1777,3 +1877,4 @@ the same day.
 | SS-5a.14 | The package notice              | Reuses the module wording                                                                                                                                                                                                                                                  | owner, 30 Dec |
 | SS-5a.14 | Where the promise shows         | Only where it is true (not for a module that was in the paid package after a move to a dearer package without it); otherwise only "No refund for this month."                                                                                                              | owner, 30 Dec |
 | SS-5a.14 | The student count               | PER_STUDENT billed on the average daily active student count over the billed period, rounded up, from a daily system job's records; catch-up lines too (built in 5a-2)                                                                                                     | owner, 30 Dec |
+| SS-5a2.4 | The count's window              | An in-advance invoice bills the average over the month before its period starts (the owner may choose a true-up instead)                                                                                                                                                   | open          |
