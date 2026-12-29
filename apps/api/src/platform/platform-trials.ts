@@ -1,8 +1,12 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { trialReminderSmsText } from '@jantrik/shared';
 import type { Job, Queue } from 'bullmq';
+import type { Env } from '../config/env.js';
 import { InstituteExitService } from '../exits/institute-exit.service.js';
-import { PlatformSystemService } from './platform-system.js';
+import { SmsService } from '../sms/sms.service.js';
+import { PlatformSystemService, type TrialLapse } from './platform-system.js';
 
 /**
  * The daily trial job's queue (self-serve step 4a, SS-4a.5). Kept at read-only (exit-queues.ts →
@@ -12,10 +16,10 @@ export const PLATFORM_TRIALS_QUEUE = 'platform-trials';
 export const TRIAL_DAILY_JOB = 'trial-daily';
 /**
  * The daily job's options (review of #213, N5): a run that fails is tried twice more, a minute
- * and then two minutes later. A run fails when the lapse's transaction fails, or when any
- * institute's listing or move failed (PlatformTrialsProcessor.process throws after the run, so
- * every other institute was still handled). The run is idempotent: a retry lapses nothing new and
- * makes again the moves still in its `pending` (SF1).
+ * and then two minutes later. A run fails when anything in it failed (TrialRunResult.failures;
+ * PlatformTrialsProcessor.process throws after the run, so every other institute was still
+ * handled). The run is idempotent: a retry lapses nothing new, makes again the moves still in its
+ * `pending` (SF1), and sends no reminder already claimed (SS-4b.3).
  */
 export const TRIAL_DAILY_JOB_OPTS = {
   attempts: 3,
@@ -32,7 +36,14 @@ export interface TrialRunResult {
   redriven: number;
   /** Moved to read-only by this run. */
   readOnly: number;
-  /** Institutes whose listing for the sweep or move failed (each counted once). */
+  /** Institutes whose trial reminder this run claimed (self-serve step 4b, SS-4b.3). */
+  reminded: number;
+  /** Reminder SMS queued, one per owner's phone. */
+  smsQueued: number;
+  /**
+   * What failed, each counted once: the lapse's transaction, an institute's listing for the sweep
+   * or move, the reminders' claim, a reminder SMS that could not be queued (SS-4b.4).
+   */
   failures: number;
 }
 
@@ -54,8 +65,15 @@ export interface TrialRunResult {
  * an admin's exit. The listing and the move are tried apart, so either failing still tries the
  * other. Idempotent: a second run lapses nothing new, and the move is idempotent itself. This
  * job's own log lines carry counts only; the shared move logs the institute's id, as it does for
- * an admin's exit. Step 4b adds the reminders here: they must be sent at most once a day, since a
- * retry or a stalled job's re-run runs the whole job again.
+ * an admin's exit.
+ *
+ * Then the reminders (self-serve step 4b, "Part 3 as built: reminders and switching modules
+ * (4b)", SS-4b.1 to SS-4b.4): `platform_system_trial_reminders` claims the day's (7, 3, 1 and 0
+ * days from the trial's end) and returns only those claimed now, so a retry or a stalled job's
+ * re-run, which runs the whole job again, sends none twice. After that commit, one platform SMS
+ * per owner's phone (`SmsService`, purpose TRIAL_REMINDER, one attempt). A failed lapse no longer
+ * stops the reminders, and no institute's failure stops another's; each is counted, and any
+ * failure fails the job for its retry.
  */
 @Injectable()
 export class PlatformTrialsService {
@@ -64,10 +82,35 @@ export class PlatformTrialsService {
   constructor(
     private readonly system: PlatformSystemService,
     private readonly exits: InstituteExitService,
+    private readonly sms: SmsService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   async run(): Promise<TrialRunResult> {
-    const { lapsed, pending } = await this.system.lapseTrials();
+    const lapse = await this.lapse();
+    const reminders = await this.remind();
+    const result = { ...lapse, ...reminders, failures: lapse.failures + reminders.failures };
+    this.logger.log(
+      `Trial job: ${result.lapsed} lapsed, ${result.redriven} re-driven, ` +
+        `${result.readOnly} read-only, ${result.reminded} reminded, ` +
+        `${result.smsQueued} SMS queued, ${result.failures} failures`,
+    );
+    return result;
+  }
+
+  /** The lapse and the moves (SS-4a.4, SS-4a.5); a failed lapse counts one failure. */
+  private async lapse(): Promise<
+    Pick<TrialRunResult, 'lapsed' | 'redriven' | 'readOnly' | 'failures'>
+  > {
+    let trial: TrialLapse;
+    try {
+      trial = await this.system.lapseTrials();
+    } catch (error) {
+      // Not the message: database errors can contain row values.
+      this.logger.error(`Trial lapse: the lapse failed: ${(error as Error).name}`);
+      return { lapsed: 0, redriven: 0, readOnly: 0, failures: 1 };
+    }
+    const { lapsed, pending } = trial;
     const lapsedNow = new Set(lapsed.map((l) => l.tenantId));
     let readOnly = 0;
     let failures = 0;
@@ -89,11 +132,47 @@ export class PlatformTrialsService {
       if (failed) failures++;
     }
     const redriven = pending.filter((p) => !lapsedNow.has(p.tenantId)).length;
-    this.logger.log(
-      `Trial lapse: ${lapsed.length} lapsed, ${redriven} re-driven, ${readOnly} read-only, ` +
-        `${failures} failures`,
-    );
     return { lapsed: lapsed.length, redriven, readOnly, failures };
+  }
+
+  /**
+   * The day's reminders (SS-4b.2 to SS-4b.4): claimed first, then queued, one SMS per owner's
+   * phone, in the institute's language. A failed claim counts one failure (nothing was claimed,
+   * so the retry sends them); each SMS that cannot be queued counts one, and stays claimed.
+   */
+  private async remind(): Promise<Pick<TrialRunResult, 'reminded' | 'smsQueued' | 'failures'>> {
+    let reminders;
+    try {
+      reminders = await this.system.trialReminders();
+    } catch (error) {
+      this.logger.error(`Trial reminders: the claim failed: ${(error as Error).name}`);
+      return { reminded: 0, smsQueued: 0, failures: 1 };
+    }
+    const web = this.config.get('WEB_PUBLIC_URL', { infer: true });
+    const link = web ? `${web.replace(/\/$/, '')}/plan` : null;
+    let smsQueued = 0;
+    let failures = 0;
+    for (const reminder of reminders) {
+      const text = trialReminderSmsText({
+        locale: reminder.locale === 'en' ? 'en' : 'bn',
+        daysLeft: reminder.daysLeft,
+        name: reminder.name,
+        link,
+      });
+      for (const phone of reminder.phones) {
+        try {
+          await this.sms.send(phone, text, 'TRIAL_REMINDER');
+          smsQueued++;
+        } catch (error) {
+          failures++;
+          // Counts only: no phone, no institute.
+          this.logger.error(
+            `Trial reminders: an SMS could not be queued: ${(error as Error).name}`,
+          );
+        }
+      }
+    }
+    return { reminded: reminders.length, smsQueued, failures };
   }
 }
 
@@ -107,7 +186,7 @@ export class PlatformTrialsProcessor extends WorkerHost implements OnModuleInit 
     super();
   }
 
-  /** 09:00 in Dhaka (SS-4a.5; 4b's reminders go out with it), with TRIAL_DAILY_JOB_OPTS' retries. */
+  /** 09:00 in Dhaka (SS-4a.5; the reminders go out with it, SS-4b.4), with TRIAL_DAILY_JOB_OPTS' retries. */
   async onModuleInit(): Promise<void> {
     await this.queue.upsertJobScheduler(
       TRIAL_DAILY_JOB,
@@ -117,15 +196,16 @@ export class PlatformTrialsProcessor extends WorkerHost implements OnModuleInit 
   }
 
   /**
-   * Runs the day's job. A listing or move that failed fails the job after the run (every other
-   * institute was handled), so BullMQ retries it (TRIAL_DAILY_JOB_OPTS); the retry lapses nothing
-   * new and makes the moves still pending (review of #213, round 2). Counts only in the error.
+   * Runs the day's job. Anything that failed fails the job after the run (every other institute
+   * was handled), so BullMQ retries it (TRIAL_DAILY_JOB_OPTS); the retry lapses nothing new, makes
+   * the moves still pending (review of #213, round 2) and sends no reminder already claimed
+   * (SS-4b.4). Counts only in the error.
    */
   async process(job: Job): Promise<void> {
     if (job.name !== TRIAL_DAILY_JOB) return;
     const result = await this.trials.run();
     if (result.failures > 0) {
-      throw new Error(`Trial lapse: ${result.failures} listings or moves failed; retrying`);
+      throw new Error(`Trial job: ${result.failures} failures; retrying`);
     }
   }
 }

@@ -227,7 +227,7 @@ describe('self-serve UX', () => {
       ] as const) {
         const { tenantId, tokens } = await institute({ status: 'TRIAL' }, ['OWNER', 'ADMIN']);
         await plan(tenantId, addDays(today, offset));
-        const expected = { trial: { endsOn: addDays(today, offset), daysLeft } };
+        const expected = { selfServe: false, trial: { endsOn: addDays(today, offset), daysLeft } };
         expect(await trial(tokens['OWNER']!)).toEqual(expected);
         expect(await trial(tokens['ADMIN']!)).toEqual(expected);
       }
@@ -236,14 +236,14 @@ describe('self-serve UX', () => {
     it('is null outside a trial or without an end date; owners and admins only', async () => {
       const active = await institute({ status: 'ACTIVE' }, ['OWNER', 'TEACHER']);
       await plan(active.tenantId, addDays(testToday(h), 5));
-      expect(await trial(active.tokens['OWNER']!)).toEqual({ trial: null });
+      expect(await trial(active.tokens['OWNER']!)).toEqual({ selfServe: false, trial: null });
       await http(h).get('/plan/trial').set(bearer(active.tokens['TEACHER']!)).expect(403);
 
       const noEnd = await institute({ status: 'TRIAL' });
       await plan(noEnd.tenantId, null);
-      expect(await trial(noEnd.tokens['OWNER']!)).toEqual({ trial: null });
+      expect(await trial(noEnd.tokens['OWNER']!)).toEqual({ selfServe: false, trial: null });
       const noPlan = await institute({ status: 'TRIAL' });
-      expect(await trial(noPlan.tokens['OWNER']!)).toEqual({ trial: null });
+      expect(await trial(noPlan.tokens['OWNER']!)).toEqual({ selfServe: false, trial: null });
     });
   });
 

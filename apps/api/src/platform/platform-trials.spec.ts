@@ -1,8 +1,17 @@
 import { Logger } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
+import { trialReminderSmsText } from '@jantrik/shared';
 import type { Job, Queue } from 'bullmq';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Env } from '../config/env.js';
 import type { ExitMove, InstituteExitService } from '../exits/institute-exit.service.js';
-import type { LapsedTrial, PlatformSystemService, TrialLapse } from './platform-system.js';
+import type { SmsService } from '../sms/sms.service.js';
+import type {
+  LapsedTrial,
+  PlatformSystemService,
+  TrialLapse,
+  TrialReminder,
+} from './platform-system.js';
 import {
   PlatformTrialsProcessor,
   PlatformTrialsService,
@@ -12,7 +21,9 @@ import {
 // The daily trial job (self-serve step 4a, SS-4a.5): after the lapse, each institute with an
 // open TRIAL_LAPSED exit not yet read-only (those lapsed now, and any an earlier run left) goes
 // the way an admin's exit does (listed for the sweep, then moved at once), one failing stops none
-// of the rest, and the log carries counts only.
+// of the rest, and the log carries counts only. Then the reminders (self-serve step 4b, SS-4b.4):
+// claimed, then one SMS per owner's phone; one failing stops none of the rest, and every failure
+// is counted so the job fails for its retry.
 
 const lapsed: LapsedTrial[] = [
   { tenantId: '0190a000-0000-7000-8000-000000000001', accessEndsOn: '2027-01-02' },
@@ -20,10 +31,21 @@ const lapsed: LapsedTrial[] = [
   { tenantId: '0190a000-0000-7000-8000-000000000003', accessEndsOn: '2027-01-02' },
 ];
 
-const job = (moves: (ExitMove | Error)[]) => {
+const job = (
+  moves: (ExitMove | Error)[],
+  reminders: TrialReminder[] = [],
+  web: string | null = 'https://app.example.com/',
+) => {
   const calls: string[] = [];
   const system = {
-    lapseTrials: vi.fn((): Promise<TrialLapse> => Promise.resolve({ lapsed, pending: lapsed })),
+    lapseTrials: vi.fn((): Promise<TrialLapse> => {
+      calls.push('lapse');
+      return Promise.resolve({ lapsed, pending: lapsed });
+    }),
+    trialReminders: vi.fn((): Promise<TrialReminder[]> => {
+      calls.push('claim');
+      return Promise.resolve(reminders);
+    }),
   };
   const exits = {
     track: vi.fn((id: string) => {
@@ -36,12 +58,34 @@ const job = (moves: (ExitMove | Error)[]) => {
       return m instanceof Error ? Promise.reject(m) : Promise.resolve(m);
     }),
   };
+  const sms = {
+    send: vi.fn((to: string, text: string, purpose: string) => {
+      calls.push(`sms ${to} ${purpose}`);
+      return Promise.resolve();
+    }),
+  };
+  const config = { get: vi.fn(() => web ?? undefined) };
   const service = new PlatformTrialsService(
     system as unknown as PlatformSystemService,
     exits as unknown as InstituteExitService,
+    sms as unknown as SmsService,
+    config as unknown as ConfigService<Env, true>,
   );
-  return { service, calls, system, exits };
+  /** The calls of the lapse's moves only. */
+  const moveCalls = () => calls.filter((c) => c.startsWith('track') || c.startsWith('move'));
+  return { service, calls, moveCalls, system, exits, sms };
 };
+
+const reminder = (n: number, over: Partial<TrialReminder> = {}): TrialReminder => ({
+  tenantId: `0190b000-0000-7000-8000-00000000000${n}`,
+  name: `Shapla ${n}`,
+  locale: 'bn',
+  trialEndsOn: '2027-01-08',
+  daysLeft: 7,
+  phones: [`+88017000000${n}1`, `+88017000000${n}2`],
+  ...over,
+});
+const noReminders = { reminded: 0, smsQueued: 0 };
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -49,15 +93,20 @@ describe('PlatformTrialsService', () => {
   it('lists each lapsed institute for the sweep, then moves it; logs counts only', async () => {
     const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    const { service, calls } = job(['ARCHIVED', 'NOT_DUE', new Error('boom 0190a000')]);
+    const { service, moveCalls } = job(['ARCHIVED', 'NOT_DUE', new Error('boom 0190a000')]);
     await expect(service.run()).resolves.toEqual({
       lapsed: 3,
       redriven: 0,
       readOnly: 1,
+      ...noReminders,
       failures: 1,
     });
-    expect(calls).toEqual(lapsed.flatMap((l) => [`track ${l.tenantId}`, `move ${l.tenantId}`]));
-    expect(log).toHaveBeenCalledWith('Trial lapse: 3 lapsed, 0 re-driven, 1 read-only, 1 failures');
+    expect(moveCalls()).toEqual(
+      lapsed.flatMap((l) => [`track ${l.tenantId}`, `move ${l.tenantId}`]),
+    );
+    expect(log).toHaveBeenCalledWith(
+      'Trial job: 3 lapsed, 0 re-driven, 1 read-only, 0 reminded, 0 SMS queued, 1 failures',
+    );
     // The failure by its error's name, never its message or the institute.
     expect(error).toHaveBeenCalledWith('Trial lapse: a move to read-only failed: Error');
     for (const [line] of [...log.mock.calls, ...error.mock.calls]) {
@@ -70,16 +119,17 @@ describe('PlatformTrialsService', () => {
   it('a listing for the sweep that fails still tries the move', async () => {
     vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    const { service, calls, exits } = job(['ARCHIVED', 'ARCHIVED', 'ARCHIVED']);
+    const { service, moveCalls, exits } = job(['ARCHIVED', 'ARCHIVED', 'ARCHIVED']);
     exits.track.mockRejectedValueOnce(new Error('redis down 0190a000'));
     await expect(service.run()).resolves.toEqual({
       lapsed: 3,
       redriven: 0,
       readOnly: 3,
+      ...noReminders,
       failures: 1,
     });
     expect(exits.archiveIfDue).toHaveBeenCalledWith(lapsed[0]!.tenantId);
-    expect(calls).toEqual([
+    expect(moveCalls()).toEqual([
       `move ${lapsed[0]!.tenantId}`,
       ...lapsed.slice(1).flatMap((l) => [`track ${l.tenantId}`, `move ${l.tenantId}`]),
     ]);
@@ -96,6 +146,7 @@ describe('PlatformTrialsService', () => {
       lapsed: 3,
       redriven: 0,
       readOnly: 2,
+      ...noReminders,
       failures: 1,
     });
     expect(error).toHaveBeenCalledTimes(2);
@@ -105,7 +156,7 @@ describe('PlatformTrialsService', () => {
   // lapse's commit) is moved by this run, beside the ones it lapses now.
   it('moves, beside those it lapses now, the lapsed institutes an earlier run left unmoved', async () => {
     const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
-    const { service, calls, system } = job(['ARCHIVED', 'ARCHIVED']);
+    const { service, moveCalls, system } = job(['ARCHIVED', 'ARCHIVED']);
     system.lapseTrials.mockResolvedValueOnce({
       lapsed: [lapsed[1]!],
       pending: [lapsed[0]!, lapsed[1]!],
@@ -114,25 +165,123 @@ describe('PlatformTrialsService', () => {
       lapsed: 1,
       redriven: 1,
       readOnly: 2,
+      ...noReminders,
       failures: 0,
     });
-    expect(calls).toEqual(
+    expect(moveCalls()).toEqual(
       lapsed.slice(0, 2).flatMap((l) => [`track ${l.tenantId}`, `move ${l.tenantId}`]),
     );
-    expect(log).toHaveBeenCalledWith('Trial lapse: 1 lapsed, 1 re-driven, 2 read-only, 0 failures');
+    expect(log).toHaveBeenCalledWith(
+      'Trial job: 1 lapsed, 1 re-driven, 2 read-only, 0 reminded, 0 SMS queued, 0 failures',
+    );
   });
 
   it('a run that lapses nothing and finds nothing unmoved moves nothing', async () => {
     vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
-    const { service, calls, system } = job([]);
+    const { service, moveCalls, system } = job([]);
     system.lapseTrials.mockResolvedValueOnce({ lapsed: [], pending: [] });
     await expect(service.run()).resolves.toEqual({
       lapsed: 0,
       redriven: 0,
       readOnly: 0,
+      ...noReminders,
       failures: 0,
     });
-    expect(calls).toEqual([]);
+    expect(moveCalls()).toEqual([]);
+  });
+
+  // ─────────────── The reminders (self-serve step 4b, SS-4b.2 to SS-4b.4) ───────────────
+
+  it('claims the reminders after the lapse and the moves, then queues one SMS per owner’s phone', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const english = reminder(2, { locale: 'en', daysLeft: 0, phones: ['+8801800000021'] });
+    const { service, calls, sms } = job(
+      ['ARCHIVED', 'ARCHIVED', 'ARCHIVED'],
+      [reminder(1), english],
+    );
+    await expect(service.run()).resolves.toEqual({
+      lapsed: 3,
+      redriven: 0,
+      readOnly: 3,
+      reminded: 2,
+      smsQueued: 3,
+      failures: 0,
+    });
+    expect(calls).toEqual([
+      'lapse',
+      ...lapsed.flatMap((l) => [`track ${l.tenantId}`, `move ${l.tenantId}`]),
+      'claim',
+      ...reminder(1).phones.map((p) => `sms ${p} TRIAL_REMINDER`),
+      'sms +8801800000021 TRIAL_REMINDER',
+    ]);
+    // The institute's language and name, the link to /plan on the public web address.
+    const link = 'https://app.example.com/plan';
+    expect(sms.send.mock.calls[0]![1]).toBe(
+      trialReminderSmsText({ locale: 'bn', daysLeft: 7, name: 'Shapla 1', link }),
+    );
+    expect(sms.send.mock.calls[2]![1]).toBe(
+      trialReminderSmsText({ locale: 'en', daysLeft: 0, name: 'Shapla 2', link }),
+    );
+    expect(sms.send.mock.calls[2]![1]).toContain(link);
+    expect(log).toHaveBeenCalledWith(
+      'Trial job: 3 lapsed, 0 re-driven, 3 read-only, 2 reminded, 3 SMS queued, 0 failures',
+    );
+    for (const [line] of log.mock.calls) expect(String(line)).not.toMatch(/0190|\+880|Shapla/);
+  });
+
+  it('without a public web address, the SMS asks without a link', async () => {
+    vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const { service, sms } = job(['ARCHIVED', 'ARCHIVED', 'ARCHIVED'], [reminder(1)], null);
+    await service.run();
+    expect(sms.send.mock.calls[0]![1]).toBe(
+      trialReminderSmsText({ locale: 'bn', daysLeft: 7, name: 'Shapla 1', link: null }),
+    );
+  });
+
+  it('an SMS that cannot be queued counts one failure and stops none of the rest', async () => {
+    vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, sms } = job(['ARCHIVED', 'ARCHIVED', 'ARCHIVED'], [reminder(1), reminder(2)]);
+    sms.send.mockRejectedValueOnce(new Error('redis down +880170000011'));
+    await expect(service.run()).resolves.toMatchObject({
+      reminded: 2,
+      smsQueued: 3,
+      failures: 1,
+    });
+    expect(sms.send).toHaveBeenCalledTimes(4);
+    expect(error).toHaveBeenCalledWith('Trial reminders: an SMS could not be queued: Error');
+    for (const [line] of error.mock.calls) expect(String(line)).not.toMatch(/\+880|redis/);
+  });
+
+  it('a claim that fails counts one failure; a lapse that fails still sends the reminders', async () => {
+    vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const claimFails = job(['ARCHIVED', 'ARCHIVED', 'ARCHIVED'], [reminder(1)]);
+    claimFails.system.trialReminders.mockRejectedValueOnce(new Error('deadlock 0190b000'));
+    await expect(claimFails.service.run()).resolves.toEqual({
+      lapsed: 3,
+      redriven: 0,
+      readOnly: 3,
+      ...noReminders,
+      failures: 1,
+    });
+    expect(claimFails.sms.send).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith('Trial reminders: the claim failed: Error');
+
+    const lapseFails = job([], [reminder(1)]);
+    lapseFails.system.lapseTrials.mockRejectedValueOnce(new Error('timeout 0190a000'));
+    await expect(lapseFails.service.run()).resolves.toEqual({
+      lapsed: 0,
+      redriven: 0,
+      readOnly: 0,
+      reminded: 1,
+      smsQueued: 2,
+      failures: 1,
+    });
+    expect(lapseFails.moveCalls()).toEqual([]);
+    expect(error).toHaveBeenCalledWith('Trial lapse: the lapse failed: Error');
+    for (const [line] of error.mock.calls)
+      expect(String(line)).not.toMatch(/0190|deadlock|timeout/);
   });
 });
 
@@ -166,7 +315,9 @@ describe('PlatformTrialsProcessor', () => {
   // minute later; the other institutes were all handled first (the review of #213, round 2).
   const processorWith = (result: { failures: number }) => {
     const trials = {
-      run: vi.fn(() => Promise.resolve({ lapsed: 3, redriven: 0, readOnly: 2, ...result })),
+      run: vi.fn(() =>
+        Promise.resolve({ lapsed: 3, redriven: 0, readOnly: 2, ...noReminders, ...result }),
+      ),
     };
     const processor = new PlatformTrialsProcessor(
       {} as unknown as Queue,
@@ -175,10 +326,10 @@ describe('PlatformTrialsProcessor', () => {
     return { processor, trials };
   };
 
-  it('fails the job after the run when a listing or move failed, so BullMQ retries it', async () => {
+  it('fails the job after the run when anything failed, so BullMQ retries it', async () => {
     const { processor, trials } = processorWith({ failures: 1 });
     await expect(processor.process({ name: TRIAL_DAILY_JOB } as Job)).rejects.toThrow(
-      'Trial lapse: 1 listings or moves failed; retrying',
+      'Trial job: 1 failures; retrying',
     );
     expect(trials.run).toHaveBeenCalledTimes(1);
   });
@@ -193,11 +344,24 @@ describe('PlatformTrialsProcessor', () => {
   it('a real run with a failed move fails the job after moving the rest', async () => {
     vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
-    const { service, calls } = job(['ARCHIVED', new Error('boom'), 'ARCHIVED']);
+    const { service, calls } = job(['ARCHIVED', new Error('boom'), 'ARCHIVED'], [reminder(1)]);
     const processor = new PlatformTrialsProcessor({} as unknown as Queue, service);
     await expect(processor.process({ name: TRIAL_DAILY_JOB } as Job)).rejects.toThrow(
-      'Trial lapse: 1 listings or moves failed; retrying',
+      'Trial job: 1 failures; retrying',
     );
     expect(calls.filter((c) => c.startsWith('move'))).toHaveLength(3);
+    // The reminders still went, after the moves.
+    expect(calls.filter((c) => c.startsWith('sms'))).toHaveLength(2);
+  });
+
+  it('a real run whose reminder SMS could not be queued fails the job for its retry', async () => {
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const { service, sms } = job(['ARCHIVED', 'ARCHIVED', 'ARCHIVED'], [reminder(1)]);
+    sms.send.mockRejectedValueOnce(new Error('redis'));
+    const processor = new PlatformTrialsProcessor({} as unknown as Queue, service);
+    await expect(processor.process({ name: TRIAL_DAILY_JOB } as Job)).rejects.toThrow(
+      'Trial job: 1 failures; retrying',
+    );
   });
 });

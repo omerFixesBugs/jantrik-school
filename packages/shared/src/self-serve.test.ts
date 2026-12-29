@@ -12,8 +12,14 @@ import {
   setupChecklistStepsFor,
   setupChecklistSummary,
   trialDaysLeft,
+  trialReminderSmsText,
 } from './self-serve.js';
-import { moduleTrialRequestSchema, setupChecklistUpdateSchema } from './self-serve-schema.js';
+import {
+  moduleTrialRequestSchema,
+  setupChecklistUpdateSchema,
+  trialModulesSchema,
+} from './self-serve-schema.js';
+import { smsLength } from './sms.js';
 
 describe('setup checklist steps', () => {
   it('a module step applies only while its module is on', () => {
@@ -57,6 +63,75 @@ describe('the trial', () => {
     // Across a month and a year end.
     expect(trialDaysLeft('2026-12-31', '2027-01-01')).toBe(1);
     expect(trialDaysLeft('2027-02-27', '2027-03-01')).toBe(2);
+  });
+
+  it('the owner’s switch lists the modules to be on: known keys, each once, never CORE', () => {
+    const ok = (modules: unknown) => trialModulesSchema.safeParse({ modules }).success;
+    expect(ok([])).toBe(true);
+    expect(ok(['FEES', 'EXAMS', 'ONLINE_PAYMENTS'])).toBe(true);
+    expect(ok([...LOCKABLE_MODULES])).toBe(true);
+    expect(ok(['FEES', 'FEES'])).toBe(false);
+    expect(ok(['CORE'])).toBe(false);
+    expect(ok(['fees'])).toBe(false);
+    expect(ok('FEES')).toBe(false);
+    expect(trialModulesSchema.safeParse({}).success).toBe(false);
+    expect(trialModulesSchema.safeParse({ modules: [], extra: 1 }).success).toBe(false);
+  });
+});
+
+describe('the trial reminder SMS', () => {
+  const link = 'https://app.jantrik.com/plan';
+
+  it('says the days left in bn (Bangla digits, the link in ASCII) or en, and the last day', () => {
+    expect(trialReminderSmsText({ locale: 'bn', daysLeft: 3, link })).toBe(
+      `জান্ত্রিক: ফ্রি ট্রায়াল আর ৩ দিন বাকি। প্ল্যান বেছে নিন: ${link}`,
+    );
+    expect(trialReminderSmsText({ locale: 'bn', daysLeft: 0, link })).toBe(
+      `জান্ত্রিক: ফ্রি ট্রায়ালের আজই শেষ দিন। প্ল্যান বেছে নিন: ${link}`,
+    );
+    expect(trialReminderSmsText({ locale: 'en', daysLeft: 7, link })).toBe(
+      `Jantrik: 7 days left in your free trial. Choose your plan: ${link}`,
+    );
+    expect(trialReminderSmsText({ locale: 'en', daysLeft: 1, link })).toBe(
+      `Jantrik: 1 day left in your free trial. Choose your plan: ${link}`,
+    );
+    expect(trialReminderSmsText({ locale: 'en', daysLeft: 0, link })).toBe(
+      `Jantrik: today is the last day of your free trial. Choose your plan: ${link}`,
+    );
+  });
+
+  it('asks without a link when there is none', () => {
+    expect(trialReminderSmsText({ locale: 'bn', daysLeft: 1, link: null })).toBe(
+      'জান্ত্রিক: ফ্রি ট্রায়াল আর ১ দিন বাকি। প্ল্যান বেছে নিন।',
+    );
+    expect(trialReminderSmsText({ locale: 'en', daysLeft: 3 })).toBe(
+      'Jantrik: 3 days left in your free trial. Choose your plan.',
+    );
+  });
+
+  it('stays short: one segment, two for bn with a link; the name only if it adds none', () => {
+    for (const daysLeft of [7, 3, 1, 0]) {
+      expect(smsLength(trialReminderSmsText({ locale: 'en', daysLeft, link })).segments).toBe(1);
+      expect(smsLength(trialReminderSmsText({ locale: 'bn', daysLeft, link })).segments).toBe(2);
+      for (const locale of ['bn', 'en'] as const) {
+        expect(smsLength(trialReminderSmsText({ locale, daysLeft, link: null })).segments).toBe(1);
+      }
+    }
+    // A short name fits; a long one is left out (it would add a segment).
+    expect(trialReminderSmsText({ locale: 'en', daysLeft: 3, name: ' Alo  Coaching ', link })).toBe(
+      `Jantrik: 3 days left in Alo Coaching's free trial. Choose your plan: ${link}`,
+    );
+    expect(trialReminderSmsText({ locale: 'bn', daysLeft: 3, name: 'আলো কোচিং', link })).toBe(
+      `জান্ত্রিক: আলো কোচিং-এর ফ্রি ট্রায়াল আর ৩ দিন বাকি। প্ল্যান বেছে নিন: ${link}`,
+    );
+    const long = 'Shapla Model High School and College of Science and Technology, Mirpur 10, Dhaka';
+    expect(trialReminderSmsText({ locale: 'en', daysLeft: 3, name: long, link })).toBe(
+      `Jantrik: 3 days left in your free trial. Choose your plan: ${link}`,
+    );
+    // A Bangla name in an English text would turn it into UCS-2: left out.
+    expect(trialReminderSmsText({ locale: 'en', daysLeft: 3, name: 'শাপলা স্কুল', link })).toBe(
+      `Jantrik: 3 days left in your free trial. Choose your plan: ${link}`,
+    );
   });
 });
 

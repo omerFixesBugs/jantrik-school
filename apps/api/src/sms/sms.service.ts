@@ -10,18 +10,31 @@ import { EXPIRE_HELD_JOB, TenantSmsService, type TenantSmsJob } from './tenant-s
 
 export const SMS_QUEUE = 'sms';
 
-/** Platform SMS (before any tenant is known): login OTP. */
+/** What a platform SMS is for (`platform_sms_logs.purpose`). */
+export type PlatformSmsPurpose = 'OTP' | 'TRIAL_REMINDER';
+
+/**
+ * Platform SMS, Jantrik's own (not an institute's, never on its cap): login OTP, and a
+ * self-serve trial's reminders to its owners (self-serve step 4b, SS-4b.2).
+ */
 interface PlatformSmsJob {
   to: string;
   text: string;
+  /** Left out for a login code (and on every job queued before step 4b). */
+  purpose?: Exclude<PlatformSmsPurpose, 'OTP'>;
 }
 
 export type SmsJob = PlatformSmsJob | TenantSmsJob;
 
 const isTenantJob = (job: Job<SmsJob>): job is Job<TenantSmsJob> => job.name === 'tenant';
 
-/** Retries for every SMS job (exponential from 2 s). */
+/** Retries for every SMS job (exponential from 2 s), but a trial reminder's. */
 export const SMS_ATTEMPTS = 3;
+/**
+ * A trial reminder is sent in one attempt (SS-4b.3): its claim is made before it is queued, so a
+ * gateway error logs it FAILED and it is not sent again that day. Missing one is safer than two.
+ */
+export const TRIAL_REMINDER_SMS_ATTEMPTS = 1;
 
 /**
  * Queues platform SMS (CLAUDE.md rule 5: slow work goes to the queue). Called during a request,
@@ -35,19 +48,15 @@ export class SmsService {
     private readonly context: RequestContext,
   ) {}
 
-  async send(to: string, text: string): Promise<void> {
+  async send(to: string, text: string, purpose: PlatformSmsPurpose = 'OTP'): Promise<void> {
     await this.context.afterCommit(() =>
-      this.queue.add(
-        'send',
-        { to, text },
-        {
-          attempts: SMS_ATTEMPTS,
-          backoff: { type: 'exponential', delay: 2_000 },
-          // Messages can contain OTPs: never keep them in Redis after processing.
-          removeOnComplete: true,
-          removeOnFail: true,
-        },
-      ),
+      this.queue.add('send', purpose === 'OTP' ? { to, text } : { to, text, purpose }, {
+        attempts: purpose === 'OTP' ? SMS_ATTEMPTS : TRIAL_REMINDER_SMS_ATTEMPTS,
+        backoff: { type: 'exponential', delay: 2_000 },
+        // Messages can contain OTPs: never keep them in Redis after processing.
+        removeOnComplete: true,
+        removeOnFail: true,
+      }),
     );
   }
 }
@@ -93,15 +102,16 @@ export class SmsProcessor extends WorkerHost {
 
   private async processPlatform(job: Job<PlatformSmsJob>): Promise<void> {
     const { to, text } = job.data;
+    const purpose = job.data.purpose ?? 'OTP';
     const segments = smsLength(text).segments;
     try {
       await this.provider.send(to, text);
-      await this.logPlatform(to, 'SENT', segments, null);
+      await this.logPlatform(to, purpose, 'SENT', segments, null);
     } catch (error) {
       // Never log job.data: it may contain an OTP.
       this.logger.error(`SMS job ${job.id} failed: ${(error as Error).message}`);
       if (isLastAttempt(job))
-        await this.logPlatform(to, 'FAILED', segments, (error as Error).message);
+        await this.logPlatform(to, purpose, 'FAILED', segments, (error as Error).message);
       throw error;
     }
   }
@@ -113,6 +123,7 @@ export class SmsProcessor extends WorkerHost {
    */
   private async logPlatform(
     phone: string,
+    purpose: PlatformSmsPurpose,
     status: 'SENT' | 'FAILED',
     segments: number,
     error: string | null,
@@ -137,7 +148,7 @@ export class SmsProcessor extends WorkerHost {
         data: [
           {
             phone,
-            purpose: 'OTP',
+            purpose,
             status,
             segments,
             costPaisa,
@@ -146,7 +157,7 @@ export class SmsProcessor extends WorkerHost {
         ],
       });
     } catch (e) {
-      // A logging failure must not turn a delivered OTP into a retry (a second SMS).
+      // A logging failure must not turn a delivered SMS into a retry (a second SMS).
       this.logger.error(`platform_sms_logs insert failed: ${(e as Error).message}`);
     }
   }
