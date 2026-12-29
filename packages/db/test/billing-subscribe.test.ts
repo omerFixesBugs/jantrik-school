@@ -1485,8 +1485,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       [monthStart(seen.today), ['CORE', 'ADMISSION_CRM', 'ONLINE_PAYMENTS']],
     ]);
     // opened: run 1 billed neither dependent; run 2 the needs and the dependents they opened.
-    // (In module_key's order, as the lines.)
-    expect(seen.openedFlags).toEqual(['FEES', 'ADMISSION_CRM', 'ADMISSION', 'ONLINE_PAYMENTS']);
+    expect(seen.openedFlags).toEqual(['ADMISSION', 'ADMISSION_CRM', 'FEES', 'ONLINE_PAYMENTS']);
     expect(shapeOf(seen.opened)).toEqual([
       [seen.startsOn, ['CORE']],
       [monthStart(seen.today), ['CORE', 'FEES', 'ADMISSION_CRM', 'ADMISSION', 'ONLINE_PAYMENTS']],

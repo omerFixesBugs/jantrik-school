@@ -497,9 +497,11 @@ BEGIN
       -- The settings to bill by (SS-5a.14): the plan as it stands (0), then each package the owner
       -- chose since the last run, in the order chosen (bill_next_packages). Each is worked out in
       -- full, with the same students, the institute's own prices and minimum, and by days for a
-      -- first invoice; the dearest total is billed, the plan on a tie. In every one, a module
-      -- counts as on while it is on or was switched on by the owner since the last run
-      -- (bill_next_run), for its own line and for module_needs alike. Without either (a
+      -- first invoice; the dearest total is billed, the plan on a tie. In every one, a module is
+      -- billed when it was usable since the last run: flagged (bill_next_run: switched on by the
+      -- owner since then, or, for one that needs another, made usable since then), or on now with
+      -- every module it needs on or flagged (SS-2b.10). A flagged module that needs another is not
+      -- checked again: its flag says it was usable. Without flags or held packages (a
       -- platform-made institute always), the plan alone, as before.
       v_total := NULL;
       v_held := NULL;
@@ -561,8 +563,8 @@ BEGIN
             'sort', 0, 'nameBn', v_pkg_name_bn, 'nameEn', v_pkg_name_en,
             'from', v_band_from, 'to', v_band_to));
           -- The modules on outside the package, per student as in 2b (CORE never: it is always
-          -- included). A module whose required module is off is not billed (SS-2b.10); a
-          -- required module inside the package counts as on only if it is on in tenant_modules.
+          -- included), billed as above when usable since the last run. A required module inside
+          -- the package counts as on only if it is on (or flagged) in tenant_modules.
           SELECT v_set_lines || coalesce(jsonb_agg(jsonb_build_object(
                                            'kind', 'MODULE', 'module', p.module_key,
                                            'active', v_active, 'unit', p.unit_paisa,
@@ -576,19 +578,21 @@ BEGIN
             AND p.module_key <> ALL (v_pkg_modules)
             AND EXISTS (SELECT 1 FROM public.tenant_modules tm
                         WHERE tm.tenant_id = c.id AND tm.module_key = p.module_key
-                          AND (tm.enabled OR tm.bill_next_run))
-            AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
-                            WHERE n.module_key = p.module_key
-                              AND NOT EXISTS (SELECT 1 FROM public.tenant_modules tm
-                                              WHERE tm.tenant_id = c.id
-                                                AND tm.module_key = n.needs
-                                                AND (tm.enabled OR tm.bill_next_run)));
+                          AND (tm.bill_next_run
+                               OR (tm.enabled
+                                   AND NOT EXISTS (
+                                     SELECT 1 FROM public.module_needs() n
+                                     WHERE n.module_key = p.module_key
+                                       AND NOT EXISTS (
+                                         SELECT 1 FROM public.tenant_modules m
+                                         WHERE m.tenant_id = c.id AND m.module_key = n.needs
+                                           AND (m.enabled OR m.bill_next_run))))));
         ELSE
-          -- CORE always; the other modules while on (or on since the last run). A price of 0 (or
-          -- no row) is free: no line. A module whose required module is off does nothing and is
-          -- not billed (the owner, 28 Dec 2026, SS-2b.10), so the minimum below is compared
-          -- without it. In module_key's order (CORE first, then PLATFORM_MODULES'), sorted by the
-          -- key's place.
+          -- CORE always; the other modules when usable since the last run, as above. A price of
+          -- 0 (or no row) is free: no line. A module on while its required module is off does
+          -- nothing and is not billed (the owner, 28 Dec 2026, SS-2b.10), so the minimum below is
+          -- compared without it. In module_key's order (CORE first, then PLATFORM_MODULES'),
+          -- sorted by the key's place.
           SELECT coalesce(jsonb_agg(jsonb_build_object(
                             'kind', 'MODULE', 'module', p.module_key, 'active', v_active,
                             'unit', p.unit_paisa,
@@ -601,13 +605,15 @@ BEGIN
             AND (p.module_key = 'CORE'
                  OR EXISTS (SELECT 1 FROM public.tenant_modules tm
                             WHERE tm.tenant_id = c.id AND tm.module_key = p.module_key
-                              AND (tm.enabled OR tm.bill_next_run)))
-            AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
-                            WHERE n.module_key = p.module_key
-                              AND NOT EXISTS (SELECT 1 FROM public.tenant_modules tm
-                                              WHERE tm.tenant_id = c.id
-                                                AND tm.module_key = n.needs
-                                                AND (tm.enabled OR tm.bill_next_run)));
+                              AND (tm.bill_next_run
+                                   OR (tm.enabled
+                                       AND NOT EXISTS (
+                                         SELECT 1 FROM public.module_needs() n
+                                         WHERE n.module_key = p.module_key
+                                           AND NOT EXISTS (
+                                             SELECT 1 FROM public.tenant_modules m
+                                             WHERE m.tenant_id = c.id AND m.module_key = n.needs
+                                               AND (m.enabled OR m.bill_next_run)))))));
           -- Below the monthly minimum, a MINIMUM line adds the difference (for each month).
           SELECT coalesce(sum((l->>'unit')::bigint * (l->>'active')::bigint), 0)
           INTO v_month_paisa FROM jsonb_array_elements(v_set_lines) l;
@@ -939,6 +945,8 @@ DECLARE
   -- The packages held for the next run (SS-5a.14), and the copy this choice adds.
   v_holds jsonb;
   v_copy jsonb;
+  -- The modules this choice switches on (SS-5a.14).
+  v_switched public.module_key[] := '{}';
 BEGIN
   IF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'BILLING_READ_COMMITTED: a plan is chosen under READ COMMITTED only';
@@ -1082,7 +1090,8 @@ BEGIN
   END IF;
   -- The modules: CORE (never switched here), the package's, and the ones chosen. A module
   -- switched on is flagged for the next run (SS-5a.14): billed then even if it is off again; one
-  -- switched off keeps its flag (on since the last run, it is billed at the next).
+  -- switched off keeps its flag (on since the last run, it is billed at the next). A module that
+  -- needs another is flagged below, when it becomes usable, not here.
   v_on := ARRAY(SELECT DISTINCT k FROM unnest(v_pkg_modules || p_modules::public.module_key[]) AS k);
   FOR v_key IN SELECT k.key FROM unnest(enum_range(NULL::public.module_key)) AS k (key)
                WHERE k.key <> 'CORE' ORDER BY k.key
@@ -1099,8 +1108,13 @@ BEGIN
     CONTINUE WHEN v_was = v_want;
     UPDATE public.tenant_modules
     SET enabled = v_want, enabled_at = CASE WHEN v_want THEN now() END, updated_at = now(),
-        bill_next_run = bill_next_run OR v_want
+        bill_next_run = bill_next_run
+                        OR (v_want AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
+                                                   WHERE n.module_key = v_key))
     WHERE tenant_id = v_tenant AND module_key = v_key;
+    IF v_want THEN
+      v_switched := v_switched || v_key;
+    END IF;
     INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, entity, entity_id, action,
                                    old_values, new_values)
     VALUES (gen_random_uuid(), v_tenant, v_user, 'tenant_module', v_tenant, 'UPDATE',
@@ -1115,6 +1129,23 @@ BEGIN
             jsonb_build_object('module', v_key, 'cause', 'BILLING_SUBSCRIBE', 'userId', v_user));
     v_changed := v_changed + 1;
   END LOOP;
+  -- A module that needs another (module_needs) is flagged when this choice makes it usable (the
+  -- review of #215, round 1, MF1 addendum): it, or a module it needs, switched on now, and every
+  -- module it needs on after the choice. So it is billed at the next run when it was usable at
+  -- some time since the last one, whichever was switched on first; one on while a module it needs
+  -- stays off does nothing and is not flagged (SS-2b.10). The module it needs is flagged only
+  -- when switched on itself: on at the last run, that run billed it in advance. Nothing switched
+  -- on (an unchanged save): nothing flagged.
+  UPDATE public.tenant_modules d SET bill_next_run = true
+  WHERE d.tenant_id = v_tenant AND d.enabled AND NOT d.bill_next_run
+    AND EXISTS (SELECT 1 FROM public.module_needs() n
+                WHERE n.module_key = d.module_key
+                  AND (d.module_key = ANY (v_switched) OR n.needs = ANY (v_switched)))
+    AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
+                    WHERE n.module_key = d.module_key
+                      AND NOT EXISTS (SELECT 1 FROM public.tenant_modules m
+                                      WHERE m.tenant_id = v_tenant AND m.module_key = n.needs
+                                        AND m.enabled));
   -- A trial (not lapsed) becomes ACTIVE: the lapse and the reminders stop.
   IF NOT c.lapsed AND c.status = 'TRIAL' THEN
     UPDATE public.tenants SET status = 'ACTIVE', updated_at = now() WHERE id = v_tenant;
