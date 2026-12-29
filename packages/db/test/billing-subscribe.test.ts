@@ -1424,4 +1424,102 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       free: ['FEES'],
     });
   });
+
+  // The addendum to MF1 (the review of #215, round 1): a module that needs another (module_needs:
+  // ONLINE_PAYMENTS needs FEES, ADMISSION_CRM needs ADMISSION) is billed at the next run when it
+  // was usable at some time since the last run. Its flag means exactly that: the choice that makes
+  // it usable (it, or a module it needs, switched on, with every module it needs on after the
+  // choice) flags it. The module it needs is not flagged for it (the last run billed it, in
+  // advance, when it was on then).
+  it('a module that needs another: billed at the next run when it was usable since the last one, in either order', async () => {
+    // `used`: FEES and ADMISSION on at the last run; the dependents on after it, their needs off
+    // before the next. `opened`: the dependents on at the last run with their needs off (unbilled,
+    // SS-2b.10); their needs switched on after it, then off again before the next run.
+    const used = await school({ status: 'ACTIVE', modules: ['FEES', 'ADMISSION'], students: 10 });
+    const opened = await school({
+      status: 'ACTIVE',
+      modules: ['ONLINE_PAYMENTS', 'ADMISSION_CRM'],
+      students: 10,
+    });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const previous = plus(monthStart(today), -1);
+      const startsOn = plus(monthEnd(previous), -9);
+      const prices = {
+        CORE: 1000,
+        FEES: 500,
+        ONLINE_PAYMENTS: 300,
+        ADMISSION: 200,
+        ADMISSION_CRM: 100,
+      };
+      await listIn(tx, { prices: { CORE: 1000 } });
+      for (const t of [used, opened]) {
+        await selfServeIn(tx, t.id);
+        await planIn(tx, t.id, { prices, billingStartsOn: startsOn });
+      }
+      await firstInvoicesIn(tx); // run 1
+      await subscribeIn(tx, used, {
+        modules: ['FEES', 'ONLINE_PAYMENTS', 'ADMISSION', 'ADMISSION_CRM'],
+      });
+      const usedFlags = await flagsIn(tx, used.id);
+      await subscribeIn(tx, used, { modules: ['ONLINE_PAYMENTS', 'ADMISSION_CRM'] });
+      await subscribeIn(tx, opened, {
+        modules: ['FEES', 'ONLINE_PAYMENTS', 'ADMISSION', 'ADMISSION_CRM'],
+      });
+      const openedFlags = await flagsIn(tx, opened.id);
+      await subscribeIn(tx, opened, { modules: ['ONLINE_PAYMENTS', 'ADMISSION_CRM'] });
+      await monthRunIn(tx); // run 2
+      return {
+        startsOn,
+        today,
+        usedFlags,
+        openedFlags,
+        used: await invoicesIn(tx, used.id),
+        opened: await invoicesIn(tx, opened.id),
+      };
+    });
+    // used: run 1 billed FEES and ADMISSION; run 2 the dependents (usable since), not their needs.
+    expect(seen.usedFlags).toEqual(['ADMISSION_CRM', 'ONLINE_PAYMENTS']);
+    expect(shapeOf(seen.used)).toEqual([
+      [seen.startsOn, ['CORE', 'FEES', 'ADMISSION']],
+      [monthStart(seen.today), ['CORE', 'ADMISSION_CRM', 'ONLINE_PAYMENTS']],
+    ]);
+    // opened: run 1 billed neither dependent; run 2 the needs and the dependents they opened.
+    // (In module_key's order, as the lines.)
+    expect(seen.openedFlags).toEqual(['FEES', 'ADMISSION_CRM', 'ADMISSION', 'ONLINE_PAYMENTS']);
+    expect(shapeOf(seen.opened)).toEqual([
+      [seen.startsOn, ['CORE']],
+      [monthStart(seen.today), ['CORE', 'FEES', 'ADMISSION_CRM', 'ADMISSION', 'ONLINE_PAYMENTS']],
+    ]);
+  });
+
+  it('a module switched on while the one it needs is off, never usable, is not flagged nor billed; an unchanged save flags nothing', async () => {
+    const t = await school({ status: 'ACTIVE', modules: ['LIBRARY'], students: 10 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const previous = plus(monthStart(today), -1);
+      const startsOn = plus(monthEnd(previous), -9);
+      await listIn(tx, { prices: { CORE: 1000 } });
+      await selfServeIn(tx, t.id);
+      await planIn(tx, t.id, {
+        prices: { CORE: 1000, FEES: 500, ONLINE_PAYMENTS: 300, LIBRARY: 200 },
+        billingStartsOn: startsOn,
+      });
+      await firstInvoicesIn(tx); // run 1: CORE and LIBRARY
+      // The same plan saved again: nothing switched, nothing flagged.
+      await subscribeIn(tx, t, { modules: ['LIBRARY'] });
+      const unchanged = await flagsIn(tx, t.id);
+      // ONLINE_PAYMENTS on while FEES is off: it does nothing, so it is not flagged.
+      await subscribeIn(tx, t, { modules: ['LIBRARY', 'ONLINE_PAYMENTS'] });
+      const dependentAlone = await flagsIn(tx, t.id);
+      await subscribeIn(tx, t, { modules: ['LIBRARY', 'ONLINE_PAYMENTS'] });
+      const again = await flagsIn(tx, t.id);
+      await monthRunIn(tx); // run 2
+      return { today, unchanged, dependentAlone, again, invoices: await invoicesIn(tx, t.id) };
+    });
+    expect(seen.unchanged).toEqual([]);
+    expect(seen.dependentAlone).toEqual([]);
+    expect(seen.again).toEqual([]);
+    expect(shapeOf(seen.invoices)[1]).toEqual([monthStart(seen.today), ['CORE', 'LIBRARY']]);
+  });
 });
