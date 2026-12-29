@@ -1077,25 +1077,47 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     const b = await school({ status: 'ACTIVE', students: 2 });
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
-      for (const t of [a, b]) {
+      const planned = async (t: School) => {
         await selfServeIn(tx, t.id);
         await planIn(tx, t.id, { prices: { CORE: 1500 }, billingStartsOn: monthStart(today) });
-      }
-      // a: the first invoices first (a subscription after the month's run, say).
+      };
+      // a: the first invoices first (a subscription after the month's run, say), then the run.
+      await planned(a);
       await firstInvoicesIn(tx);
       const aFirst = await invoicesIn(tx, a.id);
+      // b: the month's run first (planned after the first invoices ran), then the first invoices
+      // (the review of #215, round 1, SF6: b had the same order as a before).
+      await planned(b);
       await monthRunIn(tx);
+      const bFirst = await invoicesIn(tx, b.id);
       await firstInvoicesIn(tx);
-      return { today, a: await invoicesIn(tx, a.id), aFirst, b: await invoicesIn(tx, b.id) };
+      // Which run issued each, from its INVOICE_ISSUE row's cause.
+      const causes: Record<string, unknown> = {};
+      for (const [name, t] of Object.entries({ a, b })) {
+        causes[name] = (await platformAuditIn(tx, t.id))
+          .filter((r) => r.action === 'INVOICE_ISSUE')
+          .map((r) => r.details['cause']);
+      }
+      return {
+        today,
+        aFirst,
+        bFirst,
+        causes,
+        a: await invoicesIn(tx, a.id),
+        b: await invoicesIn(tx, b.id),
+      };
     });
     const whole = {
       period_start: monthStart(seen.today),
       period_end: monthEnd(seen.today),
       total_paisa: 3000,
     };
+    // Exactly one invoice for the month in both orders, issued by whichever ran first.
     expect(seen.aFirst).toEqual([expect.objectContaining(whole)]);
+    expect(seen.bFirst).toEqual([expect.objectContaining(whole)]);
     expect(seen.a).toEqual([expect.objectContaining(whole)]);
     expect(seen.b).toEqual([expect.objectContaining(whole)]);
+    expect(seen.causes).toEqual({ a: ['FIRST_INVOICE'], b: ['MONTHLY_INVOICES'] });
   });
 
   it('skips: platform-made, not started, older than last month, a trial, ৳0, and a void until an admin bills it again', async () => {
@@ -1163,11 +1185,14 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       const today = await todayOf(tx);
       await selfServeIn(tx, t.id);
       await planIn(tx, t.id, { prices: { CORE: 1000 }, billingStartsOn: monthStart(today) });
-      await monthRunIn(tx);
+      // Issued by the first invoices (a start on the 1st: the whole month), not by a monthly run:
+      // two monthly runs in this one transaction would share created_at, and the list's tie-break
+      // (the run row's random id) would pick either of them (the review of #215, round 1, MF2).
+      await firstInvoicesIn(tx);
       const [inv] = await invoicesIn(tx, t.id);
       await asPlatform(tx);
       await tx.$executeRaw`SELECT platform_void_invoice(${inv!.id}::uuid, 'issued by mistake', NULL)`;
-      await monthRunIn(tx);
+      await monthRunIn(tx); // the one monthly run: held by the void
       await asPlatform(tx);
       const [row] = await tx.$queryRaw<
         {
