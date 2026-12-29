@@ -709,6 +709,9 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // Its billing ledger: each monthly period billed (by an invoice, or at ৳0), its paid setting and
   // count, and the invoice that billed its catch-up. Kept with the invoices: the same.
   tenant_billing_periods: accounts,
+  // Self-serve step 5a-2 (SS-5a2.1): its active students on each day, what its per-student lines
+  // and catch-up lines are priced from (the daily average). Kept with the ledger: the same.
+  tenant_student_days: accounts,
   platform_invoices: accounts,
   platform_invoice_lines: {
     class: 'JANTRIK_ACCOUNTS',

@@ -956,6 +956,7 @@ model Tenant {
   packageBands        TenantPackageBand[]
   billingSettings     TenantBillingSetting[]
   billingPeriods      TenantBillingPeriod[]
+  studentDays         TenantStudentDay[]
   onboarding          OnboardingProgress?
   invoices            PlatformInvoice[]
   invoiceLines        PlatformInvoiceLine[]
@@ -3438,8 +3439,10 @@ model TenantBillingPeriod {
   /// The setting the period was billed at (its paid setting, as
   /// `tenant_billing_settings.setting`).
   setting        Json
-  /// The active students counted when it was billed: its catch-up prices both settings at this
-  /// count and at the count of the run that bills it, and the larger is billed.
+  /// The active students its invoice billed (its baseline): the students active at the run, or
+  /// since self-serve step 5a-2 the average daily count over the month before the period
+  /// (billing_advance_students). Its catch-up prices each line at its own days' average, and at
+  /// this count for days the daily job never recorded.
   activeStudents Int               @map("active_students")
   /// The invoice that billed it (the latest written: a voided one leaves its period unbilled, and
   /// its catch-up is not billed). NULL: it came to ৳0, and `freeReason` says why.
@@ -3458,6 +3461,28 @@ model TenantBillingPeriod {
 
   @@unique([tenantId, periodEnd])
   @@map("tenant_billing_periods")
+}
+
+/// A self-serve institute's active students on one Asia/Dhaka day (self-serve step 5a-2; the
+/// owner's decision of 30 Dec 2026: bill per student on the average daily active count). Written
+/// once a day by the daily system job (platform_system_record_student_days, 23:00 Dhaka): the
+/// students ACTIVE and not deleted (billing_active_students). A rerun the same day keeps the
+/// larger count, so a day is never lowered. Read by the billing (billing_average_students): a
+/// missing day takes the latest earlier row's count. Never deleted.
+model TenantStudentDay {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  /// The Asia/Dhaka day.
+  day            DateTime @db.Date
+  activeStudents Int      @map("active_students")
+  /// When the count was last written (a rerun that raised it).
+  recordedAt     DateTime @default(now()) @map("recorded_at") @db.Timestamptz(3)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, day])
+  @@map("tenant_student_days")
 }
 
 /// Why a self-serve period came to ৳0 (tenant_billing_periods.free_reason; the security review of
