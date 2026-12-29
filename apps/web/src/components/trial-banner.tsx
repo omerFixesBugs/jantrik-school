@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 /** The last week of a trial (and after it) is a warning; before that, information. */
 const WARN_DAYS = 7;
 
-/** GET /plan/trial (OWNER/ADMIN): the trial's last day and the days left, or null. */
+/** GET /plan/trial (OWNER/ADMIN): self-serve or not, and the trial's last day and days left. */
 export function useTrial(enabled = true) {
   const { client, session } = useAuth();
   return useQuery({
@@ -27,11 +27,18 @@ export function useTrial(enabled = true) {
  * For owners and admins while the institute is in its trial (phase 2 item 1, P2-1.3): the days
  * left to the trial's last day, in the institute's calendar. No price and no pay button (billing is
  * not built); it links to the plan page. Nothing without a trial end date.
+ *
+ * A self-serve institute's (self-serve step 4b, SS-4b.5) is its owners' alone, and asks them to
+ * choose their plan: on /plan until step 5 builds /billing. Platform-created institutes' admins
+ * keep seeing it, as before.
  */
 export function TrialBanner({
+  owner,
   link = true,
   className = 'mb-4',
 }: {
+  /** The person is an owner of the institute. */
+  owner: boolean;
   link?: boolean;
   className?: string;
 }) {
@@ -39,7 +46,8 @@ export function TrialBanner({
   const locale = useLocale() as Locale;
   const q = useTrial();
   const trial = q.data?.trial;
-  if (!trial) return null;
+  const selfServe = q.data?.selfServe ?? false;
+  if (!trial || (selfServe && !owner)) return null;
   const date = formatDate(dateToDb(trial.endsOn), locale, 'medium');
   const warn = trial.daysLeft <= WARN_DAYS;
   const title =
@@ -65,7 +73,11 @@ export function TrialBanner({
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="font-medium">{title}</span>
         <span className="text-muted-foreground text-sm">
-          {trial.daysLeft >= 0 ? t('endsOn', { date }) : t('endedText')}
+          {trial.daysLeft >= 0
+            ? t('endsOn', { date })
+            : selfServe
+              ? t('endedTextSelfServe')
+              : t('endedText')}
         </span>
       </div>
       {link && (
@@ -73,7 +85,7 @@ export function TrialBanner({
           href="/plan"
           className="text-primary-ink inline-flex min-h-(--control-h) items-center gap-1 text-sm font-medium underline-offset-4 hover:underline"
         >
-          {t('seePlan')}
+          {selfServe ? t('choosePlan') : t('seePlan')}
           <ChevronRightIcon aria-hidden className="size-4" />
         </Link>
       )}

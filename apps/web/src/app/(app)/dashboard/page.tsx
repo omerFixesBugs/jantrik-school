@@ -76,7 +76,9 @@ export default function DashboardPage() {
       <InvitationsBanner />
       {context.roles.includes('OWNER') && <ExitNoticeBanner />}
       {context.roles.includes('OWNER') && <BillingNoticeBanner />}
-      {(context.roles.includes('OWNER') || context.roles.includes('ADMIN')) && <TrialBanner />}
+      {(context.roles.includes('OWNER') || context.roles.includes('ADMIN')) && (
+        <TrialBanner owner={context.roles.includes('OWNER')} />
+      )}
       {context.modules.includes('CORE') &&
         (context.roles.includes('OWNER') || context.roles.includes('ADMIN')) && (
           <SupportReplyNotice />
@@ -129,7 +131,8 @@ const BillingNoticeBanner = dynamic(
   () => import('@/components/billing-notice').then((m) => m.BillingNoticeBanner),
   { loading: () => null },
 );
-// The trial's days left (phase 2 item 1): owners and admins, only while in a trial with an end.
+// The trial's days left (phase 2 item 1): owners and admins, only while in a trial with an end; a
+// self-serve institute's owners only (self-serve step 4b, SS-4b.5).
 const TrialBanner = dynamic(() => import('@/components/trial-banner').then((m) => m.TrialBanner), {
   loading: () => null,
 });

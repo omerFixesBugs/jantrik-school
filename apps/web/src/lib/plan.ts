@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { LockableModule, ModuleTrialRequestView } from '@jantrik/shared';
+import type { LockableModule, ModuleTrialRequestView, TrialModulesResult } from '@jantrik/shared';
 import { useTranslations } from 'next-intl';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useNavLabel } from '@/lib/nav-label';
@@ -85,5 +85,24 @@ export function useRequestTrial() {
         json: { module },
       }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: key(session?.tenant?.id) }),
+  });
+}
+
+/**
+ * PUT /plan/modules (OWNER, self-serve step 4b, SS-4b.8): every module to be on during a
+ * self-serve trial; the others go off. The institute's modules (the sidebar, the gates, /plan)
+ * come from the context, read again after; so is the trial, which a refusal may have ended.
+ */
+export function useSwitchTrialModules() {
+  const { client } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (modules: LockableModule[]) =>
+      client.api<TrialModulesResult>('/plan/modules', { method: 'PUT', json: { modules } }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['me-context'] }),
+        queryClient.invalidateQueries({ queryKey: ['plan-trial'] }),
+      ]),
   });
 }
