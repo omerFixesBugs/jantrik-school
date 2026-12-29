@@ -412,6 +412,12 @@ describe('schema safety net', () => {
   // set its own context to the empty one first, so any request could list the ids: accepted, ids
   // only (X3-c, log-retention.test.ts pins it).
   const isRetentionList = (fn: string) => fn === 'retention_institutes';
+  // And the student-days trigger's function (self-serve 5a-2, SS-5a2.10; the fourth security scan
+  // of 30 Dec 2026): run by students' statement triggers alone (no login may run it), it takes
+  // each institute from the statement's rows, which RLS (or a trusted definer) checked as they
+  // were written, never from the context, which a writer need not have set. Pinned below.
+  const TRIGGER_DEFINERS = ['billing_students_changed'];
+  const isTriggerDefiner = (fn: string) => TRIGGER_DEFINERS.includes(fn);
   // admission_submit takes a cycle class id: it is checked against the slug's institute inside
   // (another institute's class is CLOSED, admission-functions.test.ts).
   const ADMISSION_UUID_ARGS = ['admission_submit'];
@@ -467,7 +473,8 @@ describe('schema safety net', () => {
         !isAdmission(r.fn) &&
         !isPayments(r.fn) &&
         !isVerify(r.fn) &&
-        !isRetentionList(r.fn),
+        !isRetentionList(r.fn) &&
+        !isTriggerDefiner(r.fn),
     );
     expect(scoped.map((r) => r.fn).sort()).toEqual([
       'app_find_or_create_user',
@@ -1348,14 +1355,17 @@ describe('schema safety net', () => {
     ]);
   });
 
-  // Self-serve step 5a-2 (SS-5a2.1 to SS-5a2.3): each day's active students (tenant_student_days)
-  // are what a self-serve institute's per-student bill is priced from, so only the daily job writes
-  // them: jantrik_platform inserts a day and raises its count (billing_record_student_days, run by
-  // platform_system_record_student_days alone); nobody changes a day's institute or date, and
-  // nobody deletes one. The institute reads its own (GET /billing's count). The count's functions
-  // are invokers read under the caller's RLS, pinned, their callers pinned too: a new caller fails
-  // here until a reviewed migration adds it.
-  it('the student days (5a-2): written by the daily job alone, never deleted; the count’s functions and their callers are pinned', async () => {
+  // Self-serve step 5a-2 (SS-5a2.1 to SS-5a2.3, SS-5a2.10): each day's active students
+  // (tenant_student_days) are what a self-serve institute's per-student bill is priced from, so
+  // only one function writes them, billing_raise_student_day (insert a day, or raise its count),
+  // and only the daily job (billing_record_student_days, run by
+  // platform_system_record_student_days alone) and the trigger on students
+  // (billing_students_changed) call it; nobody changes a day's institute or date, and nobody
+  // deletes one. The institute reads its own past days' counts only (GET /billing's estimate, the
+  // export): never when a count was taken. The count's functions are invokers read under the
+  // caller's RLS, pinned, their callers pinned too: a new caller fails here until a reviewed
+  // migration adds it.
+  it('the student days (5a-2): written by the daily job and the trigger alone, never deleted; the count’s functions and their callers are pinned', async () => {
     const rows = await app.$queryRaw<{ col: string; updaters: string[] }[]>`
       SELECT 'tenant_student_days.' || c.col AS col,
              ARRAY(SELECT r.rolname::text FROM pg_roles r
@@ -1389,8 +1399,24 @@ describe('schema safety net', () => {
     expect(privileges).toEqual([
       { privilege: 'DELETE', roles: [] },
       { privilege: 'INSERT', roles: platformOnly },
-      { privilege: 'SELECT', roles: ['jantrik_app', 'jantrik_platform'] },
+      { privilege: 'SELECT', roles: platformOnly },
       { privilege: 'TRUNCATE', roles: [] },
+    ]);
+    // The app login reads the counts by column: never recorded_at or created_at (the fourth
+    // security scan of 30 Dec 2026: no sample times), and a policy hides today's row from it.
+    const readers = await app.$queryRaw<{ col: string; app: boolean }[]>`
+      SELECT c.col, has_column_privilege('jantrik_app', 'tenant_student_days', c.col, 'SELECT')
+               AS app
+      FROM unnest(ARRAY['active_students', 'created_at', 'day', 'id', 'recorded_at',
+                        'tenant_id']) AS c (col)
+      ORDER BY 1`;
+    expect(readers).toEqual([
+      { col: 'active_students', app: true },
+      { col: 'created_at', app: false },
+      { col: 'day', app: true },
+      { col: 'id', app: true },
+      { col: 'recorded_at', app: false },
+      { col: 'tenant_id', app: true },
     ]);
     const writers = await app.$queryRaw<{ fn: string }[]>`
       SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn
@@ -1399,8 +1425,22 @@ describe('schema safety net', () => {
         AND p.prosrc ~* '(insert\\s+into|update)\\s+(public\\.)?"?tenant_student_days\\M'
       ORDER BY 1`;
     expect(writers.map((r) => r.fn)).toEqual([
-      'function billing_record_student_days(timestamp with time zone)',
+      'function billing_raise_student_day(uuid,date,integer)',
     ]);
+    const bothWriters = [
+      'function billing_record_student_days(timestamp with time zone)',
+      'function billing_students_changed()',
+    ];
+    expect(
+      await callersOf(
+        app,
+        'billing_raise_student_day(uuid, date, integer)',
+        'billing_raise_student_day',
+      ),
+    ).toEqual(bothWriters);
+    expect(
+      await callersOf(app, 'billing_student_days_covered(uuid)', 'billing_student_days_covered'),
+    ).toEqual(bothWriters);
     const billingHelper =
       'function generate_invoices(date,date,text,uuid,platform_actor,text,boolean,uuid)';
     expect(
@@ -1432,6 +1472,7 @@ describe('schema safety net', () => {
       'function billing_advance_students(uuid,date)',
       'function billing_average_students(uuid,date,date)',
       'function billing_record_student_days(timestamp with time zone)',
+      'function billing_students_changed()',
       billingHelper,
     ]);
     const fns = await app.$queryRaw<
@@ -1446,24 +1487,71 @@ describe('schema safety net', () => {
       WHERE p.pronamespace = 'public'::regnamespace
         AND p.proname IN ('billing_active_students', 'billing_student_days',
                           'billing_average_students', 'billing_advance_students',
-                          'billing_record_student_days')
+                          'billing_record_student_days', 'billing_raise_student_day',
+                          'billing_student_days_covered')
       ORDER BY 1`;
     // GET /billing runs billing_advance_students as the app login (its own institute's days and
     // students, under RLS), so it and what it calls are the app's to run; the job's write is not.
     const read = { definer: false, temp_last: true, runners: ['jantrik_app'], platform: true };
+    const write = { definer: false, temp_last: true, runners: [], platform: true };
     expect(fns).toEqual([
       { fn: 'billing_active_students', ...read },
       { fn: 'billing_advance_students', ...read },
       { fn: 'billing_average_students', ...read },
-      {
-        fn: 'billing_record_student_days',
-        definer: false,
-        temp_last: true,
-        runners: [],
-        platform: true,
-      },
+      { fn: 'billing_raise_student_day', ...write },
+      { fn: 'billing_record_student_days', ...write },
       { fn: 'billing_student_days', ...read },
+      { fn: 'billing_student_days_covered', ...write },
     ]);
+  });
+
+  // The student-days trigger (SS-5a2.10; the fourth security scan of 30 Dec 2026): its function
+  // is a definer of jantrik_platform (it writes tenant_student_days as the job does), pinned, run
+  // by no login and not PUBLIC (a trigger function cannot be called anyway), with no parameters,
+  // never reading the context, and on exactly students' two statement triggers.
+  it('the trigger definers are exactly TRIGGER_DEFINERS: jantrik_platform’s, pinned, run by no login, never reading the context, on students’ statement triggers only', async () => {
+    const rows = await app.$queryRaw<
+      {
+        fn: string;
+        owner: string;
+        temp_last: boolean;
+        args: string;
+        runners: string[];
+        public_exec: boolean;
+        context: boolean;
+        triggers: string[];
+      }[]
+    >`
+      SELECT p.proname::text AS fn, r.rolname::text AS owner,
+             'search_path=pg_catalog, public, pg_temp' = ANY(p.proconfig) AS temp_last,
+             pg_get_function_arguments(p.oid) AS args,
+             ARRAY(SELECT l FROM unnest(${RUNTIME_LOGINS}::text[]) AS l
+                   WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners,
+             has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec,
+             p.prosrc ~* '\\mapp_(current_tenant_id|current_user_id|verified_context)\\M'
+               AS context,
+             ARRAY(SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t
+                   WHERE t.tgfoid = p.oid ORDER BY t.tgname) AS triggers
+      FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+      WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef
+        AND p.prorettype = 'trigger'::regtype
+      ORDER BY 1`;
+    expect(rows).toEqual([
+      {
+        fn: 'billing_students_changed',
+        owner: 'jantrik_platform',
+        temp_last: true,
+        args: '',
+        runners: [],
+        public_exec: false,
+        context: false,
+        triggers: [
+          'CREATE TRIGGER students_student_days_insert AFTER INSERT ON public.students REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION billing_students_changed()',
+          'CREATE TRIGGER students_student_days_update AFTER UPDATE ON public.students REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION billing_students_changed()',
+        ],
+      },
+    ]);
+    expect(rows.map((r) => r.fn)).toEqual(TRIGGER_DEFINERS);
   });
 
   // The review of #215, round 2 (S4): a catch-up prices only what the history recorded, so every
