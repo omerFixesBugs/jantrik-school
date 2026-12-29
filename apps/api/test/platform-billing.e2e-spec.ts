@@ -109,10 +109,13 @@ describe('platform: billing', () => {
       minimumPaisa: 0,
       billingStartsOn: null,
     });
-    await p()
+    // A platform-made institute's billing starts on the 1st of a month only (the database's check
+    // since self-serve step 5a, SS-5a.6: a self-serve subscriber's may start on any day).
+    const midMonth = await p()
       .put(`/platform/institutes/${t.id}/plan`)
       .send(plan({ billingStartsOn: '2026-10-15' }))
-      .expect(400); // the first day of a month only
+      .expect(422);
+    expect(midMonth.body).toMatchObject({ code: 'BAD_BILLING_START' });
     const active = (
       await p()
         .post(`/platform/institutes/${t.id}/activate`)
