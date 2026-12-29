@@ -444,18 +444,18 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
     notice, the export (X1), the cancel;
   - activation, `platform_sms_logs`, the dashboard notices.
 - **New:** the trial settings, the exit `kind` and system exits, the reminder job and texts, the
-  trial card, `trial_set_modules` and its switches on `/plan`, and the platform filters. **Size
-  M**, in 1–2 PRs.
+  trial card, `trial_set_module(module, enabled)` (one module per call) and its switches on
+  `/plan`, and the platform filters. **Size M**, in 1–2 PRs.
 
 ### Part 3 as built: the trial lapse (4a)
 
 **Tier C draft (the owner merges).** Step 4 is built in two PRs. **4a** (this one): the self-serve
 marker, the trial settings, the exit `kind` with system exits, `platform_system_lapse`, the daily
 trial job that lapses trials, and the platform list's filters. **4b** (next): the reminders (the
-dashboard card, the SMS 7, 3 and 1 days before the end and on the last day), `trial_set_modules`
-and its switches on `/plan`. Every rule here holds **only for self-serve institutes** (SS-15).
-Sign-up is step 6, so in 4a no institute is self-serve yet: nothing changes for any existing
-institute, and the tests make their own.
+dashboard card, the SMS 7, 3 and 1 days before the end and on the last day),
+`trial_set_module(module, enabled)` (one module per call) and its switches on `/plan`. Every rule
+here holds **only for self-serve institutes** (SS-15). Sign-up is step 6, so in 4a no institute is
+self-serve yet: nothing changes for any existing institute, and the tests make their own.
 
 - **Database:** two migrations. The columns, enums, CHECKs and grants; then the functions
   (`platform_system_lapse`, the trial settings, and the readers of exits and institutes).
@@ -735,12 +735,17 @@ the trial's `sms_daily_cap`), `/billing`, subscribing, paying and lifting (step 
     its own role, and the row is the helper's, not its caller's. It fixes actor SYSTEM, cause
     `TRIAL_MODULES` and the action from the state. It reads the institute and the person from the
     signed context (`app_verified_context` checks the signature; a forged or stale context raises).
-    It refuses a context without either, and an institute that is not self-serve. So no
-    `jantrik_auth` function can write an admin's or the CLI's row, or name another institute. Its
+    It refuses a context without either, an institute that is not self-serve, and a module that
+    was not switched to that state in the same transaction (its row's `updated_at` is `now()`;
+    review of #214, round 2): it trusts no caller that a switch happened. So no `jantrik_auth`
+    function can write an admin's or the CLI's row, name another institute, or audit a switch
+    that never happened. Its
     name does not start with `platform_`, as `generate_invoices`' does not: it needs no platform
     session, and it stays under the checks of the context-scoped definers. `schema-safety.test.ts`
     names it as the one exception to "only `jantrik_platform_app` runs `jantrik_platform`'s
-    functions", and pins `trial_set_module` as its only caller.
+    functions", and pins `trial_set_module` as its only caller: any other function whose body
+    names it, or any object that depends on it (a policy, a column DEFAULT, a CHECK, a trigger's
+    WHEN), fails the test, as for the billing helper (review of #214, round 2).
 
     Default, owner to confirm: **the platform row's actor is `SYSTEM`**, with cause
     `TRIAL_MODULES` and the owner's user id in `details.userId`. No admin took it, and the existing

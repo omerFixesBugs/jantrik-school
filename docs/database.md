@@ -3220,12 +3220,17 @@ switching modules". One new table, three definer functions.
     the actor, the cause, the action from `p_enabled`, and the institute and the person from the
     signed context, `(SELECT app_current_tenant_id())` and `(SELECT app_current_user_id())`
     (`app_verified_context` checks the signature: a forged or stale context raises). It refuses
-    `TRIAL_AUDIT_NO_CONTEXT` (no institute or no person), `TRIAL_BAD_MODULE` (NULL or CORE) and
-    `TRIAL_AUDIT_NOT_SELF_SERVE`. Its name does not start with `platform_` (as
-    `generate_invoices`): it needs no platform session, and it stays on the context-scoped
-    definers' checks. `schema-safety.test.ts` names it as the one exception to "only
-    `jantrik_platform_app` runs `jantrik_platform`'s functions" and pins `trial_set_module` as
-    its only caller (by the body's text, or a recorded dependency, as the billing helper's).
+    `TRIAL_AUDIT_NO_CONTEXT` (no institute or no person), `TRIAL_BAD_MODULE` (NULL or CORE),
+    `TRIAL_AUDIT_NOT_SELF_SERVE` and `TRIAL_AUDIT_NOT_SWITCHED`: it trusts no caller that a
+    switch happened, so the institute's row of that module must be in that state with
+    `updated_at = now()` (to the column's milliseconds), written in this transaction
+    (`trial_set_module` calls it after its UPDATE; review of #214, round 2). Its name does not
+    start with `platform_` (as `generate_invoices`): it needs no platform session, and it stays
+    on the context-scoped definers' checks. `schema-safety.test.ts` names it as the one
+    exception to "only `jantrik_platform_app` runs `jantrik_platform`'s functions" and pins
+    `trial_set_module` as its only caller, as the billing helper's: a function whose body names
+    it, or any object that depends on it (a SQL-standard body, a policy, a column DEFAULT, a
+    CHECK, a trigger's WHEN, a view; review of #214, round 2).
   - **What `jantrik_auth` gained:** on `tenant_modules`, SELECT `(tenant_id, module_key,
 enabled)` and UPDATE `(enabled, enabled_at, updated_at)` under the RESTRICTIVE UPDATE policy
     `auth_trial_modules_only` (never CORE, and only while the row's institute is a self-serve

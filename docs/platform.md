@@ -236,9 +236,10 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     `platform_system_generate_invoices` and `platform_system_lapse`). The billing helper they share with the button
     (`generate_invoices`) runs as its caller, and only `jantrik_platform` may run it. Only
     `platform_generate_invoices` and `platform_system_generate_invoices` call it. A third
-    function whose body calls `generate_invoices(` fails the test, and so does one with a
-    SQL-standard body (`BEGIN ATOMIC`, `RETURN`) that depends on the helper (reviews 1 and 2 of
-    #212).
+    function whose body calls `generate_invoices(` fails the test, and so does any object that
+    depends on the helper: a function with a SQL-standard body (`BEGIN ATOMIC`, `RETURN`), a
+    policy, a column DEFAULT, a CHECK, a trigger's WHEN or a view (reviews 1 and 2 of #212;
+    review of #214, round 2).
   - These are the only definer functions allowed to take an id parameter.
 
 ## Institutes (part 2)
