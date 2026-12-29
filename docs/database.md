@@ -3254,9 +3254,9 @@ enabled)` and UPDATE `(enabled, enabled_at, updated_at)` under the RESTRICTIVE U
 ### Subscribing and the first invoice (self-serve step 5a)
 
 Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built:
-subscribing and the monthly invoices (5a)" (SS-5a.1 to SS-5a.13); the API and the web:
-[platform.md](platform.md) → "Self-serve billing". Two migrations; no new table, column or role,
-and no Docker or deploy change.
+subscribing and the monthly invoices (5a)" (SS-5a.1 to SS-5a.14); the API and the web:
+[platform.md](platform.md) → "Self-serve billing". Two migrations; no new table or role, three
+new columns (below), and no Docker or deploy change.
 
 - **`20261229120000_billing_part_month`** (SS-5a.6): a self-serve subscriber's billing may start
   on any day. `tenant_subscriptions_billing_start_month` (a start on the 1st) is dropped;
@@ -3266,23 +3266,52 @@ and no Docker or deploy change.
   `BAD_BILLING_START`), so nothing changes for those.
 - **`20261229120100_billing_subscribe`** (its header gives the two `diff` commands that show
   what changed in the moved SQL):
+  - **Billed since the last run** (SS-5a.14, the review of #215, round 1): a run bills the
+    highest setting in force since the last run that wrote the institute's invoice.
+    `tenant_modules.bill_next_run` (boolean, default false): a module an owner's choice since then
+    made billable on its own (on, not the new package's own, every module it needs on) when it
+    was not before: switched on, a package's module kept beside another package or building
+    one's own, or a module that needs another made usable.
+    `tenant_subscriptions.bill_next_packages` (a JSON array, CHECK; `[]` none): each package an
+    ACTIVE subscriber left since then, as the
+    institute's copy (id, names, modules, bands), in the order left. Written only by
+    `billing_apply_subscription` (sets) and `generate_invoices` (clears): `jantrik_app` has no
+    UPDATE on either table, and only `jantrik_platform` may update the columns (pinned in
+    `schema-safety.test.ts`). A lapsed trial's choice clears both (none was ever in force).
+  - **`tenant_subscriptions.subscribed_at`** (timestamptz, NULL until the owner chooses; SF5):
+    when the owner last chose on `/billing`, set by `billing_apply_subscription` only (same
+    rights). A lapsed trial is billed only for a choice after its lapse (below). The three
+    columns are left out of `set_plan`'s audit snapshots (bookkeeping, not the plan).
   - **`set_plan(…, p_admin, p_actor, p_cause, p_user)`** (SS-5a.2): `platform_set_plan`'s body,
     moved into an invoker helper (as step 3 moved the billing SQL), EXECUTE for
     `jantrik_platform` only, owned by the migration's role. `platform_set_plan` keeps its
     signature, grants and session check and calls it as ADMIN; `billing_apply_subscription` calls
     it as SYSTEM with cause `BILLING_SUBSCRIBE` and the owner's id (the institute's own row names
     the owner as its actor, `via: 'system'`).
-  - **`generate_invoices(…, p_first boolean)`** (SS-5a.6 to SS-5a.8): one more argument; the
-    six-argument helper is dropped after its two callers are made again with `false`. With
-    `p_first` (SYSTEM only, no month or date) it issues each due first invoice: a self-serve
-    subscriber with a plan whose billing start is not after its own today, ACTIVE, or with an
-    open `TRIAL_LAPSED` exit (TRIAL or ARCHIVED), from the billing start to that month's end,
-    each line × days ÷ the month's days rounded half up (`amount` on each line), the total their
-    sum. Skips as the monthly run (`noPlan`, `notStarted`, `trial`, `suspended`, `exists`,
-    `voided`, `free`, `tooLarge`, `noPackage`) plus `old` (a start before the previous month:
-    it reaches back one month at most). Its run row (`INVOICES_GENERATE`, cause `FIRST_INVOICE`)
-    is written only when it issued one. A SYSTEM run of either kind skips a platform-made
-    institute (`platformMade`).
+  - **`generate_invoices(…, p_first boolean, p_tenant uuid)`** (SS-5a.6 to SS-5a.8): two more
+    arguments; the six-argument helper is dropped after its two callers are made again with
+    `false, NULL`. With `p_first` (SYSTEM only, no month or date) it issues each due first
+    invoice: a self-serve subscriber with a MONTHLY plan whose billing start is not after its own
+    today, ACTIVE, or a lapsed trial whose owner chose after the lapse (an open `TRIAL_LAPSED`
+    exit, TRIAL or ARCHIVED, and `subscribed_at` not before the exit; a plan a platform admin set
+    on it is `trial` or `suspended`), from the billing start to that month's end, each line × days
+    ÷ the month's days rounded half up (`amount` on each line), the total their sum. Skips as the
+    monthly run (`noPlan`, `notStarted`, `trial`, `suspended`, `exists`, `voided`, `free`,
+    `tooLarge`, `noPackage`) plus `old` (a start before the previous month: it reaches back one
+    month at most) and `yearly` (a yearly plan, an admin's deal, is billed in whole years from a
+    1st by the month's run). Its run row (`INVOICES_GENERATE`, cause `FIRST_INVOICE`) is written
+    only when it issued one. A SYSTEM run of either kind skips a platform-made institute
+    (`platformMade`). `p_tenant` (first invoices only, else `PLATFORM_BAD_ACTOR`): that institute
+    alone, for `billing_apply_subscription`; the void hold (`voided`) does not apply to it (the
+    owner's choice came after any void), the daily sweep keeps it.
+    - **What it bills** (SS-5a.14), in every run: the plan as it stands and each package held,
+      each worked out in full with the same students, the institute's own prices and minimum
+      (and by days for a first invoice); the dearest total is billed, the plan on a tie (the
+      audit row's `heldPackageId` names a held package billed). In each, a module is billed when
+      it is flagged, or on with every module it needs on or flagged (SS-2b.10). Writing the
+      institute's invoice clears all its flags and holds in the same transaction, under the
+      institute's lock; a skipped institute (`voided`, `suspended`, `free`, `exists`…) keeps
+      them.
   - **`platform_system_first_invoices()`** and **`platform_system_billing_offer()`**: no
     parameters, no session; definers owned by `jantrik_platform`, EXECUTE for
     `jantrik_platform_app` only, pinned, on `SYSTEM_PLATFORM` in `schema-safety.test.ts`.
@@ -3304,8 +3333,12 @@ p_offer_version text)`** (SS-5a.1 to SS-5a.5): the choice's writes, re-checked f
     (`BILLING_CHANGED`), the models and the package (`BILLING_BAD_CHOICE`; the list package held
     `FOR SHARE` while it is copied). Then the plan through `set_plan` (a first subscription copies
     the list's prices; an ACTIVE subscriber keeps its own; MONTHLY, due in 10 days on a first),
-    every module but CORE as chosen (each switch audited on both sides), and TRIAL → ACTIVE (not
-    for a lapsed trial). Returns `{status, billingStartsOn, modulesChanged, firstInvoiceDue}`. A
+    every module but CORE as chosen (each switch audited on both sides), the flags and the
+    package left held for the next run (SS-5a.14), `subscribed_at`, and TRIAL → ACTIVE (not for
+    a lapsed trial). A first subscription whose billing has started (a lapsed trial, a trial past
+    its end) gets its first invoice in the same transaction, through `generate_invoices` for
+    that institute alone (SYSTEM, cause `FIRST_INVOICE`; SF7). Returns
+    `{status, billingStartsOn, modulesChanged, firstInvoiceIssued}`. A
     definer owned by `jantrik_platform`, **EXECUTE for `jantrik_auth` only**: with 4b's
     `trial_module_platform_audit`, the second exact exception to "only `jantrik_platform_app`
     runs `jantrik_platform`'s functions" (`AUTH_RUN_PLATFORM_FUNCTIONS`), its only caller pinned.
@@ -3325,8 +3358,13 @@ p_offer_version text)`** (SS-5a.1 to SS-5a.5): the choice's writes, re-checked f
 - Tests: `billing-subscribe.test.ts` (the offer and both versions; from a trial, a trial past its
   end, a lapsed trial and an ACTIVE subscriber; the refusals; a lost update; READ COMMITTED; who
   may run what; the first invoice by days with the worked example, rounding, a start on the 1st,
-  the skips; the void-held list), `platform-billing.test.ts` (step 3's system-run tests on
-  self-serve institutes, `platformMade`, the helper's new argument), `schema-safety.test.ts`.
+  the skips, a yearly plan, the shared estimate held equal to it; a lapsed trial's own choice,
+  its void and re-choice; the void-held list; billed since the last run: the gap, on and off
+  within a month, a package left, a module kept beside a new package or building one's own, the
+  first invoice, the flags cleared only when written, a module that needs another),
+  `platform-billing.test.ts` (step 3's system-run tests on
+  self-serve institutes, `platformMade`, the helper's new arguments), `schema-safety.test.ts`
+  (who may update the new columns; the helper's callers).
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 

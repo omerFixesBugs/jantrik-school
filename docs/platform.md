@@ -484,10 +484,19 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     The monthly job (the 1st at 06:00 Dhaka, self-serve step 5a) calls it; the button keeps
     working. Since 5a a system run bills self-serve institutes only (`platformMade`).
 
+    Since 5a every run (the button too) bills the highest setting in force since the run that
+    last wrote the institute's invoice (SS-5a.14): a module a self-serve owner switched on since
+    then is billed even if it is off again, and a package the owner left since then is held and
+    the dearest of it and the plan is billed; writing the invoice clears both. A platform-made
+    institute has neither (only the owner's choice sets them), so it is billed as before.
+
   - **A first invoice** (self-serve step 5a, SS-5a.6): a self-serve subscriber's billing may start
     on any day; its first invoice covers that day to the month's end (`period_start` the billing
     start, `period_end` the month's last day), each line × days ÷ the month's days, rounded half
-    up, the total their sum. The platform's invoice list files it under its month.
+    up, the total their sum. The platform's invoice list files it under its month. A yearly plan
+    (an admin's deal) gets none: the month's run bills it in whole years from a 1st (`yearly`).
+    Voiding a lapsed trial's first invoice lets its owner choose again, and that choice issues
+    it anew; the daily sweep alone never re-issues a voided one.
 - **Payments** (`POST /platform/invoices/:id/payments`): cash, bKash or bank, with an optional
   reference and the date paid (not in the future). Never more than is left; the invoice is PAID
   once payments reach its total. Recorded by the signed-in admin, append-only.
@@ -723,7 +732,7 @@ and "Request a trial".
 ## Self-serve billing: subscribing and the monthly invoices (self-serve step 5a)
 
 Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built:
-subscribing and the monthly invoices (5a)" (SS-5a.1 to SS-5a.13). Tier C. Functions:
+subscribing and the monthly invoices (5a)" (SS-5a.1 to SS-5a.14). Tier C. Functions:
 [database.md](database.md) → "Subscribing and the first invoice (self-serve step 5a)". Only
 self-serve institutes (`tenants.origin = SELF_SERVE`). No payment here (5b: bKash, checked by
 hand), no price in code.
@@ -744,9 +753,16 @@ hand), no price in code.
   first invoice is paid (5b) and cannot choose again meanwhile; an ACTIVE subscriber's change
   keeps its own prices and its billing start. Answers 403 for staff and `BILLING_NOT_OWNER`, 409
   `BILLING_CHANGED` (either version moved: the page reloads) and `BILLING_CLOSED`, 400 for a bad
-  choice. After the commit the modules cache drops when a module was switched, and a first
-  invoice due at once is issued (`platform_system_first_invoices`; a failure is logged by its
-  name and the 09:00 run issues it).
+  choice. A first invoice due at once (a lapsed trial, a trial past its end) is issued by the
+  database in the same transaction, as the daily sweep issues it, and the answer says so
+  (`firstInvoiceIssued`); a lapsed trial is billed only for its owner's own choice, never for a
+  plan a platform admin set on it. After the commit the modules cache drops when a module was
+  switched.
+- **Billed since the last run** (SS-5a.14): a module an owner's choice makes billable on its own
+  (switched on, a package's module kept beside another package or when building one's own, or a
+  module that needs another made usable) is billed on the next invoice even if it is off before
+  then, and a package left is billed at the next run when it is the dearest; `/billing` says so
+  in one sentence.
 - **Read-only:** the request transaction's check lets a read-only owner through on a route marked
   `@AllowedWhenTrialLapsed()`, and only while the open exit is `TRIAL_LAPSED`. Only
   `PUT /billing/subscription` has it ([exit.md](exit.md) → Read-only).
@@ -760,7 +776,10 @@ hand), no price in code.
   their band prices and "Build your own" with each module's price per student (CORE on and
   locked), the month's total as the invoice works it out (`billingMonthly` in
   `@jantrik/shared`), then "Subscribe" or "Save changes" with a confirm that says when billing
-  starts and that removing a module gives no refund; then the plan and the invoices. The form
+  starts, the first invoice's own amount by days when it is issued at once (`billingFirstInvoice`
+  in `@jantrik/shared`, held equal to the SQL by a db test), and that removing a module gives no
+  refund; then the plan, the next invoice's date (today on the billing start's day until its
+  first invoice is there) and the invoices. The form
   loads only there. The trial banner's, `/plan`'s and the read-only strip's "Choose your plan"
   open it. The platform's audit page labels the causes "Owner chose the plan" and "First
   invoice".

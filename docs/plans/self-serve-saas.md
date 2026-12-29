@@ -1271,8 +1271,15 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     stays until that invoice is paid, which 5b lifts. Default, owner to confirm: **a lapsed trial
     may choose again only until its first invoice is issued** (then 409 `BILLING_CLOSED` while
     the exit is open, the state `waiting`): nobody subscribes repeatedly without paying, and the
-    choice is changed after the lift. Before it is issued (the invoice after the commit failed,
-    or the choice came to ৳0) the owner may choose again.
+    choice is changed after the lift. The invoice is issued with the choice itself, in its own
+    transaction (the review of #215, round 1, SF7). Before one is issued (the choice came to ৳0),
+    or once a platform admin voided it, the owner may choose again, and that choice issues it
+    (SF4, SS-5a.7).
+  - Default, owner to confirm: **a lapsed trial is billed only for its owner's own choice** (the
+    review of #215, round 1, SF5). `tenant_subscriptions.subscribed_at` records when the owner
+    last chose (only `billing_apply_subscription` writes it); the first invoices treat an open
+    `TRIAL_LAPSED` exit as a subscription only when that choice came after the lapse. A billing
+    start a platform admin set on a lapsed trial issues nothing (`trial` or `suspended`).
   - **An ACTIVE self-serve subscriber** (SS-14): adding a module takes effect at once and is billed
     from the next invoice; removing one takes effect at once, with no refund, its data kept;
     switching between a package and build your own the same. `billing_starts_on` stays.
@@ -1331,26 +1338,43 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
   in `SYSTEM_PLATFORM`; actor SYSTEM, cause `FIRST_INVOICE`. It runs `generate_invoices` with a new
   last argument, `p_first` (the old six-argument helper is dropped; its two callers are made again
   with `false`), so there is one billing path and one lock order:
-  - It issues every due first invoice: a self-serve subscriber with a plan whose `billing_starts_on`
-    is not after its own today, ACTIVE with a start that is not the 1st, or with an open
-    `TRIAL_LAPSED` exit (TRIAL or ARCHIVED). Skipped: `platformMade`, `noPlan`, `notStarted`,
-    `trial`, `suspended`, `old` (below), `exists`, `voided`, `free` (and, as the monthly run,
-    `tooLarge` and `noPackage`).
+  - It issues every due first invoice: a self-serve subscriber with a MONTHLY plan whose
+    `billing_starts_on` is not after its own today, ACTIVE (a start on the 1st too: SS-5a.6,
+    whichever of it and the monthly run comes first), or a lapsed trial whose owner chose after
+    the lapse (an open `TRIAL_LAPSED` exit, TRIAL or ARCHIVED; SS-5a.3). Skipped:
+    `platformMade`, `noPlan`, `yearly` (below), `notStarted`, `trial`, `suspended`, `old`
+    (below), `exists`, `voided`, `free` (and, as the monthly run, `tooLarge` and `noPackage`).
+  - Default, owner to confirm: **a yearly plan gets no first invoice** (`yearly`; the review of
+    #215, round 1). A yearly plan is a platform admin's deal (an owner chooses MONTHLY only), and
+    a first invoice is always MONTHLY: started on the 1st, the order of the runs that day would
+    decide between a monthly invoice for the month and the year from it. The month's run (or the
+    button) bills it in whole years from a 1st; a yearly plan an admin starts after the 1st is
+    billed from the next 1st, its part month not billed.
   - Default, owner to confirm: **it reaches back one month at most** (a billing start in the
     institute's current or previous month), so a run missed at a month's end is caught the next day
     and nothing older is ever billed by itself.
   - **Idempotent:** a live invoice overlapping the part month is `exists` (checked before the lock
     too, so a subscriber already billed is never locked again), and the live-invoice unique index
     `(tenant_id, period_start)` refuses a second.
-  - **Voided:** SS-3.3's clause word for word: a void over the part month holds the system off it
-    until an admin bills the institute again.
+  - **Voided:** SS-3.3's clause word for word: a void over the part month holds the daily sweep
+    off it until an admin bills the institute again. Default, owner to confirm (the review of
+    #215, round 1, SF4): **an owner's new choice issues it again.** Voiding a lapsed trial's first
+    invoice reopens its choice (`BILLING_CLOSED` looks at live invoices only), and the invoice
+    issued with that choice is not held by the void: the choice came after it and asks for the
+    invoice. Otherwise the institute would stay read-only with nothing to pay, since the button
+    issues no first invoice and the void-held list names the monthly run's only. (The other
+    option, listing first-invoice holds on the void-held list, would leave the owner waiting on
+    an admin.)
   - **Locks** as `generate_invoices` (each candidate's institute row, in the run's order, then a
     re-read), under READ COMMITTED only. Its run row (`INVOICES_GENERATE`, cause `FIRST_INVOICE`)
     is written only when it issued something: it runs daily.
   - **When:** in the 09:00 trial job, after the lapse, the moves and the reminders; a failure counts
-    and the job retries. And after a subscription commits whose billing has started (a lapsed trial,
-    or a trial past its end), the API runs it at once (afterCommit); a failure there is logged and
-    the next 09:00 run catches up.
+    and the job retries. And a subscription whose billing has started (a lapsed trial, or a trial
+    past its end) issues its own first invoice in its own transaction (the review of #215, round
+    1, SF7): `billing_apply_subscription` runs the same SQL for that institute alone
+    (`generate_invoices` with `p_tenant`), SYSTEM with cause `FIRST_INVOICE`, so the answer
+    (`firstInvoiceIssued`) and the page after it show the invoice. The 09:00 run stays the safety
+    net and finds it (`exists`).
 - **SS-5a.8 The monthly job (4c).** Default: queue `platform-billing` (`KEPT_QUEUES`: its one job
   names no institute), scheduler `monthly-invoices`, `0 6 1 * *` Asia/Dhaka, in `src/platform` as
   the trial job. It runs `platform_system_generate_invoices()` through `PlatformSystemService`; a
@@ -1395,7 +1419,10 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
   - `PUT /billing/subscription {packageId, modules, version, offerVersion}` (zod in shared): 403
     for staff and `BILLING_NOT_OWNER`; 409 `BILLING_CHANGED`, `BILLING_CLOSED`; 400 for a bad
     choice. After a commit that switched a module, the modules cache drops
-    (`invalidateModulesAfterCommit`); after one whose billing has started, the first invoices run.
+    (`invalidateModulesAfterCommit`). A first invoice due at once is issued by the database in the
+    same transaction (SS-5a.7), not after the commit.
+  - `nextInvoiceOn`: the billing start when it is ahead; today on the billing start's own day
+    until its first invoice (live or VOID) is there; else the next 1st.
   - **Read-only:** the request transaction's check lets a read-only owner through on a route marked
     `@AllowedWhenTrialLapsed()`, and only while the open exit is `TRIAL_LAPSED`
     (`auth_my_institute_exit`, read only in that case). Only `PUT /billing/subscription` has it.
@@ -1407,14 +1434,83 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
   your own" with each module's switch and price per student (CORE on and locked), the live total
   ("N active students × ৳… = ৳… a month", the minimum line when it applies; a shared function that
   bills as the monthly run does), pre-filled with the modules on now; "Subscribe" or "Save changes"
-  with a confirm that says when billing starts and that removing a module gives no refund; then the
-  plan, the next invoice's date and the invoices. No payment UI (5b). The banner's and `/plan`'s
-  "Choose your plan" open `/billing`. The form loads only on `/billing`, lazily.
+  with a confirm that says when billing starts, the first invoice's own amount by days when it is
+  issued at once (`billingFirstInvoice`, shared, held equal to the SQL by a db test), and that
+  removing a module gives no refund; then the plan, the next invoice's date and the invoices.
+  One sentence under the choice (SS-5a.14): "A package or module you switch on is billed on the
+  next invoice, even if you switch it off before then." No payment UI (5b). The banner's and
+  `/plan`'s "Choose your plan" open `/billing`. The form loads only on `/billing`, lazily.
 - **SS-5a.13 Deploy.** Default: `migrate` does not need the API stopped. The previous release
   calls `platform_set_plan` and `platform_generate_invoices` with the same arguments (made again
   in the same migration, after the helper's new signature), saves and bills as before, and never
-  calls the new functions or the system run. The widened CHECKs only allow more. No deploy.md
-  paragraph.
+  calls the new functions or the system run. The widened CHECKs only allow more. The three new
+  columns (SS-5a.14, SS-5a.3) have defaults, and the previous release never reads them. No
+  deploy.md paragraph.
+- **SS-5a.14 Billed since the last run** (the review of #215, round 1, MF1). Default, owner to
+  confirm: **each run bills the highest setting in force since the run that last wrote the
+  institute's invoice**, so an owner cannot switch a module or a dearer package off just before a
+  run and on again just after it, and pay less for ever. It keeps "no refund on removal", "the
+  first invoice is the only proration" (SS-13) and "additions billed from the next invoice"
+  (SS-14). `/billing` says: "A package or module you switch on is billed on the next invoice,
+  even if you switch it off before then."
+  - **Modules, one rule** (the review's two addenda): after each choice, every module **billable on
+    its own** after it that was not before it is flagged (`tenant_modules.bill_next_run`), and the
+    next run bills it even if it is off again by then. Billable on its own: on, not one of the
+    (new) package's own modules, and every module it needs on (SS-2b.10). That covers a module
+    switched on (beside a package, or building one's own); a package's module kept beside
+    another package, or kept when building one's own (on all along, never switched on); and a
+    module that needs another, made usable (ONLINE_PAYMENTS needs FEES, ADMISSION_CRM needs
+    ADMISSION: it, or a module it needs, switched on, in either order). Not flagged: a module on
+    at the last run and still billable (that run billed it in advance; switched off since, it is
+    not billed again); a package's own modules (they go with the package, below, so a package
+    tried and left is never billed as its modules per student); a module switched on while one
+    it needs stays off (not usable); the module it needs, for it (billed at the last run in
+    advance: flagging it would bill it twice). A plan saved unchanged flags nothing. A run bills
+    a module when it is flagged, or on with every module it needs on or flagged.
+  - **Packages:** the package an ACTIVE subscriber leaves (for build your own or another package)
+    is held as the institute's copy (names, modules, bands) in
+    `tenant_subscriptions.bill_next_packages`, every one left since the last run, in the order
+    left. The next run works out the plan as it stands and each held package, each in full, and
+    bills the dearest (the plan on a tie). **Dearer means the computed invoice total:** the same
+    active students, the institute's own module prices (a module outside the package per student,
+    flagged or on as above), the minimum for build your own, and by days for a first invoice. So
+    a dear package in force at the last run is billed at the next run after a move to a cheaper
+    one, and the run after bills the cheaper. A move to a dearer package needs no hold (the
+    dearer one is the plan); the package left is held anyway, and the run bills whichever is
+    dearer then. **Never both:** one setting is billed, whole. A package's modules kept when
+    building one's own and dropped before the run are flagged and billed per student in the
+    plan's setting; the held package covers them in its own (no line for them there). Whichever
+    total is dearer wins: building one's own with them was in force, so when it costs more than
+    the package it is what is billed, and the package is not billed beside it.
+  - **Clearing:** writing the institute's invoice (a month's run, the button, or a first invoice)
+    clears all its flags and holds, in the same transaction, under the institute's lock taken
+    before the read. All of them, not only those that made a line: a flagged module that made
+    none (priced 0, inside the package billed, or in a setting that lost) was settled by that
+    invoice just the same, and kept it would bill the next month again. A skipped institute
+    (`voided`, `suspended`, `free`, `exists`…) keeps them for the run that bills it.
+  - **The first invoice** treats flags and holds as a month's run does, and clears them: what an
+    owner switched on or left between subscribing and the billing start (a trial's free days) is
+    on that first invoice, as the page says, and nothing is billed twice across it and the next
+    monthly run. A lapsed trial's choice clears both (read-only: none was ever in force).
+  - **A platform-made institute** has neither (only the owner's choice sets them), so the button
+    bills it as before.
+  - **The fairer alternative** the owner may prefer: bill a module or package switched on since
+    the last run for the days it was on, as a catch-up line by days on the next invoice (a new
+    proration, beside the first invoice's), instead of a whole month. Not built.
+  - **A milder package rule** the owner may prefer: hold the packages chosen since the last run
+    instead of the one left. An honest downgrade is then billed the cheaper package from the next
+    run (not one more month of the dear one), at the cost of one month's gap for an owner who
+    leaves the package in force just before a run and returns just after it (as for a module:
+    "additions billed from the next invoice"). The review asked for the package left; built so.
+- **Open for 5b** (the review of #215, round 1, SF3; not built in 5a):
+  - **A lapsed trial that pays after the 1st: that month is never billed.** The monthly run skips
+    it while it is ARCHIVED (`suspended`), the first-invoice sweep then finds its first invoice
+    (`exists`), and later `old`. Example: it subscribes on 31 Jan (a one-day invoice) and is
+    lifted on 5 Feb: February is free. A possible fix in 5b: the lift moves `billing_starts_on`
+    to the lift day when that day falls in a later month, so the sweep bills the rest of it by
+    days.
+  - **The deletion is not held.** Subscribing does not postpone the `TRIAL_LAPSED` exit's deletion
+    date (`delete_after`). A possible fix in 5b: an open first invoice holds the deletion.
 
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 
