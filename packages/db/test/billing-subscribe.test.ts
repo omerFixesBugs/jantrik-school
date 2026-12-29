@@ -201,6 +201,29 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     const [row] = await tx.$queryRaw<{ v: Run }[]>`SELECT platform_system_generate_invoices() AS v`;
     return row!.v;
   };
+  /** The platform admin's button for `month` (its 1st): the same SQL as the system's runs. */
+  const buttonIn = async (tx: TenantTx, month: string) => {
+    await asPlatform(tx);
+    const [row] = await tx.$queryRaw<{ v: Run }[]>`
+      SELECT platform_generate_invoices(${month}::date, NULL, '127.0.0.1') AS v`;
+    return row!.v;
+  };
+  /** The modules flagged to be billed at the next run (SS-5a.14), as stored. */
+  const flagsIn = async (tx: TenantTx, tenantId: string) => {
+    await asOwnerRole(tx, tenantId);
+    const rows = await tx.$queryRaw<{ module_key: string }[]>`
+      SELECT module_key::text FROM tenant_modules
+      WHERE tenant_id = ${tenantId}::uuid AND bill_next_run ORDER BY module_key`;
+    return rows.map((r) => r.module_key);
+  };
+  /** The packages held for the next run (SS-5a.14), their English names in order. */
+  const holdsIn = async (tx: TenantTx, tenantId: string) => {
+    await asOwnerRole(tx, tenantId);
+    const [row] = await tx.$queryRaw<{ v: { nameEn: string }[] }[]>`
+      SELECT bill_next_packages AS v FROM tenant_subscriptions
+      WHERE tenant_id = ${tenantId}::uuid`;
+    return row!.v.map((p) => p.nameEn);
+  };
   /** The platform's plan form, for a plan the test sets itself. */
   const planIn = async (
     tx: TenantTx,
@@ -1166,5 +1189,214 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       slug: expect.any(String),
     });
     expect(seen.noSession).toMatch(/platform session required/);
+  });
+
+  // ─────────────────────────── Billed since the last run (SS-5a.14) ───────────────────────────
+  // The review of #215, round 1 (MF1): a run bills the highest setting in force since the last
+  // run. A module an owner switched on since then is billed even if it is off again, and so is a
+  // package chosen since then; the run that writes the institute's invoice clears both.
+
+  /** An institute's invoices as [period start, the module of each line (PACKAGE: its price)]. */
+  const shapeOf = (invoices: Awaited<ReturnType<typeof invoicesIn>>) =>
+    invoices.map((i) => [
+      i.period_start,
+      i.lines.map((l) => (l.kind === 'PACKAGE' ? `PACKAGE ${l.unit_paisa}` : l.module_key)),
+    ]);
+
+  it('the gap: a module switched off before the run and on again after it is billed at the next run', async () => {
+    const t = await school({ status: 'ACTIVE', modules: ['FEES'], students: 10 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const next = plus(monthEnd(today), 1);
+      await selfServeIn(tx, t.id);
+      await planIn(tx, t.id, {
+        prices: { CORE: 1000, FEES: 5000 },
+        billingStartsOn: monthStart(today),
+      });
+      await listIn(tx, { prices: { CORE: 1000 } });
+      await subscribeIn(tx, t, { modules: [] }); // off just before the run (05:59 on the 1st)
+      await monthRunIn(tx); // the run (06:00)
+      await subscribeIn(tx, t, { modules: ['FEES'] }); // on again just after it (06:01)
+      const flagged = await flagsIn(tx, t.id);
+      await subscribeIn(tx, t, { modules: [] }); // off again just before the next run
+      await buttonIn(tx, next); // the next run (the button for next month: the same SQL)
+      return {
+        today,
+        next,
+        flagged,
+        invoices: await invoicesIn(tx, t.id),
+        after: await flagsIn(tx, t.id),
+      };
+    });
+    expect(shapeOf(seen.invoices)).toEqual([
+      [monthStart(seen.today), ['CORE']],
+      [seen.next, ['CORE', 'FEES']],
+    ]);
+    expect(seen.invoices[1]!.total_paisa).toBe(10 * 1000 + 10 * 5000);
+    expect(seen.flagged).toEqual(['FEES']);
+    expect(seen.after).toEqual([]);
+  });
+
+  it('on after one run and off before the next: billed at the next run, once', async () => {
+    const t = await school({ status: 'ACTIVE', students: 10 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const previous = plus(monthStart(today), -1);
+      const startsOn = plus(monthEnd(previous), -9);
+      const next = plus(monthEnd(today), 1);
+      await selfServeIn(tx, t.id);
+      await planIn(tx, t.id, { prices: { CORE: 1000, FEES: 5000 }, billingStartsOn: startsOn });
+      await listIn(tx, { prices: { CORE: 1000 } });
+      await firstInvoicesIn(tx); // run 1: the first invoice, last month's last 10 days
+      await subscribeIn(tx, t, { modules: ['FEES'] }); // on (the 2nd, say)
+      await subscribeIn(tx, t, { modules: [] }); // off (the 30th)
+      await monthRunIn(tx); // run 2
+      await buttonIn(tx, next); // run 3
+      return { today, startsOn, next, invoices: await invoicesIn(tx, t.id) };
+    });
+    expect(shapeOf(seen.invoices)).toEqual([
+      [seen.startsOn, ['CORE']],
+      [monthStart(seen.today), ['CORE', 'FEES']],
+      [seen.next, ['CORE']],
+    ]);
+  });
+
+  it('a package chosen since the last run and left before the next is billed at it, the dearest; the run after bills the cheaper', async () => {
+    const mover = await school({ status: 'ACTIVE', students: 10 });
+    const downgrader = await school({ status: 'ACTIVE', students: 10 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const previous = plus(monthStart(today), -1);
+      const startsOn = plus(monthEnd(previous), -9);
+      const next = plus(monthEnd(today), 1);
+      await listIn(tx, { prices: { CORE: 1000 } });
+      const cheap = await packageIn(tx, {
+        modules: ['FEES'],
+        bands: [{ upToStudents: null, pricePaisa: 30_000 }],
+      });
+      const dear = await packageIn(tx, {
+        modules: ['FEES', 'EXAMS'],
+        bands: [{ upToStudents: null, pricePaisa: 90_000 }],
+      });
+      for (const [t, first] of [
+        [mover, cheap],
+        [downgrader, dear],
+      ] as const) {
+        await selfServeIn(tx, t.id);
+        await planIn(tx, t.id, { prices: { CORE: 1000 }, billingStartsOn: startsOn });
+        await subscribeIn(tx, t, { packageId: first.id, modules: [] });
+      }
+      await firstInvoicesIn(tx); // run 1: the first invoices, each on its package
+      // The mover: the dear package just after the run, back to the cheap one before the next.
+      await subscribeIn(tx, mover, { packageId: dear.id, modules: [] });
+      await subscribeIn(tx, mover, { packageId: cheap.id, modules: [] });
+      const held = await holdsIn(tx, mover.id);
+      // The downgrader: on the dear package at the run (billed by it), then the cheap one.
+      await subscribeIn(tx, downgrader, { packageId: cheap.id, modules: [] });
+      await monthRunIn(tx); // run 2
+      await buttonIn(tx, next); // run 3
+      return {
+        today,
+        startsOn,
+        next,
+        cheap,
+        dear,
+        held,
+        mover: await invoicesIn(tx, mover.id),
+        downgrader: await invoicesIn(tx, downgrader.id),
+        heldAfter: await holdsIn(tx, mover.id),
+      };
+    });
+    expect(seen.held).toEqual([seen.dear.nameEn, seen.cheap.nameEn]);
+    expect(shapeOf(seen.mover)).toEqual([
+      [seen.startsOn, ['PACKAGE 30000']],
+      [monthStart(seen.today), ['PACKAGE 90000']],
+      [seen.next, ['PACKAGE 30000']],
+    ]);
+    expect(seen.mover.slice(1).map((i) => i.total_paisa)).toEqual([90_000, 30_000]);
+    // Moving to a cheaper package bills the cheaper one from the next run: the dear one was in
+    // force at the last run, which billed it (as a module on then and switched off since).
+    expect(shapeOf(seen.downgrader)).toEqual([
+      [seen.startsOn, ['PACKAGE 90000']],
+      [monthStart(seen.today), ['PACKAGE 30000']],
+      [seen.next, ['PACKAGE 30000']],
+    ]);
+    expect(seen.heldAfter).toEqual([]);
+  });
+
+  it('the first invoice bills a module on since the subscription and clears it: never billed twice across it and the next run', async () => {
+    const t = await school({ students: 10 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const next = plus(monthEnd(today), 1);
+      const prices = { CORE: 1000, FEES: 5000, LIBRARY: 2000 };
+      await selfServeIn(tx, t.id, plus(today, 5)); // in its trial: billing starts after it
+      await listIn(tx, { prices });
+      await subscribeIn(tx, t, { modules: ['FEES', 'LIBRARY'] });
+      await subscribeIn(tx, t, { modules: ['LIBRARY'] }); // FEES off before billing starts
+      // The day billing starts (an admin moving the start to today stands for it).
+      await planIn(tx, t.id, { prices, billingStartsOn: today });
+      await firstInvoicesIn(tx); // the first invoice: FEES too, on since the subscription
+      const flagged = await flagsIn(tx, t.id);
+      await subscribeIn(tx, t, { modules: [] }); // LIBRARY off after it
+      await buttonIn(tx, next); // the next run: neither, both off and billed already
+      return { today, next, flagged, invoices: await invoicesIn(tx, t.id) };
+    });
+    expect(shapeOf(seen.invoices)).toEqual([
+      [seen.today, ['CORE', 'FEES', 'LIBRARY']],
+      [seen.next, ['CORE']],
+    ]);
+    expect(seen.flagged).toEqual([]);
+  });
+
+  it('the flags are cleared only for an institute whose invoice was written, not one skipped as voided, suspended or ৳0', async () => {
+    const billed = await school({ status: 'ACTIVE', students: 1 });
+    const voided = await school({ status: 'ACTIVE', students: 1 });
+    const suspended = await school({ status: 'ACTIVE', students: 1 });
+    const free = await school({ status: 'ACTIVE' });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const prices = { CORE: 1000, FEES: 500 };
+      await listIn(tx, { prices: { CORE: 1000 } });
+      // `voided`: its first invoice issued, then voided by an admin.
+      await selfServeIn(tx, voided.id);
+      await planIn(tx, voided.id, { prices, billingStartsOn: today });
+      await firstInvoicesIn(tx);
+      const [issued] = await invoicesIn(tx, voided.id);
+      await asPlatform(tx);
+      await tx.$executeRaw`SELECT platform_void_invoice(${issued!.id}::uuid, 'issued by mistake', NULL)`;
+      // The others: billing from tomorrow, so nothing is issued while their flags are set.
+      for (const t of [billed, suspended, free]) {
+        await selfServeIn(tx, t.id);
+        await planIn(tx, t.id, { prices, billingStartsOn: plus(today, 1) });
+      }
+      for (const t of [billed, voided, suspended, free]) {
+        await subscribeIn(tx, t, { modules: ['FEES'] });
+        await subscribeIn(tx, t, { modules: [] });
+      }
+      // Then billing starts today for them (an admin's move stands for tomorrow coming).
+      for (const t of [billed, suspended, free]) {
+        await planIn(tx, t.id, { prices, billingStartsOn: today });
+      }
+      await asPlatform(tx);
+      await tx.$queryRaw`SELECT platform_set_institute_status(${suspended.id}::uuid, 'SUSPEND',
+        'a test suspension', NULL)`;
+      const run = await firstInvoicesIn(tx);
+      const flags: Record<string, string[]> = {};
+      for (const [name, t] of Object.entries({ billed, voided, suspended, free })) {
+        flags[name] = await flagsIn(tx, t.id);
+      }
+      return { run, flags, billed: await invoicesIn(tx, billed.id) };
+    });
+    for (const reason of ['voided', 'suspended', 'free']) {
+      expect(seen.run.skipped[reason], reason).toBeGreaterThanOrEqual(1);
+    }
+    expect(shapeOf(seen.billed).map(([, lines]) => lines)).toEqual([['CORE', 'FEES']]);
+    expect(seen.flags).toEqual({
+      billed: [],
+      voided: ['FEES'],
+      suspended: ['FEES'],
+      free: ['FEES'],
+    });
   });
 });
