@@ -512,6 +512,7 @@ export const GENERATE_SKIP_REASONS = [
   'voided',
   'platformMade',
   'old',
+  'yearly',
 ] as const;
 export type GenerateSkipReason = (typeof GENERATE_SKIP_REASONS)[number];
 
@@ -523,7 +524,8 @@ export interface PlatformGenerateResult {
    * noPackage (PACKAGE pricing without a band to bill by), voided (the system run only: a month
    * an admin voided, with no live invoice; only the admin's button bills it again, SS-3.3),
    * platformMade (the system's runs only: a platform-made institute is the button's, SS-5a.8), old
-   * (the first invoices only: a billing start before last month, SS-5a.7).
+   * (the first invoices only: a billing start before last month, SS-5a.7), yearly (the first
+   * invoices only: a yearly plan is billed in whole years from a 1st by the month's run).
    */
   skipped: Partial<Record<GenerateSkipReason, number>>;
 }

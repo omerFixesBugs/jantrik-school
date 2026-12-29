@@ -290,13 +290,14 @@ RESET ROLE;
 --     one is skipped as `platformMade` (unlocked), and a platform admin bills it with the button
 --     (SS-15). The button (ADMIN) bills every institute, as before.
 --   * `p_first` (SS-5a.6, SS-5a.7; SYSTEM only, with no month and no issue date): the first
---     invoices. A self-serve subscriber with a plan whose billing_starts_on is not after its own
---     today and not before the 1st of the month before it (else `notStarted`, `old`): an ACTIVE
---     one, or a lapsed trial that subscribed (an open TRIAL_LAPSED exit; ARCHIVED, or TRIAL until
---     the move; its owner chose after the lapse: subscribed_at, SF5), gets one invoice from its billing start to the end of that month, issued today:
---     cycle MONTHLY, one month on each line, and each line (the MINIMUM line too) × the days ÷ the
---     month's days, rounded to the paisa (round() of a positive numeric: half up); the total is the
---     sum. The lines are worked out as a month's run works them out (the active students counted
+--     invoices. A self-serve subscriber with a MONTHLY plan (else `yearly`: billed in whole years
+--     by the month's run, from a 1st) whose billing_starts_on is not after its own today and not
+--     before the 1st of the month before it (else `notStarted`, `old`): an ACTIVE one, or a lapsed
+--     trial that subscribed (an open TRIAL_LAPSED exit; ARCHIVED, or TRIAL until the move; its
+--     owner chose after the lapse: subscribed_at, SF5), gets one invoice from its billing start to
+--     the end of that month, issued today: cycle MONTHLY, one month on each line, and each line
+--     (the MINIMUM line too) × the days ÷ the month's days, rounded to the paisa (round() of a
+--     positive numeric: half up); the total is the sum. The lines are worked out as a month's run works them out (the active students counted
 --     now). `exists` (a live invoice over those days; looked for before the lock too) and `voided`
 --     (SS-3.3, word for word) hold as for a month's run; so does `free`: no ৳0 invoice. The run's
 --     audit row (cause FIRST_INVOICE) is written only when it issued one (it runs daily).
@@ -415,6 +416,10 @@ BEGIN
       -- before the subscription; whichever comes second finds the first's invoice).
       WHEN p_first THEN CASE
         WHEN r.plan_name IS NULL THEN 'noPlan'
+        -- A yearly plan (a platform admin's deal: the owner chooses MONTHLY only) is billed in
+        -- whole years from a 1st by the month's run or the button, never by a month's first
+        -- invoice (the review of #215, round 1): else the order of the runs on the 1st decides.
+        WHEN r.cycle <> 'MONTHLY' THEN 'yearly'
         WHEN r.billing_starts_on IS NULL OR r.billing_starts_on > r.today THEN 'notStarted'
         WHEN r.billing_starts_on < (date_trunc('month', r.today) - interval '1 month')::date
           THEN 'old'
@@ -466,6 +471,7 @@ BEGIN
         WHEN p_actor = 'SYSTEM' AND c.origin IS DISTINCT FROM 'SELF_SERVE' THEN 'platformMade'
         WHEN p_first THEN CASE
           WHEN c.plan_name IS NULL THEN 'noPlan'
+          WHEN c.cycle <> 'MONTHLY' THEN 'yearly'
           WHEN c.billing_starts_on IS NULL OR c.billing_starts_on > c.today THEN 'notStarted'
           WHEN c.billing_starts_on < (date_trunc('month', c.today) - interval '1 month')::date
             THEN 'old'
