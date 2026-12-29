@@ -302,7 +302,7 @@ RESET ROLE;
 --     audit row (cause FIRST_INVOICE) is written only when it issued one (it runs daily).
 --   * `p_tenant` (the review of #215, round 1, SF7; first invoices only): one institute's first
 --     invoice, by the same SQL, in the owner's own choice (billing_apply_subscription); NULL:
---     every institute (the daily sweep).
+--     every institute (the daily sweep). A void does not hold it (SF4): the choice came after it.
 -- Run only inside platform_generate_invoices, platform_system_generate_invoices,
 -- platform_system_first_invoices and billing_apply_subscription (pinned in
 -- schema-safety.test.ts).
@@ -491,8 +491,11 @@ BEGIN
         -- created_at (both now()), and names the institute, so the audit log's
         -- (target_tenant_id, created_at) index finds it. An ADMIN row with another created_at,
         -- such as one an admin's session writes through platform_audit naming a system-issued
-        -- invoice, does not count (review round 3).
-        WHEN p_actor = 'SYSTEM'
+        -- invoice, does not count (review round 3). Not for an owner's own choice (p_tenant; the
+        -- review of #215, round 1, SF4): made now, it came after every void there is, and asks
+        -- for the invoice again (a lapsed trial whose first invoice an admin voided may choose
+        -- again, and stays read-only until it is issued); the daily sweep still holds.
+        WHEN p_actor = 'SYSTEM' AND p_tenant IS NULL
              AND EXISTS (SELECT 1 FROM public.platform_invoices i
                          WHERE i.tenant_id = c.id AND i.status = 'VOID'
                            AND i.period_start <= v_end AND i.period_end >= v_start
