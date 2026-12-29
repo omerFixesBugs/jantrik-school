@@ -185,33 +185,70 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     const [row] = await tx.$queryRaw<{ v: string }[]>`SELECT billing_version() AS v`;
     return row!.v;
   };
-  /** An owner's choice, with the versions the page would have shown unless given. */
+  /**
+   * An owner's choice, with the versions the page would have shown unless given. Another test
+   * file may change the list meanwhile (CI runs the files at once: a package created or put on
+   * sale moves the offer's version), so a choice whose offer version the test did not give is
+   * tried again on BILLING_CHANGED, as the page reloads; a test that gives it tests the refusal.
+   */
   const subscribeIn = async (tx: TenantTx, t: School, c: Choice, userId = t.ownerId) => {
-    const version = c.version === undefined ? await versionIn(tx, t.id) : c.version;
-    const offerVersion =
-      c.offerVersion === undefined ? (await offerIn(tx)).version : c.offerVersion;
-    await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
-    await setSignedContext(tx, { tenantId: t.id, userId });
-    const [row] = await tx.$queryRaw<{ v: Subscribed }[]>`
-      SELECT billing_subscribe(${c.packageId ?? null}::text, ${c.modules}::text[], ${version},
-                               ${offerVersion}) AS v`;
-    return row!.v;
+    for (let tries = 1; ; tries++) {
+      const version = c.version === undefined ? await versionIn(tx, t.id) : c.version;
+      const offerVersion =
+        c.offerVersion === undefined ? (await offerIn(tx)).version : c.offerVersion;
+      await tx.$executeRaw`SAVEPOINT subscribe`;
+      try {
+        await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
+        await setSignedContext(tx, { tenantId: t.id, userId });
+        const [row] = await tx.$queryRaw<{ v: Subscribed }[]>`
+          SELECT billing_subscribe(${c.packageId ?? null}::text, ${c.modules}::text[],
+                                   ${version}, ${offerVersion}) AS v`;
+        await tx.$executeRaw`RELEASE SAVEPOINT subscribe`;
+        return row!.v;
+      } catch (error) {
+        await tx.$executeRaw`ROLLBACK TO SAVEPOINT subscribe`;
+        const moved = /BILLING_CHANGED/.test((error as Error).message);
+        if (!moved || c.offerVersion !== undefined || tries >= 5) throw error;
+      }
+    }
+  };
+  /**
+   * Before a run: every institute a system run may lock (self-serve, with a plan), locked in the
+   * runs' order. A run locks institutes in one order, so two runs never deadlock; but a test
+   * runs two or three in one transaction, and a later one may want an institute another file's
+   * run holds while that run waits for one the test's first run took (CI runs the files at
+   * once). Taken in order, before any run, they are all held already.
+   */
+  const lockRunsIn = async (tx: TenantTx) => {
+    await tx.$executeRaw`SET LOCAL ROLE NONE`;
+    await tx.$queryRaw`
+      SELECT t.id::text FROM tenants t JOIN tenant_subscriptions s ON s.tenant_id = t.id
+      WHERE t.origin = 'SELF_SERVE' AND s.plan_name IS NOT NULL
+      ORDER BY t.created_at, t.id FOR NO KEY UPDATE OF t`;
   };
   const firstInvoicesIn = async (tx: TenantTx) => {
+    await lockRunsIn(tx);
     await asSystem(tx);
     const [row] = await tx.$queryRaw<{ v: Run }[]>`SELECT platform_system_first_invoices() AS v`;
     return row!.v;
   };
   const monthRunIn = async (tx: TenantTx) => {
+    await lockRunsIn(tx);
     await asSystem(tx);
     const [row] = await tx.$queryRaw<{ v: Run }[]>`SELECT platform_system_generate_invoices() AS v`;
     return row!.v;
   };
-  /** The platform admin's button for `month` (its 1st): the same SQL as the system's runs. */
-  const buttonIn = async (tx: TenantTx, month: string) => {
-    await asPlatform(tx);
+  /**
+   * The next month's run (its 1st), as the system's monthly run bills it then: the same SQL, as
+   * SYSTEM, so it bills self-serve institutes only and locks no other file's platform-made one
+   * (the admin's button would lock every institute with a plan).
+   */
+  const nextRunIn = async (tx: TenantTx, month: string) => {
+    await lockRunsIn(tx);
+    await asSystem(tx);
     const [row] = await tx.$queryRaw<{ v: Run }[]>`
-      SELECT platform_generate_invoices(${month}::date, NULL, '127.0.0.1') AS v`;
+      SELECT generate_invoices(${month}::date, NULL, NULL, NULL, 'SYSTEM', 'MONTHLY_INVOICES',
+                               false, NULL) AS v`;
     return row!.v;
   };
   /** The modules flagged to be billed at the next run (SS-5a.14), as stored. */
@@ -769,9 +806,11 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(seen.afterSweep).toEqual(['VOID']);
     expect(seen.again.firstInvoiceIssued).toBe(true);
     const days = Number(monthEnd(seen.today).slice(8)) - Number(seen.today.slice(8)) + 1;
-    expect(seen.invoices.map((i) => [i.status, i.total_paisa])).toEqual([
-      ['VOID', expect.any(Number)],
+    // Both from this transaction: the same period start and created_at, so in no set order.
+    const byStatus = seen.invoices.map((i) => [i.status, i.total_paisa] as const).sort();
+    expect(byStatus).toEqual([
       ['ISSUED', Math.round((2000 * days) / daysOf(seen.today))],
+      ['VOID', expect.any(Number)],
     ]);
     expect(seen.swept.created).toBe(0);
   });
@@ -1477,7 +1516,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       await subscribeIn(tx, t, { modules: ['FEES'] }); // on again just after it (06:01)
       const flagged = await flagsIn(tx, t.id);
       await subscribeIn(tx, t, { modules: [] }); // off again just before the next run
-      await buttonIn(tx, next); // the next run (the button for next month: the same SQL)
+      await nextRunIn(tx, next); // the next run (next month's)
       return {
         today,
         next,
@@ -1509,7 +1548,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       await subscribeIn(tx, t, { modules: ['FEES'] }); // on (the 2nd, say)
       await subscribeIn(tx, t, { modules: [] }); // off (the 30th)
       await monthRunIn(tx); // run 2
-      await buttonIn(tx, next); // run 3
+      await nextRunIn(tx, next); // run 3
       return { today, startsOn, next, invoices: await invoicesIn(tx, t.id) };
     });
     expect(shapeOf(seen.invoices)).toEqual([
@@ -1559,7 +1598,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       await subscribeIn(tx, tourist, { modules: [] });
       const flags = [await flagsIn(tx, mover.id), await flagsIn(tx, tourist.id)];
       await monthRunIn(tx); // run 2
-      await buttonIn(tx, next); // run 3
+      await nextRunIn(tx, next); // run 3
       return {
         today,
         startsOn,
@@ -1637,7 +1676,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       const ownFlags = await flagsIn(tx, own.id);
       await subscribeIn(tx, own, { modules: [] });
       await monthRunIn(tx); // run 2
-      await buttonIn(tx, next); // run 3
+      await nextRunIn(tx, next); // run 3
       return {
         today,
         startsOn,
@@ -1684,7 +1723,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       await firstInvoicesIn(tx); // the first invoice: FEES too, on since the subscription
       const flagged = await flagsIn(tx, t.id);
       await subscribeIn(tx, t, { modules: [] }); // LIBRARY off after it
-      await buttonIn(tx, next); // the next run: neither, both off and billed already
+      await nextRunIn(tx, next); // the next run: neither, both off and billed already
       return { today, next, flagged, invoices: await invoicesIn(tx, t.id) };
     });
     expect(shapeOf(seen.invoices)).toEqual([
