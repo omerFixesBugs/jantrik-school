@@ -1107,6 +1107,27 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     }
   });
 
+  // The review of #215, round 2 (N2): the recorder locks the institute, then reads the latest row;
+  // at another level its snapshot could miss a row committed meanwhile.
+  it('the setting history is recorded under READ COMMITTED only: an admin’s change at another level is refused (the review of #215, round 2, N2)', async () => {
+    const t = await school();
+    for (const level of ['RepeatableRead', 'Serializable'] as const) {
+      await expect(
+        owner.$transaction(
+          async (tx) => {
+            await selfServeIn(tx as unknown as TenantTx, t.id);
+            await planIn(tx as unknown as TenantTx, t.id, {
+              prices: { CORE: 1000 },
+              billingStartsOn: null,
+            });
+          },
+          { isolationLevel: level },
+        ),
+        level,
+      ).rejects.toThrow(/BILLING_READ_COMMITTED/);
+    }
+  });
+
   it('the app login runs billing_subscribe and billing_version only; it has no UPDATE on the plan, modules or institute', async () => {
     const made = await school();
     // Through the app login, in the owner's context: the chain runs (the helper refuses a
