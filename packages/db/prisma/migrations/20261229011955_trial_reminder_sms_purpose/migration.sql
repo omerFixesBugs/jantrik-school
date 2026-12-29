@@ -1,0 +1,11 @@
+-- Trial reminders (self-serve step 4b, docs/plans/self-serve-saas.md → "Part 3 as built: reminders
+-- and switching modules (4b)", SS-4b.2; Tier C). The enum value alone: a new enum value cannot be
+-- used in the transaction that adds it, so the claim table and the functions
+-- (20261229012116_trial_reminders_and_modules) come after.
+--
+-- platform_sms_purpose TRIAL_REMINDER: the SMS 7, 3 and 1 days before a self-serve trial ends and
+-- on its last day, to the institute's owners. Jantrik's own like login codes (OTP): logged in
+-- platform_sms_logs by the SMS worker (jantrik_app may only INSERT there), never in the
+-- institute's sms_logs, and not counted against its sms_daily_cap.
+-- AlterEnum
+ALTER TYPE "platform_sms_purpose" ADD VALUE 'TRIAL_REMINDER';
