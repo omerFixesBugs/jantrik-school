@@ -54,9 +54,7 @@ describe('PlatformInvoicesProcessor', () => {
 
   it('a failed run fails the job for its retry, by the error’s name only', async () => {
     const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    const { processor } = jobWith(() =>
-      Promise.reject(new Error('duplicate key 0190a000 Shapla')),
-    );
+    const { processor } = jobWith(() => Promise.reject(new Error('duplicate key 0190a000 Shapla')));
     await expect(processor.process({ name: MONTHLY_INVOICES_JOB } as Job)).rejects.toThrow(
       'Monthly invoices: the run failed (Error); retrying',
     );
