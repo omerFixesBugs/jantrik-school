@@ -1601,6 +1601,74 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(seen.heldAfter).toEqual([]);
   });
 
+  it('a module that becomes billable on its own without being switched on (kept beside a new package, or kept building one’s own) is billed at the next run; an unchanged save flags nothing', async () => {
+    const beside = await school({ status: 'ACTIVE', students: 10 });
+    const own = await school({ status: 'ACTIVE', students: 10 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const previous = plus(monthStart(today), -1);
+      const startsOn = plus(monthEnd(previous), -9);
+      const next = plus(monthEnd(today), 1);
+      await listIn(tx, { prices: { CORE: 1000 } });
+      // A: FEES in it (৳300); B: dearer (৳600), FEES not in it. FEES is ৳50 a student beside.
+      const a = await packageIn(tx, {
+        modules: ['FEES'],
+        bands: [{ upToStudents: null, pricePaisa: 30_000 }],
+      });
+      const b = await packageIn(tx, {
+        modules: ['EXAMS'],
+        bands: [{ upToStudents: null, pricePaisa: 60_000 }],
+      });
+      for (const t of [beside, own]) {
+        await selfServeIn(tx, t.id);
+        await planIn(tx, t.id, { prices: { CORE: 1000, FEES: 5000 }, billingStartsOn: startsOn });
+        await subscribeIn(tx, t, { packageId: a.id, modules: [] });
+      }
+      await firstInvoicesIn(tx); // run 1: on A
+      // Saved as it is: nothing flagged.
+      await subscribeIn(tx, beside, { packageId: a.id, modules: [] });
+      const unchanged = await flagsIn(tx, beside.id);
+      // A → B with FEES kept beside it (on all along: never switched on), then B without it.
+      await subscribeIn(tx, beside, { packageId: b.id, modules: ['FEES'] });
+      const besideFlags = await flagsIn(tx, beside.id);
+      await subscribeIn(tx, beside, { packageId: b.id, modules: [] });
+      // A → build your own keeping FEES, then FEES dropped.
+      await subscribeIn(tx, own, { modules: ['FEES'] });
+      const ownFlags = await flagsIn(tx, own.id);
+      await subscribeIn(tx, own, { modules: [] });
+      await monthRunIn(tx); // run 2
+      await buttonIn(tx, next); // run 3
+      return {
+        today,
+        startsOn,
+        next,
+        unchanged,
+        besideFlags,
+        ownFlags,
+        beside: await invoicesIn(tx, beside.id),
+        own: await invoicesIn(tx, own.id),
+      };
+    });
+    expect(seen.unchanged).toEqual([]);
+    expect(seen.besideFlags).toEqual(['FEES']);
+    expect(seen.ownFlags).toEqual(['FEES']);
+    // B (৳600) and FEES beside it (10 × ৳50) beat A held (৳300, FEES in it).
+    expect(shapeOf(seen.beside)).toEqual([
+      [seen.startsOn, ['PACKAGE 30000']],
+      [monthStart(seen.today), ['PACKAGE 60000', 'FEES']],
+      [seen.next, ['PACKAGE 60000']],
+    ]);
+    expect(seen.beside[1]!.total_paisa).toBe(60_000 + 10 * 5000);
+    // Building its own with FEES (CORE 10 × ৳10 + FEES 10 × ৳50 = ৳600) beats A held (৳300): one
+    // setting is billed, whole, never both. FEES is in A, so A held bills no FEES line.
+    expect(shapeOf(seen.own)).toEqual([
+      [seen.startsOn, ['PACKAGE 30000']],
+      [monthStart(seen.today), ['CORE', 'FEES']],
+      [seen.next, ['CORE']],
+    ]);
+    expect(seen.own[1]!.total_paisa).toBe(10 * 1000 + 10 * 5000);
+  });
+
   it('the first invoice bills a module on since the subscription and clears it: never billed twice across it and the next run', async () => {
     const t = await school({ students: 10 });
     const seen = await rolledBack(async (tx) => {
