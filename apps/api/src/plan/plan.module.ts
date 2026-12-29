@@ -5,12 +5,12 @@ import {
   moduleTrialRequestSchema,
   todayIn,
   trialDaysLeft,
-  trialModulesSchema,
+  trialModuleSchema,
   type IsoDate,
   type LockableModule,
   type ModuleTrialRequestView,
   type PlanPackageView,
-  type TrialModulesResult,
+  type TrialModuleResult,
   type TrialStatus,
 } from '@jantrik/shared';
 import { AuditService } from '../audit/audit.module.js';
@@ -23,7 +23,7 @@ import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 
 class ModuleTrialRequestDto extends zodDto(moduleTrialRequestSchema) {}
-class TrialModulesDto extends zodDto(trialModulesSchema) {}
+class TrialModuleDto extends zodDto(trialModuleSchema) {}
 
 const isoDate = (d: Date): IsoDate => d.toISOString().slice(0, 10);
 
@@ -45,8 +45,8 @@ const alreadyRequested = (requestedAt?: Date) =>
  * not have. Read-only towards the plan itself: `tenant_subscriptions` and `tenant_modules` are the
  * platform's, read here under RLS with the grants that exist (SELECT); a request only tells
  * Jantrik and switches nothing on (P2-1.4). The one exception is a self-serve institute's owner
- * during its trial (self-serve step 4b, SS-4b.8): `trial_set_modules` switches its modules, the
- * database checking who and when. No price, no payment: billing is not built.
+ * during its trial (self-serve step 4b, SS-4b.8): `trial_set_module` switches its modules one at a
+ * time, the database checking who and when. No price, no payment: billing is not built.
  */
 @Injectable()
 export class PlanService {
@@ -77,19 +77,20 @@ export class PlanService {
   }
 
   /**
-   * The owner of a self-serve institute switches its modules while the trial runs (self-serve
-   * step 4b, SS-4b.6 to SS-4b.8): each listed module on, every other off, CORE always on.
-   * `trial_set_modules` checks the person (an ACTIVE OWNER) and the trial (self-serve, TRIAL, not
-   * past its last day), writes only the real switches and audits each on both sides. Refusals:
-   * 403 TRIAL_NOT_OWNER, 409 TRIAL_MODULES_CLOSED. After the commit the institute's modules cache
-   * is dropped, so a module switched off is refused at once, as after the platform's switch.
+   * The owner of a self-serve institute switches one module on or off while the trial runs
+   * (self-serve step 4b, SS-4b.6 to SS-4b.8). One module per call: two owners, or an owner and a
+   * platform admin, never undo each other's switch of another module. `trial_set_module` checks
+   * the person (an ACTIVE OWNER) and the trial (self-serve, TRIAL, not past its last day, no open
+   * exit), writes only a real switch and audits it on both sides. Refusals: 403 TRIAL_NOT_OWNER,
+   * 409 TRIAL_MODULES_CLOSED. After a commit that switched it, the institute's modules cache is
+   * dropped, so a module switched off is refused at once, as after the platform's switch.
    */
-  async setModules(modules: LockableModule[]): Promise<TrialModulesResult> {
+  async setModule(module: LockableModule, enabled: boolean): Promise<TrialModuleResult> {
     const tenantId = this.context.requireTenantId();
-    let result: TrialModulesResult;
+    let result: TrialModuleResult;
     try {
-      const [row] = await this.db.tx.$queryRaw<{ v: TrialModulesResult }[]>`
-        SELECT public.trial_set_modules(${modules}::text[]) AS v`;
+      const [row] = await this.db.tx.$queryRaw<{ v: TrialModuleResult }[]>`
+        SELECT public.trial_set_module(${module}::text, ${enabled}::boolean) AS v`;
       result = row!.v;
     } catch (error) {
       if (raised(error, 'TRIAL_NOT_OWNER')) {
@@ -100,9 +101,7 @@ export class PlanService {
       }
       throw error;
     }
-    if (result.on.length > 0 || result.off.length > 0) {
-      await this.access.invalidateModulesAfterCommit(tenantId);
-    }
+    if (result.changed) await this.access.invalidateModulesAfterCommit(tenantId);
     return result;
   }
 
@@ -239,11 +238,11 @@ export class PlanController {
     return this.plan.request(dto.module);
   }
 
-  /** Self-serve step 4b (SS-4b.8): the full list of modules to be on; answers those switched. */
+  /** Self-serve step 4b (SS-4b.8): one module on or off; answers its state and if it changed. */
   @Put('modules')
   @Roles('OWNER')
-  setModules(@Body() dto: TrialModulesDto): Promise<TrialModulesResult> {
-    return this.plan.setModules(dto.modules);
+  setModule(@Body() dto: TrialModuleDto): Promise<TrialModuleResult> {
+    return this.plan.setModule(dto.module, dto.enabled);
   }
 }
 

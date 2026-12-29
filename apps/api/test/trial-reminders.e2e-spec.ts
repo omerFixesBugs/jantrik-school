@@ -6,7 +6,7 @@ import {
   zeroModulePrices,
   type IsoDate,
   type MeContext,
-  type TrialModulesResult,
+  type TrialModuleResult,
   type TrialStatus,
 } from '@jantrik/shared';
 import type { Job } from 'bullmq';
@@ -216,8 +216,8 @@ describe('self-serve step 4b: trial reminders and switching modules', () => {
   describe('the owner’s switches (PUT /plan/modules)', () => {
     let trial: { id: string; owner: string; admin: string; teacher: string };
     let made: { owner: string };
-    const switchAs = (token: string, modules: string[]) =>
-      http(h).put('/plan/modules').set(bearer(token)).send({ modules });
+    const switchAs = (token: string, module: string, enabled: unknown) =>
+      http(h).put('/plan/modules').set(bearer(token)).send({ module, enabled });
     const modulesOf = async (token: string) =>
       ((await http(h).get('/me/context').set(bearer(token)).expect(200)).body as MeContext).modules
         .slice()
@@ -253,50 +253,70 @@ describe('self-serve step 4b: trial reminders and switching modules', () => {
       expect((await status(made.owner)).selfServe).toBe(false);
     });
 
-    it('switches modules on and off; the gated routes follow at once', async () => {
+    it('switches one module at a time; the gated routes follow at once', async () => {
       await http(h).get('/fees/heads').set(bearer(trial.owner)).expect(403);
-      const res = await switchAs(trial.owner, ['FEES', 'EXAMS']).expect(200);
-      expect(res.body as TrialModulesResult).toEqual({
-        on: ['FEES', 'EXAMS'],
-        off: ['ATTENDANCE'],
+      const res = await switchAs(trial.owner, 'FEES', true).expect(200);
+      expect(res.body as TrialModuleResult).toEqual({
+        module: 'FEES',
+        enabled: true,
+        changed: true,
       });
       await http(h).get('/fees/heads').set(bearer(trial.owner)).expect(200);
+      expect((await switchAs(trial.owner, 'EXAMS', true).expect(200)).body).toMatchObject({
+        changed: true,
+      });
+      expect((await switchAs(trial.owner, 'ATTENDANCE', false).expect(200)).body).toMatchObject({
+        changed: true,
+      });
       expect(await modulesOf(trial.owner)).toEqual(['CORE', 'EXAMS', 'FEES']);
-      // The same list again: nothing switched.
-      expect((await switchAs(trial.owner, ['EXAMS', 'FEES']).expect(200)).body).toEqual({
-        on: [],
-        off: [],
+      // The same state again: nothing switched.
+      expect((await switchAs(trial.owner, 'FEES', true).expect(200)).body).toEqual({
+        module: 'FEES',
+        enabled: true,
+        changed: false,
       });
       // Fees off again: refused at once.
-      expect((await switchAs(trial.owner, ['EXAMS']).expect(200)).body).toEqual({
-        on: [],
-        off: ['FEES'],
+      expect((await switchAs(trial.owner, 'FEES', false).expect(200)).body).toEqual({
+        module: 'FEES',
+        enabled: false,
+        changed: true,
       });
       await http(h).get('/fees/heads').set(bearer(trial.owner)).expect(403);
       expect(await modulesOf(trial.owner)).toEqual(['CORE', 'EXAMS']);
     });
 
-    it('only the owner; known modules, each once, never CORE', async () => {
-      await switchAs(trial.admin, ['FEES']).expect(403);
-      await switchAs(trial.teacher, ['FEES']).expect(403);
-      for (const modules of [['CORE'], ['FEES', 'FEES'], ['NOPE']]) {
-        await switchAs(trial.owner, modules).expect(400);
+    it('only the owner; one known module, never CORE, and a boolean', async () => {
+      await switchAs(trial.admin, 'FEES', true).expect(403);
+      await switchAs(trial.teacher, 'FEES', true).expect(403);
+      for (const [module, enabled] of [
+        ['CORE', true],
+        ['NOPE', true],
+        ['FEES', 'true'],
+        ['FEES', null],
+      ] as const) {
+        await switchAs(trial.owner, module, enabled).expect(400);
       }
       await http(h).put('/plan/modules').set(bearer(trial.owner)).send({}).expect(400);
+      // The old full list is refused.
+      await http(h)
+        .put('/plan/modules')
+        .set(bearer(trial.owner))
+        .send({ modules: ['FEES'] })
+        .expect(400);
       expect(await modulesOf(trial.owner)).toEqual(['CORE', 'EXAMS']);
     });
 
     it('refused for a platform-made institute, a trial past its end, and a lapsed one', async () => {
-      const closed = await switchAs(made.owner, ['FEES']).expect(409);
+      const closed = await switchAs(made.owner, 'FEES', true).expect(409);
       expect(closed.body).toMatchObject({ code: 'TRIAL_MODULES_CLOSED' });
       // Ended yesterday, not yet lapsed: refused.
       await awayFromMidnight();
       await plan(trial.id, addDays(await dbToday(), -1));
-      const ended = await switchAs(trial.owner, ['FEES']).expect(409);
+      const ended = await switchAs(trial.owner, 'FEES', true).expect(409);
       expect(ended.body).toMatchObject({ code: 'TRIAL_MODULES_CLOSED' });
       // Lapsed and read-only by the day's run: the read-only refusal comes first.
       expect((await trials.run()).failures).toBe(0);
-      const readOnly = await switchAs(trial.owner, ['FEES']).expect(403);
+      const readOnly = await switchAs(trial.owner, 'FEES', true).expect(403);
       expect(readOnly.body).toMatchObject({ code: 'INSTITUTE_READ_ONLY' });
       expect(await modulesOf(trial.owner)).toEqual(['CORE', 'EXAMS']);
     });

@@ -17,7 +17,7 @@ import {
 import {
   moduleTrialRequestSchema,
   setupChecklistUpdateSchema,
-  trialModulesSchema,
+  trialModuleSchema,
 } from './self-serve-schema.js';
 import { smsLength } from './sms.js';
 
@@ -65,17 +65,22 @@ describe('the trial', () => {
     expect(trialDaysLeft('2027-02-27', '2027-03-01')).toBe(2);
   });
 
-  it('the owner’s switch lists the modules to be on: known keys, each once, never CORE', () => {
-    const ok = (modules: unknown) => trialModulesSchema.safeParse({ modules }).success;
-    expect(ok([])).toBe(true);
-    expect(ok(['FEES', 'EXAMS', 'ONLINE_PAYMENTS'])).toBe(true);
-    expect(ok([...LOCKABLE_MODULES])).toBe(true);
-    expect(ok(['FEES', 'FEES'])).toBe(false);
-    expect(ok(['CORE'])).toBe(false);
-    expect(ok(['fees'])).toBe(false);
-    expect(ok('FEES')).toBe(false);
-    expect(trialModulesSchema.safeParse({}).success).toBe(false);
-    expect(trialModulesSchema.safeParse({ modules: [], extra: 1 }).success).toBe(false);
+  it('the owner’s switch names one module, never CORE, and its new state', () => {
+    const ok = (body: unknown) => trialModuleSchema.safeParse(body).success;
+    for (const module of LOCKABLE_MODULES) {
+      expect(ok({ module, enabled: true }), module).toBe(true);
+      expect(ok({ module, enabled: false }), module).toBe(true);
+    }
+    expect(ok({ module: 'CORE', enabled: true })).toBe(false);
+    expect(ok({ module: 'fees', enabled: true })).toBe(false);
+    expect(ok({ module: 'NOPE', enabled: true })).toBe(false);
+    expect(ok({ module: 'FEES', enabled: 'true' })).toBe(false);
+    expect(ok({ module: 'FEES', enabled: null })).toBe(false);
+    expect(ok({ module: 'FEES' })).toBe(false);
+    expect(ok({ enabled: true })).toBe(false);
+    // The old full list is refused, as is anything extra.
+    expect(ok({ modules: ['FEES'] })).toBe(false);
+    expect(ok({ module: 'FEES', enabled: true, modules: [] })).toBe(false);
   });
 });
 

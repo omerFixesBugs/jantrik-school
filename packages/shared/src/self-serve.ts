@@ -98,12 +98,13 @@ export interface PlanPackageView {
 }
 
 /**
- * PUT /plan/modules (OWNER, self-serve step 4b, SS-4b.8): the modules switched on and off by the
- * owner's switch, in the modules' order (both empty when nothing changed).
+ * PUT /plan/modules (OWNER, self-serve step 4b, SS-4b.8): the module, its state now, and whether
+ * this call switched it (false: it already was, and nothing was written).
  */
-export interface TrialModulesResult {
-  on: LockableModule[];
-  off: LockableModule[];
+export interface TrialModuleResult {
+  module: LockableModule;
+  enabled: boolean;
+  changed: boolean;
 }
 
 /** Calendar days from `today` to the trial's last day (0 on that day, negative after it). */

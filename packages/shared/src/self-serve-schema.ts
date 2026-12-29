@@ -11,13 +11,12 @@ export const moduleTrialRequestSchema = z.strictObject({ module: z.enum(LOCKABLE
 export type ModuleTrialRequestInput = z.infer<typeof moduleTrialRequestSchema>;
 
 /**
- * PUT /plan/modules (OWNER, self-serve step 4b, SS-4b.8): every module to be on while the trial
- * runs; the others go off, and CORE stays on (never listed). Known keys, no repeats.
+ * PUT /plan/modules (OWNER, self-serve step 4b, SS-4b.8): one module switched on or off while the
+ * trial runs. A module key other than CORE (always on), and its new state. One module per call,
+ * so two owners, or an owner and a platform admin, never undo each other's switch of another.
  */
-export const trialModulesSchema = z.strictObject({
-  modules: z
-    .array(z.enum(LOCKABLE_MODULES))
-    .max(LOCKABLE_MODULES.length)
-    .refine((modules) => new Set(modules).size === modules.length, 'Each module once'),
+export const trialModuleSchema = z.strictObject({
+  module: z.enum(LOCKABLE_MODULES),
+  enabled: z.boolean(),
 });
-export type TrialModulesInput = z.infer<typeof trialModulesSchema>;
+export type TrialModuleInput = z.infer<typeof trialModuleSchema>;
