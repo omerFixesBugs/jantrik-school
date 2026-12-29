@@ -1270,6 +1270,38 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(grants!.who).toEqual(['jantrik_platform_app']);
   });
 
+  it('a yearly plan (an admin’s deal) gets no first invoice: the month’s run bills it in whole years from a 1st (the review of #215, round 1)', async () => {
+    const onFirst = await school({ status: 'ACTIVE', students: 1 });
+    const later = await school({ status: 'ACTIVE', students: 1 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const first = monthStart(today);
+      // A start after the 1st: today, or the middle of last month on a 1st.
+      const mid = today === first ? plus(first, -15) : today;
+      for (const [t, start] of [
+        [onFirst, first],
+        [later, mid],
+      ] as const) {
+        await selfServeIn(tx, t.id);
+        await planIn(tx, t.id, { prices: { CORE: 1000 }, cycle: 'YEARLY', billingStartsOn: start });
+      }
+      const swept = await firstInvoicesIn(tx);
+      const afterSweep = [
+        (await invoicesIn(tx, onFirst.id)).length,
+        (await invoicesIn(tx, later.id)).length,
+      ];
+      await monthRunIn(tx);
+      return { first, swept, afterSweep, invoices: await invoicesIn(tx, onFirst.id) };
+    });
+    expect(seen.swept.skipped['yearly']).toBeGreaterThanOrEqual(2);
+    expect(seen.afterSweep).toEqual([0, 0]);
+    // Whichever runs first on the 1st, one yearly invoice from it (never a month's first).
+    const end = plus(`${Number(seen.first.slice(0, 4)) + 1}${seen.first.slice(4)}`, -1);
+    expect(
+      seen.invoices.map((i) => [i.cycle, i.period_start, i.period_end, i.lines[0]!.months]),
+    ).toEqual([['YEARLY', seen.first, end, 12]]);
+  });
+
   // ─────────────────────────── The void-held list (SS-5a.9) ───────────────────────────
 
   it('lists the institutes the latest monthly run held off by a void, by name; it needs a session', async () => {
