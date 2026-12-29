@@ -6,7 +6,7 @@
 -- SYSTEM actor, its own table with RLS as usual); a missing day uses the previous day's count.
 -- Catch-up lines use the same average for their days."
 --   * tenant_student_days (SS-5a2.1): a self-serve institute's active students on each Asia/Dhaka
---     day, one row per day, written by the daily job alone. A tenant table: forced RLS and
+--     day, one row per day, written by the student-days job alone. A tenant table: forced RLS and
 --     tenant_isolation; jantrik_app reads its own (GET /billing's count, the export);
 --     jantrik_platform reads, inserts and updates the count and its time only (platform_read,
 --     platform_insert, platform_update); nobody deletes. CHECK: the count is not negative.
@@ -15,11 +15,13 @@
 --   * billing_student_days(tenant, from, to): each day's count, a missing day the latest earlier
 --     row's (the owner), NULL before the institute's first row; billing_average_students(tenant,
 --     from, to): their average, rounded up (the owner), or with no row on or before `to` the
---     students active now (SS-5a2.3, default); billing_advance_students(tenant, start): the
---     in-advance window, the month before `start` (SS-5a2.4, default; one small function, so the
---     owner's alternative is a local change).
+--     students active now (SS-5a2.3, default); billing_advance_students(tenant, start): what an
+--     in-advance invoice bills, the larger of the average over the month before `start` (SS-5a2.4,
+--     default; one small function, so the owner's alternative is a local change) and the students
+--     active now (the security scan of 30 Dec 2026, default, owner to confirm).
 --   * billing_record_student_days(at) and platform_system_record_student_days() (SS-5a2.2): the
---     daily job's writes, as SYSTEM with cause STUDENT_DAYS.
+--     job's writes, as SYSTEM with cause STUDENT_DAYS; it samples every hour at :30 (the security
+--     scan of 30 Dec 2026) and a day keeps its highest sample.
 --   * generate_invoices (made again: CREATE OR REPLACE, same signature, owner and grants): word
 --     for word 20261229120100's but the count, a self-serve institute's from
 --     billing_advance_students(institute, the invoice's first day), a platform-made one's from
@@ -62,8 +64,9 @@ CREATE POLICY tenant_isolation ON tenant_student_days
 -- The institute reads its own (GET /billing's count through billing_advance_students, and the
 -- export, as the ledger); it writes nothing.
 GRANT SELECT ON tenant_student_days TO jantrik_app;
--- The daily job (billing_record_student_days, inside platform_system_record_student_days) inserts
--- a day and raises it on a rerun; the billing definers read it. Never the institute or the day.
+-- The student-days job (billing_record_student_days, inside platform_system_record_student_days)
+-- inserts a day and raises it on a later sample; the billing definers read it. Never the
+-- institute or the day.
 GRANT SELECT, INSERT ON tenant_student_days TO jantrik_platform;
 GRANT UPDATE (active_students, recorded_at) ON tenant_student_days TO jantrik_platform;
 CREATE POLICY platform_read ON tenant_student_days FOR SELECT TO jantrik_platform USING (true);
@@ -82,7 +85,7 @@ ALTER TABLE tenant_student_days
 
 -- The students an institute bills: ACTIVE and not deleted. The one count of every bill (a
 -- platform-made institute's at the run, a self-serve one's when no day is recorded) and of the
--- daily job (generate_invoices counted them with this very query before 5a-2).
+-- student-days job (generate_invoices counted them with this very query before 5a-2).
 CREATE FUNCTION billing_active_students(p_tenant uuid) RETURNS integer
 LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT count(*)::int FROM public.students st
@@ -128,34 +131,46 @@ $$;
 REVOKE ALL ON FUNCTION billing_average_students(uuid, date, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_average_students(uuid, date, date) TO jantrik_platform, jantrik_app;
 
--- The students an in-advance invoice starting on `p_start` bills (SS-5a2.4, default, owner to
--- confirm): the average over the month-length window that ends the day before its period
--- starts, [p_start - 1 month, p_start - 1]: 1 to 31 January for a run on 1 February, 15 January
--- to 14 February (a trial's days) for a first part month from 15 February. The window is here
--- alone, so the owner's alternative (each period trued up to its own average on the next
--- invoice) changes only this function and its callers.
+-- The students an in-advance invoice starting on `p_start` bills: the larger of
+--   * the average over the month-length window that ends the day before its period starts,
+--     [p_start - 1 month, p_start - 1]: 1 to 31 January for a run on 1 February, 15 January to
+--     14 February (a trial's days) for a first part month from 15 February (SS-5a2.4, default,
+--     owner to confirm), and
+--   * the students active now (the security scan of 30 Dec 2026, default, owner to confirm): with
+--     the window alone, a trial that recorded few or none and imports its students after
+--     subscribing got a cheap (or a ৳0 and final) first month, and a yearly plan its 12 months at
+--     that average. So an institute that grows pays its count now, one that shrinks (or drops
+--     its students just before the run) its average; a NO_STUDENTS period at ৳0 needs both at 0.
+-- Every in-advance invoice: the month's, a first part month, a year, and the button's reissue of
+-- a month never settled (a settled one keeps its ledger baseline). The window is here alone, so
+-- the owner's alternative (each period trued up to its own average on the next invoice) changes
+-- only this function and its callers.
 CREATE FUNCTION billing_advance_students(p_tenant uuid, p_start date) RETURNS integer
 LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
-  SELECT public.billing_average_students(p_tenant, (p_start - interval '1 month')::date,
-                                         p_start - 1)
+  SELECT greatest(public.billing_average_students(p_tenant, (p_start - interval '1 month')::date,
+                                                  p_start - 1),
+                  public.billing_active_students(p_tenant))
 $$;
 
 REVOKE ALL ON FUNCTION billing_advance_students(uuid, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_advance_students(uuid, date) TO jantrik_platform, jantrik_app;
 
--- ─────────────────────────── The daily job (SS-5a2.2) ───────────────────────────
--- The day's counts, for the Asia/Dhaka day of `p_at` (the job passes now(); a test, a moment at
--- the day's edge): one row per institute covered, its students counted by
--- billing_active_students. A rerun the same day keeps the larger count (ON CONFLICT … WHERE
--- larger: GREATEST without a write): a day is never lowered, and every count kept was true at
--- some moment of the day, as a day's setting is its dearest at any moment (SS-5a.14).
+-- ─────────────────────────── The job (SS-5a2.2) ───────────────────────────
+-- A sample of the day's counts, for the Asia/Dhaka day of `p_at` (the job passes now(), every hour
+-- at :30: the security scan of 30 Dec 2026, so no one time of day can be planned around; a test,
+-- a moment at the day's edge): one row per institute covered, its students counted by
+-- billing_active_students. A later sample the same day keeps the larger count (ON CONFLICT …
+-- WHERE larger: GREATEST without a write): a day is never lowered, it holds its highest sample,
+-- and every count kept was true at some moment of the day, as a day's setting is its dearest at
+-- any moment (SS-5a.14).
 -- The institutes covered (default, owner to confirm): self-serve ones in every state the billing
 -- reads (TRIAL: a first invoice's window is the trial; ACTIVE; SUSPENDED; read-only under a
 -- TRIAL_LAPSED or UNPAID exit). Not a DELETED one, nor one whose leaving has started: an open
 -- exit of any other kind (an admin's), or one the purge has begun (deleted_at). It writes only
 -- this table, in one order (the institute's creation, then its id), and locks no institute but
--- through the foreign key's KEY SHARE, which no exit step's update waits on: it can neither block
--- nor undo a deletion. READ COMMITTED only (PLATFORM_READ_COMMITTED): a rerun at the same time
+-- through the foreign key's KEY SHARE, which neither the month's run nor a plan, module, status or
+-- exit change waits on (each locks the institute FOR NO KEY UPDATE): it can neither hold up a run
+-- nor block or undo a deletion. READ COMMITTED only (PLATFORM_READ_COMMITTED): a rerun at the same time
 -- waits for the first's rows, then raises or keeps them. Returns {day, institutes (covered),
 -- written (rows inserted or raised)}. An invoker, search_path pinned, EXECUTE for
 -- jantrik_platform only; its one caller is platform_system_record_student_days (pinned in
@@ -204,10 +219,10 @@ END $$;
 REVOKE ALL ON FUNCTION billing_record_student_days(timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_record_student_days(timestamptz) TO jantrik_platform;
 
--- The daily job (SS-5a2.2): today's counts in Asia/Dhaka, as SYSTEM with cause STUDENT_DAYS. No
--- parameters and no session; it takes nothing from its caller. Idempotent (a rerun writes a day
--- only to raise it). Its audit row (STUDENT_DAYS_RECORD: the day and the counts) only when it
--- wrote a row, as the daily first invoices (default). READ COMMITTED only. A definer owned by
+-- The job (SS-5a2.2): a sample of today's counts in Asia/Dhaka, as SYSTEM with cause STUDENT_DAYS,
+-- every hour at :30. No parameters and no session; it takes nothing from its caller. Idempotent
+-- (a later sample writes a day only to raise it). Its audit row (STUDENT_DAYS_RECORD: the day and
+-- the counts) only when it wrote a row (default): the day's first sample, and any that raised one. READ COMMITTED only. A definer owned by
 -- jantrik_platform, EXECUTE for jantrik_platform_app only (PlatformSystemService).
 CREATE FUNCTION platform_system_record_student_days() RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -233,8 +248,8 @@ ALTER FUNCTION platform_system_record_student_days() OWNER TO jantrik_platform;
 -- ─────────────────────────── The billing (SS-5a2.4) ───────────────────────────
 -- generate_invoices, word for word 20261229120100's but the count (the header gives the diff): a
 -- self-serve institute's invoice, in advance, bills billing_advance_students(institute, its first
--- day), the average over the month before it; set once as the ledger row's baseline, so a voided
--- month billed again keeps its first settlement's. A platform-made one's, the students active
+-- day), the larger of the average over the month before it and the students active now; set
+-- once as the ledger row's baseline, so a voided month billed again keeps its first settlement's. A platform-made one's, the students active
 -- now, as before. Made again by its owner, the migration's role: owner, grants and settings kept.
 
 CREATE OR REPLACE FUNCTION generate_invoices(p_month date, p_issued_on date, p_ip text, p_admin uuid,
@@ -499,9 +514,9 @@ BEGIN
     IF v_reason IS NULL THEN
       -- The students an invoice bills (self-serve step 5a-2, the owner's decision of 30 Dec
       -- 2026): a self-serve institute's average daily active count over the month before the
-      -- invoice's first day (billing_advance_students: the in-advance window, SS-5a2.4); a
-      -- platform-made one's students active now, as before (SS-5a2.6). One count for both
-      -- (billing_active_students), the daily job's too.
+      -- invoice's first day, or its students active now if more (billing_advance_students:
+      -- SS-5a2.4 and the security scan of 30 Dec 2026); a platform-made one's students active
+      -- now, as before (SS-5a2.6). One count for both (billing_active_students), the job's too.
       v_active := CASE WHEN c.origin = 'SELF_SERVE'
                        THEN public.billing_advance_students(c.id, v_start)
                        ELSE public.billing_active_students(c.id) END;

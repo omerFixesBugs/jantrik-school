@@ -3440,9 +3440,9 @@ model TenantBillingPeriod {
   /// `tenant_billing_settings.setting`).
   setting        Json
   /// The active students its invoice billed (its baseline): the students active at the run, or
-  /// since self-serve step 5a-2 the average daily count over the month before the period
-  /// (billing_advance_students). Its catch-up prices each line at its own days' average, and at
-  /// this count for days the daily job never recorded.
+  /// since self-serve step 5a-2 the average daily count over the month before the period, or the
+  /// students active then if more (billing_advance_students). Its catch-up prices each line at its
+  /// own days' average, and at this count for days the job never recorded.
   activeStudents Int               @map("active_students")
   /// The invoice that billed it (the latest written: a voided one leaves its period unbilled, and
   /// its catch-up is not billed). NULL: it came to ৳0, and `freeReason` says why.
@@ -3465,10 +3465,10 @@ model TenantBillingPeriod {
 
 /// A self-serve institute's active students on one Asia/Dhaka day (self-serve step 5a-2; the
 /// owner's decision of 30 Dec 2026: bill per student on the average daily active count). Written
-/// once a day by the daily system job (platform_system_record_student_days, 23:00 Dhaka): the
-/// students ACTIVE and not deleted (billing_active_students). A rerun the same day keeps the
-/// larger count, so a day is never lowered. Read by the billing (billing_average_students): a
-/// missing day takes the latest earlier row's count. Never deleted.
+/// by the student-days system job (platform_system_record_student_days), which samples the
+/// students ACTIVE and not deleted (billing_active_students) every hour at :30 Dhaka; the day
+/// keeps its highest sample, so it is never lowered. Read by the billing
+/// (billing_average_students): a missing day takes the latest earlier row's count. Never deleted.
 model TenantStudentDay {
   id             String   @id @default(uuid(7)) @db.Uuid
   tenantId       String   @map("tenant_id") @db.Uuid
