@@ -16,7 +16,8 @@
 --   * billing_offer() and platform_system_billing_offer() (SS-5a.4, SS-5a.5): what an owner may
 --     choose (the list prices and minimum, the packages on sale, the billing models) with its
 --     version; the second reads it on the platform login for GET /billing.
---   * billing_version() (SS-5a.4): the institute's own version (status, plan row, modules on).
+--   * billing_version() (SS-5a.4): the institute's own version (status, plan row, modules on, and
+--     the paid period: the review of #215, round 3, N-b).
 --   * billing_paid() (SS-5a.14; the review of #215, round 3, N-c): what this month paid for and
 --     whether going back to it is free, the one source for GET /billing and the restore.
 --   * billing_apply_subscription(…) and billing_subscribe(…) (SS-5a.10): an owner's choice. The
@@ -637,7 +638,7 @@ BEGIN
   -- An owner's choice that bills nothing differently writes nothing; a platform admin's (or the
   -- system's) change is recorded even then (the review of #215, round 3, SF1): a price of a
   -- module that is off is in no setting, yet it is what switching that module back on costs, so
-  -- the month's promise and restore end with any admin change (billing_paid()). An equal row
+  -- the month's promise and restore end with any admin change (see billing_paid). An equal row
   -- changes no catch-up: every day it covers is priced as before.
   IF NOT coalesce(p_starts, false) AND p_actor = 'OWNER' AND v_last = v_setting THEN
     RETURN;
@@ -1491,12 +1492,14 @@ REVOKE ALL ON FUNCTION billing_paid() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_paid() TO jantrik_app, jantrik_platform;
 
 -- The institute's own version (SS-5a.4): an md5 of its status, its plan row's last write (the
--- row version's transaction, `xmin`, and updated_at in UTC) and the modules on. Every plan save
--- (set_plan rewrites the row, even within a millisecond of another), module switch, activation and
--- lapse changes it. The signed context's institute only. An invoker,
--- search_path pinned: jantrik_app runs it in GET /billing (it reads what the app may read of its
--- own institute) and jantrik_platform inside billing_apply_subscription; owned like
--- generate_invoices.
+-- row version's transaction, `xmin`, and updated_at in UTC), the modules on, and the paid period
+-- the page's notices speak of: this month's ledger row (billing_paid(): its last day and whether
+-- back is free), or without one the institute's own month (the review of #215, round 3, N-b: a
+-- page loaded before the month turned is stale after it). Every plan save (set_plan rewrites the
+-- row, even within a millisecond of another), module switch, activation, lapse, settled month and
+-- turned month changes it. The signed context's institute only. An invoker, search_path pinned:
+-- jantrik_app runs it in GET /billing (it reads what the app may read of its own institute) and
+-- jantrik_platform inside billing_apply_subscription; owned like generate_invoices.
 CREATE FUNCTION billing_version() RETURNS text
 LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT md5(concat_ws('|', t.status::text, coalesce(s.xmin::text, '-'),
@@ -1504,7 +1507,10 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
                                         'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
                        coalesce((SELECT string_agg(m.module_key::text, ',' ORDER BY m.module_key)
                                  FROM public.tenant_modules m
-                                 WHERE m.tenant_id = t.id AND m.enabled), '-')))
+                                 WHERE m.tenant_id = t.id AND m.enabled), '-'),
+                       coalesce((SELECT (p.v ->> 'periodEnd') || ':' || (p.v ->> 'backFree')
+                                 FROM (SELECT public.billing_paid() AS v) p),
+                                to_char((now() AT TIME ZONE t.timezone)::date, 'YYYY-MM'))))
   FROM public.tenants t
   LEFT JOIN public.tenant_subscriptions s ON s.tenant_id = t.id
   WHERE t.id = (SELECT public.app_current_tenant_id())

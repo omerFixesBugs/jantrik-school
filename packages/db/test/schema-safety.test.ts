@@ -1171,6 +1171,7 @@ describe('schema safety net', () => {
     ]);
     expect(await callersOf(app, 'billing_paid()', 'billing_paid')).toEqual([
       'function billing_apply_subscription(text,text[],text,text)',
+      'function billing_version()',
     ]);
     const rows = await app.$queryRaw<
       { fn: string; definer: boolean; temp_last: boolean; runners: string[]; platform: boolean }[]
