@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, type AttendanceDeviceRow } from '@jantrik/db';
+import type { AttendanceDeviceRow } from '@jantrik/db';
 import {
   DEVICE_LOG_GROUPS,
   DEVICE_LOG_MAX_STORE,
@@ -38,6 +38,7 @@ import {
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
+import { raised } from '../common/prisma-error.filter.js';
 import { RequestContext } from '../common/request-context.js';
 import { REDIS } from '../redis/redis.constants.js';
 import { staffNames } from '../staff/staff.module.js';
@@ -393,17 +394,6 @@ function cleanFileName(name: string): string {
   const base = (name.split(/[\\/]/).pop() ?? '').replace(/\p{Cc}/gu, '').trim();
   // By code point, so a character outside the BMP is never cut in half.
   return Array.from(base).slice(0, 200).join('') || 'file';
-}
-
-/** Whether a database function raised this marker (its message). */
-export function raised(error: unknown, marker: string): boolean {
-  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
-  const cause = (error.meta as { driverAdapterError?: { cause?: { originalMessage?: unknown } } })
-    ?.driverAdapterError?.cause;
-  return (
-    error.message.includes(marker) ||
-    (typeof cause?.originalMessage === 'string' && cause.originalMessage.includes(marker))
-  );
 }
 
 /**

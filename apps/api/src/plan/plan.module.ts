@@ -16,9 +16,9 @@ import {
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { RequireModule, Roles } from '../common/decorators.js';
+import { raised } from '../common/prisma-error.filter.js';
 import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
-import { raised } from '../devices/device-log-import.service.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 
