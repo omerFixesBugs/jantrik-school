@@ -515,7 +515,7 @@
     "switchOffTitle": "Switch {module} off?",
     "switchOffBody": "Its pages close for everyone in your institute. Its data stays, and you can switch it on again during the trial.",
     "switchOff": "Switch off",
-    "trialClosed": "The free trial has ended, so modules can no longer be switched here.",
+    "trialClosed": "Modules can no longer be switched here: the free trial has ended, or this institute’s access is closing.",
     "core": "Core",
     "packageTitle": "Your package",
     "packageHint": "The package Jantrik set on your plan. To change it, contact Jantrik.",
