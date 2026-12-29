@@ -750,15 +750,16 @@ REVOKE ALL ON FUNCTION platform_system_billing_offer() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION platform_system_billing_offer() TO jantrik_platform_app;
 ALTER FUNCTION platform_system_billing_offer() OWNER TO jantrik_platform;
 
--- The institute's own version (SS-5a.4): an md5 of its status, its plan row's last change (UTC,
--- to the microsecond) and the modules on. Every plan save (set_plan rewrites the row), module
--- switch, activation and lapse changes it. The signed context's institute only. An invoker,
+-- The institute's own version (SS-5a.4): an md5 of its status, its plan row's last write (the
+-- row version's transaction, `xmin`, and updated_at in UTC) and the modules on. Every plan save
+-- (set_plan rewrites the row, even within a millisecond of another), module switch, activation and
+-- lapse changes it. The signed context's institute only. An invoker,
 -- search_path pinned: jantrik_app runs it in GET /billing (it reads what the app may read of its
 -- own institute) and jantrik_platform inside billing_apply_subscription; owned like
 -- generate_invoices.
 CREATE FUNCTION billing_version() RETURNS text
 LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
-  SELECT md5(concat_ws('|', t.status::text,
+  SELECT md5(concat_ws('|', t.status::text, coalesce(s.xmin::text, '-'),
                        coalesce(to_char(s.updated_at AT TIME ZONE 'UTC',
                                         'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
                        coalesce((SELECT string_agg(m.module_key::text, ',' ORDER BY m.module_key)
