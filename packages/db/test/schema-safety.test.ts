@@ -338,6 +338,9 @@ describe('schema safety net', () => {
     // The verified person's institutes with an exit not yet read-only: ids, a date, a zone (X2.2).
     'jantrik_app: auth_my_pending_exits',
     'jantrik_app: auth_resolve_tenant', // the institute of a slug
+    // Self-serve step 5a (SS-5a.10): the subscription's state, billing start and two flags, of the
+    // context's institute (the writes are billing_apply_subscription's, jantrik_platform's).
+    'jantrik_app: billing_subscribe',
     // Log retention (X3): counts of rows removed, and the institutes' ids (outside any context).
     'jantrik_app: retention_audit_delete',
     'jantrik_app: retention_institutes',
@@ -467,6 +470,11 @@ describe('schema safety net', () => {
       'auth_my_institute_exit',
       'auth_my_password_is_set',
       'auth_my_pending_exits',
+      // Self-serve step 5a (SS-5a.10): an owner's subscription (owned by jantrik_auth) and its
+      // writes (owned by jantrik_platform, run by billing_subscribe alone): the context's
+      // institute and person only.
+      'billing_apply_subscription',
+      'billing_subscribe',
       // The device log import: the context's institute and person only.
       'import_store_punches',
       // The card-punch kiosk (9a): the context's institute and person only.
@@ -855,12 +863,19 @@ describe('schema safety net', () => {
   // invoice jobs), so they need no session either. Each does one fixed thing and takes no price,
   // status or module list from its caller; each is pinned here with its parameters, as
   // pg_get_function_arguments prints them. A later step adds its own (SS-3.7).
+  // The billing SQL the system runs and the button share (SS-3.2), with the first invoices since
+  // self-serve step 5a (SS-5a.7).
+  const BILLING_HELPER = 'generate_invoices(date, date, text, uuid, platform_actor, text, boolean)';
   const SYSTEM_PLATFORM: Record<string, string> = {
     platform_system_generate_invoices: '',
     // Self-serve step 4a (SS-4a.4): the trial lapse, for the daily trial job.
     platform_system_lapse: '',
     // Self-serve step 4b (SS-4b.3): the day's trial reminders, claimed for the same job.
     platform_system_trial_reminders: '',
+    // Self-serve step 5a (SS-5a.7): the first invoices by days, for the same job and after a
+    // subscription; (SS-5a.10) the offer an owner may choose from, for GET /billing (no write).
+    platform_system_first_invoices: '',
+    platform_system_billing_offer: '',
   };
 
   it('every platform function is owned by jantrik_platform and (after login) needs a session', async () => {
@@ -939,7 +954,7 @@ describe('schema safety net', () => {
                    WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners,
              has_function_privilege('jantrik_platform', p.oid, 'EXECUTE') AS platform
       FROM pg_proc p
-      WHERE p.oid = 'generate_invoices(date, date, text, uuid, platform_actor, text)'::regprocedure`;
+      WHERE p.oid = ${BILLING_HELPER}::regprocedure`;
     expect(helper).toEqual({ definer: false, temp_last: true, runners: [], platform: true });
   });
 
@@ -973,16 +988,14 @@ describe('schema safety net', () => {
         ORDER BY 1`
     ).map((r) => r.caller);
   const helperCallers = (client: PrismaClient) =>
-    callersOf(
-      client,
-      'generate_invoices(date, date, text, uuid, platform_actor, text)',
-      'generate_invoices',
-    );
+    callersOf(client, BILLING_HELPER, 'generate_invoices');
+  // Self-serve step 5a (SS-5a.7): and the first invoices.
   const BILLING_CALLERS = [
     'function platform_generate_invoices(date,date,text)',
+    'function platform_system_first_invoices()',
     'function platform_system_generate_invoices()',
   ];
-  it('only platform_generate_invoices and platform_system_generate_invoices call the billing helper', async () => {
+  it('only the button, the monthly run and the first invoices call the billing helper', async () => {
     expect(await helperCallers(app)).toEqual(BILLING_CALLERS);
   });
 
@@ -999,16 +1012,16 @@ describe('schema safety net', () => {
       await owner.$transaction(async (tx) => {
         for (const sql of [
           `CREATE FUNCTION ss3_probe_plpgsql() RETURNS jsonb LANGUAGE plpgsql AS $$
-             BEGIN RETURN public."generate_invoices" (now()::date, NULL, NULL, NULL, 'SYSTEM', 'X'); END $$`,
+             BEGIN RETURN public."generate_invoices" (now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false); END $$`,
           `CREATE FUNCTION ss3_probe_return() RETURNS jsonb LANGUAGE sql
-             RETURN generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X')`,
+             RETURN generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false)`,
           `CREATE FUNCTION ss3_probe_atomic() RETURNS jsonb LANGUAGE sql
-             BEGIN ATOMIC SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X'); END`,
+             BEGIN ATOMIC SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false); END`,
           `CREATE FUNCTION ss3_probe_button() RETURNS jsonb LANGUAGE sql
              BEGIN ATOMIC SELECT platform_generate_invoices(now()::date, NULL, NULL); END`,
           `CREATE TABLE ss3_probe_t (x int)`,
           `CREATE POLICY ss3_probe_policy ON ss3_probe_t FOR SELECT TO jantrik_platform
-             USING ((SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X'))
+             USING ((SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false))
                     IS NOT NULL)`,
         ]) {
           await tx.$executeRawUnsafe(sql);
@@ -1064,8 +1077,15 @@ describe('schema safety net', () => {
   // jantrik_platform, so jantrik_auth needs no right on platform_audit_logs. It is run by
   // trial_set_module (owned by jantrik_auth), so EXECUTE goes to jantrik_auth alone: never
   // PUBLIC, jantrik_app, jantrik_platform_app or any other login.
-  const AUTH_RUN_PLATFORM_FUNCTION = 'trial_module_platform_audit(module_key,boolean)';
-  it('only jantrik_platform_app may run functions owned by jantrik_platform (but the one jantrik_auth runs)', async () => {
+  // The second, the same way (self-serve step 5a, SS-5a.10): `billing_apply_subscription` writes
+  // an owner's subscription (the plan, the modules, the status) as jantrik_platform, so
+  // jantrik_auth needs no right on a plan, module or platform table. Run by billing_subscribe
+  // (owned by jantrik_auth) alone.
+  const AUTH_RUN_PLATFORM_FUNCTIONS = [
+    'billing_apply_subscription(text,text[],text,text)',
+    'trial_module_platform_audit(module_key,boolean)',
+  ];
+  it('only jantrik_platform_app may run functions owned by jantrik_platform (but the two jantrik_auth runs)', async () => {
     const rows = await app.$queryRaw<
       {
         fn: string;
@@ -1092,17 +1112,74 @@ describe('schema safety net', () => {
       WHERE p.pronamespace = 'public'::regnamespace
         AND p.proowner = 'jantrik_platform'::regrole`;
     expect(rows.length).toBeGreaterThanOrEqual(9);
-    const others = rows.filter((r) => r.fn !== AUTH_RUN_PLATFORM_FUNCTION);
+    const others = rows.filter((r) => !AUTH_RUN_PLATFORM_FUNCTIONS.includes(r.fn));
     expect(others.filter((r) => r.app_exec || r.public_exec || !r.platform_exec)).toEqual([]);
-    expect(rows.filter((r) => r.fn === AUTH_RUN_PLATFORM_FUNCTION)).toEqual([
-      {
-        fn: AUTH_RUN_PLATFORM_FUNCTION,
+    expect(
+      rows
+        .filter((r) => AUTH_RUN_PLATFORM_FUNCTIONS.includes(r.fn))
+        .sort((a, b) => a.fn.localeCompare(b.fn)),
+    ).toEqual(
+      AUTH_RUN_PLATFORM_FUNCTIONS.map((fn) => ({
+        fn,
         app_exec: false,
         platform_exec: false,
         public_exec: false,
         grantees: ['jantrik_auth'],
         runners: [],
+      })),
+    );
+  });
+
+  // Self-serve step 5a (SS-5a.10): any function jantrik_auth owns may run the subscription's
+  // writes, so their caller is pinned as the trial audit helper's is (callersOf: the body's text,
+  // or any object's recorded dependency). The plan SQL (set_plan) and the offer (billing_offer)
+  // are invokers any function jantrik_platform owns may run: their callers are pinned too, and
+  // like generate_invoices no runtime login may run them. billing_version is the app's to run (it
+  // reads only what the app reads of its own institute).
+  it('only billing_subscribe runs the subscription writes; set_plan, billing_offer and billing_version are pinned', async () => {
+    expect(
+      await callersOf(
+        app,
+        'billing_apply_subscription(text, text[], text, text)',
+        'billing_apply_subscription',
+      ),
+    ).toEqual(['function billing_subscribe(text,text[],text,text)']);
+    expect(
+      await callersOf(
+        app,
+        'set_plan(uuid, text, text, jsonb, integer, integer, uuid, timestamptz, text, integer, integer, date, date, text, uuid, platform_actor, text, uuid)',
+        'set_plan',
+      ),
+    ).toEqual([
+      'function billing_apply_subscription(text,text[],text,text)',
+      'function platform_set_plan(uuid,text,text,jsonb,integer,integer,uuid,timestamp with time zone,text,integer,integer,date,date,text)',
+    ]);
+    expect(await callersOf(app, 'billing_offer()', 'billing_offer')).toEqual([
+      'function billing_apply_subscription(text,text[],text,text)',
+      'function platform_system_billing_offer()',
+    ]);
+    const rows = await app.$queryRaw<
+      { fn: string; definer: boolean; temp_last: boolean; runners: string[]; platform: boolean }[]
+    >`
+      SELECT p.proname::text AS fn, p.prosecdef AS definer,
+             'search_path=pg_catalog, public, pg_temp' = ANY(p.proconfig) AS temp_last,
+             ARRAY(SELECT l FROM unnest(${RUNTIME_LOGINS}::text[]) AS l
+                   WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners,
+             has_function_privilege('jantrik_platform', p.oid, 'EXECUTE') AS platform
+      FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace
+        AND p.proname IN ('set_plan', 'billing_offer', 'billing_version')
+      ORDER BY 1`;
+    expect(rows).toEqual([
+      { fn: 'billing_offer', definer: false, temp_last: true, runners: [], platform: true },
+      {
+        fn: 'billing_version',
+        definer: false,
+        temp_last: true,
+        runners: ['jantrik_app'],
+        platform: true,
       },
+      { fn: 'set_plan', definer: false, temp_last: true, runners: [], platform: true },
     ]);
   });
 

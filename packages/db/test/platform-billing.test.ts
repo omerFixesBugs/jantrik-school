@@ -129,10 +129,19 @@ describe('platform billing', () => {
       status?: 'ACTIVE' | 'TRIAL' | 'SUSPENDED';
       modules?: ModuleKey[];
       students?: number;
+      /** Self-serve (SS-15), as step 6's sign-up will mark it: the owner role (no login may). */
+      selfServe?: boolean;
     } = {},
   ) => {
     const t = await createTenant(app, { status: opts.status ?? 'ACTIVE', modules: opts.modules });
     for (let i = 0; i < (opts.students ?? 0); i++) await createStudent(app, t.id, `S-${i}`);
+    if (opts.selfServe) {
+      await withTenant(
+        owner,
+        t.id,
+        (tx) => tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${t.id}::uuid`,
+      );
+    }
     return t;
   };
   const pay = (invoiceId: string, amount: number, paidOn = iso(new Date())) =>
@@ -1188,6 +1197,11 @@ describe('platform billing', () => {
   // other files' institutes too. Only the API's test (platform-system.e2e-spec.ts) commits one,
   // through the service.
 
+  // Self-serve step 5a (SS-5a.8): a system run bills self-serve institutes only, so this part's
+  // institutes are self-serve; a platform-made one is the button's alone (its own test below).
+  const subscriber = (opts: Parameters<typeof school>[0] = {}) =>
+    school({ ...opts, selfServe: true });
+
   /** One transaction, always rolled back; returns what `fn` returned. */
   const rolledBack = async <T>(client: PrismaClient, fn: (tx: TenantTx) => Promise<T>) => {
     let result: { value: T } | undefined;
@@ -1256,11 +1270,11 @@ describe('platform billing', () => {
     const thisMonth = month(0);
     // Per student below its minimum (a MINIMUM line); flat; yearly with a discount; a package
     // with a module outside it; a module on whose required module is off; and two not due.
-    const minimum = await school({ modules: ['ATTENDANCE'], students: 3 });
+    const minimum = await subscriber({ modules: ['ATTENDANCE'], students: 3 });
     await setPlan(minimum.id, { minimum: 10_000 });
-    const flat = await school({ students: 2 });
+    const flat = await subscriber({ students: 2 });
     await setPlan(flat.id, { pricing: 'FLAT', flat: 25_000 });
-    const yearly = await school({ modules: ['ATTENDANCE', 'FEES'], students: 2 });
+    const yearly = await subscriber({ modules: ['ATTENDANCE', 'FEES'], students: 2 });
     await setPlan(yearly.id, { cycle: 'YEARLY', discount: 10 });
     const pkg = await listPackage({
       modules: ['ATTENDANCE'],
@@ -1269,13 +1283,13 @@ describe('platform billing', () => {
         { upToStudents: null, pricePaisa: 5000 },
       ],
     });
-    const onPkg = await school({ modules: ['ATTENDANCE', 'FEES'], students: 2 });
+    const onPkg = await subscriber({ modules: ['ATTENDANCE', 'FEES'], students: 2 });
     await onPackage(onPkg.id, pkg);
-    const needs = await school({ modules: ['ONLINE_PAYMENTS'], students: 1 });
+    const needs = await subscriber({ modules: ['ONLINE_PAYMENTS'], students: 1 });
     await setPlan(needs.id, { prices: { ONLINE_PAYMENTS: 400 } });
-    const trial = await school({ status: 'TRIAL', students: 1 });
+    const trial = await subscriber({ status: 'TRIAL', students: 1 });
     await setPlan(trial.id);
-    const later = await school({ students: 1 });
+    const later = await subscriber({ students: 1 });
     await setPlan(later.id, { billingStartsOn: month(1) });
     const all = [minimum, flat, yearly, onPkg, needs, trial, later].map((t) => t.id);
 
@@ -1319,8 +1333,8 @@ describe('platform billing', () => {
     // transaction below. Committed due this month, a run another file commits meanwhile (the
     // API's e2e) could invoice them first, and `second` would then be the system's, not the
     // button's (review round 3 of #212). A run skips a `noPlan` institute without locking it.
-    const first = await school({ modules: ['ATTENDANCE'], students: 2 });
-    const second = await school({ modules: ['ATTENDANCE'], students: 2 });
+    const first = await subscriber({ modules: ['ATTENDANCE'], students: 2 });
+    const second = await subscriber({ modules: ['ATTENDANCE'], students: 2 });
     // Each order in a transaction of its own, rolled back, so each starts with no invoice of this
     // month: the system run first (for `first`), then the button first (for `second`).
     const systemFirst = await rolledBack(owner, async (tx) => {
@@ -1396,7 +1410,7 @@ describe('platform billing', () => {
   // `voided`; only the button bills it again.
   it('the system run never bills again a month an admin voided; the button does', async () => {
     const thisMonth = month(0);
-    const x = await school({ modules: ['ATTENDANCE'], students: 1 });
+    const x = await subscriber({ modules: ['ATTENDANCE'], students: 1 });
     await setPlan(x.id);
     // One platform transaction, rolled back: nothing of this month is kept.
     const seen = await rolledBack(platform, async (tx) => {
@@ -1462,7 +1476,7 @@ describe('platform billing', () => {
   // button's invoice.
   it('a void holds the system run off until the button bills the institute again (any month)', async () => {
     const thisMonth = month(0);
-    const x = await school({ modules: ['ATTENDANCE'], students: 1 });
+    const x = await subscriber({ modules: ['ATTENDANCE'], students: 1 });
     const year = await voidedYear(x.id);
     // month(-3) to the last day of month(8): this month is in it.
     expect([iso(year.period_start), iso(year.period_end)]).toEqual([
@@ -1505,7 +1519,7 @@ describe('platform billing', () => {
 
   it('a void with no later button run: the system run skips the institute and its audit names it; the button’s row is as before', async () => {
     const thisMonth = month(0);
-    const x = await school({ modules: ['ATTENDANCE'], students: 1 });
+    const x = await subscriber({ modules: ['ATTENDANCE'], students: 1 });
     await voidedYear(x.id);
     // The system run, then the button (to compare its row), on the owner login as
     // jantrik_platform, which reads the stored rows; rolled back.
@@ -1544,7 +1558,7 @@ describe('platform billing', () => {
   it('only an invoice the button issued after the void lifts its hold, never one the system run issued', async () => {
     const thisMonth = month(0);
     const voidedMonth = month(-2);
-    const x = await school({ modules: ['ATTENDANCE'], students: 1 });
+    const x = await subscriber({ modules: ['ATTENDANCE'], students: 1 });
     // One committed platform transaction: X's month(-2) issued by the button and voided, then X
     // parked with no plan, so a run another test file commits meanwhile skips X without locking
     // it (as voidedYear does; review round 3 of #212).
@@ -1582,7 +1596,7 @@ describe('platform billing', () => {
         { v: { created: number; skipped: Record<string, number> } }[]
       >`
         SELECT generate_invoices(${voidedMonth}::date, NULL, NULL, NULL, 'SYSTEM',
-          'MONTHLY_INVOICES') AS v`;
+          'MONTHLY_INVOICES', false) AS v`;
       const afterSystem = await xLive(voidedMonth);
       const row = (await runRowsIn(tx)).find(
         (r) => r.actor === 'SYSTEM' && r.details['month'] === voidedMonth,
@@ -1613,7 +1627,7 @@ describe('platform billing', () => {
     const voidedMonth = month(-24);
     const systemMonth = month(-23);
     const today = todayIn('Asia/Dhaka');
-    const x = await school({ modules: ['ATTENDANCE'], students: 1 });
+    const x = await subscriber({ modules: ['ATTENDANCE'], students: 1 });
     // 1. One committed platform transaction: X's voided month issued by the button and voided,
     // then X parked with no plan (as voidedYear does).
     await asPlatform(async (tx) => {
@@ -1667,7 +1681,7 @@ describe('platform billing', () => {
         { v: { created: number; skipped: Record<string, number> } }[]
       >`
         SELECT generate_invoices(${voidedMonth}::date, NULL, NULL, NULL, 'SYSTEM',
-          'MONTHLY_INVOICES') AS v`;
+          'MONTHLY_INVOICES', false) AS v`;
       const live = await tx.platformInvoice.findMany({
         where: { tenantId: x.id, status: { not: 'VOID' }, periodStart: new Date(voidedMonth) },
       });
@@ -1729,7 +1743,7 @@ describe('platform billing', () => {
     // no run another file commits meanwhile (the API's e2e) invoices it first, and this run
     // issues its month (review round 3 of #212). A run skips a `noPlan` institute without locking
     // it.
-    const t = await school({ modules: ['ATTENDANCE'], students: 1 });
+    const t = await subscriber({ modules: ['ATTENDANCE'], students: 1 });
     // The plan, then the run (with no session, as the platform module makes it), and every read
     // of its audit in one transaction, rolled back.
     const seen = await rolledBack(owner, async (tx) => {
@@ -1810,7 +1824,7 @@ describe('platform billing', () => {
     await expect(app.$queryRaw`SELECT platform_system_generate_invoices()`).rejects.toThrow(DENIED);
     const helper = (client: PrismaClient) =>
       client.$queryRaw`SELECT generate_invoices(${month(0)}::date, NULL, NULL, NULL, 'SYSTEM',
-        'MONTHLY_INVOICES')`;
+        'MONTHLY_INVOICES', false)`;
     await expect(helper(app)).rejects.toThrow(DENIED);
     await expect(helper(platform)).rejects.toThrow(DENIED);
     // The button refuses without a session, this month too.
@@ -1825,7 +1839,8 @@ describe('platform billing', () => {
                                               'jantrik_platform_app', 'jantrik_login_app',
                                               'jantrik_ingest_app']) AS r
                    WHERE has_function_privilege(r,
-                     'generate_invoices(date, date, text, uuid, platform_actor, text)', 'EXECUTE')
+                     'generate_invoices(date, date, text, uuid, platform_actor, text, boolean)',
+                     'EXECUTE')
                    ORDER BY 1) AS who`;
     expect(grants!.who).toEqual(['jantrik_platform']);
     // As its owner (the migration's role), rolled back: refused before anything is read.
@@ -1843,11 +1858,53 @@ describe('platform billing', () => {
           owner,
           (tx) =>
             tx.$queryRaw`SELECT generate_invoices(${month(0)}::date, NULL, ${ip}, ${adminId}::uuid,
-            ${actor}::platform_actor, ${cause})`,
+            ${actor}::platform_actor, ${cause}, false)`,
         ),
         `${actor} ${adminId ? 'admin' : '-'} ${ip ?? '-'} ${cause ?? '-'}`,
       ).rejects.toThrow(/PLATFORM_BAD_ACTOR/);
     }
+    // Self-serve step 5a (SS-5a.7): the first invoices are the system's alone, with no month and
+    // no issue date; and `p_first` must be said.
+    for (const [m, issuedOn, adminId, ip, actor, cause, first] of [
+      [null, null, admin, '127.0.0.1', 'ADMIN', null, true], // the button's actor
+      [month(0), null, null, null, 'SYSTEM', 'FIRST_INVOICE', true], // a month
+      [null, todayIn('Asia/Dhaka'), null, null, 'SYSTEM', 'FIRST_INVOICE', true], // a date
+      [month(0), null, null, null, 'SYSTEM', 'MONTHLY_INVOICES', null], // not said
+    ] as const) {
+      await expect(
+        rolledBack(
+          owner,
+          (tx) =>
+            tx.$queryRaw`SELECT generate_invoices(${m}::date, ${issuedOn}::date, ${ip},
+            ${adminId}::uuid, ${actor}::platform_actor, ${cause}, ${first}::boolean)`,
+        ),
+        `${actor} ${m ?? '-'} ${issuedOn ?? '-'} ${String(first)}`,
+      ).rejects.toThrow(/PLATFORM_BAD_ACTOR/);
+    }
+  });
+
+  // Self-serve step 5a (SS-5a.8, owner to confirm): the system's runs bill self-serve institutes
+  // only. A platform-made institute due this month is skipped as `platformMade`, unlocked, and
+  // the button bills it as before (SS-15). Rolled back, as every run of this month here.
+  it('a system run skips a platform-made institute (platformMade); the button bills it', async () => {
+    const thisMonth = month(0);
+    const made = await school({ modules: ['ATTENDANCE'], students: 1 });
+    const seen = await rolledBack(owner, async (tx) => {
+      await asPlatformRole(tx);
+      await sessionIn(tx);
+      await planIn(tx, made.id);
+      await noSessionIn(tx);
+      const system = await systemIn(tx);
+      await sessionIn(tx);
+      const afterSystem = await invoicesIn(tx, made.id, thisMonth);
+      const button = await buttonIn(tx, thisMonth);
+      return { system, afterSystem, button, afterButton: await invoicesIn(tx, made.id, thisMonth) };
+    });
+    expect(seen.system.skipped['platformMade']).toBeGreaterThanOrEqual(1);
+    expect(seen.afterSystem).toEqual([]);
+    expect(seen.button.skipped['platformMade']).toBeUndefined();
+    expect(seen.afterButton).toHaveLength(1);
+    expect(seen.afterButton[0]).toMatchObject({ periodStart: thisMonth, status: 'ISSUED' });
   });
 
   // SS-3.2, review round 2 of #212: the billing locks each institute, then reads it, which sees a
