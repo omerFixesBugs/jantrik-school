@@ -11,10 +11,12 @@ you add a table. Code lives in [`packages/db`](../packages/db).
 | **User-owned**   | `sessions`, `refresh_tokens`                                                                                              | no (`user_id`) | enabled **and forced** (`user_id` = the verified person) | own sessions only                     |
 | **Tenant-owned** | `tenants`, `students`, `sections`, `grade_bands`, … (everything else)                                                     | `NOT NULL`     | enabled **and forced**                                   | read/write its own tenant's rows only |
 
-**`platform_sms_logs`** is a global table for SMS sent before any tenant is known (login OTP),
-kept for cost tracking. The app role may **only INSERT** into it: no SELECT, UPDATE or DELETE,
-because it holds the phone numbers of every user. Write it with `createMany` (a plain INSERT);
-`create()` uses `RETURNING`, which needs SELECT and is refused. The OTP text is never stored.
+**`platform_sms_logs`** is a global table for Jantrik's own SMS, kept for cost tracking: login
+codes (purpose `OTP`, sent before any tenant is known) and a self-serve trial's reminders to its
+owners (`TRIAL_REMINDER`, self-serve step 4b). The app role may **only INSERT** into it: no
+SELECT, UPDATE or DELETE, because it holds the phone numbers of every user. Write it with
+`createMany` (a plain INSERT); `create()` uses `RETURNING`, which needs SELECT and is refused. No
+SMS text is ever stored.
 
 Templates are global and read-only at runtime. When an institute signs up, `provisionTenant()`
 **copies** its institute type's template (labels, grading scheme + bands, study groups, class
@@ -29,7 +31,7 @@ the template.
 | `postgres`             | Docker admin only                                                | Superuser. Only the init script uses it.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `jantrik_owner`        | `prisma migrate`, template seed (`DATABASE_MIGRATION_URL`)       | Owns all tables. **Not** a superuser, so `FORCE ROW LEVEL SECURITY` applies to it too. Has `CREATEDB` for Prisma's shadow database.                                                                                                                                                                                                                                                                                                                                                |
 | `jantrik_app`          | API runtime, demo seed (`DATABASE_URL`)                          | `NOSUPERUSER NOBYPASSRLS`, owns nothing. Gets only the grants written in migrations.                                                                                                                                                                                                                                                                                                                                                                                               |
-| `jantrik_auth`         | Owner of the auth `SECURITY DEFINER` functions                   | `NOLOGIN`, **not** BYPASSRLS: sees rows only through explicit `TO jantrik_auth` policies on users, memberships, tenants, sessions, refresh_tokens. In an institute's signed context it also deletes or clears that institute's SMS and audit rows past their retention period, nothing else (restrictive policies, Institute exit X3). `jantrik_owner` may `SET ROLE` to it but does **not inherit** it (otherwise those policies would let the owner see everything).             |
+| `jantrik_auth`         | Owner of the auth `SECURITY DEFINER` functions                   | `NOLOGIN`, **not** BYPASSRLS: sees rows only through explicit `TO jantrik_auth` policies on users, memberships, tenants, sessions, refresh_tokens. In an institute's signed context it also deletes or clears its SMS and audit rows past retention (X3) and switches a self-serve trial's modules (step 4b), nothing else (restrictive policies). `jantrik_owner` may `SET ROLE` to it but does **not inherit** it (otherwise those policies would let the owner see everything). |
 | `jantrik_search`       | Owner of `search_student_ids()`                                  | Same rules as `jantrik_auth`, with SELECT-only `TO jantrik_search` policies on students, guardians, student_guardians. See "Student search" below.                                                                                                                                                                                                                                                                                                                                 |
 | `jantrik_platform`     | Owner of the `platform_*` functions (Jantrik's own admins)       | Same rules as `jantrik_auth`. Grants on the platform tables and explicit `TO jantrik_platform` policies for institute metadata only (and support tickets, which the institute writes to Jantrik), never student/guardian/attendance rows. See [platform.md](platform.md).                                                                                                                                                                                                          |
 | `jantrik_platform_app` | The API's platform module (`DATABASE_PLATFORM_URL`)              | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the `platform_*` functions (`jantrik_app` has none), and that is all it has: not a member of `jantrik_app`, no table grants, so it never reads an institute's rows.                                                                                                                                                                                                                               |
@@ -3160,6 +3162,62 @@ monthly invoice run. No table.
   the read again against a plan save; no session, the platform login only, READ
   COMMITTED only; every eligible run rolled back), `exits.test.ts` (the owners' notice's `kind`),
   `schema-safety.test.ts` (`SYSTEM_PLATFORM`).
+
+### Trial reminders and switching modules (self-serve step 4b)
+
+[plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 3 as built: reminders and switching
+modules (4b)" (SS-4b), Tier C; [platform.md](platform.md) → "Self-serve trials: reminders and
+switching modules". One new table, two definer functions.
+
+- `20261229011955_trial_reminder_sms_purpose`: `platform_sms_purpose` gains `TRIAL_REMINDER`,
+  alone (a new enum value cannot be used in the transaction that adds it).
+- `20261229012116_trial_reminders_and_modules`:
+  - **`platform_trial_reminders`** (SS-4b.3): one claim row per institute, trial end and days
+    left (`institute_id`, `trial_ends_on`, `days_left` 0 to 60, `created_at`; unique
+    `platform_trial_reminders_once`). Jantrik's own record, like `tenant_exits`: `institute_id`,
+    no `tenant_id`, no RLS, grants only (`jantrik_platform` SELECT and INSERT; nobody updates or
+    deletes a row). No foreign key: its check would lock each institute's row while the claims
+    are made; an institute's row is never deleted (the purge keeps a tombstone). Exit class
+    `JANTRIK` (`src/exit/tables.ts`).
+  - **`platform_system_trial_reminders()`** (SS-4b.1, SS-4b.3): no parameters and no session.
+    Every self-serve TRIAL institute with no open exit whose `trial_ends_on` is 7, 3, 1 or 0
+    days after its own today gets its claim, inserted with `ON CONFLICT DO NOTHING` in one fixed
+    order (the institute's creation, then its id); only the claims inserted now are returned
+    (`reminders`: `tenantId`, `name`, `locale`, `trialEndsOn`, `daysLeft`, and `phones`, its
+    ACTIVE owners' staff-profile phones that are Bangladeshi mobiles). A second run, a retry or a
+    second instance gets none (its insert waits for the first's uncommitted claim, then does
+    nothing: READ COMMITTED only, `PLATFORM_READ_COMMITTED` otherwise). It locks no institute.
+    A definer owned by `jantrik_platform`, EXECUTE for `jantrik_platform_app` only,
+    `search_path` pinned; on `SYSTEM_PLATFORM` in `schema-safety.test.ts`. No audit row: the
+    claims are the record.
+  - **`trial_set_modules(p_modules text[])`** (SS-4b.6): the owner of a self-serve institute in
+    its trial switches its modules, in the institute's signed context (no tenant or uuid
+    parameter). CORE stays on; every other module is on exactly when listed; a row changes only
+    on a real switch. Refuses `TRIAL_READ_COMMITTED`, `TRIAL_NOT_OWNER` (no person, or not an
+    ACTIVE OWNER), `TRIAL_BAD_MODULE` (NULL, or not a `module_key`), `TRIAL_CLOSED` (not
+    self-serve, not TRIAL, no trial end, or past it by its own today) and `TRIAL_MODULE_MISSING`
+    (a fault). Locks the institute's row `FOR NO KEY UPDATE`, then reads it in a separate
+    statement, then its module rows `FOR UPDATE` in `module_key` order. Audits each switch on
+    both sides: the institute's `audit_logs` (`tenant_module`, UPDATE, the owner as actor,
+    `via: 'trial'`) and `platform_audit_logs` (`INSTITUTE_MODULE_ON`/`_OFF`, actor `SYSTEM`,
+    cause `TRIAL_MODULES`, `details.userId`). Returns `{on, off}`. A definer owned by
+    `jantrik_auth`, EXECUTE for `jantrik_app` only, `search_path` pinned; on the context-scoped
+    list and `PASSWORD_READING_OWNER_FUNCTIONS` in `schema-safety.test.ts`.
+  - **What `jantrik_auth` gained:** on `tenant_modules`, SELECT `(tenant_id, module_key,
+enabled)` and UPDATE `(enabled, enabled_at, updated_at)` under the RESTRICTIVE UPDATE policy
+    `auth_trial_modules_only` (never CORE, and only while the row's institute is a self-serve
+    TRIAL whose trial has not ended); SELECT `(tenant_id, trial_ends_on)` on
+    `tenant_subscriptions`; INSERT on `audit_logs` (its columns) and on `platform_audit_logs`
+    without `admin_id` or `ip`. `tenant_isolation` holds it to the signed institute's rows.
+    `jantrik_app` still has no UPDATE on `tenant_modules`.
+  - The previous release keeps working through `migrate`: it reads no `TRIAL_REMINDER` row and
+    calls neither function (SS-4b.11).
+- Tests: `trial-reminders.test.ts` (who is claimed and who skipped, the owners' phones, once a
+  day, a moved trial end, two runs at once, no session, the platform login only, READ COMMITTED
+  only; the switch: owner only, no person refused, unknown keys, self-serve TRIAL only and its
+  last day included, CORE, real switches only, the audit on both sides, `jantrik_app` still
+  without UPDATE, the policy as `jantrik_auth`), `schema-safety.test.ts`,
+  `exit-classification.test.ts`.
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 

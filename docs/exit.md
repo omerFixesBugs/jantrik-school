@@ -744,7 +744,8 @@ owner's rule: **nothing is removed before its period ends.**
   - **What stays after the purge** (X-H) now also includes those code hashes: `exit_document_codes`
     is `JANTRIK` (kept with the tombstone, never exported); only the SHA-256 of each code and the
     institute, no kind, serial, student or date. The restore guard's "a tombstoned institute still
-    has rows" check must not count it (nor `tenants` or `tenant_exits`): it is kept by design. How
+    has rows" check must not count it (nor `tenants`, `tenant_exits` or, from self-serve step 4b,
+    `platform_trial_reminders`): it is kept by design. How
     long the hashes are kept (as long as the tombstone, proposed) and the privacy policy's and
     custody agreement's lists of what stays are open for the owner and the lawyer
     (decisions-pending.md → Issued papers during and after an exit).

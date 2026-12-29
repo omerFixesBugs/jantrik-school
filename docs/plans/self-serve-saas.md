@@ -75,7 +75,7 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 | –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                                       | B (merged)                                                                    | nothing                                             | done         |
 | 2    | Module keys and prices (part 4a, backlog S3)                                | 2a merged (#208, 28 Dec 2026); 2b merged (#209, 28 Dec 2026); 2c merged (#211, 28 Dec 2026) | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
 | 3    | System actor (shared, below)                                                | Merged (#212, 28 Dec 2026)                                                                  | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
-| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a: #213, Tier C draft; building 4b (reminders, `trial_set_modules`; below)                 | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
+| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a: #213, Tier C draft; 4b built, Tier C draft stacked on it (below)                        | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
 | 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | Not built                                                                                   | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
 | 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                                                   | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
 | 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                   | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
@@ -588,7 +588,8 @@ institute, and the tests make their own.
 
 ### Part 3 as built: reminders and switching modules (4b)
 
-**Tier C draft (the owner merges), stacked on 4a (#213).** The reminders (the owners' dashboard
+**Tier C draft (the owner merges), stacked on 4a (#213). Built 29 Dec 2026** (as below; the
+differences from the first plan are marked "As built"). The reminders (the owners' dashboard
 card, and the SMS 7, 3 and 1 days before the end and on the last day) and `trial_set_modules` with
 its switches on `/plan`. Every rule holds **only for self-serve institutes** (SS-15). Until step 6
 none exists, so nothing changes for any institute, and the tests make their own. Platform-created
@@ -673,6 +674,9 @@ the trial's `sms_daily_cap`), `/billing`, subscribing, paying and lifting (step 
   (`tenants.origin`, which the app's role reads).
   - Default: `/billing` does not exist yet, so "Choose your plan" opens `/plan` until step 5 builds
     `/billing`.
+  - As built: after the last day (before the 09:00 lapse, or while a failed run is retried) a
+    self-serve banner says the institute becomes read-only today, its data stays and it can still
+    be exported; a platform-made one keeps "contact Jantrik".
 - **SS-4b.6 `trial_set_modules(modules)`.** Default: a definer, EXECUTE for `jantrik_app` only
   (REVOKE and GRANT before `OWNER TO`), `search_path` pinned. It is scoped by
   `(SELECT app_current_tenant_id())` and `(SELECT app_current_user_id())`, and takes no tenant or
@@ -733,6 +737,9 @@ the trial's `sms_daily_cap`), `/billing`, subscribing, paying and lifting (step 
   - **Errors:** 403 for staff (the role guard) and for `TRIAL_NOT_OWNER`; 409
     `TRIAL_MODULES_CLOSED` once the trial has ended. A read-only institute gets the read-only
     refusal (403 `INSTITUTE_READ_ONLY`) before the function runs.
+  - As built: the body's keys are the lockable modules (`trialModulesSchema`), so CORE is never
+    listed (400, as an unknown key or a repeat). A platform-made institute's owner gets 409
+    `TRIAL_MODULES_CLOSED` too (the function's `TRIAL_CLOSED`).
 - **SS-4b.9 The switches on `/plan`.** Default: for a self-serve trial not yet ended, the owner sees
   a switch for each module instead of "Request a trial".
   - CORE is shown on and locked. Switching a module on saves at once.
@@ -742,6 +749,10 @@ the trial's `sms_daily_cap`), `/billing`, subscribing, paying and lifting (step 
   - Once the trial has ended (or the institute is read-only), the switches are gone, and a
     self-serve institute shows no request button.
   - Platform-created institutes keep `ModuleTrialAction` unchanged.
+  - As built: while switching, an off module reads "Off" (not "Not in your plan") and the list
+    keeps the modules' order, so a switched module does not jump. All switches wait while one
+    saves (each sends the whole list). The switch is its own file, loaded only for a self-serve
+    trial, so `/plan` weighs the same for every other institute.
 - **SS-4b.10 After the trial.** Default: the function refuses once `trial_ends_on` is past (from
   the day after the last day, before the 09:00 lapse too) and in any status but TRIAL, read-only
   included. For a read-only institute the route's read-only refusal comes first.
