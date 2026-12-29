@@ -495,4 +495,35 @@ describe('self-serve step 5a: /billing', () => {
     expect(unpaid.body).toMatchObject({ code: 'INSTITUTE_READ_ONLY' });
     expect((await view(owner)).state).toBe('closed');
   });
+
+  // Self-serve step 5a-2 (SS-5a2.7): the count the page shows (and estimates with) is the one the
+  // next invoice will bill: the average daily count over the month before its first day
+  // (billing_advance_students); until the daily job has recorded a day, the students active now.
+  it('GET /billing counts the students as the next invoice will: the average daily count of the month before it (5a-2)', async () => {
+    const t = await createTenant(h, { status: 'TRIAL', bare: true });
+    const owner = await login((await addMember(h, t.id, { roles: ['OWNER'] })).phone);
+    await awayFromMidnight();
+    const today = await dbToday();
+    await plan(t.id, addDays(today, 5)); // parked: its first invoice from the day after
+    await markSelfServe(t.id);
+    await asOwnerRole(
+      t.id,
+      (tx) => tx.$executeRaw`
+        INSERT INTO students (id, tenant_id, student_code, name_en)
+        SELECT gen_random_uuid(), ${t.id}::uuid, 'S-' || n, 'Student ' || n
+        FROM generate_series(1, 3) AS n`,
+    );
+    expect((await view(owner)).activeStudents).toBe(3);
+    // The days the job recorded, 20 each to yesterday: the window (to the trial's end) carries
+    // yesterday's count on.
+    await asOwnerRole(
+      t.id,
+      (tx) => tx.$executeRaw`
+        INSERT INTO tenant_student_days (id, tenant_id, day, active_students)
+        SELECT gen_random_uuid(), ${t.id}::uuid, d::date, 20
+        FROM generate_series(${addDays(today, -40)}::date, ${addDays(today, -1)}::date,
+                             interval '1 day') AS d`,
+    );
+    expect((await view(owner)).activeStudents).toBe(20);
+  });
 });

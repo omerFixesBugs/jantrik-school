@@ -98,6 +98,9 @@ describe('platform: the system run (self-serve step 3)', () => {
       ['MODULE', 'CORE', 2, 2000],
       ['MODULE', 'ATTENDANCE', 2, 1000],
     ]);
+    // Self-serve (step 5a-2, SS-5a2.7): its per-student lines bill the average daily count (no
+    // day recorded here: the students active now).
+    expect(detail.averageStudents).toBe(true);
 
     // A second call: this institute's month is invoiced already.
     const second = await system.generateInvoices();

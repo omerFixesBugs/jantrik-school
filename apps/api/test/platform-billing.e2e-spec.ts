@@ -161,6 +161,8 @@ describe('platform: billing', () => {
       ['MODULE', 'CORE', 3, 3000],
       ['MODULE', 'ATTENDANCE', 3, 1500],
     ]);
+    // Platform-made: the students counted at the run, not a daily average (step 5a-2, SS-5a2.6).
+    expect(detail.averageStudents).toBe(false);
 
     const pay = (body: Record<string, unknown>) =>
       p()
