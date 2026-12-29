@@ -120,6 +120,45 @@ export const modulesRemoved = (view: BillingView, choice: BillingChoice): Lockab
   return view.modulesOn.filter((m) => !after.has(m));
 };
 
+/**
+ * What the page says about a change that switches something off (SS-5a.14, the owner's decisions
+ * of 29 Dec 2026): nothing is ever refunded, and what this month's invoice paid for may come back
+ * within the month at no extra cost. Null without this month's invoice (a trial, billing not
+ * started: no day is billed yet), or when nothing billed goes off.
+ * - `noRefund`: modules this month's invoice paid for (no refund for this month; on again within
+ *   it costs nothing extra);
+ * - `byDays`: priced modules switched on after it (paid by days, only for the days they are on);
+ * - `packageLeft`: the package it paid for, left for a cheaper month (no refund; back within the
+ *   month costs nothing extra). Its own modules are not named again.
+ */
+export interface RemovalNotices {
+  noRefund: LockableModule[];
+  byDays: LockableModule[];
+  packageLeft: BillingPackageOption | null;
+}
+export function removalNotices(view: BillingView, choice: BillingChoice): RemovalNotices | null {
+  const paid = view.paid;
+  if (paid === null) return null;
+  const now = ownPackage(view);
+  const packageLeft =
+    now !== null &&
+    now.id === paid.packageId &&
+    choice.packageId !== now.id &&
+    choiceEstimate(view, choice).totalPaisa < choiceEstimate(view, initialChoice(view)).totalPaisa
+      ? now
+      : null;
+  const removed = modulesRemoved(view, choice).filter((m) => !packageLeft?.modules.includes(m));
+  const prices = choicePrices(view).modulePrices;
+  const notices: RemovalNotices = {
+    noRefund: removed.filter((m) => paid.modules.includes(m)),
+    byDays: removed.filter((m) => !paid.modules.includes(m) && (prices[m] ?? 0) > 0),
+    packageLeft,
+  };
+  return notices.noRefund.length > 0 || notices.byDays.length > 0 || notices.packageLeft
+    ? notices
+    : null;
+}
+
 /** Why the choice cannot be sent, or null when it can. */
 export function choiceProblem(
   view: BillingView,

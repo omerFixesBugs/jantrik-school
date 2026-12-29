@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Injectable, Module, Put } from '@nestjs/common';
 import {
+  billingPaid,
   billingSubscriptionSchema,
   dateFromDb,
   dateToDb,
@@ -187,6 +188,19 @@ export class BillingService {
             minimumPaisa: sub.minimumPaisa,
           };
     const on = new Set<string>(modules.map((m) => m.moduleKey));
+    // What this month was billed at (SS-5a.14): the billing ledger's period over today, billed
+    // (its invoice live, or at ৳0), its paid setting as the run wrote it (none: a trial, billing
+    // not started, a yearly plan's year, or this month not billed yet).
+    const thisMonth = selfServe
+      ? await tx.tenantBillingPeriod.findFirst({
+          where: {
+            periodStart: { lte: dateToDb(head.today) },
+            periodEnd: { gte: dateToDb(head.today) },
+            OR: [{ invoiceId: null }, { invoice: { is: { status: { not: 'VOID' } } } }],
+          },
+          select: { setting: true },
+        })
+      : null;
     return {
       selfServe,
       state,
@@ -212,6 +226,7 @@ export class BillingService {
             where: { periodEnd: { gte: dateToDb(billingStartsOn) } },
           })) > 0,
       }),
+      paid: billingPaid(thisMonth?.setting ?? null),
       invoices: invoices.map((i): BillingInvoice => ({
         id: i.id,
         periodStart: dateFromDb(i.periodStart),

@@ -105,8 +105,46 @@ export interface BillingView {
   version: string;
   /** When the next invoice is issued (a first invoice, or the 1st of next month). */
   nextInvoiceOn: IsoDate | null;
+  /**
+   * What this month's invoice paid for (its paid setting, SS-5a.14): null without one (a trial,
+   * billing not started, no invoice yet this month). A change that switches off what it paid for
+   * is not refunded, and switching it back on within the month costs nothing extra; anything else
+   * on is charged by days, for the days it is on (the owner, 29 Dec 2026).
+   */
+  paid: BillingPaid | null;
   /** The latest invoices, newest first. */
   invoices: BillingInvoice[];
+}
+
+/** What a month's invoice paid for (BillingView.paid). */
+export interface BillingPaid {
+  /** Its package (null: built its own, or a flat price). */
+  packageId: string | null;
+  /** The modules it paid for: its package's and those billed beside it or on their own. */
+  modules: LockableModule[];
+}
+
+/**
+ * An invoice's paid setting (platform_invoices.setting, as billing_setting() wrote it) as /billing
+ * reads it: its package and the modules it paid for; null for none (a platform-made institute's
+ * invoice, or one written before charging by days).
+ */
+export function billingPaid(setting: unknown): BillingPaid | null {
+  if (setting === null || typeof setting !== 'object' || Array.isArray(setting)) return null;
+  const s = setting as {
+    pricing?: unknown;
+    package?: { id?: unknown; modules?: unknown } | null;
+    modules?: unknown;
+  };
+  const onPackage = s.pricing === 'PACKAGE' && typeof s.package?.id === 'string';
+  const billed =
+    s.modules !== null && typeof s.modules === 'object' ? Object.keys(s.modules as object) : [];
+  const inPackage = onPackage && Array.isArray(s.package?.modules) ? s.package.modules : [];
+  const paid = new Set<unknown>([...billed, ...inPackage]);
+  return {
+    packageId: onPackage ? (s.package!.id as string) : null,
+    modules: LOCKABLE_MODULES.filter((m) => paid.has(m)),
+  };
 }
 
 /** PUT /billing/subscription's answer. */

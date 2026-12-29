@@ -512,7 +512,6 @@ export const GENERATE_SKIP_REASONS = [
   'voided',
   'platformMade',
   'old',
-  'yearly',
 ] as const;
 export type GenerateSkipReason = (typeof GENERATE_SKIP_REASONS)[number];
 
@@ -524,8 +523,8 @@ export interface PlatformGenerateResult {
    * noPackage (PACKAGE pricing without a band to bill by), voided (the system run only: a month
    * an admin voided, with no live invoice; only the admin's button bills it again, SS-3.3),
    * platformMade (the system's runs only: a platform-made institute is the button's, SS-5a.8), old
-   * (the first invoices only: a billing start before last month, SS-5a.7), yearly (the first
-   * invoices only: a yearly plan is billed in whole years from a 1st by the month's run).
+   * (the first invoices only: a billing start before last month, SS-5a.7). A yearly plan starting
+   * after the 1st gets its part month by days at the monthly rate (the owner, 29 Dec 2026).
    */
   skipped: Partial<Record<GenerateSkipReason, number>>;
 }
@@ -584,13 +583,16 @@ export interface PlatformInvoicePage {
 export interface PlatformInvoiceLine {
   /**
    * MODULE: one module per active student (`module`); MINIMUM: up to the monthly minimum (since
-   * self-serve step 2b, SS-2b.5); PACKAGE: the package's band price (SS-2c.6). CORE, ATTENDANCE,
-   * FEES and EXAMS: the module lines of invoices issued before.
+   * self-serve step 2b, SS-2b.5); PACKAGE: the package's band price (SS-2c.6); CATCH_UP: a past
+   * month's days on which a dearer setting was in force, by days (`catchUp`; SS-5a.14, the owner's
+   * decisions of 29 Dec 2026). CORE, ATTENDANCE, FEES and EXAMS: the module lines of invoices
+   * issued before.
    */
   kind:
     | 'MODULE'
     | 'MINIMUM'
     | 'PACKAGE'
+    | 'CATCH_UP'
     | 'CORE'
     | 'ATTENDANCE'
     | 'FEES'
@@ -608,6 +610,18 @@ export interface PlatformInvoiceLine {
     nameEn: string;
     fromStudents: number;
     toStudents: number | null;
+  } | null;
+  /**
+   * CATCH_UP lines (SS-5a.14): the days (`from` to `to`, in one past month) and the dearer
+   * setting's pricing and package names (null: not a package); null otherwise. `unitPaisa` is that
+   * setting's month less the paid one's, `amountPaisa` its share for the days.
+   */
+  catchUp: {
+    from: IsoDate;
+    to: IsoDate;
+    pricing: 'PER_STUDENT' | 'PACKAGE' | 'FLAT';
+    packageNameBn: string | null;
+    packageNameEn: string | null;
   } | null;
   /** Per-student lines: the active students counted when the invoice was made. */
   activeStudents: number | null;

@@ -11,6 +11,7 @@ import { CheckCircle2Icon, PackageIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { BillingNotices } from '@/components/billing/billing-notices';
 import { BillingTotal } from '@/components/billing/billing-total';
 import { dayText } from '@/components/billing/billing-invoices';
 import { SectionCard } from '@/components/form-kit';
@@ -40,6 +41,7 @@ import {
   modulesRemoved,
   monthEnd,
   packageOptions,
+  removalNotices,
   subscriptionBody,
   type BillingChoice,
   type BillingPackageOption,
@@ -51,7 +53,9 @@ import { cn } from '@/lib/utils';
 // The owner's choice on /billing (self-serve step 5a, SS-5a.12): loaded only where it shows (the
 // page's first load stays small). A package on sale (or the institute's own), or build your own;
 // the modules beside it; the month's total as the invoice works it out; a confirm that says when
-// billing starts and that removing a module gives no refund. The database decides the rest.
+// billing starts. Charging by days (SS-5a.14, the owner's decisions of 29 Dec 2026): what adds to
+// the plan is charged by days on the next invoice, and switching off what this month's invoice
+// paid for gives no refund (BillingNotices). The database decides the rest.
 
 const CARD =
   'flex cursor-pointer flex-col gap-1.5 rounded-lg border p-3 text-sm transition-colors has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring';
@@ -75,6 +79,7 @@ export function BillingForm({ view }: { view: BillingView }) {
   const firstNow = firstInvoiceEstimate(view, choice);
   const problem = choiceProblem(view, choice);
   const removed = modulesRemoved(view, choice);
+  const notices = removalNotices(view, choice);
   const nameOf = (p: BillingPackageOption | null) =>
     p ? (locale === 'bn' ? p.nameBn : p.nameEn) : t('buildOwn');
   const changing = view.state === 'active' && view.plan !== null;
@@ -255,9 +260,12 @@ export function BillingForm({ view }: { view: BillingView }) {
         moduleName={moduleName}
       />
 
-      <p className="text-muted-foreground text-sm" data-testid="billing-next-run-note">
-        {t('billedNextInvoice')}
-      </p>
+      {view.paid && (
+        <p className="text-muted-foreground text-sm" data-testid="billing-next-run-note">
+          {t('chargedByDays')}
+        </p>
+      )}
+      <BillingNotices notices={notices} moduleName={moduleName} packageName={nameOf} />
 
       {problem && problem !== 'closed' && (
         <p className="text-muted-foreground text-sm" data-testid="billing-problem">
@@ -311,8 +319,13 @@ export function BillingForm({ view }: { view: BillingView }) {
                 {t('confirmRemoved', { modules: removed.map((m) => moduleName(m)).join(', ') })}
               </li>
             )}
-            <li>{t('confirmNoRefund')}</li>
           </ul>
+          <BillingNotices
+            notices={notices}
+            moduleName={moduleName}
+            packageName={nameOf}
+            testId="billing-confirm-notice"
+          />
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirming(false)}>
               {t('cancel')}
