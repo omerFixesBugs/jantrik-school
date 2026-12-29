@@ -2337,8 +2337,9 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
   });
 
   // The security review of #215 (the coordinator's addenda, 29 Dec 2026): a period at ৳0 is billed
-  // all the same (a row in the ledger, tenant_billing_periods, with no invoice), and a catch-up is
-  // priced at no fewer students than its period's own count.
+  // all the same (a row in the ledger, tenant_billing_periods, with no invoice); and (the review of
+  // #215, round 2, MF1) a catch-up is priced at its period's own count only, set at its settlement,
+  // whatever the count when the next invoice is written.
 
   /** The periods at ৳0: [start, end, the month of the invoice that caught it up, why ৳0]. */
   const freeIn = async (tx: TenantTx, tenantId: string) => {
@@ -2426,7 +2427,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(totalsOf(seen.zeroFirst.invoices)).toEqual([[thisMonth, byDaysOf(S * 5000, 4, n)]]);
   }, 60_000);
 
-  it('fewer students before the run do not shrink a catch-up: both settings at the month’s own count; an unchanged setting still makes no line', async () => {
+  it('a count lowered before the run does not change a catch-up: both settings at the month’s own count; an unchanged setting still makes no line', async () => {
     // lower: FEES on the 10th to the 20th; two of its three students leave before the next run.
     const lower = await school({ status: 'ACTIVE', students: 3 });
     // same: FEES on all month, unchanged; two of its three students leave before the next run.
@@ -2466,9 +2467,10 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     ]);
   }, 60_000);
 
-  it('more students before the run do not shrink a catch-up either: priced at the month’s own count and at the run’s, the larger billed', async () => {
+  it('a count raised before the run does not change a catch-up either: priced at the month’s own count only (the review of #215, round 2, MF1)', async () => {
     // Per student (CORE) paid; the dear package from the 10th to the 20th; 48 students join
-    // before the next run. At 50 students the package is only ৳400 dearer, at 2 it is ৳880.
+    // before the next run. At the month's own 2 students the package is ৳880 dearer (at 50 it
+    // would be ৳400): the month's count is the catch-up's.
     const t = await school({ status: 'ACTIVE', students: S });
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
@@ -2498,6 +2500,67 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(totalsOf(seen.invoices)).toEqual([
       [m0, S * 1000],
       [m1, 50 * 1000 + byDaysOf(unit, 11, n)],
+    ]);
+  }, 60_000);
+
+  // The review of #215, round 2 (MF1): pricing a catch-up also at the writing run's count, and
+  // billing the larger, made a setting look dearer than it was while it was held. Each period's
+  // catch-up is priced at that period's own count only (fixed when it was settled), so the run's
+  // count never enters it.
+  it('a catch-up is priced at its month’s own count only: a package cheaper at that count is none, however many leave before the run; a module added mid-month is not billed for students who came after (the review of #215, round 2, MF1)', async () => {
+    // cheaper: per student at 40 (CORE ৳10, FEES ৳10: ৳800); a ৳700 package with FEES from the
+    // 11th, cheaper at 40; ten students leave before the next run (at 30, ৳600 per student).
+    const cheaper = await school({ status: 'ACTIVE', modules: ['FEES'] });
+    // added: per student (CORE) at 4; EXAMS on from the 16th; 8 more students before the run.
+    const added = await school({ status: 'ACTIVE' });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const m0 = addMonths(monthStart(today), -2);
+      const m1 = addMonths(m0, 1);
+      const studentsIn = async (t: School, from: number, to: number) => {
+        await asOwnerRole(tx, t.id);
+        await tx.$executeRaw`
+          INSERT INTO students (id, tenant_id, student_code, name_en)
+          SELECT gen_random_uuid(), ${t.id}::uuid, 'N-' || n, 'Student N-' || n
+          FROM generate_series(${from}::int, ${to}::int) AS n`;
+      };
+      await studentsIn(cheaper, 1, 40);
+      await studentsIn(added, 1, 4);
+      await listIn(tx, { prices: { CORE: 1000 } });
+      const pkg = await packageIn(tx, {
+        modules: ['FEES'],
+        bands: [{ upToStudents: null, pricePaisa: 70_000 }],
+      });
+      await billedFromIn(tx, cheaper, m0, { CORE: 1000, FEES: 1000 });
+      await billedFromIn(tx, added, m0, { CORE: 1000, EXAMS: 3000 });
+      await runFor(tx, m0);
+      await chooseAt(tx, cheaper, at(plus(m0, 10)), { packageId: pkg.id, modules: [] });
+      await chooseAt(tx, added, at(plus(m0, 15)), { modules: ['EXAMS'] });
+      await asOwnerRole(tx, cheaper.id);
+      await tx.$executeRaw`
+        UPDATE students SET status = 'INACTIVE'
+        WHERE tenant_id = ${cheaper.id}::uuid AND student_code IN (
+          SELECT 'N-' || n FROM generate_series(31, 40) AS n)`;
+      await studentsIn(added, 5, 12);
+      await runFor(tx, m1);
+      return { m0, m1, cheaper: await billedIn(tx, cheaper), added: await billedIn(tx, added) };
+    });
+    const { m0, m1 } = seen;
+    const n = daysOf(m0);
+    // At the month's own 40 the package (৳700) is below the paid ৳800: no line.
+    expect(seen.cheaper.catchUps).toEqual([]);
+    expect(totalsOf(seen.cheaper.invoices)).toEqual([
+      [m0, 40 * 2000],
+      [m1, 70_000],
+    ]);
+    // EXAMS from the 16th at the month's own 4 students, not the run's 12.
+    expect(linesOf(seen.added.catchUps)).toEqual([
+      [m1, plus(m0, 15), monthEnd(m0), 4 * 3000, byDaysOf(4 * 3000, n - 15, n)],
+    ]);
+    expect(seen.added.catchUps[0]!.students).toBe(4);
+    expect(totalsOf(seen.added.invoices)).toEqual([
+      [m0, 4 * 1000],
+      [m1, 12 * 4000 + byDaysOf(4 * 3000, n - 15, n)],
     ]);
   }, 60_000);
 });
