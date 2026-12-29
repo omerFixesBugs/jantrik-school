@@ -1,0 +1,1170 @@
+import { randomUUID } from 'node:crypto';
+import { PRICED_MODULES, zeroModulePrices } from '@jantrik/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  findOrCreateUser,
+  withContext,
+  withTenant,
+  type PrismaClient,
+  type TenantTx,
+} from '../src/index.js';
+import {
+  appClient,
+  createStudent,
+  createTenant,
+  newPlatformSession,
+  ownerClient,
+  randomPhone,
+  setSignedContext,
+} from './helpers.js';
+
+// Self-serve step 5a (docs/plans/self-serve-saas.md → "Part 4 as built: subscribing and the
+// monthly invoices (5a)"): billing_subscribe() with billing_apply_subscription() (SS-5a.1 to
+// SS-5a.5, SS-5a.10), billing_offer() and billing_version() (SS-5a.4), the first invoice by days
+// through platform_system_first_invoices() (SS-5a.6, SS-5a.7), and platform_void_held() (SS-5a.9).
+//
+// CI runs this file beside the API's tests on one database that is never wiped, and both the
+// list (prices, minimum, billing models, packages) and a run of the first invoices or of the month
+// act on everything in it. So every institute of this file is committed platform-made with no
+// plan (no run of any file bills it, no lapse finds it), and everything else (self-serve, the
+// trial end, the plan, the list, the exits, the subscription, the runs) happens inside one owner
+// transaction that is always rolled back: no other file ever sees the list this file sets. The
+// roles switch inside it (SET LOCAL ROLE): jantrik_platform for the platform's functions (they
+// act alike for every caller they let in), jantrik_auth with the owner's signed context for
+// billing_subscribe (its owner; the app login's own right to run it is tested apart), and the
+// owner role in an institute's signed context to read its rows. The days are the database's
+// (Asia/Dhaka, as every test institute's), never Node's clock.
+
+const DENIED = /permission denied/i;
+const ROLLBACK = new Error('rolled back on purpose');
+const plus = (date: string, days: number) =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const monthStart = (date: string) => `${date.slice(0, 7)}-01`;
+/** The last day of `date`'s month. */
+const monthEnd = (date: string) => {
+  const [y, m] = date.split('-').map(Number) as [number, number];
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+};
+const daysOf = (date: string) => Number(monthEnd(date).slice(8));
+
+type Models = 'MODULES' | 'PACKAGES' | 'BOTH';
+interface Offer {
+  models: Models;
+  minimumPaisa: number;
+  modulePrices: Record<string, number>;
+  packages: {
+    id: string;
+    nameBn: string;
+    nameEn: string;
+    modules: string[];
+    bands: { upToStudents: number | null; pricePaisa: number }[];
+    seenAt: string;
+  }[];
+  onSale: boolean;
+  version: string;
+}
+interface Subscribed {
+  status: string;
+  billingStartsOn: string;
+  modulesChanged: boolean;
+  firstInvoiceDue: boolean;
+}
+interface Run {
+  created: number;
+  skipped: Record<string, number>;
+}
+interface Choice {
+  packageId?: string | null;
+  modules: string[];
+  version?: string | null;
+  offerVersion?: string | null;
+}
+interface School {
+  id: string;
+  ownerId: string;
+}
+
+describe('self-serve step 5a: subscribing and the first invoice by days', () => {
+  let app: PrismaClient;
+  let owner: PrismaClient;
+  let session: { adminId: string; tokenHash: string };
+
+  /** One owner transaction, always rolled back; returns what `fn` returned. */
+  const rolledBack = async <T>(fn: (tx: TenantTx) => Promise<T>) => {
+    let result: { value: T } | undefined;
+    await owner
+      .$transaction(
+        async (tx) => {
+          result = { value: await fn(tx as unknown as TenantTx) };
+          throw ROLLBACK;
+        },
+        { timeout: 60_000 },
+      )
+      .catch((error: unknown) => {
+        if (error !== ROLLBACK) throw error;
+      });
+    return result!.value;
+  };
+  /** What `fn` raised (its message), or null; either way the transaction goes on (a savepoint). */
+  const attempt = async (tx: TenantTx, fn: () => Promise<unknown>) => {
+    await tx.$executeRaw`SAVEPOINT attempt`;
+    try {
+      await fn();
+      await tx.$executeRaw`RELEASE SAVEPOINT attempt`;
+      return null;
+    } catch (error) {
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT attempt`;
+      return (error as Error).message;
+    }
+  };
+  const todayOf = async (tx: TenantTx) => {
+    const [row] = await tx.$queryRaw<{ d: string }[]>`
+      SELECT ((now() AT TIME ZONE 'Asia/Dhaka')::date)::text AS d`;
+    return row!.d;
+  };
+  /** As jantrik_platform with the test admin's session (the platform's forms and lists). */
+  const asPlatform = async (tx: TenantTx) => {
+    await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+    await tx.$executeRaw`SELECT set_config('app.platform_session', ${session.tokenHash}, true)`;
+  };
+  /** As jantrik_platform with no session (the system functions, as PlatformSystemService runs). */
+  const asSystem = async (tx: TenantTx) => {
+    await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+    await tx.$executeRaw`SELECT set_config('app.platform_session', '', true)`;
+  };
+  /** The owner role in the institute's signed context, as withTenant opens it. */
+  const asOwnerRole = async (tx: TenantTx, tenantId: string) => {
+    await tx.$executeRaw`SET LOCAL ROLE NONE`;
+    await setSignedContext(tx, { tenantId });
+  };
+
+  /** The list: every module's price (the rest 0), the minimum, the billing models. */
+  const listIn = async (
+    tx: TenantTx,
+    l: { prices?: Partial<Record<string, number>>; minimum?: number; models?: Models } = {},
+  ) => {
+    await asPlatform(tx);
+    await tx.$executeRaw`SELECT platform_set_module_prices(
+      ${JSON.stringify({ ...zeroModulePrices(), ...l.prices })}::jsonb, NULL)`;
+    await tx.$executeRaw`SELECT platform_set_monthly_minimum(${l.minimum ?? 0}::int, NULL)`;
+    await tx.$executeRaw`SELECT platform_set_billing_models(${l.models ?? 'BOTH'}, NULL)`;
+  };
+  /** A list package of the test's own. */
+  const packageIn = async (
+    tx: TenantTx,
+    p: {
+      modules?: string[];
+      bands?: { upToStudents: number | null; pricePaisa: number }[];
+      onSale?: boolean;
+    } = {},
+  ) => {
+    await asPlatform(tx);
+    const nameEn = `Pack ${randomUUID().slice(0, 6)}`;
+    const [row] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT platform_create_package(${`${nameEn} (bn)`}, ${nameEn},
+        ${JSON.stringify(p.modules ?? [])}::jsonb,
+        ${JSON.stringify(p.bands ?? [{ upToStudents: null, pricePaisa: 50_000 }])}::jsonb,
+        ${p.onSale ?? true}, NULL)::text AS id`;
+    return { id: row!.id, nameEn };
+  };
+  const offerIn = async (tx: TenantTx) => {
+    await asSystem(tx);
+    const [row] = await tx.$queryRaw<{ v: Offer }[]>`SELECT platform_system_billing_offer() AS v`;
+    return row!.v;
+  };
+  /** The institute's version, as GET /billing reads it (its signed context). */
+  const versionIn = async (tx: TenantTx, tenantId: string) => {
+    await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+    await setSignedContext(tx, { tenantId });
+    const [row] = await tx.$queryRaw<{ v: string }[]>`SELECT billing_version() AS v`;
+    return row!.v;
+  };
+  /** An owner's choice, with the versions the page would have shown unless given. */
+  const subscribeIn = async (tx: TenantTx, t: School, c: Choice, userId = t.ownerId) => {
+    const version = c.version === undefined ? await versionIn(tx, t.id) : c.version;
+    const offerVersion =
+      c.offerVersion === undefined ? (await offerIn(tx)).version : c.offerVersion;
+    await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
+    await setSignedContext(tx, { tenantId: t.id, userId });
+    const [row] = await tx.$queryRaw<{ v: Subscribed }[]>`
+      SELECT billing_subscribe(${c.packageId ?? null}::text, ${c.modules}::text[], ${version},
+                               ${offerVersion}) AS v`;
+    return row!.v;
+  };
+  const firstInvoicesIn = async (tx: TenantTx) => {
+    await asSystem(tx);
+    const [row] = await tx.$queryRaw<{ v: Run }[]>`SELECT platform_system_first_invoices() AS v`;
+    return row!.v;
+  };
+  const monthRunIn = async (tx: TenantTx) => {
+    await asSystem(tx);
+    const [row] = await tx.$queryRaw<{ v: Run }[]>`SELECT platform_system_generate_invoices() AS v`;
+    return row!.v;
+  };
+  /** The platform's plan form, for a plan the test sets itself. */
+  const planIn = async (
+    tx: TenantTx,
+    tenantId: string,
+    p: {
+      prices?: Partial<Record<string, number>>;
+      minimum?: number;
+      billingStartsOn: string | null;
+      pricing?: 'PER_STUDENT' | 'FLAT';
+      cycle?: 'MONTHLY' | 'YEARLY';
+      trialEndsOn?: string | null;
+    },
+  ) => {
+    await asPlatform(tx);
+    await tx.$executeRaw`SELECT platform_set_plan(${tenantId}::uuid, 'Standard',
+      ${p.pricing ?? 'PER_STUDENT'}, ${JSON.stringify({ ...zeroModulePrices(), ...p.prices })}::jsonb,
+      ${p.minimum ?? 0}::int, 10000::int, NULL::uuid, NULL::timestamptz, ${p.cycle ?? 'MONTHLY'},
+      0::int, 10::int, ${p.trialEndsOn ?? null}::date, ${p.billingStartsOn}::date, '127.0.0.1')`;
+  };
+  /** Self-serve (as step 6's sign-up will mark it), in a trial that ends on `trialEndsOn`. */
+  const selfServeIn = async (tx: TenantTx, tenantId: string, trialEndsOn: string | null = null) => {
+    await asOwnerRole(tx, tenantId);
+    await tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${tenantId}::uuid`;
+    await tx.$executeRaw`
+      INSERT INTO tenant_subscriptions (id, tenant_id, trial_ends_on)
+      VALUES (gen_random_uuid(), ${tenantId}::uuid, ${trialEndsOn}::date)
+      ON CONFLICT (tenant_id) DO UPDATE SET trial_ends_on = excluded.trial_ends_on`;
+  };
+  /** An open exit, as the lapse (TRIAL_LAPSED), 5c (UNPAID) or an admin (ADMIN) records it. */
+  const exitIn = async (
+    tx: TenantTx,
+    tenantId: string,
+    kind: 'TRIAL_LAPSED' | 'UNPAID' | 'ADMIN',
+    { archived = false }: { archived?: boolean } = {},
+  ) => {
+    const today = await todayOf(tx);
+    await asOwnerRole(tx, tenantId);
+    const [t] = await tx.$queryRaw<{ status: string }[]>`
+      SELECT status::text FROM tenants WHERE id = ${tenantId}::uuid`;
+    await tx.$executeRaw`
+      INSERT INTO tenant_exits (id, institute_id, requested_by, kind, reason, access_ends_on,
+                                export_until, delete_after, archived_at, previous_status)
+      VALUES (gen_random_uuid(), ${tenantId}::uuid,
+              ${kind === 'ADMIN' ? session.adminId : null}::uuid, ${kind}::exit_kind,
+              'Closed by the test.', ${today}::date, ${plus(today, 30)}::date,
+              ${plus(today, 30)}::date, ${archived ? new Date() : null}::timestamptz,
+              ${archived ? t!.status : null}::tenant_status)`;
+    if (archived) {
+      await tx.$executeRaw`UPDATE tenants SET status = 'ARCHIVED' WHERE id = ${tenantId}::uuid`;
+    }
+  };
+  /** The institute's plan, prices, modules and package as stored (its signed context). */
+  const stateIn = async (tx: TenantTx, tenantId: string) => {
+    await asOwnerRole(tx, tenantId);
+    const [t] = await tx.$queryRaw<{ status: string }[]>`
+      SELECT status::text FROM tenants WHERE id = ${tenantId}::uuid`;
+    const [s] = await tx.$queryRaw<Record<string, unknown>[]>`
+      SELECT plan_name, pricing::text, minimum_paisa, flat_paisa, cycle::text,
+             yearly_discount_percent, due_days, trial_ends_on::text, billing_starts_on::text,
+             package_id::text, package_name_bn, package_name_en, package_modules::text[]
+      FROM tenant_subscriptions WHERE tenant_id = ${tenantId}::uuid`;
+    const prices = await tx.$queryRaw<{ module_key: string; unit_paisa: number }[]>`
+      SELECT module_key::text, unit_paisa FROM tenant_module_prices
+      WHERE tenant_id = ${tenantId}::uuid ORDER BY module_key`;
+    const modules = await tx.$queryRaw<{ module_key: string }[]>`
+      SELECT module_key::text FROM tenant_modules
+      WHERE tenant_id = ${tenantId}::uuid AND enabled ORDER BY module_key`;
+    const bands = await tx.$queryRaw<{ up_to_students: number | null; price_paisa: number }[]>`
+      SELECT up_to_students, price_paisa FROM tenant_package_bands
+      WHERE tenant_id = ${tenantId}::uuid ORDER BY up_to_students NULLS LAST`;
+    return {
+      status: t!.status,
+      plan: s!,
+      prices: Object.fromEntries(prices.map((p) => [p.module_key, p.unit_paisa])),
+      modules: modules.map((m) => m.module_key),
+      bands: bands.map((b) => ({ upToStudents: b.up_to_students, pricePaisa: b.price_paisa })),
+    };
+  };
+  /** An institute's invoices with their lines, as stored (the owner role, its context). */
+  const invoicesIn = async (tx: TenantTx, tenantId: string) => {
+    await asOwnerRole(tx, tenantId);
+    const invoices = await tx.$queryRaw<
+      {
+        id: string;
+        period_start: string;
+        period_end: string;
+        cycle: string;
+        issued_on: string;
+        due_on: string;
+        status: string;
+        total_paisa: number;
+      }[]
+    >`
+      SELECT id::text, period_start::text, period_end::text, cycle::text, issued_on::text,
+             due_on::text, status::text, total_paisa
+      FROM platform_invoices WHERE tenant_id = ${tenantId}::uuid
+      ORDER BY period_start, created_at`;
+    const out = [];
+    for (const i of invoices) {
+      const lines = await tx.$queryRaw<
+        {
+          kind: string;
+          module_key: string | null;
+          active_students: number | null;
+          unit_paisa: number;
+          months: number;
+          amount_paisa: number;
+        }[]
+      >`
+        SELECT kind::text, module_key::text, active_students, unit_paisa, months, amount_paisa
+        FROM platform_invoice_lines WHERE invoice_id = ${i.id}::uuid ORDER BY sort_order`;
+      out.push({ ...i, lines });
+    }
+    return out;
+  };
+  /** The platform's audit rows of an institute written in this transaction, oldest first. */
+  const platformAuditIn = async (tx: TenantTx, tenantId: string) => {
+    await tx.$executeRaw`SET LOCAL ROLE NONE`;
+    return tx.$queryRaw<
+      { action: string; actor: string; admin_id: string | null; details: Record<string, unknown> }[]
+    >`
+      SELECT action, actor::text, admin_id::text, details FROM platform_audit_logs
+      WHERE target_tenant_id = ${tenantId}::uuid AND created_at = now()::timestamptz(3)
+      ORDER BY action, entity_id`;
+  };
+  /** The institute's own audit rows written in this transaction. */
+  const ownAuditIn = async (tx: TenantTx, tenantId: string) => {
+    await asOwnerRole(tx, tenantId);
+    return tx.$queryRaw<
+      {
+        entity: string;
+        action: string;
+        actor_user_id: string | null;
+        old_values: Record<string, unknown> | null;
+        new_values: Record<string, unknown> | null;
+      }[]
+    >`
+      SELECT entity, action::text, actor_user_id::text, old_values, new_values FROM audit_logs
+      WHERE tenant_id = ${tenantId}::uuid AND created_at = now()::timestamptz(3)
+      ORDER BY entity, new_values ->> 'module'`;
+  };
+
+  /** A member of the institute (committed; harmless: the institute is platform-made, no plan). */
+  const memberOf = (
+    tenantId: string,
+    role: 'OWNER' | 'ADMIN',
+    status: 'ACTIVE' | 'DISABLED' = 'ACTIVE',
+  ) =>
+    withTenant(app, tenantId, async (tx) => {
+      const userId = await findOrCreateUser(tx, randomPhone(), `A ${role}`);
+      await tx.membership.create({ data: { tenantId, userId, role, status } });
+      return userId;
+    });
+  /** An institute committed platform-made with no plan, its owner, and `students` students. */
+  const school = async (
+    opts: { status?: 'TRIAL' | 'ACTIVE' | 'SUSPENDED'; modules?: string[]; students?: number } = {},
+  ): Promise<School> => {
+    const t = await createTenant(app, {
+      status: opts.status ?? 'TRIAL',
+      modules: opts.modules as never,
+    });
+    for (let i = 0; i < (opts.students ?? 0); i++) await createStudent(app, t.id, `S-${i}`);
+    return { id: t.id, ownerId: await memberOf(t.id, 'OWNER') };
+  };
+
+  beforeAll(async () => {
+    app = appClient();
+    owner = ownerClient();
+    session = await newPlatformSession(owner);
+  });
+
+  afterAll(async () => {
+    await Promise.all([app.$disconnect(), owner.$disconnect()]);
+  });
+
+  // ─────────────────────────── The offer and the versions (SS-5a.4, SS-5a.5) ───────────────────────────
+
+  it('the offer: every module’s list price, the minimum, the models and the packages on sale, with a version', async () => {
+    const seen = await rolledBack(async (tx) => {
+      await listIn(tx, { prices: { CORE: 1000, FEES: 300 }, minimum: 20_000, models: 'BOTH' });
+      const onSale = await packageIn(tx, {
+        modules: ['ATTENDANCE'],
+        bands: [
+          { upToStudents: 100, pricePaisa: 50_000 },
+          { upToStudents: null, pricePaisa: 90_000 },
+        ],
+      });
+      const offSale = await packageIn(tx, { onSale: false });
+      const both = await offerIn(tx);
+      // The version is the same text whatever the session's time zone.
+      await tx.$executeRaw`SET LOCAL TIME ZONE 'America/New_York'`;
+      const elsewhere = await offerIn(tx);
+      await tx.$executeRaw`SET LOCAL TIME ZONE 'Asia/Dhaka'`;
+      // A list price change, then models without packages, then nothing on sale.
+      await listIn(tx, { prices: { CORE: 1001, FEES: 300 }, minimum: 20_000, models: 'BOTH' });
+      const repriced = await offerIn(tx);
+      await listIn(tx, { prices: { CORE: 1001 }, models: 'MODULES' });
+      const modulesOnly = await offerIn(tx);
+      await listIn(tx, { models: 'MODULES' });
+      const nothing = await offerIn(tx);
+      await listIn(tx, { models: 'PACKAGES' });
+      const packagesOnly = await offerIn(tx);
+      return { both, elsewhere, repriced, modulesOnly, nothing, packagesOnly, onSale, offSale };
+    });
+    expect(Object.keys(seen.both.modulePrices).sort()).toEqual([...PRICED_MODULES].sort());
+    expect(seen.both).toMatchObject({
+      models: 'BOTH',
+      minimumPaisa: 20_000,
+      onSale: true,
+      version: expect.stringMatching(/^[0-9a-f]{32}$/),
+    });
+    expect(seen.both.modulePrices).toEqual({ ...zeroModulePrices(), CORE: 1000, FEES: 300 });
+    const mine = seen.both.packages.find((p) => p.id === seen.onSale.id);
+    expect(mine).toEqual({
+      id: seen.onSale.id,
+      nameBn: `${seen.onSale.nameEn} (bn)`,
+      nameEn: seen.onSale.nameEn,
+      modules: ['ATTENDANCE'],
+      bands: [
+        { upToStudents: 100, pricePaisa: 50_000 },
+        { upToStudents: null, pricePaisa: 90_000 },
+      ],
+      seenAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
+    });
+    expect(seen.both.packages.some((p) => p.id === seen.offSale.id)).toBe(false);
+    expect(seen.elsewhere).toEqual(seen.both);
+    expect(seen.repriced.version).not.toBe(seen.both.version);
+    // MODULES: no package is offered; with a price above 0 it is on sale, with none it is not.
+    expect(seen.modulesOnly).toMatchObject({ models: 'MODULES', packages: [], onSale: true });
+    expect(seen.nothing).toMatchObject({ models: 'MODULES', packages: [], onSale: false });
+    // PACKAGES: on sale through this file's package (others' may be too).
+    expect(seen.packagesOnly.onSale).toBe(true);
+  });
+
+  it('the institute’s version changes with a plan save, a module switch and a status change', async () => {
+    const t = await school({ status: 'ACTIVE' });
+    const seen = await rolledBack(async (tx) => {
+      const before = await versionIn(tx, t.id);
+      const again = await versionIn(tx, t.id);
+      await planIn(tx, t.id, { billingStartsOn: null });
+      const planned = await versionIn(tx, t.id);
+      await asPlatform(tx);
+      await tx.$queryRaw`SELECT platform_set_module(${t.id}::uuid, 'FEES', true, NULL)`;
+      const switched = await versionIn(tx, t.id);
+      await tx.$queryRaw`SELECT platform_set_institute_status(${t.id}::uuid, 'SUSPEND',
+        'a test suspension', NULL)`;
+      const suspended = await versionIn(tx, t.id);
+      return { before, again, planned, switched, suspended };
+    });
+    expect(seen.before).toMatch(/^[0-9a-f]{32}$/);
+    expect(seen.again).toBe(seen.before);
+    const all = [seen.before, seen.planned, seen.switched, seen.suspended];
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  // ─────────────────────────── Subscribing (SS-5a.1 to SS-5a.3) ───────────────────────────
+
+  it('from a trial: the list prices copied, MONTHLY, 10 days, modules as chosen, ACTIVE, billing from the day after the trial', async () => {
+    const t = await school({ modules: ['ATTENDANCE', 'EXAMS'] });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const trialEndsOn = plus(today, 5);
+      await selfServeIn(tx, t.id, trialEndsOn);
+      await listIn(tx, { prices: { CORE: 1000, FEES: 400, LIBRARY: 200 }, minimum: 15_000 });
+      const result = await subscribeIn(tx, t, { modules: ['FEES', 'LIBRARY'] });
+      const state = await stateIn(tx, t.id);
+      const platformRows = await platformAuditIn(tx, t.id);
+      const ownRows = await ownAuditIn(tx, t.id);
+      const first = await firstInvoicesIn(tx);
+      return { today, trialEndsOn, result, state, platformRows, ownRows, first };
+    });
+    const startsOn = plus(seen.trialEndsOn, 1);
+    expect(seen.result).toEqual({
+      status: 'ACTIVE',
+      billingStartsOn: startsOn,
+      modulesChanged: true,
+      firstInvoiceDue: false,
+    });
+    expect(seen.state.status).toBe('ACTIVE');
+    expect(seen.state.plan).toMatchObject({
+      plan_name: 'Build your own',
+      pricing: 'PER_STUDENT',
+      minimum_paisa: 15_000,
+      cycle: 'MONTHLY',
+      yearly_discount_percent: 0,
+      due_days: 10,
+      trial_ends_on: seen.trialEndsOn,
+      billing_starts_on: startsOn,
+      package_id: null,
+    });
+    // Every module's list price, exactly (a missing row is 0).
+    expect(seen.state.prices).toEqual({
+      ...zeroModulePrices(),
+      CORE: 1000,
+      FEES: 400,
+      LIBRARY: 200,
+    });
+    // CORE, and exactly the modules chosen: ATTENDANCE and EXAMS off, FEES and LIBRARY on.
+    expect(seen.state.modules).toEqual(['CORE', 'FEES', 'LIBRARY']);
+    // The platform's rows: the plan, each switch and the activation, SYSTEM with the cause and
+    // the owner, no admin.
+    const actions = seen.platformRows.map((r) => [r.action, r.details['module'] ?? null]);
+    expect(actions).toEqual([
+      ['INSTITUTE_ACTIVATE', null],
+      ['INSTITUTE_MODULE_OFF', 'ATTENDANCE'],
+      ['INSTITUTE_MODULE_OFF', 'EXAMS'],
+      ['INSTITUTE_MODULE_ON', 'FEES'],
+      ['INSTITUTE_MODULE_ON', 'LIBRARY'],
+      ['INSTITUTE_PLAN', null],
+    ]);
+    for (const row of seen.platformRows) {
+      expect(row).toMatchObject({ actor: 'SYSTEM', admin_id: null });
+      expect(row.details).toMatchObject({ cause: 'BILLING_SUBSCRIBE', userId: t.ownerId });
+    }
+    // The institute's own rows name the owner, via the system.
+    expect(seen.ownRows.map((r) => [r.entity, r.new_values?.['module'] ?? null])).toEqual([
+      ['tenant', null],
+      ['tenant_module', 'ATTENDANCE'],
+      ['tenant_module', 'EXAMS'],
+      ['tenant_module', 'FEES'],
+      ['tenant_module', 'LIBRARY'],
+      ['tenant_subscription', null],
+    ]);
+    for (const row of seen.ownRows) {
+      expect(row.actor_user_id).toBe(t.ownerId);
+      expect(row.new_values).toMatchObject({ via: 'system', cause: 'BILLING_SUBSCRIBE' });
+    }
+    // Billing has not started: no first invoice yet.
+    expect(seen.first.skipped['notStarted']).toBeGreaterThanOrEqual(1);
+  });
+
+  it('with a package: its names, modules and bands copied; its modules on, another beside it billed per student', async () => {
+    const t = await school({ modules: ['FEES'] });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await selfServeIn(tx, t.id, plus(today, 3));
+      await listIn(tx, { prices: { CORE: 1000, LIBRARY: 300 } });
+      const pkg = await packageIn(tx, {
+        modules: ['ATTENDANCE', 'EXAMS'],
+        bands: [
+          { upToStudents: 50, pricePaisa: 40_000 },
+          { upToStudents: null, pricePaisa: 70_000 },
+        ],
+      });
+      const result = await subscribeIn(tx, t, { packageId: pkg.id, modules: ['LIBRARY'] });
+      return { pkg, result, state: await stateIn(tx, t.id) };
+    });
+    expect(seen.result.status).toBe('ACTIVE');
+    expect(seen.state.plan).toMatchObject({
+      plan_name: seen.pkg.nameEn,
+      pricing: 'PACKAGE',
+      package_id: seen.pkg.id,
+      package_name_bn: `${seen.pkg.nameEn} (bn)`,
+      package_name_en: seen.pkg.nameEn,
+      package_modules: ['ATTENDANCE', 'EXAMS'],
+    });
+    expect(seen.state.bands).toEqual([
+      { upToStudents: 50, pricePaisa: 40_000 },
+      { upToStudents: null, pricePaisa: 70_000 },
+    ]);
+    expect(seen.state.modules).toEqual(['ATTENDANCE', 'CORE', 'EXAMS', 'LIBRARY']);
+    expect(seen.state.prices).toMatchObject({ CORE: 1000, LIBRARY: 300 });
+  });
+
+  it('a trial past its end, not lapsed yet: billing starts today and its first invoice is due at once', async () => {
+    const t = await school({ students: 2 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await selfServeIn(tx, t.id, plus(today, -1));
+      await listIn(tx, { prices: { CORE: 3000 } });
+      const result = await subscribeIn(tx, t, { modules: [] });
+      await firstInvoicesIn(tx);
+      return { today, result, invoices: await invoicesIn(tx, t.id) };
+    });
+    expect(seen.result).toEqual({
+      status: 'ACTIVE',
+      billingStartsOn: seen.today,
+      modulesChanged: false,
+      firstInvoiceDue: true,
+    });
+    const days = Number(monthEnd(seen.today).slice(8)) - Number(seen.today.slice(8)) + 1;
+    expect(seen.invoices).toHaveLength(1);
+    expect(seen.invoices[0]).toMatchObject({
+      period_start: seen.today,
+      period_end: monthEnd(seen.today),
+      cycle: 'MONTHLY',
+      issued_on: seen.today,
+      due_on: plus(seen.today, 10),
+      status: 'ISSUED',
+      total_paisa: Math.round((2 * 3000 * days) / daysOf(seen.today)),
+    });
+  });
+
+  it('a lapsed trial (read-only or not moved yet): billing today, its status kept, the first invoice at once; then it waits for the payment', async () => {
+    const moved = await school({ students: 1 });
+    const notMoved = await school({ students: 1 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await listIn(tx, { prices: { CORE: 2000, FEES: 500 } });
+      const out: Record<string, unknown> = { today };
+      for (const [name, t, archived] of [
+        ['moved', moved, true],
+        ['notMoved', notMoved, false],
+      ] as const) {
+        await selfServeIn(tx, t.id, plus(today, -3));
+        await exitIn(tx, t.id, 'TRIAL_LAPSED', { archived });
+        // Before its first invoice is issued it may choose again (the last choice counts).
+        await subscribeIn(tx, t, { modules: [] });
+        const result = await subscribeIn(tx, t, { modules: ['FEES'] });
+        const state = await stateIn(tx, t.id);
+        await firstInvoicesIn(tx);
+        const invoices = await invoicesIn(tx, t.id);
+        const again = await attempt(tx, () => subscribeIn(tx, t, { modules: [] }));
+        out[name] = { result, state, invoices, again };
+      }
+      return out as {
+        today: string;
+        moved: Record<string, never>;
+        notMoved: Record<string, never>;
+      };
+    });
+    const today = seen.today;
+    const days = Number(monthEnd(today).slice(8)) - Number(today.slice(8)) + 1;
+    for (const [name, status] of [
+      ['moved', 'ARCHIVED'],
+      ['notMoved', 'TRIAL'],
+    ] as const) {
+      const s = seen[name] as unknown as {
+        result: Subscribed;
+        state: { status: string; modules: string[]; plan: Record<string, unknown> };
+        invoices: { period_start: string; period_end: string; total_paisa: number }[];
+        again: string | null;
+      };
+      expect(s.result, name).toEqual({
+        status,
+        billingStartsOn: today,
+        modulesChanged: true, // FEES on (the first choice had none)
+        firstInvoiceDue: true,
+      });
+      expect(s.state.status, name).toBe(status);
+      expect(s.state.modules, name).toEqual(['CORE', 'FEES']);
+      expect(s.state.plan['billing_starts_on'], name).toBe(today);
+      expect(s.invoices, name).toHaveLength(1);
+      expect(s.invoices[0], name).toMatchObject({
+        period_start: today,
+        period_end: monthEnd(today),
+        total_paisa:
+          Math.round((2000 * days) / daysOf(today)) + Math.round((500 * days) / daysOf(today)),
+      });
+      expect(s.again, name).toMatch(/BILLING_CLOSED/);
+    }
+  });
+
+  it('an ACTIVE subscriber’s change keeps its own prices and billing start; FLAT or YEARLY is refused', async () => {
+    const t = await school({ status: 'ACTIVE', modules: ['FEES'] });
+    const custom = await school({ status: 'ACTIVE' });
+    const yearly = await school({ status: 'ACTIVE' });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const startsOn = plus(today, -40);
+      await selfServeIn(tx, t.id);
+      // As a platform admin set them: its own prices, not the list's.
+      await planIn(tx, t.id, {
+        prices: { CORE: 777, FEES: 55 },
+        minimum: 999,
+        billingStartsOn: startsOn,
+      });
+      await listIn(tx, { prices: { CORE: 5000, FEES: 5000, DIARY: 5000 }, minimum: 50_000 });
+      const pkg = await packageIn(tx, { modules: ['DIARY'] });
+      const changed = await subscribeIn(tx, t, { modules: ['LIBRARY'] });
+      const afterChange = await stateIn(tx, t.id);
+      const rows = await platformAuditIn(tx, t.id);
+      // Then a package: copied from the list, its own prices kept.
+      const onPackage = await subscribeIn(tx, t, { packageId: pkg.id, modules: [] });
+      const afterPackage = await stateIn(tx, t.id);
+      // A platform admin's deal is theirs to change.
+      for (const [x, p] of [
+        [custom, { pricing: 'FLAT' }],
+        [yearly, { cycle: 'YEARLY' }],
+      ] as const) {
+        await selfServeIn(tx, x.id);
+        await planIn(tx, x.id, { ...p, billingStartsOn: monthStart(today) });
+      }
+      const refused = [
+        await attempt(tx, () => subscribeIn(tx, custom, { modules: [] })),
+        await attempt(tx, () => subscribeIn(tx, yearly, { modules: [] })),
+      ];
+      return { startsOn, changed, afterChange, rows, onPackage, afterPackage, refused, pkg };
+    });
+    expect(seen.changed).toEqual({
+      status: 'ACTIVE',
+      billingStartsOn: seen.startsOn,
+      modulesChanged: true,
+      firstInvoiceDue: false,
+    });
+    expect(seen.afterChange.prices).toMatchObject({ CORE: 777, FEES: 55, DIARY: 0 });
+    expect(seen.afterChange.plan).toMatchObject({
+      minimum_paisa: 999,
+      billing_starts_on: seen.startsOn,
+      plan_name: 'Build your own',
+    });
+    expect(seen.afterChange.modules).toEqual(['CORE', 'LIBRARY']);
+    expect(seen.rows.map((r) => r.action)).not.toContain('INSTITUTE_ACTIVATE');
+    expect(seen.onPackage.billingStartsOn).toBe(seen.startsOn);
+    expect(seen.afterPackage.plan).toMatchObject({ pricing: 'PACKAGE', package_id: seen.pkg.id });
+    expect(seen.afterPackage.prices).toMatchObject({ CORE: 777, FEES: 55 });
+    expect(seen.afterPackage.modules).toEqual(['CORE', 'DIARY']);
+    expect(seen.refused).toEqual([
+      expect.stringMatching(/BILLING_CLOSED/),
+      expect.stringMatching(/BILLING_CLOSED/),
+    ]);
+  });
+
+  it('refuses a person who is not an ACTIVE owner, and an institute it does not serve; nothing is written', async () => {
+    const t = await school();
+    const admin = await memberOf(t.id, 'ADMIN');
+    const disabled = await memberOf(t.id, 'OWNER', 'DISABLED');
+    const made = await school();
+    const suspended = await school({ status: 'SUSPENDED' });
+    const adminExit = await school();
+    const unpaid = await school({ status: 'ACTIVE' });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await listIn(tx, { prices: { CORE: 1000 } });
+      await selfServeIn(tx, t.id, plus(today, 5));
+      await selfServeIn(tx, suspended.id, plus(today, 5));
+      await selfServeIn(tx, adminExit.id, plus(today, 5));
+      await exitIn(tx, adminExit.id, 'ADMIN');
+      await selfServeIn(tx, unpaid.id);
+      await planIn(tx, unpaid.id, { billingStartsOn: monthStart(today) });
+      await exitIn(tx, unpaid.id, 'UNPAID', { archived: true });
+      // `made` stays platform-made, in its trial.
+      await asPlatform(tx);
+      await tx.$executeRaw`SELECT platform_set_plan(${made.id}::uuid, NULL, 'PER_STUDENT',
+        ${JSON.stringify(zeroModulePrices())}::jsonb, 0::int, 0::int, NULL::uuid,
+        NULL::timestamptz, 'MONTHLY', 0::int, 10::int, ${plus(today, 5)}::date, NULL::date, NULL)`;
+      const before = await versionIn(tx, t.id);
+      const tries = {
+        admin: await attempt(tx, () => subscribeIn(tx, t, { modules: [] }, admin)),
+        disabled: await attempt(tx, () => subscribeIn(tx, t, { modules: [] }, disabled)),
+        made: await attempt(tx, () => subscribeIn(tx, made, { modules: [] })),
+        suspended: await attempt(tx, () => subscribeIn(tx, suspended, { modules: [] })),
+        adminExit: await attempt(tx, () => subscribeIn(tx, adminExit, { modules: [] })),
+        unpaid: await attempt(tx, () => subscribeIn(tx, unpaid, { modules: [] })),
+      };
+      // No person in the context (a job's): refused by both functions.
+      await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
+      await setSignedContext(tx, { tenantId: t.id });
+      const noPerson = await attempt(
+        tx,
+        () => tx.$queryRaw`SELECT billing_subscribe(NULL, '{}'::text[], 'x', 'y')`,
+      );
+      return { tries, noPerson, before, after: await versionIn(tx, t.id) };
+    });
+    expect(seen.tries).toEqual({
+      admin: expect.stringMatching(/BILLING_NOT_OWNER/),
+      disabled: expect.stringMatching(/BILLING_NOT_OWNER/),
+      made: expect.stringMatching(/BILLING_CLOSED/),
+      suspended: expect.stringMatching(/BILLING_CLOSED/),
+      adminExit: expect.stringMatching(/BILLING_CLOSED/),
+      unpaid: expect.stringMatching(/BILLING_CLOSED/),
+    });
+    expect(seen.noPerson).toMatch(/BILLING_NOT_OWNER/);
+    expect(seen.after).toBe(seen.before);
+  });
+
+  it('refuses a bad choice, a model the setting does not allow, nothing on sale, and either version changed', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await selfServeIn(tx, t.id, plus(today, 5));
+      await listIn(tx, { prices: { CORE: 1000 } });
+      const pkg = await packageIn(tx, { modules: ['FEES'] });
+      const offSale = await packageIn(tx, { onSale: false });
+      const bad = (c: Choice) => attempt(tx, () => subscribeIn(tx, t, c));
+      const choices = {
+        core: await bad({ modules: ['CORE'] }),
+        unknown: await bad({ modules: ['NOPE'] }),
+        lowercase: await bad({ modules: ['fees'] }),
+        duplicate: await bad({ modules: ['FEES', 'FEES'] }),
+        nullKey: await bad({ modules: [null as unknown as string] }),
+        notUuid: await bad({ packageId: 'not-a-uuid', modules: [] }),
+        noSuchPackage: await bad({ packageId: randomUUID(), modules: [] }),
+        offSale: await bad({ packageId: offSale.id, modules: [] }),
+        staleVersion: await bad({ modules: [], version: 'f'.repeat(32) }),
+        noVersion: await bad({ modules: [], version: null }),
+        staleOffer: await bad({ modules: [], offerVersion: 'f'.repeat(32) }),
+      };
+      await listIn(tx, { prices: { CORE: 1000 }, models: 'MODULES' });
+      const packageNotAllowed = await bad({ packageId: pkg.id, modules: [] });
+      await listIn(tx, { prices: { CORE: 1000 }, models: 'PACKAGES' });
+      const ownNotAllowed = await bad({ modules: [] });
+      const besideNotAllowed = await bad({ packageId: pkg.id, modules: ['LIBRARY'] });
+      const packageAllowed = await bad({ packageId: pkg.id, modules: ['FEES'] });
+      return { choices, packageNotAllowed, ownNotAllowed, besideNotAllowed, packageAllowed };
+    });
+    const nothing = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await selfServeIn(tx, t.id, plus(today, 5));
+      await listIn(tx, { models: 'MODULES' });
+      return attempt(tx, () => subscribeIn(tx, t, { modules: [] }));
+    });
+    expect(seen.choices).toEqual({
+      core: expect.stringMatching(/BILLING_BAD_CHOICE/),
+      unknown: expect.stringMatching(/BILLING_BAD_CHOICE/),
+      lowercase: expect.stringMatching(/BILLING_BAD_CHOICE/),
+      duplicate: expect.stringMatching(/BILLING_BAD_CHOICE/),
+      nullKey: expect.stringMatching(/BILLING_BAD_CHOICE/),
+      notUuid: expect.stringMatching(/BILLING_BAD_CHOICE/),
+      noSuchPackage: expect.stringMatching(/BILLING_BAD_CHOICE/),
+      offSale: expect.stringMatching(/BILLING_BAD_CHOICE/),
+      staleVersion: expect.stringMatching(/BILLING_CHANGED/),
+      noVersion: expect.stringMatching(/BILLING_CHANGED/),
+      staleOffer: expect.stringMatching(/BILLING_CHANGED/),
+    });
+    expect(seen.packageNotAllowed).toMatch(/BILLING_BAD_CHOICE/);
+    expect(seen.ownNotAllowed).toMatch(/BILLING_BAD_CHOICE/);
+    expect(seen.besideNotAllowed).toMatch(/BILLING_BAD_CHOICE/);
+    // A package's own module ticked is no module beside it.
+    expect(seen.packageAllowed).toBeNull();
+    expect(nothing).toMatch(/BILLING_CLOSED/);
+  });
+
+  it('a lost update: a second choice made from the same page is refused (BILLING_CHANGED)', async () => {
+    const t = await school({ status: 'ACTIVE' });
+    const second = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await selfServeIn(tx, t.id);
+      await planIn(tx, t.id, { billingStartsOn: monthStart(today) });
+      await listIn(tx, { prices: { CORE: 1000 } });
+      const version = await versionIn(tx, t.id);
+      const offerVersion = (await offerIn(tx)).version;
+      await subscribeIn(tx, t, { modules: ['FEES'], version, offerVersion });
+      return attempt(tx, () => subscribeIn(tx, t, { modules: ['LIBRARY'], version, offerVersion }));
+    });
+    expect(second).toMatch(/BILLING_CHANGED/);
+  });
+
+  it('only READ COMMITTED: both functions refuse another level', async () => {
+    const t = await school();
+    for (const level of ['RepeatableRead', 'Serializable'] as const) {
+      await expect(
+        owner.$transaction(
+          async (tx) => {
+            await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
+            await setSignedContext(tx as unknown as TenantTx, {
+              tenantId: t.id,
+              userId: t.ownerId,
+            });
+            await tx.$queryRaw`SELECT billing_subscribe(NULL, '{}'::text[], 'x', 'y')`;
+          },
+          { isolationLevel: level },
+        ),
+        level,
+      ).rejects.toThrow(/BILLING_READ_COMMITTED/);
+      await expect(
+        owner.$transaction(
+          async (tx) => {
+            await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+            await setSignedContext(tx as unknown as TenantTx, {
+              tenantId: t.id,
+              userId: t.ownerId,
+            });
+            await tx.$queryRaw`SELECT billing_apply_subscription(NULL, '{}'::text[], 'x', 'y')`;
+          },
+          { isolationLevel: level },
+        ),
+        level,
+      ).rejects.toThrow(/BILLING_READ_COMMITTED/);
+    }
+  });
+
+  it('the app login runs billing_subscribe and billing_version only; it has no UPDATE on the plan, modules or institute', async () => {
+    const made = await school();
+    // Through the app login, in the owner's context: the chain runs (the helper refuses a
+    // platform-made institute), and a non-owner is refused by billing_subscribe itself.
+    const viaApp = (userId: string) =>
+      withContext(app, { tenantId: made.id, userId }, async (tx) => {
+        const [v] = await tx.$queryRaw<{ v: string }[]>`SELECT billing_version() AS v`;
+        expect(v!.v).toMatch(/^[0-9a-f]{32}$/);
+        return tx.$queryRaw`SELECT billing_subscribe(NULL, '{}'::text[], ${v!.v}, 'x')`;
+      });
+    await expect(viaApp(made.ownerId)).rejects.toThrow(/BILLING_CLOSED/);
+    await expect(viaApp(await memberOf(made.id, 'ADMIN'))).rejects.toThrow(/BILLING_NOT_OWNER/);
+    // Nothing else of 5a's.
+    for (const sql of [
+      `SELECT billing_apply_subscription(NULL, '{}'::text[], 'x', 'y')`,
+      `SELECT billing_offer()`,
+      `SELECT platform_system_billing_offer()`,
+      `SELECT platform_system_first_invoices()`,
+      `SELECT platform_void_held()`,
+    ]) {
+      await expect(app.$queryRawUnsafe(sql), sql).rejects.toThrow(DENIED);
+    }
+    const [grants] = await owner.$queryRaw<{ any_update: boolean }[]>`
+      SELECT bool_or(has_table_privilege('jantrik_app', t, 'UPDATE')
+                     OR has_any_column_privilege('jantrik_app', t, 'UPDATE')) AS any_update
+      FROM unnest(ARRAY['tenants', 'tenant_modules', 'tenant_subscriptions',
+                        'tenant_module_prices', 'tenant_package_bands']::regclass[]) AS t`;
+    expect(grants!.any_update).toBe(false);
+  });
+
+  // ─────────────────────────── The first invoice by days (SS-5a.6, SS-5a.7) ───────────────────────────
+
+  it('a first invoice: from the billing start to its month’s end, each line by days rounded half up, the minimum too', async () => {
+    const t = await school({ status: 'ACTIVE', modules: ['ATTENDANCE'], students: 7 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      // The month before this one: its last 12 days (the plan's worked example, by that month).
+      const previous = plus(monthStart(today), -1);
+      const n = daysOf(previous);
+      const startsOn = plus(monthEnd(previous), -11);
+      await selfServeIn(tx, t.id);
+      // FEES on at ৳0 (no line); ACTIVE as a platform admin would have made it, mid-month start.
+      await planIn(tx, t.id, {
+        prices: { CORE: 1000, ATTENDANCE: 500 },
+        minimum: 20_000,
+        billingStartsOn: startsOn,
+      });
+      const run = await firstInvoicesIn(tx);
+      const invoices = await invoicesIn(tx, t.id);
+      const rows = await platformAuditIn(tx, t.id);
+      const own = await ownAuditIn(tx, t.id);
+      await tx.$executeRaw`SET LOCAL ROLE NONE`;
+      const runRows = await tx.$queryRaw<{ details: Record<string, unknown> }[]>`
+        SELECT details FROM platform_audit_logs
+        WHERE action = 'INVOICES_GENERATE' AND created_at = now()::timestamptz(3)`;
+      // The platform's list files it under its month.
+      await asPlatform(tx);
+      const listed = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id::text FROM platform_list_invoices(${t.id}::uuid, NULL, NULL,
+                                                    ${monthStart(previous)}::date, 0, 10)`;
+      const again = await firstInvoicesIn(tx);
+      const monthRun = await monthRunIn(tx);
+      return {
+        today,
+        n,
+        startsOn,
+        previous,
+        run,
+        invoices,
+        rows,
+        own,
+        runRows,
+        listed,
+        again,
+        monthRun,
+        after: await invoicesIn(tx, t.id),
+      };
+    });
+    const { n } = seen;
+    const byDays = (paisa: number) => Math.round((paisa * 12) / n);
+    const core = byDays(7 * 1000);
+    const attendance = byDays(7 * 500);
+    const minimum = byDays(20_000 - 7 * 1500);
+    expect(seen.run.created).toBeGreaterThanOrEqual(1);
+    expect(seen.invoices).toHaveLength(1);
+    const [inv] = seen.invoices;
+    expect(inv).toMatchObject({
+      period_start: seen.startsOn,
+      period_end: monthEnd(seen.previous),
+      cycle: 'MONTHLY',
+      issued_on: seen.today,
+      due_on: plus(seen.today, 10),
+      status: 'ISSUED',
+      total_paisa: core + attendance + minimum,
+    });
+    expect(inv!.lines).toEqual([
+      {
+        kind: 'MODULE',
+        module_key: 'CORE',
+        active_students: 7,
+        unit_paisa: 1000,
+        months: 1,
+        amount_paisa: core,
+      },
+      {
+        kind: 'MODULE',
+        module_key: 'ATTENDANCE',
+        active_students: 7,
+        unit_paisa: 500,
+        months: 1,
+        amount_paisa: attendance,
+      },
+      {
+        kind: 'MINIMUM',
+        module_key: null,
+        active_students: null,
+        unit_paisa: 9500,
+        months: 1,
+        amount_paisa: minimum,
+      },
+    ]);
+    if (n === 31) {
+      // The plan's worked example exactly (SS-5a.6): 12 of 31 days.
+      expect([core, attendance, minimum]).toEqual([2710, 1355, 3677]);
+    }
+    // Audited as SYSTEM, cause FIRST_INVOICE, with its range and days.
+    const issued = seen.rows.filter((r) => r.action === 'INVOICE_ISSUE');
+    expect(issued).toEqual([
+      expect.objectContaining({ action: 'INVOICE_ISSUE', actor: 'SYSTEM', admin_id: null }),
+    ]);
+    expect(issued[0]!.details).toMatchObject({
+      cause: 'FIRST_INVOICE',
+      periodStart: seen.startsOn,
+      periodEnd: monthEnd(seen.previous),
+      days: 12,
+      monthDays: n,
+      totalPaisa: inv!.total_paisa,
+      activeStudents: 7,
+    });
+    expect(seen.own.find((r) => r.entity === 'platform_invoice')?.new_values).toMatchObject({
+      periodStart: seen.startsOn,
+      periodEnd: monthEnd(seen.previous),
+      days: 12,
+      via: 'system',
+    });
+    expect(seen.runRows.some((r) => r.details['cause'] === 'FIRST_INVOICE')).toBe(true);
+    expect(seen.listed.map((r) => r.id)).toEqual([inv!.id]);
+    // Idempotent; and this month's run bills this month in full, never those days again.
+    expect(seen.again.skipped['exists']).toBeGreaterThanOrEqual(1);
+    expect(seen.after.map((i) => [i.period_start, i.period_end])).toEqual([
+      [seen.startsOn, monthEnd(seen.previous)],
+      [monthStart(seen.today), monthEnd(seen.today)],
+    ]);
+    expect(seen.after[1]!.total_paisa).toBe(20_000);
+  });
+
+  it('rounds each line to the nearest paisa, half up', async () => {
+    const t = await school({ status: 'ACTIVE', students: 1 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const previous = plus(monthStart(today), -1);
+      const n = daysOf(previous);
+      // One day, the month's last; CORE at half the month's days in paisa (+ 1 when the days are
+      // odd, as no whole price is exactly a half then): 0.5 paisa, or just over.
+      await selfServeIn(tx, t.id);
+      await planIn(tx, t.id, {
+        prices: { CORE: Math.ceil(n / 2) + 2 * n },
+        billingStartsOn: monthEnd(previous),
+      });
+      await firstInvoicesIn(tx);
+      return { n, invoices: await invoicesIn(tx, t.id) };
+    });
+    // (n/2 + 2n) / n = 2.5 exactly when n is even: half up gives 3 (half to even would give 2).
+    expect(seen.invoices[0]!.total_paisa).toBe(3);
+  });
+
+  it('a start on the 1st: the whole month, once, whichever of the first invoices and the month’s run comes first', async () => {
+    const a = await school({ status: 'ACTIVE', students: 2 });
+    const b = await school({ status: 'ACTIVE', students: 2 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      for (const t of [a, b]) {
+        await selfServeIn(tx, t.id);
+        await planIn(tx, t.id, { prices: { CORE: 1500 }, billingStartsOn: monthStart(today) });
+      }
+      // a: the first invoices first (a subscription after the month's run, say).
+      await firstInvoicesIn(tx);
+      const aFirst = await invoicesIn(tx, a.id);
+      await monthRunIn(tx);
+      await firstInvoicesIn(tx);
+      return { today, a: await invoicesIn(tx, a.id), aFirst, b: await invoicesIn(tx, b.id) };
+    });
+    const whole = {
+      period_start: monthStart(seen.today),
+      period_end: monthEnd(seen.today),
+      total_paisa: 3000,
+    };
+    expect(seen.aFirst).toEqual([expect.objectContaining(whole)]);
+    expect(seen.a).toEqual([expect.objectContaining(whole)]);
+    expect(seen.b).toEqual([expect.objectContaining(whole)]);
+  });
+
+  it('skips: platform-made, not started, older than last month, a trial, ৳0, and a void until an admin bills it again', async () => {
+    const made = await school({ status: 'ACTIVE', students: 1 });
+    const later = await school({ status: 'ACTIVE', students: 1 });
+    const old = await school({ status: 'ACTIVE', students: 1 });
+    const trial = await school({ students: 1 });
+    const free = await school({ status: 'ACTIVE' });
+    const voided = await school({ status: 'ACTIVE', students: 1 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const previous = plus(monthStart(today), -1);
+      const midPrevious = plus(monthStart(previous), 9);
+      // A platform-made institute's billing still starts on the 1st only.
+      const midMonth = await attempt(tx, () =>
+        planIn(tx, made.id, { prices: { CORE: 1000 }, billingStartsOn: midPrevious }),
+      );
+      await planIn(tx, made.id, { prices: { CORE: 1000 }, billingStartsOn: monthStart(previous) });
+      for (const [t, startsOn] of [
+        [later, plus(today, 1)],
+        [old, plus(monthStart(previous), -20)],
+        [trial, midPrevious],
+        [free, midPrevious],
+        [voided, midPrevious],
+      ] as const) {
+        await selfServeIn(tx, t.id);
+        await planIn(tx, t.id, { prices: { CORE: 1000 }, billingStartsOn: startsOn });
+      }
+      const first = await firstInvoicesIn(tx);
+      const issuedVoided = await invoicesIn(tx, voided.id);
+      await asPlatform(tx);
+      await tx.$executeRaw`SELECT platform_void_invoice(${issuedVoided[0]!.id}::uuid,
+        'issued by mistake', NULL)`;
+      const again = await firstInvoicesIn(tx);
+      const counts: Record<string, number> = {};
+      for (const [name, t] of Object.entries({ made, later, old, trial, free, voided })) {
+        counts[name] = (await invoicesIn(tx, t.id)).filter((i) => i.status !== 'VOID').length;
+      }
+      return { midMonth, first, again, counts, issuedVoided };
+    });
+    expect(seen.midMonth).toMatch(/PLATFORM_BAD_BILLING_START/);
+    for (const reason of ['platformMade', 'notStarted', 'old', 'trial', 'free']) {
+      expect(seen.first.skipped[reason], reason).toBeGreaterThanOrEqual(1);
+    }
+    expect(seen.issuedVoided).toHaveLength(1);
+    expect(seen.again.skipped['voided']).toBeGreaterThanOrEqual(1);
+    expect(seen.counts).toEqual({ made: 0, later: 0, old: 0, trial: 0, free: 0, voided: 0 });
+  });
+
+  it('only the system: the first invoices need no session but only the platform login may run them', async () => {
+    const [grants] = await owner.$queryRaw<{ who: string[] }[]>`
+      SELECT ARRAY(SELECT r FROM unnest(ARRAY['public', 'jantrik_app', 'jantrik_auth',
+                                              'jantrik_platform_app', 'jantrik_login_app',
+                                              'jantrik_ingest_app']) AS r
+                   WHERE has_function_privilege(r, 'platform_system_first_invoices()', 'EXECUTE')
+                   ORDER BY 1) AS who`;
+    expect(grants!.who).toEqual(['jantrik_platform_app']);
+  });
+
+  // ─────────────────────────── The void-held list (SS-5a.9) ───────────────────────────
+
+  it('lists the institutes the latest monthly run held off by a void, by name; it needs a session', async () => {
+    const t = await school({ status: 'ACTIVE', students: 1 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await selfServeIn(tx, t.id);
+      await planIn(tx, t.id, { prices: { CORE: 1000 }, billingStartsOn: monthStart(today) });
+      await monthRunIn(tx);
+      const [inv] = await invoicesIn(tx, t.id);
+      await asPlatform(tx);
+      await tx.$executeRaw`SELECT platform_void_invoice(${inv!.id}::uuid, 'issued by mistake', NULL)`;
+      await monthRunIn(tx);
+      await asPlatform(tx);
+      const [row] = await tx.$queryRaw<
+        {
+          v: {
+            runAt: string;
+            month: string;
+            institutes: { id: string; name: string; slug: string }[];
+          };
+        }[]
+      >`SELECT platform_void_held() AS v`;
+      await asSystem(tx);
+      const noSession = await attempt(tx, () => tx.$queryRaw`SELECT platform_void_held()`);
+      return { today, held: row!.v, noSession };
+    });
+    expect(seen.held.month).toBe(monthStart(seen.today));
+    expect(seen.held.institutes).toContainEqual({
+      id: t.id,
+      name: 'Test Institute',
+      slug: expect.any(String),
+    });
+    expect(seen.noSession).toMatch(/platform session required/);
+  });
+});
