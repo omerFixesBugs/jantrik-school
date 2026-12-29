@@ -3442,6 +3442,62 @@ p_offer_version text)`** (SS-5a.1 to SS-5a.5): the choice's writes, re-checked f
   `schema-safety.test.ts` (who may write the history and the ledger, and update which columns;
   the helpers' callers), `exit-classification.test.ts`.
 
+### The student count, a daily average (self-serve step 5a-2)
+
+Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built: the
+student count, a daily average (5a-2)" (SS-5a2.1 to SS-5a2.10; the owner's decision of 30 Dec
+2026, and four automated security scans' changes, each a default for the owner to confirm). A
+self-serve institute's per-student lines bill the average daily count of its active students,
+rounded up; platform-made institutes are billed as before. Three migrations; one new tenant table,
+one invoice line kind and a trigger on `students`; no new role, and no Docker or deploy change.
+
+- **`20261230115900_invoice_line_students`**: the invoice line kind `CATCH_UP_STUDENTS` (an enum
+  value needs its own migration).
+- **`20261230120000_billing_student_days`** (its header gives the `diff` commands that show what
+  changed in the moved SQL):
+  - **`tenant_student_days`** (id, `tenant_id`, `day` an Asia/Dhaka date, `active_students` ≥ 0,
+    `recorded_at`, `created_at`; unique per institute and day): forced RLS, `tenant_isolation`.
+    `jantrik_platform` reads every row, inserts, and updates `active_students` and `recorded_at`
+    only (permissive policies to it); nobody deletes. `jantrik_app` reads by column only (`id`,
+    `tenant_id`, `day`, `active_students`: never when a count was taken), and the restrictive
+    policy `app_past_days` hides today's row (Asia/Dhaka) from it. Exit class `JANTRIK_ACCOUNTS`
+    (the export leaves out `recorded_at` and `created_at`).
+  - **The count's functions** (invokers, search_path pinned): `billing_active_students(tenant)`
+    (ACTIVE and not deleted: the one count every bill uses), `billing_student_days(tenant, from,
+to)` (each day's row, a missing day the latest earlier row's, NULL before the first),
+    `billing_average_students(tenant, from, to)` (ceil of the average; the live count with no
+    row), `billing_advance_students(tenant, start)` (an in-advance invoice's count: the larger of
+    the average over `[start − 1 month, start − 1]` and the live count). EXECUTE for
+    `jantrik_platform` and `jantrik_app` (GET /billing's estimate, under its RLS).
+  - **The days' writes** (EXECUTE for `jantrik_platform` only): `billing_student_days_covered(
+tenant)` (self-serve, in trial, active, suspended, or read-only under a lapse or UNPAID exit;
+    never deleted, closing by an admin, or purging) and `billing_raise_student_day(tenant, day,
+students)`, the one write of the table (insert the day, or raise it: `ON CONFLICT … WHERE`
+    larger; skipped before the write when not larger). `billing_record_student_days(at)` raises
+    each covered institute's day to its live count; `platform_system_record_student_days()`, a
+    system definer (`SYSTEM_PLATFORM`), runs it for today as SYSTEM, cause `STUDENT_DAYS`, with an
+    audit row `STUDENT_DAYS_RECORD` when it wrote. READ COMMITTED only.
+  - **`generate_invoices`** (made again, same signature): a self-serve institute's count from
+    `billing_advance_students`, kept as the ledger's baseline; the catch-up lines' kinds as each
+    line says. **`billing_catch_up`**: each setting line at its own days' average, and the count
+    true-up, one `CATCH_UP_STUDENTS` line when an ended month's own average bills more at its paid
+    setting than its baseline (by days, never a credit). `platform_invoice_lines_catch_up` allows
+    either catch-up kind. **`platform_get_invoice`**: `averageStudents` (a self-serve
+    institute's), and `catchUp` for both kinds.
+- **`20261230120100_billing_student_days_trigger`**: `billing_students_changed()`, a trigger
+  function and definer owned by `jantrik_platform` (search_path pinned, EXECUTE for no one; the
+  triggers were made before its owner changed, as `CREATE TRIGGER` needs EXECUTE), on two
+  statement-level triggers of `students`: `students_student_days_insert` (`AFTER INSERT`,
+  `REFERENCING NEW TABLE`) and `students_student_days_update` (`AFTER UPDATE`, `REFERENCING OLD
+TABLE … NEW TABLE`). For each covered institute whose rows entered or left "ACTIVE and not
+  deleted", it raises today's row to the larger of the count before and after the statement
+  (after: the live count; before: after − entered + left). It takes the institute from the rows,
+  never the context; no `DELETE` trigger (students are never deleted in use, and a purging
+  institute is not covered).
+- Tests: `student-days.test.ts`, `schema-safety.test.ts` (the writers and callers, the grants
+  and the column grant, the restrictive policy, `TRIGGER_DEFINERS`), `platform-institutes.test.ts`,
+  `exit-classification.test.ts`.
+
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
 One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and
