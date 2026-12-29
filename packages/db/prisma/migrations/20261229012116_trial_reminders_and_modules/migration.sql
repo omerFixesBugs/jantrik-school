@@ -22,7 +22,8 @@
 --   * trial_module_platform_audit(p_module, p_enabled) (SS-4b.6): new. The platform's audit row
 --     of that switch, written as jantrik_platform: jantrik_auth has no right on
 --     platform_audit_logs. The one jantrik_platform function jantrik_auth may run (EXECUTE for
---     jantrik_auth only), and trial_set_module is its only caller (schema-safety.test.ts).
+--     jantrik_auth only), and trial_set_module is its only caller (schema-safety.test.ts). It
+--     audits only a module switched to that state in the same transaction.
 
 -- ─────────────────────────── The claims (SS-4b.3) ───────────────────────────
 -- CreateTable
@@ -144,10 +145,15 @@ GRANT INSERT (id, tenant_id, actor_user_id, entity, entity_id, action, old_value
 -- action from p_enabled, and the institute and the person from the signed context only, as
 -- (SELECT app_current_tenant_id()) and (SELECT app_current_user_id()) verify it (jantrik_platform
 -- may run app_verified_context: a forged or stale app.context raises). Refuses
--- TRIAL_AUDIT_NO_CONTEXT (no institute or no person), TRIAL_BAD_MODULE (NULL, or CORE) and
--- TRIAL_AUDIT_NOT_SELF_SERVE (the institute did not sign itself up); the owner and the trial are
--- its caller's to check. Its name does not start with platform_, as generate_invoices': it needs
--- no platform session, and it stays on the context-scoped definers' checks (schema-safety.test.ts).
+-- TRIAL_AUDIT_NO_CONTEXT (no institute or no person), TRIAL_BAD_MODULE (NULL, or CORE),
+-- TRIAL_AUDIT_NOT_SELF_SERVE (the institute did not sign itself up) and TRIAL_AUDIT_NOT_SWITCHED:
+-- it trusts no caller that a switch happened (review of #214, round 2, N2), so the institute's row
+-- of the module must be in that state and written in this transaction (updated_at is now(), to
+-- the column's milliseconds as the write rounded it). trial_set_module calls it after its UPDATE,
+-- so that holds there; jantrik_platform already reads every column of tenant_modules. The owner
+-- and the trial are its caller's to check. Its name does not start with platform_, as
+-- generate_invoices': it needs no platform session, and it stays on the context-scoped definers'
+-- checks (schema-safety.test.ts).
 -- A definer owned by jantrik_platform, EXECUTE for jantrik_auth only (no login runs it), granted
 -- before OWNER TO, pinned; trial_set_module is its only caller (pinned in schema-safety.test.ts).
 CREATE FUNCTION trial_module_platform_audit(p_module public.module_key, p_enabled boolean)
@@ -166,6 +172,11 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.tenants t
                  WHERE t.id = v_tenant AND t.origin = 'SELF_SERVE') THEN
     RAISE EXCEPTION 'TRIAL_AUDIT_NOT_SELF_SERVE: only a self-serve institute''s switch is audited here';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.tenant_modules m
+                 WHERE m.tenant_id = v_tenant AND m.module_key = p_module
+                   AND m.enabled = p_enabled AND m.updated_at = now()::timestamptz(3)) THEN
+    RAISE EXCEPTION 'TRIAL_AUDIT_NOT_SWITCHED: only a module switched to that state in this transaction is audited here';
   END IF;
   INSERT INTO public.platform_audit_logs (id, actor, action, target_tenant_id, entity, entity_id,
                                           details)
@@ -202,7 +213,8 @@ ALTER FUNCTION trial_module_platform_audit(public.module_key, boolean) OWNER TO 
 -- Audited on both sides, as platform_set_module: the institute's audit_logs (tenant_module,
 -- UPDATE, the owner as actor, via 'trial') and the platform's, through
 -- trial_module_platform_audit (INSTITUTE_MODULE_ON or _OFF; actor SYSTEM with cause TRIAL_MODULES
--- and the owner's user id: no admin took it). Returns {"module", "enabled", "changed"}: the
+-- and the owner's user id: no admin took it), called after the UPDATE, as the helper requires
+-- (review of #214, round 2, N2). Returns {"module", "enabled", "changed"}: the
 -- module, its state now, and whether this call switched it. The API drops the institute's modules
 -- cache after a commit that changed it.
 CREATE FUNCTION trial_set_module(p_module text, p_enabled boolean) RETURNS jsonb

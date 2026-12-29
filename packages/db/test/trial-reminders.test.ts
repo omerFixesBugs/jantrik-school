@@ -655,6 +655,30 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
     expect(await modulesOf(id)).toEqual(before);
   });
 
+  // The review of #214, round 2 (N4): a module without its row (a fault: provisioning writes every
+  // row) is refused, not created. The row is removed only inside a rolled-back transaction, as the
+  // owner role (no login role may delete one), and the switch then runs as the function's owner in
+  // the owner's signed context, as the trial-state tests below run it.
+  it('refuses a module that has no row (TRIAL_MODULE_MISSING), and writes nothing', async () => {
+    const { id, ownerId } = await liveTrial();
+    const before = await modulesOf(id);
+    const switchWithout = (module: string, enabled: boolean) =>
+      rolledBack(owner, async (tx) => {
+        await asOwner(tx, id);
+        const removed = await tx.$executeRaw`DELETE FROM tenant_modules
+          WHERE tenant_id = ${id}::uuid AND module_key = ${module}::module_key`;
+        expect(removed).toBe(1);
+        await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
+        await setSignedContext(tx, { tenantId: id, userId: ownerId });
+        return switchSql(tx, module, enabled);
+      });
+    await expect(switchWithout('FEES', true)).rejects.toThrow(/TRIAL_MODULE_MISSING/);
+    await expect(switchWithout('ATTENDANCE', false)).rejects.toThrow(/TRIAL_MODULE_MISSING/);
+    expect(await modulesOf(id)).toEqual(before);
+    expect(await ownAudit(id)).toEqual([]);
+    expect(await platformAudit(id)).toEqual([]);
+  });
+
   it('only in a self-serve institute’s trial, its last day included, and never with an open exit', async () => {
     // Committed platform-made with no plan; each state only inside a rolled-back transaction, the
     // switch as the function's owner (it runs alike for every caller it lets in) in the owner's
@@ -874,11 +898,15 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
     await expect(auditAsAuth(signed, 'FEES', null)).rejects.toThrow(/TRIAL_BAD_MODULE/);
     await expect(auditAsAuth(signed, 'CORE')).rejects.toThrow(/TRIAL_BAD_MODULE/);
 
-    // Signed: exactly the row it fixes, for the context's institute and person.
+    // Signed, after its caller switched the module in the same transaction (Attendance off, as
+    // trial_set_module's UPDATE writes it): exactly the row it fixes, for the context's institute
+    // and person.
     const written = await rolledBack(owner, async (tx) => {
       await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
       await signed(tx);
-      await tx.$executeRaw`SELECT trial_module_platform_audit('EXAMS', false)`;
+      await tx.$executeRaw`UPDATE tenant_modules SET enabled = false, enabled_at = NULL,
+        updated_at = now() WHERE module_key = 'ATTENDANCE'`;
+      await tx.$executeRaw`SELECT trial_module_platform_audit('ATTENDANCE', false)`;
       await tx.$executeRaw`RESET ROLE`;
       return tx.$queryRaw<{ target: string; row: unknown }[]>`
         SELECT target_tenant_id::text AS target,
@@ -896,8 +924,8 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
           actor: 'SYSTEM',
           action: 'INSTITUTE_MODULE_OFF',
           entity: 'tenant_module',
-          entity_id: 'EXAMS',
-          details: { module: 'EXAMS', cause: 'TRIAL_MODULES', userId: ownerId },
+          entity_id: 'ATTENDANCE',
+          details: { module: 'ATTENDANCE', cause: 'TRIAL_MODULES', userId: ownerId },
           ip: null,
         },
       },
@@ -918,5 +946,57 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
         (tx) => tx.$executeRaw`SELECT trial_module_platform_audit('FEES', true)`,
       ),
     ).rejects.toThrow(DENIED);
+  });
+
+  // The review of #214, round 2 (N2): the helper trusted its caller that a switch happened. Now it
+  // audits only a module whose row is in that state and was written in this transaction
+  // (updated_at = now()); trial_set_module calls it after its UPDATE (the switch tests above).
+  it('the helper refuses a module not switched to that state in the same transaction', async () => {
+    const { id, ownerId } = await liveTrial();
+    // Fees on by the owner's switch, committed: a switch of an earlier transaction.
+    expect(await switchAs(id, ownerId, 'FEES', true)).toMatchObject({ changed: true });
+    /** As jantrik_auth in the owner's signed context: `first` (a switch), then the helper. */
+    const auditAfter = (
+      first: ((tx: TenantTx) => Promise<number>) | null,
+      module: string,
+      enabled: boolean,
+    ) =>
+      rolledBack(owner, async (tx) => {
+        await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
+        await setSignedContext(tx, { tenantId: id, userId: ownerId });
+        if (first) expect(await first(tx)).toBe(1);
+        await tx.$executeRaw`SELECT trial_module_platform_audit(${module}::module_key,
+          ${enabled}::boolean)`;
+        return 'audited';
+      });
+    /** A switch as trial_set_module's UPDATE writes it, in the caller's transaction. */
+    const turn = (module: string, enabled: boolean) => (tx: TenantTx) =>
+      tx.$executeRaw`UPDATE tenant_modules SET enabled = ${enabled}::boolean,
+        updated_at = now() WHERE module_key = ${module}::module_key`;
+    const NOT_SWITCHED = /TRIAL_AUDIT_NOT_SWITCHED/;
+    // Nothing switched in the transaction: a module off (Exams), on since the trial began
+    // (Attendance), or on since an earlier transaction's switch (Fees), in either state.
+    for (const [module, enabled] of [
+      ['EXAMS', true],
+      ['EXAMS', false],
+      ['ATTENDANCE', true],
+      ['ATTENDANCE', false],
+      ['FEES', true],
+      ['FEES', false],
+    ] as const) {
+      await expect(auditAfter(null, module, enabled), `${module} ${enabled}`).rejects.toThrow(
+        NOT_SWITCHED,
+      );
+    }
+    // Switched in the transaction, but to the other state, or another module was.
+    await expect(auditAfter(turn('ATTENDANCE', false), 'ATTENDANCE', true)).rejects.toThrow(
+      NOT_SWITCHED,
+    );
+    await expect(auditAfter(turn('EXAMS', true), 'HIFZ', true)).rejects.toThrow(NOT_SWITCHED);
+    // Switched to that state in the transaction: audited.
+    expect(await auditAfter(turn('ATTENDANCE', false), 'ATTENDANCE', false)).toBe('audited');
+    expect(await auditAfter(turn('EXAMS', true), 'EXAMS', true)).toBe('audited');
+    // Only the committed switch's row stands.
+    expect(await platformAudit(id)).toEqual([platformRow(ownerId, 'FEES', true)]);
   });
 });
