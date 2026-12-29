@@ -1912,6 +1912,82 @@ describe('platform billing', () => {
     expect(seen.afterButton[0]).toMatchObject({ periodStart: thisMonth, status: 'ISSUED' });
   });
 
+  // SS-5a.14 (charging by days, the owner's decisions of 29 Dec 2026): the button writes the same
+  // invoices as the system run, the catch-up too, and marks each month caught up once.
+  it('charging by days: the button bills a month’s catch-up once, through its rerun and a month voided and billed again; the invoice names its days', async () => {
+    const [m0, m1] = [month(-2), month(-1)];
+    const day = (k: number) => `${m0.slice(0, 8)}${String(k).padStart(2, '0')} 12:00:00+06`;
+    const x = await subscriber({ students: 2 });
+    const seen = await rolledBack(owner, async (tx) => {
+      /** Moves the setting row just recorded to `moment` (the clock cannot move). */
+      const movedTo = (moment: string) =>
+        ownRows(
+          tx,
+          x.id,
+          () => tx.$executeRaw`
+            UPDATE tenant_billing_settings SET effective_at = ${moment}::timestamptz
+            WHERE tenant_id = ${x.id}::uuid
+              AND effective_at = (SELECT max(effective_at) FROM tenant_billing_settings
+                                  WHERE tenant_id = ${x.id}::uuid)`,
+        );
+      const asAdmin = async () => {
+        await asPlatformRole(tx);
+        await sessionIn(tx);
+      };
+      await asAdmin();
+      await planIn(tx, x.id, { billingStartsOn: m0, fees: 5000 }); // CORE alone on
+      await movedTo(`${m0.slice(0, 8)}01 05:00:00+06`);
+      await asAdmin();
+      await buttonIn(tx, m0);
+      await tx.$queryRaw`SELECT platform_set_module(${x.id}::uuid, 'FEES', true, NULL)`;
+      await movedTo(day(10));
+      await asAdmin();
+      await tx.$queryRaw`SELECT platform_set_module(${x.id}::uuid, 'FEES', false, NULL)`;
+      await movedTo(day(20));
+      await asAdmin();
+      await buttonIn(tx, m1);
+      const [carrier] = await invoicesIn(tx, x.id, m1);
+      const rerun = await buttonIn(tx, m1);
+      const [{ id }] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM platform_list_invoices(${x.id}::uuid, NULL, NULL, ${m1}::date, 0, 10)`;
+      await tx.$executeRaw`SELECT platform_void_invoice(${id}::uuid, 'issued by mistake', NULL)`;
+      const again = await buttonIn(tx, m1);
+      const after = (await invoicesIn(tx, x.id, m1)).filter((i) => i['status'] !== 'VOID');
+      return { carrier, rerun, again, after };
+    });
+    const n = Number(
+      new Date(Date.UTC(Number(m0.slice(0, 4)), Number(m0.slice(5, 7)), 0)).getUTCDate(),
+    );
+    const amount = Math.floor((2 * 2 * 5000 * 11 + n) / (2 * n)); // 11 days of ৳100, half up
+    expect(seen.carrier).toMatchObject({ periodStart: m1, totalPaisa: 2000 + amount });
+    expect(
+      (seen.carrier!['lines'] as Record<string, unknown>[]).map((l) => [
+        l['kind'],
+        l['amountPaisa'],
+        l['catchUp'],
+      ]),
+    ).toEqual([
+      ['MODULE', 2000, null],
+      [
+        'CATCH_UP',
+        amount,
+        {
+          from: `${m0.slice(0, 8)}10`,
+          to: `${m0.slice(0, 8)}20`,
+          pricing: 'PER_STUDENT',
+          packageNameBn: null,
+          packageNameEn: null,
+        },
+      ],
+    ]);
+    expect(seen.rerun.skipped['exists']).toBeGreaterThanOrEqual(1);
+    expect(seen.again.created).toBeGreaterThanOrEqual(1);
+    // Billed again after the void: its own month only; m0's days went with the voided invoice
+    // (default, owner to confirm), never billed twice.
+    expect(seen.after).toHaveLength(1);
+    expect((seen.after[0]!['lines'] as { kind: string }[]).map((l) => l.kind)).toEqual(['MODULE']);
+  });
+
   // SS-3.2, review round 2 of #212: the billing locks each institute, then reads it, which sees a
   // change committed meanwhile only at READ COMMITTED (MD-31). The API's transactions are READ
   // COMMITTED and check it; the helper itself also refuses any other level, for the system run

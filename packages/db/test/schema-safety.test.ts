@@ -33,6 +33,8 @@ describe('schema safety net', () => {
         'tenant_module_prices',
         // Self-serve step 2c (SS-2c.4): the institute's copy of its package's bands.
         'tenant_package_bands',
+        // Self-serve step 5a (SS-5a.14): the history of its priced setting (charging by days).
+        'tenant_billing_settings',
         'platform_invoices',
         'platform_invoice_lines',
         'platform_payments',
@@ -1188,15 +1190,16 @@ describe('schema safety net', () => {
     ]);
   });
 
-  // The review of #215, round 1 (SS-5a.14): what is billed since the last run is written by the
-  // definers alone: billing_apply_subscription (owned by jantrik_platform) sets it, and
-  // generate_invoices (run by jantrik_platform's definers) clears it. No other role may UPDATE
-  // these columns, so neither an institute's request (jantrik_app has no UPDATE on either table)
-  // nor another definer's owner (jantrik_auth's 4b grant is three other columns) can clear a
-  // flag or a held package. jantrik_app may still INSERT a tenant_modules row, the provisioning's,
-  // only while its institute has none (`provisioning_only`): a flag set there bills more, never
-  // less.
-  it('only jantrik_platform may update what is billed since the last run, and when the owner chose', async () => {
+  // SS-5a.14 (charging by days, the owner's decisions of 29 Dec 2026): what a catch-up is priced
+  // from is written by the definers alone. The history (tenant_billing_settings) is append-only:
+  // jantrik_platform inserts it (billing_record_setting, run by the definers that change a plan, a
+  // module or the status), and no role updates or deletes it. An invoice's paid setting is written
+  // with the invoice and never changed; its catch-up mark (caught_up_by) is set by
+  // generate_invoices; when the owner chose (subscribed_at, the review of #215, round 1, SF5) by
+  // billing_apply_subscription. So neither an institute's request (jantrik_app) nor another
+  // definer's owner (jantrik_auth) can rewrite what was in force or clear a month's catch-up, and
+  // a new caller of the recorder or of the catch-up fails here until a reviewed migration adds it.
+  it('only the definers write the setting history and the catch-up mark; nobody changes the history or a paid setting', async () => {
     const rows = await app.$queryRaw<{ col: string; updaters: string[] }[]>`
       SELECT c.tbl || '.' || c.col AS col,
              ARRAY(SELECT r.rolname::text FROM pg_roles r
@@ -1205,15 +1208,61 @@ describe('schema safety net', () => {
                                    WHERE k.oid = c.tbl::regclass)
                      AND has_column_privilege(r.oid, c.tbl, c.col, 'UPDATE')
                    ORDER BY 1) AS updaters
-      FROM (VALUES ('tenant_modules', 'bill_next_run'),
-                   ('tenant_subscriptions', 'bill_next_packages'),
-                   ('tenant_subscriptions', 'subscribed_at')) AS c (tbl, col)
+      FROM (VALUES ('tenant_subscriptions', 'subscribed_at'),
+                   ('platform_invoices', 'caught_up_by'),
+                   ('platform_invoices', 'setting'),
+                   ('tenant_billing_settings', 'effective_at'),
+                   ('tenant_billing_settings', 'setting'),
+                   ('tenant_billing_settings', 'starts')) AS c (tbl, col)
       ORDER BY 1`;
     expect(rows).toEqual([
-      { col: 'tenant_modules.bill_next_run', updaters: ['jantrik_platform'] },
-      { col: 'tenant_subscriptions.bill_next_packages', updaters: ['jantrik_platform'] },
+      { col: 'platform_invoices.caught_up_by', updaters: ['jantrik_platform'] },
+      { col: 'platform_invoices.setting', updaters: [] },
+      { col: 'tenant_billing_settings.effective_at', updaters: [] },
+      { col: 'tenant_billing_settings.setting', updaters: [] },
+      { col: 'tenant_billing_settings.starts', updaters: [] },
       { col: 'tenant_subscriptions.subscribed_at', updaters: ['jantrik_platform'] },
     ]);
+    const writers = await app.$queryRaw<{ privilege: string; roles: string[] }[]>`
+      SELECT w.p AS privilege,
+             ARRAY(SELECT r.rolname::text FROM pg_roles r
+                   WHERE r.rolname LIKE 'jantrik%'
+                     AND r.oid <> (SELECT k.relowner FROM pg_class k
+                                   WHERE k.oid = 'tenant_billing_settings'::regclass)
+                     AND has_table_privilege(r.oid, 'tenant_billing_settings', w.p)
+                   ORDER BY 1) AS roles
+      FROM unnest(ARRAY['DELETE', 'INSERT', 'TRUNCATE']) AS w (p)
+      ORDER BY 1`;
+    expect(writers).toEqual([
+      { privilege: 'DELETE', roles: [] },
+      { privilege: 'INSERT', roles: ['jantrik_platform'] },
+      { privilege: 'TRUNCATE', roles: [] },
+    ]);
+    const planForm =
+      'function platform_set_plan(uuid,text,text,jsonb,integer,integer,uuid,timestamp with time zone,text,integer,integer,date,date,text)';
+    const billingHelper =
+      'function generate_invoices(date,date,text,uuid,platform_actor,text,boolean,uuid)';
+    expect(
+      await callersOf(app, 'billing_record_setting(uuid, boolean)', 'billing_record_setting'),
+    ).toEqual([
+      'function billing_apply_subscription(text,text[],text,text)',
+      'function platform_set_institute_status(uuid,text,text,text)',
+      'function platform_set_module(uuid,text,boolean,text)',
+      planForm,
+    ]);
+    expect(
+      await callersOf(app, 'billing_catch_up(uuid, jsonb, date, date, bigint)', 'billing_catch_up'),
+    ).toEqual([billingHelper]);
+    expect(await callersOf(app, 'billing_setting(uuid)', 'billing_setting')).toEqual([
+      'function billing_record_setting(uuid,boolean)',
+      billingHelper,
+    ]);
+    expect(
+      await callersOf(app, 'billing_setting_lines(jsonb, bigint)', 'billing_setting_lines'),
+    ).toEqual(['function billing_setting_month(jsonb,bigint)', billingHelper]);
+    expect(
+      await callersOf(app, 'billing_setting_month(jsonb, bigint)', 'billing_setting_month'),
+    ).toEqual(['function billing_catch_up(uuid,jsonb,date,date,bigint)']);
   });
 
   // The same review: any function jantrik_auth owns may run that helper, so its callers are pinned
