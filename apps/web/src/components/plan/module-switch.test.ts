@@ -1,7 +1,8 @@
+import { trialModuleSchema } from '@jantrik/shared';
 import { createElement, Fragment, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CoreSwitch, ModuleSwitch, switchStep } from './module-switch';
+import { CoreSwitch, ModuleSwitch, switchPayload, switchStep } from './module-switch';
 
 // Self-serve step 4b (SS-4b.9): a self-serve trial's switches on /plan. Core is shown on and
 // locked; each switch is named by its module alone, its state in its checked attribute (review of
@@ -102,5 +103,20 @@ describe('the trial’s module switches', () => {
     const html = fees(true);
     expect(html).not.toContain('data-dialog');
     expect(html).not.toContain('plan.switchOffTitle');
+  });
+
+  // The review of #214, round 2 (N3): the save (switched on at once, or off after the confirm)
+  // sends switchPayload's object, exactly its own module and state: never another module, never
+  // the page's list.
+  it('a switch’s save sends exactly its own module and state', () => {
+    for (const module of ['FEES', 'EXAMS'] as const) {
+      for (const enabled of [true, false]) {
+        const payload = switchPayload(module, enabled);
+        expect(payload).toStrictEqual({ module, enabled });
+        expect(Object.keys(payload).sort()).toEqual(['enabled', 'module']);
+        // What the API takes (a strict object: any other key is refused).
+        expect(trialModuleSchema.parse(payload)).toStrictEqual(payload);
+      }
+    }
   });
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import type { LockableModule } from '@jantrik/shared';
+import type { LockableModule, TrialModuleInput } from '@jantrik/shared';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -33,6 +33,14 @@ const INPUT = 'accent-primary size-5 shrink-0 disabled:cursor-not-allowed disabl
  */
 export function switchStep(checked: boolean): 'save' | 'confirm' {
   return checked ? 'save' : 'confirm';
+}
+
+/**
+ * What a switch's save sends (PUT /plan/modules): its own module and its new state, nothing else,
+ * so it never touches another module (review of #214, round 2, N3).
+ */
+export function switchPayload(module: LockableModule, enabled: boolean): TrialModuleInput {
+  return { module, enabled };
 }
 
 /** Core's switch: Core is always on, so it is shown on and locked. */
@@ -77,19 +85,16 @@ export function ModuleSwitch({
   const shown = save.isPending && save.variables ? save.variables.enabled : enabled;
 
   const apply = (next: boolean) =>
-    save.mutate(
-      { module, enabled: next },
-      {
-        onSuccess: () => toast.success(t(next ? 'switchedOn' : 'switchedOff', { module: name })),
-        onError: (e) =>
-          toast.error(
-            e instanceof ApiError && e.code === 'TRIAL_MODULES_CLOSED'
-              ? t('trialClosed')
-              : describe(e),
-          ),
-        onSettled: () => setConfirming(false),
-      },
-    );
+    save.mutate(switchPayload(module, next), {
+      onSuccess: () => toast.success(t(next ? 'switchedOn' : 'switchedOff', { module: name })),
+      onError: (e) =>
+        toast.error(
+          e instanceof ApiError && e.code === 'TRIAL_MODULES_CLOSED'
+            ? t('trialClosed')
+            : describe(e),
+        ),
+      onSettled: () => setConfirming(false),
+    });
 
   return (
     <>
