@@ -93,13 +93,18 @@
 --     (`setting`) and the active students counted (`active_students`; a catch-up is priced at this
 --     count and at the count of the run that bills it, and the larger is billed, so changing the
 --     count before that run cannot shrink it); `invoice_id`, the invoice that billed it (the
---     latest: a period billed again after a void points at the new one), or NULL with
---     `free_reason` when it came to ৳0 (no ৳0 invoice is issued, SS-5a.5): SETTING_FREE (the
---     setting prices to ৳0 for its students, or for one when it has none; billed: no run bills it
---     again) or NO_STUDENTS (৳0 only because no student was active: the admin's button, and the
---     daily sweep for a first part month, may still bill it, onto the same row; the monthly run
---     does not); and `caught_up_by`, the invoice that billed its catch-up, lines or not, set once
---     and never cleared (a void or a reissue never resets it: never billed twice). Written by
+--     latest: a period billed again after a void points at the new one; a year's invoice for the
+--     months inside it), or NULL with `free_reason` when it came to ৳0 (no ৳0 invoice is issued,
+--     SS-5a.5): SETTING_FREE (the setting prices to ৳0 for its students, or for one when it has
+--     none; billed: no run bills it again) or NO_STUDENTS (৳0 only because no student was active:
+--     the admin's button, and the daily sweep for a first part month, may still bill it, onto the
+--     same row; the monthly run does not); and `caught_up_by`, the invoice that billed its
+--     catch-up, lines or not, set once and never cleared (a void or a reissue never resets it:
+--     never billed twice; a year's own invoice for the months inside it: no catch-up of their
+--     own). A row's baseline (its paid setting and days) is set once (the security review of
+--     #215, scan 4): later billing only attaches (the invoice, the count, the reason), and bills
+--     the stored setting; but a voided month whose catch-up was never billed, nothing having been
+--     priced against it, takes the setting of its new billing (SF4). Written by
 --     generate_invoices only, under the institute's lock. A tenant table as the history is
 --     (jantrik_app reads it; jantrik_platform reads, inserts and updates the billing columns, not
 --     the institute, the id or the period's end); no DELETE for anyone.
@@ -202,9 +207,7 @@ ALTER TABLE tenant_billing_periods
   ADD CONSTRAINT tenant_billing_periods_billed
     CHECK ((invoice_id IS NULL) = (free_reason IS NOT NULL)),
   ADD CONSTRAINT tenant_billing_periods_no_students
-    CHECK (free_reason IS DISTINCT FROM 'NO_STUDENTS' OR active_students = 0),
-  -- A period's catch-up is billed on a later invoice, never on its own.
-  ADD CONSTRAINT tenant_billing_periods_caught_up CHECK (caught_up_by <> invoice_id);
+    CHECK (free_reason IS DISTINCT FROM 'NO_STUDENTS' OR active_students = 0);
 ALTER TABLE platform_invoice_lines
   ADD CONSTRAINT platform_invoice_lines_catch_up
     CHECK ((kind = 'CATCH_UP') = (catch_up_from IS NOT NULL)
@@ -736,13 +739,22 @@ RESET ROLE;
 --     monthly period billed (a month, or a part month by days; not a yearly plan's year) gets its
 --     row in the billing ledger, tenant_billing_periods, under the institute's lock: its paid
 --     setting (billing_setting() when billed), the active students counted, and the invoice, or
---     at ৳0 (`free`: no invoice) the reason. A period billed again (after its invoice's void, or
---     a NO_STUDENTS one by the button) keeps its row: the new invoice, setting and count replace
---     the old; its catch-up mark stays. And each invoice written carries the catch-up of every
---     period in the ledger that is over (by Asia/Dhaka's today), not caught up (`caught_up_by`
---     NULL) and billed (its invoice live, or at ৳0), whatever this invoice's cycle; but not the
---     period this invoice bills itself (billed again: its catch-up waits for the next invoice, at
---     the new paid setting). A period whose invoice was voided and never billed again gets none.
+--     at ৳0 (`free`: no invoice) the reason. A row's baseline is set once (the security review
+--     of #215, scan 4): a period billed again (a NO_STUDENTS one by the button or the daily
+--     sweep, or one after its invoice's void) keeps its row, is billed at the row's stored
+--     setting and days, and the row only takes the new invoice, count and reason; its catch-up
+--     mark stays. The one exception: a voided month whose catch-up was never billed (nothing was
+--     priced against its baseline) is billed at the setting in force now, which becomes its
+--     baseline (an owner's new choice after a void, SF4; an admin's corrected plan). A year's
+--     invoice settles the ledger's months inside it (a NO_STUDENTS or voided month): each takes
+--     the year's invoice as its own and as its catch-up mark (no catch-up of its own), and a
+--     month whose catch-up stands on a live invoice is `exists` for a year (its baseline is
+--     load-bearing; void that invoice first). And each invoice written carries the catch-up of
+--     every period in the ledger that is over (by Asia/Dhaka's today), not caught up
+--     (`caught_up_by` NULL) and billed (its invoice live, or at ৳0), whatever this invoice's
+--     cycle; but none this invoice bills itself (over its days: a month billed again waits for
+--     the next invoice; a year's months are settled by it). A period whose invoice was voided
+--     and never billed again gets none.
 --     The periods' invoices are locked FOR UPDATE after the institute (a void waits, or is seen);
 --     the ledger is written under the institute's lock only. billing_catch_up prices a period's
 --     days, the dearer settings and the paid one alike, at the period's own count and at the count
@@ -792,6 +804,11 @@ DECLARE
   v_catch jsonb;
   v_settled uuid[];
   v_settled_starts jsonb;
+  -- The ledger's row of the period this invoice bills, if it has one already (billed again):
+  -- its first day and paid setting, and whether that baseline is fixed (SS-5a.14, scan 4).
+  v_row_start date;
+  v_row_setting jsonb;
+  v_row_fixed boolean;
   -- A period's catch-up priced at its own count and at the count now (the larger is billed).
   v_at_period jsonb;
   v_at_run jsonb;
@@ -973,7 +990,17 @@ BEGIN
                           AND (b.free_reason = 'SETTING_FREE'
                                OR (b.free_reason = 'NO_STUDENTS' AND p_actor = 'SYSTEM'
                                    AND NOT p_first))
-                          AND b.period_start <= v_end AND b.period_end >= v_start) THEN 'exists'
+                          AND b.period_start <= v_end AND b.period_end >= v_start)
+             -- A year over a month whose catch-up was billed, on a live invoice, against the
+             -- month's own baseline: the year cannot bill that month again at its own setting
+             -- (the security review of #215, scan 4); void that invoice first.
+             OR (v_months = 12
+                 AND EXISTS (SELECT 1 FROM public.tenant_billing_periods b
+                             JOIN public.platform_invoices i
+                               ON i.tenant_id = b.tenant_id AND i.id = b.caught_up_by
+                             WHERE b.tenant_id = c.id AND i.status <> 'VOID'
+                               AND b.period_start <= v_end AND b.period_end >= v_start))
+          THEN 'exists'
         -- SYSTEM only (SS-3.3): a VOID invoice over these months holds the institute until an
         -- admin bills it again: until a live invoice of it is created after the void by an
         -- admin's run (its INVOICE_ISSUE row, written with it, says ADMIN), never by a system
@@ -1003,8 +1030,33 @@ BEGIN
     IF v_reason IS NULL THEN
       SELECT count(*) INTO v_active FROM public.students st
       WHERE st.tenant_id = c.id AND st.status = 'ACTIVE' AND st.deleted_at IS NULL;
-      -- The month's lines of the setting in force now (SS-5a.14: its paid setting).
-      v_setting := public.billing_setting(c.id);
+      -- The period's row in the ledger, if it was billed before (SS-5a.14): a month at ৳0 for want
+      -- of students, or one whose invoice was voided (`exists` leaves no other). Its baseline
+      -- (paid setting and days) is set once (the security review of #215, scan 4): billed again,
+      -- the period is billed at its stored setting and days, and the row only takes the invoice,
+      -- the count and the reason. One exception, nothing having been priced against it: a voided
+      -- month whose catch-up was never billed takes the setting in force now (an owner's new
+      -- choice after a void, SF4, SS-5a.7; an admin's corrected plan).
+      v_row_start := NULL;
+      v_row_setting := NULL;
+      v_row_fixed := false;
+      IF c.origin = 'SELF_SERVE' AND v_months = 1 THEN
+        SELECT b.period_start, b.setting, b.free_reason IS NOT NULL OR b.caught_up_by IS NOT NULL
+        INTO v_row_start, v_row_setting, v_row_fixed
+        FROM public.tenant_billing_periods b
+        WHERE b.tenant_id = c.id AND b.period_start <= v_end AND b.period_end >= v_start;
+        v_row_fixed := coalesce(v_row_fixed, false);
+      END IF;
+      IF v_row_fixed THEN
+        v_setting := v_row_setting;
+        IF v_row_start <> v_start THEN -- its billing start moved since: the row's days still
+          v_start := v_row_start;
+          v_by_days := v_start <> date_trunc('month', v_start)::date;
+        END IF;
+      ELSE
+        -- The month's lines of the setting in force now (SS-5a.14: its paid setting).
+        v_setting := public.billing_setting(c.id);
+      END IF;
       v_lines := public.billing_setting_lines(v_setting, v_active);
       IF v_lines IS NULL THEN
         v_reason := 'noPackage'; -- not possible through the plan's functions
@@ -1030,8 +1082,8 @@ BEGIN
                            THEN round(v_own * c.yearly_discount_percent / 100.0)::bigint
                            ELSE 0 END;
         -- The past periods' catch-up (SS-5a.14), from the ledger: each over, not caught up, and
-        -- billed (its invoice live, or at ৳0), but not the period this invoice bills (billed
-        -- again: its catch-up waits for the next invoice, at the new paid setting); oldest first.
+        -- billed (its invoice live, or at ৳0), but none this invoice bills itself (a month billed
+        -- again: its catch-up waits for the next invoice; a year's months: below); oldest first.
         -- Their invoices are locked after the institute, as above (a void waits, or is seen);
         -- the ledger is written under the institute's lock only. Priced at the period's own count
         -- and at the count now, the larger billed (the security review of #215).
@@ -1042,14 +1094,16 @@ BEGIN
           PERFORM 1 FROM public.platform_invoices i
           JOIN public.tenant_billing_periods b ON b.tenant_id = i.tenant_id AND b.invoice_id = i.id
           WHERE b.tenant_id = c.id AND b.caught_up_by IS NULL
-            AND b.period_end < (now() AT TIME ZONE 'Asia/Dhaka')::date AND b.period_end <> v_end
+            AND b.period_end < (now() AT TIME ZONE 'Asia/Dhaka')::date
+            AND NOT (b.period_start <= v_end AND b.period_end >= v_start)
           ORDER BY i.period_start, i.id
           FOR UPDATE OF i;
           FOR m IN
             SELECT b.id, b.period_start, b.period_end, b.setting, b.active_students
             FROM public.tenant_billing_periods b
             WHERE b.tenant_id = c.id AND b.caught_up_by IS NULL
-              AND b.period_end < (now() AT TIME ZONE 'Asia/Dhaka')::date AND b.period_end <> v_end
+              AND b.period_end < (now() AT TIME ZONE 'Asia/Dhaka')::date
+              AND NOT (b.period_start <= v_end AND b.period_end >= v_start)
               AND (b.invoice_id IS NULL
                    OR EXISTS (SELECT 1 FROM public.platform_invoices i
                               WHERE i.tenant_id = c.id AND i.id = b.invoice_id
@@ -1088,17 +1142,19 @@ BEGIN
     IF v_reason IS NOT NULL THEN
       -- A period at ৳0 (SS-5a.14): a self-serve ACTIVE institute's month at ৳0 is billed all the
       -- same, in the ledger, at its paid setting and count, for its catch-up (never a lapsed
-      -- trial, never a year). Its row if it has none; a row whose invoice was voided becomes this
-      -- one (billed again, at ৳0); a row at ৳0 already (NO_STUDENTS, billed again while still
-      -- without students) stays as it is. The catch-up of past periods waits for the next
-      -- invoice written. (`free` is decided after the lock, so `c` is this institute's; nested,
-      -- as plpgsql reads every field an expression names, and `c` is unset until a first
+      -- trial, never a year). Its row if it has none; a row whose invoice was voided takes this
+      -- billing at ৳0 (its baseline as above: the stored one when fixed, which v_setting and
+      -- v_start then are); a row at ৳0 already (NO_STUDENTS, billed again while still without
+      -- students) stays as it is. The catch-up of past periods waits for the next invoice
+      -- written. (`free` is decided after the lock, so `c` is this institute's; nested, as
+      -- plpgsql reads every field an expression names, and `c` is unset until a first
       -- candidate.)
       IF v_reason = 'free' THEN
         IF c.origin = 'SELF_SERVE' AND c.status = 'ACTIVE' AND v_months = 1 THEN
           UPDATE public.tenant_billing_periods b
-          SET period_start = v_start, invoice_id = NULL, setting = v_setting,
-              active_students = v_active,
+          SET period_start = CASE WHEN b.caught_up_by IS NULL THEN v_start ELSE b.period_start END,
+              setting = CASE WHEN b.caught_up_by IS NULL THEN v_setting ELSE b.setting END,
+              invoice_id = NULL, active_students = v_active,
               free_reason = CASE WHEN v_active = 0
                                       AND coalesce(public.billing_setting_month(v_setting, 1), 0) > 0
                                  THEN 'NO_STUDENTS' ELSE 'SETTING_FREE' END::public.free_period_reason,
@@ -1165,21 +1221,35 @@ BEGIN
     FROM jsonb_array_elements(v_catch) l;
     -- The ledger (SS-5a.14): a self-serve institute's month (or part month) billed by this
     -- invoice, at its paid setting and count. Its row if it has none; else (billed again: its
-    -- invoice voided, or at ৳0 for want of students) the row takes this invoice, setting and
-    -- count, and keeps its catch-up mark (`exists` above leaves no other row to meet).
+    -- invoice voided, or at ৳0 for want of students) the row takes this invoice, the count and
+    -- no reason, and keeps its baseline (set once: replaced only when not fixed, as above) and
+    -- its catch-up mark (`exists` above leaves no other row to meet).
     IF c.origin = 'SELF_SERVE' AND v_months = 1 THEN
       INSERT INTO public.tenant_billing_periods AS b (id, tenant_id, period_start, period_end,
                                                       setting, active_students, invoice_id)
       VALUES (gen_random_uuid(), c.id, v_start, v_end, v_setting, v_active, v_invoice)
       ON CONFLICT (tenant_id, period_end) DO UPDATE
-        SET period_start = excluded.period_start, invoice_id = excluded.invoice_id,
-            setting = excluded.setting, active_students = excluded.active_students,
-            free_reason = NULL, updated_at = now();
+        SET invoice_id = excluded.invoice_id, active_students = excluded.active_students,
+            free_reason = NULL, updated_at = now(),
+            period_start = CASE WHEN b.free_reason IS NULL AND b.caught_up_by IS NULL
+                                THEN excluded.period_start ELSE b.period_start END,
+            setting = CASE WHEN b.free_reason IS NULL AND b.caught_up_by IS NULL
+                           THEN excluded.setting ELSE b.setting END;
+    END IF;
+    -- A year's invoice settles every month of the ledger inside it (a month at ৳0 for want of
+    -- students, or a voided one, billed now as a month of the year): the row takes the year's
+    -- invoice and is caught up by it, with no catch-up of its own (the security review of #215,
+    -- scan 4); a mark already set stays (`exists` above: never one on a live invoice).
+    IF c.origin = 'SELF_SERVE' AND v_months = 12 THEN
+      UPDATE public.tenant_billing_periods
+      SET invoice_id = v_invoice, free_reason = NULL,
+          caught_up_by = coalesce(caught_up_by, v_invoice), updated_at = now()
+      WHERE tenant_id = c.id AND period_start <= v_end AND period_end >= v_start;
     END IF;
     -- Every past period gathered is caught up now, lines or not: never again (SS-5a.14). Under
     -- the institute's lock and the periods' invoices' locks, taken above.
     UPDATE public.tenant_billing_periods SET caught_up_by = v_invoice, updated_at = now()
-    WHERE tenant_id = c.id AND id = ANY (v_settled);
+    WHERE tenant_id = c.id AND id = ANY (v_settled) AND caught_up_by IS NULL;
     INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,
                                             entity_id, details, ip)
     VALUES (gen_random_uuid(), v_admin, p_actor, 'INVOICE_ISSUE', c.id, 'platform_invoice',

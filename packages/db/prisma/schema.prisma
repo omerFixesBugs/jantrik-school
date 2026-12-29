@@ -3419,7 +3419,10 @@ model TenantBillingSetting {
 /// at: the paid setting and the active students counted. And whether its catch-up (the days a
 /// dearer setting was in force, billed on the next invoice written once the period is over) has
 /// been billed: `caught_up_by`, set once and never cleared, so a void, a reissue or a rerun never
-/// bills it twice. Written only by generate_invoices.
+/// bills it twice. Its baseline (paid setting and days) is set once: billed again later, the
+/// period is billed at it, and the row only takes the invoice, the count and the reason (but a
+/// voided month whose catch-up was never billed takes its new billing's setting). Written only by
+/// generate_invoices.
 model TenantBillingPeriod {
   id             String            @id @default(uuid(7)) @db.Uuid
   tenantId       String            @map("tenant_id") @db.Uuid
@@ -3434,13 +3437,15 @@ model TenantBillingPeriod {
   /// count and at the count of the run that bills it, and the larger is billed.
   activeStudents Int               @map("active_students")
   /// The invoice that billed it (the latest written: a voided one leaves its period unbilled, and
-  /// its catch-up is not billed). NULL: it came to ৳0, and `freeReason` says why.
+  /// its catch-up is not billed; a year's, for the months inside it). NULL: it came to ৳0, and
+  /// `freeReason` says why.
   invoiceId      String?           @map("invoice_id") @db.Uuid
   /// Why it came to ৳0: SETTING_FREE (billed: no run bills it again) or NO_STUDENTS (no student
   /// was active: the admin's button, and the daily sweep for a first part month, may still bill
   /// it; the monthly run does not).
   freeReason     FreePeriodReason? @map("free_reason")
-  /// The invoice that billed its catch-up, once, lines or not. NULL: not yet.
+  /// The invoice that billed its catch-up, once, lines or not (a year's own invoice for the months
+  /// inside it: no catch-up of their own). NULL: not yet.
   caughtUpBy     String?           @map("caught_up_by") @db.Uuid
   createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
