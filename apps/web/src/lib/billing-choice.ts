@@ -1,9 +1,11 @@
 import {
+  billingFirstInvoice,
   billingMonthly,
   addDays,
   billingSubscriptionPayload,
   LOCKABLE_MODULES,
   type BillingEstimate,
+  type BillingFirstInvoiceEstimate,
   type BillingPackageOffer,
   type BillingSubscriptionInput,
   type BillingView,
@@ -171,6 +173,19 @@ export function billingStartFor(view: BillingView): IsoDate {
 export const firstInvoiceToday = (view: BillingView): boolean =>
   (view.state === 'lapsed' || view.state === 'trial' || view.plan === null) &&
   billingStartFor(view) <= view.today;
+
+/**
+ * The first invoice a choice sent now gets at once (firstInvoiceToday): the month's lines by days,
+ * from the billing start to its month's end, as generate_invoices works it out (the shared
+ * function). Null when the first invoice comes later.
+ */
+export function firstInvoiceEstimate(
+  view: BillingView,
+  choice: BillingChoice,
+): BillingFirstInvoiceEstimate | null {
+  if (!firstInvoiceToday(view)) return null;
+  return billingFirstInvoice(choiceEstimate(view, choice), billingStartFor(view));
+}
 
 /** The last day of `day`'s month: a first invoice's end (SS-5a.6). */
 export function monthEnd(day: IsoDate): IsoDate {

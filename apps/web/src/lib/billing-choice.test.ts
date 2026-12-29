@@ -12,6 +12,7 @@ import {
   choiceEstimate,
   choicePrices,
   choiceProblem,
+  firstInvoiceEstimate,
   firstInvoiceToday,
   initialChoice,
   modulesRemoved,
@@ -216,6 +217,19 @@ describe('when billing starts', () => {
     expect(firstInvoiceToday(lapsed)).toBe(true);
     expect(billingStartFor(active())).toBe('2027-01-20');
     expect(firstInvoiceToday(active())).toBe(false);
+  });
+
+  it('a first invoice due at once: the month’s total by days, as the invoice works it out', () => {
+    const lapsed = view({ state: 'lapsed', status: 'ARCHIVED' });
+    const choice = { packageId: null, modules: ['ATTENDANCE' as const] };
+    // 7 × ৳10 + 7 × ৳5 = ৳105, under the ৳200 minimum: ৳200 for the month; 12 to 31 January:
+    // 20 of 31 days, each line by days (7000 → 4516, 3500 → 2258, 9500 → 6129).
+    const first = firstInvoiceEstimate(lapsed, choice);
+    expect(first).toMatchObject({ days: 20, monthDays: 31, totalPaisa: 4516 + 2258 + 6129 });
+    expect(choiceEstimate(lapsed, choice).totalPaisa).toBe(20_000);
+    // Later (the day after the trial, or a subscriber's change): none now.
+    expect(firstInvoiceEstimate(view(), choice)).toBeNull();
+    expect(firstInvoiceEstimate(active(), choice)).toBeNull();
   });
 
   it('a first invoice ends with its month', () => {

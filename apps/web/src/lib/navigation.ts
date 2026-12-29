@@ -362,7 +362,7 @@ export const NAV_ITEMS: NavItem[] = [
   {
     // The owner's plan and Jantrik's invoices (self-serve step 5a, SS-5a.12): a self-serve
     // institute's owners only, read-only too (a lapsed trial chooses its plan here). The API's
-    // guard is OWNER; the page says so for a platform-made institute.
+    // guard is OWNER; a platform-made institute's owner never sees it (PageGate, as here).
     key: 'billing',
     href: '/billing',
     icon: CreditCardIcon,

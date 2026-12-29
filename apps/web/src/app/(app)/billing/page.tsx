@@ -58,9 +58,9 @@ function Standing({ view }: { view: BillingView }) {
   const day = (d: string) => dayText(d, locale);
   const planName =
     view.plan?.package && locale === 'bn' ? view.plan.package.nameBn : (view.plan?.name ?? '');
-  const text = !view.selfServe
-    ? t('notSelfServe')
-    : view.state === 'trial'
+  // A platform-made institute never gets here: PageGate hides /billing as the sidebar does.
+  const text =
+    view.state === 'trial'
       ? view.trialEndsOn && view.trialEndsOn >= view.today
         ? t('state_trial', {
             date: day(view.trialEndsOn),

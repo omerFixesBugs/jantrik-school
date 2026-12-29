@@ -34,7 +34,7 @@ import {
   choicePrices,
   choiceProblem,
   chosenPackage,
-  firstInvoiceToday,
+  firstInvoiceEstimate,
   initialChoice,
   modulesOnOffer,
   modulesRemoved,
@@ -71,6 +71,8 @@ export function BillingForm({ view }: { view: BillingView }) {
   const pkg = chosenPackage(view, choice);
   const prices = choicePrices(view);
   const estimate = choiceEstimate(view, choice);
+  // A lapsed trial (or a trial past its end): its first invoice, by days, is issued at once.
+  const firstNow = firstInvoiceEstimate(view, choice);
   const problem = choiceProblem(view, choice);
   const removed = modulesRemoved(view, choice);
   const nameOf = (p: BillingPackageOption | null) =>
@@ -122,6 +124,7 @@ export function BillingForm({ view }: { view: BillingView }) {
     >
       {(options.length > 0 || offerModules) && (
         <fieldset className="grid gap-3 sm:grid-cols-2" data-testid="billing-packages">
+          <legend className="sr-only">{t('packagesLegend')}</legend>
           {options.map((p) => (
             <label
               key={p.id}
@@ -252,6 +255,10 @@ export function BillingForm({ view }: { view: BillingView }) {
         moduleName={moduleName}
       />
 
+      <p className="text-muted-foreground text-sm" data-testid="billing-next-run-note">
+        {t('billedNextInvoice')}
+      </p>
+
       {problem && problem !== 'closed' && (
         <p className="text-muted-foreground text-sm" data-testid="billing-problem">
           {t(`problem_${problem}`)}
@@ -288,10 +295,12 @@ export function BillingForm({ view }: { view: BillingView }) {
               <>
                 <li>{t('confirmStart', { date: dayText(start, locale) })}</li>
                 <li>
-                  {firstInvoiceToday(view)
+                  {firstNow
                     ? t('confirmFirstToday', {
+                        // The part month by days (the shared estimate), not the month's total.
                         from: dayText(start, locale),
                         to: dayText(monthEnd(start), locale),
+                        total: formatTaka(firstNow.totalPaisa, locale),
                       })
                     : t('confirmFirstLater', { date: dayText(start, locale) })}
                 </li>
