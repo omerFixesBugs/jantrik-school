@@ -2241,12 +2241,15 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       ],
     ]);
     expect(seen.first.caughtUp).toEqual({ [seen.startsOn]: thisMonth, [thisMonth]: null });
-    // The trial's dearer setting was in force on day D until the subscription's starting row.
+    // The trial's dearer setting was in force on day D until the subscription's starting row; the
+    // admin's save after it, equal, is recorded all the same (the review of #215, round 3, SF1)
+    // and starts nothing.
     expect(seen.trialRows.map((r) => [r.starts, r.setting['modules']])).toEqual([
       [true, { CORE: 1000, FEES: 5000 }],
       [true, { CORE: 1000 }],
+      [false, { CORE: 1000 }],
     ]);
-    expect(seen.planRows).toBe(0);
+    expect(seen.planRows).toBe(1);
     expect(seen.trial.catchUps).toEqual([]);
     expect(totalsOf(seen.trial.invoices)).toEqual([
       [seen.d, byDaysOf(S * 1000, n - 14, n)],
@@ -2326,7 +2329,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(lines).toEqual([['2024-03-20', '2024-03-31', 31, 12]]);
   });
 
-  it('the history: the first row, a first subscription and an activation start billing; each change records the setting once; an unchanged save, a ৳0 module and a platform-made institute record nothing', async () => {
+  it('the history: the first row, a first subscription and an activation start billing; each change records the setting once; an owner’s unchanged choice and a platform-made institute record nothing, a platform admin’s save is recorded even when it changes nothing billed (the review of #215, round 3, SF1)', async () => {
     const t = await school({ modules: ['FEES'], students: 1 });
     const sub = await school({ modules: ['ATTENDANCE'] });
     const made = await school({ status: 'ACTIVE', modules: ['FEES'] });
@@ -2344,9 +2347,9 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       };
       await selfServeIn(tx, t.id, plus(today, 5));
       await planIn(tx, t.id, trialPlan);
-      await planIn(tx, t.id, trialPlan); // the same again
+      await planIn(tx, t.id, trialPlan); // the same again: an admin's save, recorded (SF1)
       await counted();
-      await set('LIBRARY'); // at ৳0
+      await set('LIBRARY'); // at ৳0: the same setting, an admin's switch, recorded (SF1)
       await counted();
       await set('EXAMS');
       await counted();
@@ -2356,7 +2359,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       await counted();
       await subscribeIn(tx, t, { modules: [] });
       await counted();
-      await subscribeIn(tx, t, { modules: [] }); // the same again
+      await subscribeIn(tx, t, { modules: [] }); // the same again: the owner's, nothing
       await counted();
       await subscribeIn(tx, t, { packageId: pkg.id, modules: ['FEES'] });
       await counted();
@@ -2373,7 +2376,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
         made: await historyIn(tx, made.id),
       };
     });
-    expect(seen.counts).toEqual([1, 1, 2, 3, 4, 4, 5]);
+    expect(seen.counts).toEqual([2, 3, 4, 5, 6, 6, 7]);
     const own = (modules: Record<string, number>) => ({
       pricing: 'PER_STUDENT',
       minimumPaisa: 0,
@@ -2381,6 +2384,8 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     });
     expect(seen.t.map((r) => [r.starts, r.setting])).toEqual([
       [true, own({ CORE: 1000, FEES: 400 })],
+      [false, own({ CORE: 1000, FEES: 400 })], // the admin's same save
+      [false, own({ CORE: 1000, FEES: 400 })], // LIBRARY at ৳0, by the admin
       [false, own({ CORE: 1000, FEES: 400, EXAMS: 300 })],
       [true, own({ CORE: 1000, FEES: 400, EXAMS: 300 })], // the activation
       [false, own({ CORE: 1000 })],

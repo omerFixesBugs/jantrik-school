@@ -585,9 +585,11 @@ REVOKE ALL ON FUNCTION billing_setting_month(jsonb, bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_setting_month(jsonb, bigint) TO jantrik_platform;
 
 -- Records a self-serve institute's priced setting after a change (tenant_billing_settings): a new
--- row when the setting differs from the latest row's (a save that changes nothing writes none),
--- at the moment it is written (clock_timestamp(), after the institute's lock, so rows and invoices
--- follow the order the lock gives them; at least a microsecond after the latest row). `p_starts`
+-- row when the setting differs from the latest row's (an owner's choice that changes nothing
+-- billed writes none; a platform admin's or the system's change writes one all the same, the
+-- review of #215, round 3, SF1), at the moment it is written (clock_timestamp(), after the
+-- institute's lock, so rows and invoices follow the order the lock gives them; at least a
+-- microsecond after the latest row). `p_starts`
 -- (a first subscription, an admin's activation) writes a row even when nothing changed, and marks
 -- it: billing starts there (the first row always does). Nothing for a platform-made institute or
 -- one without a plan. Called once, at its end, by each definer that changes a self-serve
@@ -632,7 +634,12 @@ BEGIN
   WHERE s.tenant_id = p_tenant
   ORDER BY s.effective_at DESC
   LIMIT 1;
-  IF NOT coalesce(p_starts, false) AND v_last = v_setting THEN
+  -- An owner's choice that bills nothing differently writes nothing; a platform admin's (or the
+  -- system's) change is recorded even then (the review of #215, round 3, SF1): a price of a
+  -- module that is off is in no setting, yet it is what switching that module back on costs, so
+  -- the month's promise and restore end with any admin change (billing_paid()). An equal row
+  -- changes no catch-up: every day it covers is priced as before.
+  IF NOT coalesce(p_starts, false) AND p_actor = 'OWNER' AND v_last = v_setting THEN
     RETURN;
   END IF;
   INSERT INTO public.tenant_billing_settings (id, tenant_id, effective_at, setting, starts,
