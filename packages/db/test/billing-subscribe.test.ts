@@ -2673,6 +2673,112 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     }
   }, 60_000);
 
+  // The review of #215, round 2 (S1, the addendum): the restore must never undo a platform
+  // admin's change. It applies only when every change to the priced setting since this month was
+  // settled was the owner's own (the history's actor, OWNER); after an admin's change (a package
+  // re-copied at new bands, a module switched: anything) the package goes the list's way, on sale
+  // at the list's bands. An admin's change before the settlement is in the paid setting itself
+  // (each school's plan is an admin's, saved before its month): it never stops the restore.
+  it('the package this month paid for is not restored over a platform admin’s change since the month was settled: the list’s way then, on sale at its bands (the review of #215, round 2, S1)', async () => {
+    const repriced = await school({ status: 'ACTIVE', students: S });
+    const switched = await school({ status: 'ACTIVE', students: S });
+    const untouched = await school({ status: 'ACTIVE', students: S });
+    const paidBands = [
+      { upToStudents: 10, pricePaisa: 30_000 },
+      { upToStudents: null, pricePaisa: 50_000 },
+    ];
+    const listBands = [
+      { upToStudents: 10, pricePaisa: 45_000 },
+      { upToStudents: null, pricePaisa: 60_000 },
+    ];
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const thisMonth = monthStart(today);
+      /** The platform's package form: new bands, or off sale; the rest as it is. */
+      const updatePackageIn = async (
+        id: string,
+        change: { bands?: typeof paidBands; onSale?: boolean },
+      ) => {
+        await asPlatform(tx);
+        await tx.$queryRaw`
+          SELECT platform_update_package(p.id, p.name_bn, p.name_en, to_jsonb(p.modules),
+            coalesce(${change.bands ? JSON.stringify(change.bands) : null}::jsonb,
+                     (SELECT jsonb_agg(jsonb_build_object('upToStudents', b.up_to_students,
+                                                          'pricePaisa', b.price_paisa)
+                                       ORDER BY b.up_to_students NULLS LAST)
+                      FROM platform_package_bands b WHERE b.package_id = p.id)),
+            coalesce(${change.onSale ?? null}::boolean, p.on_sale), p.updated_at, NULL)::text
+          FROM platform_packages p WHERE p.id = ${id}::uuid`;
+      };
+      /** Who made each change in the history, oldest first. */
+      const actorsIn = async (t: School) => {
+        await asOwnerRole(tx, t.id);
+        const rows = await tx.$queryRaw<{ actor: string }[]>`
+          SELECT actor::text FROM tenant_billing_settings
+          WHERE tenant_id = ${t.id}::uuid ORDER BY effective_at`;
+        return rows.map((r) => r.actor);
+      };
+      await listIn(tx, { prices: { CORE: 1000 } });
+      const a = await packageIn(tx, { modules: ['EXAMS'], bands: paidBands });
+      const b = await packageIn(tx, { modules: ['EXAMS'], bands: paidBands });
+      const c = await packageIn(tx, { modules: ['EXAMS'], bands: paidBands });
+      for (const [t, p] of [
+        [repriced, a],
+        [switched, b],
+        [untouched, c],
+      ] as const) {
+        await billedFromIn(tx, t, thisMonth, { CORE: 1000, FEES: 500 });
+        await subscribeIn(tx, t, { packageId: p.id, modules: [] });
+      }
+      await runFor(tx, thisMonth); // this month paid on each package (৳300 for 2 students)
+      // After the settlement: the list's bands raised and the institute's copy re-copied at them
+      // by an admin (the platform's plan form); a module switched on by an admin elsewhere.
+      await updatePackageIn(a.id, { bands: listBands });
+      await asPlatform(tx);
+      await tx.$executeRaw`SELECT platform_set_plan(${repriced.id}::uuid, 'Standard', 'PACKAGE',
+        ${JSON.stringify({ ...zeroModulePrices(), CORE: 1000, FEES: 500 })}::jsonb, 0::int,
+        10000::int, ${a.id}::uuid,
+        (SELECT updated_at FROM platform_packages WHERE id = ${a.id}::uuid), 'MONTHLY', 0::int,
+        10::int, NULL::date, ${thisMonth}::date, '127.0.0.1')`;
+      await tx.$queryRaw`SELECT platform_set_module(${switched.id}::uuid, 'FEES', true, NULL)`;
+      for (const t of [repriced, switched, untouched]) await subscribeIn(tx, t, { modules: [] });
+      for (const id of [b.id, c.id]) await updatePackageIn(id, { onSale: false });
+      return {
+        a,
+        c,
+        back: {
+          repriced: await attempt(tx, () =>
+            subscribeIn(tx, repriced, { packageId: a.id, modules: [] }),
+          ),
+          switched: await attempt(tx, () =>
+            subscribeIn(tx, switched, { packageId: b.id, modules: [] }),
+          ),
+          untouched: await attempt(tx, () =>
+            subscribeIn(tx, untouched, { packageId: c.id, modules: [] }),
+          ),
+        },
+        repriced: { state: await stateIn(tx, repriced.id), actors: await actorsIn(repriced) },
+        switched: { state: await stateIn(tx, switched.id), actors: await actorsIn(switched) },
+        untouched: { state: await stateIn(tx, untouched.id), actors: await actorsIn(untouched) },
+      };
+    });
+    expect(seen.back.repriced).toBeNull();
+    expect(seen.back.switched).toMatch(/BILLING_BAD_CHOICE/);
+    expect(seen.back.untouched).toBeNull();
+    // Re-priced by an admin: back at the list's bands, never the cheaper paid ones.
+    expect(seen.repriced.state.plan).toMatchObject({ pricing: 'PACKAGE', package_id: seen.a.id });
+    expect(seen.repriced.state.bands).toEqual(listBands);
+    // A module switched by an admin: the paid package, off sale now, is not offered back.
+    expect(seen.switched.state.plan).toMatchObject({ pricing: 'PER_STUDENT', package_id: null });
+    // No admin since the settlement: restored as paid, off sale or not.
+    expect(seen.untouched.state.plan).toMatchObject({ pricing: 'PACKAGE', package_id: seen.c.id });
+    expect(seen.untouched.state.bands).toEqual(paidBands);
+    // Who made each change: the admin's plan (before the month), the owner's choices, the admin's.
+    expect(seen.repriced.actors).toEqual(['ADMIN', 'OWNER', 'ADMIN', 'OWNER', 'OWNER']);
+    expect(seen.switched.actors).toEqual(['ADMIN', 'OWNER', 'ADMIN', 'OWNER']);
+    expect(seen.untouched.actors).toEqual(['ADMIN', 'OWNER', 'OWNER', 'OWNER']);
+  }, 60_000);
+
   // The review of #215, round 2 (S3): voided months are billed again by the admin's button alone
   // (SS-3.3), so the button must be able to bill a voided first part month: by its own days, from
   // the billing start, at the ledger row's fixed baseline, once. The daily sweep and the month's

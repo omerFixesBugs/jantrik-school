@@ -159,20 +159,23 @@ describe('billingFirstInvoice', () => {
 describe('billingPaid (SS-5a.14)', () => {
   it('reads what a month’s invoice paid for: its package and modules, the modules billed beside it or on their own', () => {
     expect(
-      billingPaid({
-        pricing: 'PACKAGE',
-        package: {
-          id: 'p1',
-          nameBn: 'ক',
-          nameEn: 'A',
-          modules: ['FEES', 'ATTENDANCE'],
-          bands: [
-            { up_to_students: 100, price_paisa: 50_000 },
-            { up_to_students: null, price_paisa: 80_000 },
-          ],
+      billingPaid(
+        {
+          pricing: 'PACKAGE',
+          package: {
+            id: 'p1',
+            nameBn: 'ক',
+            nameEn: 'A',
+            modules: ['FEES', 'ATTENDANCE'],
+            bands: [
+              { up_to_students: 100, price_paisa: 50_000 },
+              { up_to_students: null, price_paisa: 80_000 },
+            ],
+          },
+          modules: { LIBRARY: 300 },
         },
-        modules: { LIBRARY: 300 },
-      }),
+        true,
+      ),
     ).toEqual({
       packageId: 'p1',
       // The package as it was paid (the review of #215, round 2, S1): /billing offers it again
@@ -188,21 +191,45 @@ describe('billingPaid (SS-5a.14)', () => {
         ],
       },
       modules: ['ATTENDANCE', 'FEES', 'LIBRARY'],
+      backFree: true,
     });
     expect(
-      billingPaid({ pricing: 'PER_STUDENT', minimumPaisa: 0, modules: { CORE: 1000, EXAMS: 50 } }),
-    ).toEqual({ packageId: null, package: null, modules: ['EXAMS'] });
-    expect(billingPaid({ pricing: 'FLAT', flatPaisa: 100 })).toEqual({
+      billingPaid(
+        { pricing: 'PER_STUDENT', minimumPaisa: 0, modules: { CORE: 1000, EXAMS: 50 } },
+        true,
+      ),
+    ).toEqual({ packageId: null, package: null, modules: ['EXAMS'], backFree: true });
+    expect(billingPaid({ pricing: 'FLAT', flatPaisa: 100 }, true)).toEqual({
       packageId: null,
       package: null,
       modules: [],
+      backFree: true,
     });
   });
 
+  it('after a platform admin’s change since the month was settled: the package is not offered back as it was paid, and nothing is free to switch back (the review of #215, round 2, S1)', () => {
+    expect(
+      billingPaid(
+        {
+          pricing: 'PACKAGE',
+          package: {
+            id: 'p1',
+            nameBn: 'ক',
+            nameEn: 'A',
+            modules: ['FEES'],
+            bands: [{ up_to_students: null, price_paisa: 50_000 }],
+          },
+          modules: { LIBRARY: 300 },
+        },
+        false,
+      ),
+    ).toEqual({ packageId: 'p1', package: null, modules: ['FEES', 'LIBRARY'], backFree: false });
+  });
+
   it('none for an invoice without a paid setting', () => {
-    expect(billingPaid(null)).toBeNull();
-    expect(billingPaid('x')).toBeNull();
-    expect(billingPaid([])).toBeNull();
+    expect(billingPaid(null, true)).toBeNull();
+    expect(billingPaid('x', true)).toBeNull();
+    expect(billingPaid([], true)).toBeNull();
   });
 });
 

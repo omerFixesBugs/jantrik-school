@@ -47,7 +47,7 @@ const view = (over: Partial<BillingView> = {}): BillingView => ({
   version: 'b'.repeat(32),
   nextInvoiceOn: '2027-02-01',
   // This month's invoice paid for EXAMS; FEES was switched on after it.
-  paid: { packageId: null, package: null, modules: ['EXAMS'] },
+  paid: { packageId: null, package: null, modules: ['EXAMS'], backFree: true },
   invoices: [],
   ...over,
 });
@@ -89,6 +89,20 @@ describe('the notice of a change that switches a module off', () => {
     expect(rendered('bn', view(), off)).toContain(
       'FEES: যত দিন চালু থাকে, শুধু তত দিনের টাকা দিনের হিসাবে দেবেন।',
     );
+  });
+
+  it('after a platform admin’s change since this month’s invoice: no refund, and no promise that switching back is free (the review of #215, round 2, S1)', () => {
+    const changed = view({
+      paid: { packageId: null, package: null, modules: ['EXAMS'], backFree: false },
+    });
+    const off = { packageId: null, modules: ['FEES'] } as BillingChoice;
+    // The sentence ends there (its element closes): no promise after it.
+    const en = rendered('en', changed, off);
+    expect(en).toContain('|EXAMS: No refund for this month.|');
+    expect(en).not.toContain('costs nothing extra');
+    const bn = rendered('bn', changed, off);
+    expect(bn).toContain('|EXAMS: এই মাসের টাকা ফেরত হবে না।|');
+    expect(bn).not.toContain('বাড়তি কিছু লাগবে না');
   });
 
   it('nothing in a trial, before billing starts', () => {

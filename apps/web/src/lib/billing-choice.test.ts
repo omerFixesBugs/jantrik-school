@@ -137,7 +137,7 @@ describe('the choice on /billing', () => {
       active({
         plan: { ...ownPlan, pricing: 'PER_STUDENT', package: null, name: 'Build your own' },
         offer: offer({ packages }),
-        paid: { packageId: PKG, package: paidCopy, modules: ['ATTENDANCE'] },
+        paid: { packageId: PKG, package: paidCopy, modules: ['ATTENDANCE'], backFree: true },
       });
     for (const v of [left(offer().packages), left([])]) {
       const options = packageOptions(v);
@@ -146,6 +146,16 @@ describe('the choice on /billing', () => {
       expect(choiceEstimate(v, { packageId: PKG, modules: [] }).totalPaisa).toBe(80_000);
       expect(choiceProblem(v, { packageId: PKG, modules: [] })).toBeNull();
     }
+    // After a platform admin's change since the month was settled, GET /billing sends no paid
+    // copy (the database would not restore it): the list's package at the list's bands, or none.
+    const changed = (packages: BillingOffer['packages']) => ({
+      ...left(packages),
+      paid: { packageId: PKG, package: null, modules: ['ATTENDANCE' as const], backFree: false },
+    });
+    const listed = packageOptions(changed(offer().packages));
+    expect(listed.map((p) => [p.id, p.own])).toEqual([[PKG, false]]);
+    expect(listed[0]!.bands).toEqual(offer().packages[0]!.bands);
+    expect(packageOptions(changed([]))).toEqual([]);
     // A first subscription has no paid month: the list's packages only.
     expect(packageOptions(view({ paid: null })).map((p) => p.own)).toEqual([false]);
   });
@@ -227,13 +237,14 @@ describe('the choice on /billing', () => {
     // Paid this month: the package (ATTENDANCE in it) and EXAMS beside it; FEES on since (৳6).
     const paidView = active({
       modulesOn: ['ATTENDANCE', 'EXAMS', 'FEES'],
-      paid: { packageId: PKG, package: null, modules: ['ATTENDANCE', 'EXAMS'] },
+      paid: { packageId: PKG, package: null, modules: ['ATTENDANCE', 'EXAMS'], backFree: true },
     });
     // EXAMS off: paid for, no refund; FEES off: on since the invoice, paid by days.
     expect(removalNotices(paidView, { packageId: PKG, modules: [] })).toEqual({
       noRefund: ['EXAMS'],
       byDays: ['FEES'],
       packageLeft: null,
+      backFree: true,
     });
     // The package left for a cheaper month: named once, its own module not again.
     const left = removalNotices(paidView, { packageId: null, modules: [] });
@@ -247,6 +258,14 @@ describe('the choice on /billing', () => {
       }),
     ).toBeNull();
     expect(removalNotices(paidView, initialChoice(paidView))).toBeNull();
+    // After a platform admin's change since the month was settled (the review of #215, round 2,
+    // S1): the same notices, but nothing promised free to switch back.
+    const changed = active({ ...paidView, paid: { ...paidView.paid!, backFree: false } });
+    expect(removalNotices(changed, { packageId: null, modules: [] })).toMatchObject({
+      noRefund: ['EXAMS'],
+      packageLeft: { id: PKG },
+      backFree: false,
+    });
     // No invoice this month (a trial, billing not started): no notice.
     expect(removalNotices(view(), { packageId: null, modules: [] })).toBeNull();
     expect(removalNotices(active(), { packageId: PKG, modules: [] })).toBeNull();

@@ -424,6 +424,40 @@ describe('self-serve step 5a: /billing', () => {
       expect(other.body).toMatchObject({ code: 'INSTITUTE_READ_ONLY' });
       expect((await view(lapsed.owner)).status).toBe('ARCHIVED');
     });
+
+    // The review of #215, round 2 (S1, the addendum): GET /billing offers the paid package back
+    // as it was paid, and promises a free way back, only while every change to the priced setting
+    // since the month was settled is the owner's own, as the database decides the restore.
+    it('what this month paid for: offered back as paid until a platform admin’s change since; then no copy and no promise', async () => {
+      expect((await view(lapsed.owner)).paid).toEqual({
+        packageId: pkg.id,
+        package: {
+          id: pkg.id,
+          nameBn: pkg.nameBn,
+          nameEn: pkg.nameEn,
+          modules: ['ATTENDANCE'],
+          bands: [{ upToStudents: null, pricePaisa: BAND_PAISA }],
+        },
+        modules: ['ATTENDANCE'],
+        backFree: true,
+      });
+      // A platform admin's change after the settlement, as its definers record one (the setting
+      // itself as it is: only who made it matters here; billing-subscribe.test.ts holds the rest).
+      await asOwnerRole(
+        lapsed.id,
+        (tx) => tx.$executeRaw`
+          INSERT INTO tenant_billing_settings (id, tenant_id, effective_at, setting, actor)
+          SELECT gen_random_uuid(), s.tenant_id, clock_timestamp(), s.setting, 'ADMIN'
+          FROM tenant_billing_settings s WHERE s.tenant_id = ${lapsed.id}::uuid
+          ORDER BY s.effective_at DESC LIMIT 1`,
+      );
+      expect((await view(lapsed.owner)).paid).toEqual({
+        packageId: pkg.id,
+        package: null,
+        modules: ['ATTENDANCE'],
+        backFree: false,
+      });
+    });
   });
 
   it('the exemption is the lapsed trial’s only: read-only by an admin’s exit or UNPAID refuses it', async () => {
