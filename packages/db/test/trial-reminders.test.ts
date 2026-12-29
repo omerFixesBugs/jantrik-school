@@ -632,9 +632,7 @@ describe('self-serve step 4b: trial reminders and switching modules in the trial
     await expect(withTenant(app, id, (tx) => switchSql(tx, 'FEES', true))).rejects.toThrow(
       NOT_OWNER,
     );
-    await expect(asKiosk(app, id, (tx) => switchSql(tx, 'FEES', true))).rejects.toThrow(
-      NOT_OWNER,
-    );
+    await expect(asKiosk(app, id, (tx) => switchSql(tx, 'FEES', true))).rejects.toThrow(NOT_OWNER);
     await expect(
       withContext(app, { userId: other.ownerId }, (tx) => switchSql(tx, 'FEES', true)),
     ).rejects.toThrow(NOT_OWNER);

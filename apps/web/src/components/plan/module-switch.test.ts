@@ -59,7 +59,10 @@ describe('the trial’s module switches', () => {
   });
 
   it('Core is on and locked, named by its label alone', () => {
-    const input = inputOf(renderToStaticMarkup(createElement(CoreSwitch, { name: 'Core' })), 'CORE');
+    const input = inputOf(
+      renderToStaticMarkup(createElement(CoreSwitch, { name: 'Core' })),
+      'CORE',
+    );
     expect(input).toContain('role="switch"');
     expect(input).toContain('aria-label="Core"');
     expect(input).toMatch(/\schecked=""/);
