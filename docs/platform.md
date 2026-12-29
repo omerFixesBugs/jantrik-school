@@ -139,17 +139,24 @@ enforced only by code).
     them through `PlatformSystemService` (`src/platform/platform-system.ts`), each in its own
     transaction on the platform login with no session set, READ COMMITTED and read back (any
     other level is refused before the function runs, MD-31); it logs counts only. Today there are
-    two:
+    four:
     - `platform_system_generate_invoices()`: this month's invoices, as the admin's button (below,
-      "Subscriptions and billing"). One difference: a voided invoice holds an institute off it
-      until an admin's button bills that institute again. Its cause is `MONTHLY_INVOICES`. Step
-      5's monthly job calls it; until then nothing does (no route, no job).
+      "Subscriptions and billing"). Two differences: a voided invoice holds an institute off it
+      until an admin's button bills that institute again, and it bills self-serve institutes only
+      (self-serve step 5a, SS-5a.8: a platform-made one is skipped as `platformMade`; an admin
+      bills it with the button). Its cause is `MONTHLY_INVOICES`. The monthly job calls it (below,
+      "Self-serve billing").
+    - `platform_system_first_invoices()` (self-serve step 5a): every due first invoice of a
+      self-serve subscriber, by days. Its cause is `FIRST_INVOICE`. The daily trial job and a
+      subscription whose billing has started call it.
+    - `platform_system_billing_offer()` (self-serve step 5a): the list an owner chooses from on
+      `/billing`; it writes nothing and names no institute.
     - `platform_system_lapse()` (self-serve step 4a): every self-serve trial that has ended gets a
       `TRIAL_LAPSED` exit, read-only from today. Its cause is `TRIAL_LAPSED`. The daily trial job
       calls it (below, "Self-serve trials: the lapse").
 
     The others come with the steps that define their rules (SS-3.7): `platform_system_lift` (step
-    5: lifting a lapsed trial needs a payment), `platform_system_register_institute` (step 6),
+    5b: lifting a lapsed trial needs a payment), `platform_system_register_institute` (step 6),
     `platform_system_record_online_payment` (step 7). **Each new one joins `SYSTEM_PLATFORM` in
     `schema-safety.test.ts`**, with its parameters, and its cause joins `PLATFORM_SYSTEM_CAUSES`
     (`@jantrik/shared`) and the audit page's labels.
@@ -232,14 +239,21 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     (`SYSTEM_PLATFORM`) call `app_current_platform_admin_id()`.
   - The system functions are exactly `SYSTEM_PLATFORM`: every `platform_system_*` function is on
     it, and each is a definer owned by `jantrik_platform`, pinned, run by `jantrik_platform_app`
-    only, never asks for a session, and takes exactly the parameters listed (none for
-    `platform_system_generate_invoices` and `platform_system_lapse`). The billing helper they share with the button
+    only, never asks for a session, and takes exactly the parameters listed (none for any of them
+    today). The billing helper they share with the button
     (`generate_invoices`) runs as its caller, and only `jantrik_platform` may run it. Only
-    `platform_generate_invoices` and `platform_system_generate_invoices` call it. A third
-    function whose body calls `generate_invoices(` fails the test, and so does any object that
+    `platform_generate_invoices`, `platform_system_generate_invoices` and
+    `platform_system_first_invoices` call it. Another function whose body calls
+    `generate_invoices(` fails the test, and so does any object that
     depends on the helper: a function with a SQL-standard body (`BEGIN ATOMIC`, `RETURN`), a
     policy, a column DEFAULT, a CHECK, a trigger's WHEN or a view (reviews 1 and 2 of #212;
     review of #214, round 2).
+  - The same pins for self-serve step 5a's helpers: `set_plan` (the plan SQL) is called only by
+    `platform_set_plan` and `billing_apply_subscription`, `billing_offer` only by
+    `platform_system_billing_offer` and `billing_apply_subscription`, and
+    `billing_apply_subscription` only by `billing_subscribe`. `billing_apply_subscription` and
+    4b's `trial_module_platform_audit` are the two `jantrik_platform` functions the auth role may
+    run (`AUTH_RUN_PLATFORM_FUNCTIONS`).
   - These are the only definer functions allowed to take an id parameter.
 
 ## Institutes (part 2)
@@ -345,7 +359,11 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
 - **Plan** (`PUT /platform/institutes/:id/plan`; `POST /platform/institutes` takes the same):
   name, pricing (per active student per month, or a flat monthly price), cycle (monthly or yearly
   with an optional discount), days to pay (default 10), trial end, and the first month invoiced.
-  Audited on both sides. Changes apply to invoices issued afterwards.
+  Audited on both sides. Changes apply to invoices issued afterwards. A platform-made
+  institute's billing starts on the 1st of a month (422 `BAD_BILLING_START` otherwise, the
+  database's check since self-serve step 5a); a self-serve subscriber's may start on any day (its
+  first invoice by days) and the form keeps it as it is, shown as its date. The plan SQL is one
+  invoker helper, `set_plan`, shared with the owner's subscription (SS-5a.2).
   - **Prices as rows** (self-serve step 2b, [plans/self-serve-saas.md](plans/self-serve-saas.md)
     → 4a as built): `modulePrices` has a price for every module, CORE first (`PRICED_MODULES`),
     whole paisa from ৳0 to ৳10,00,000. They are the institute's
@@ -400,7 +418,7 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     while a module the package includes is off.
   - **Billing models** (`PUT /platform/settings/billing-models {billingModels}`: MODULES,
     PACKAGES or BOTH, BOTH to start; audited as `SETTINGS_BILLING_MODELS`): which ways an owner
-    may choose on the self-serve billing page. Nothing reads it before step 4b.
+    may choose on the self-serve billing page (`/billing`, self-serve step 5a, which reads it).
 - **Activate** (`POST /platform/institutes/:id/activate`, a reason required): TRIAL → ACTIVE. The
   first month invoiced becomes the next month unless the plan already has one (an institute
   without a plan row gets none: set the plan, with its first month, afterwards). Institutes still in
@@ -457,12 +475,19 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     - The hold applies when the void overlaps the new invoice's range (as for "already
       invoiced"), so a voided year holds every month of it, also after a move to monthly.
     - A held institute is skipped as `voided`, and the ids of those institutes are recorded in
-      the details of the run's `INVOICES_GENERATE` audit entry (`details.voidedTenants`). No
-      page shows them yet (SS-3.7).
+      the details of the run's `INVOICES_GENERATE` audit entry (`details.voidedTenants`). The
+      billing page lists the latest monthly run's by name, each a link to its page
+      (`GET /platform/invoices/void-held`, `platform_void_held()`, self-serve step 5a, SS-5a.9).
     - So a retry, a catch-up run or a later caller cannot undo a waiver, and voiding then pressing
       the button once puts the institute back on the system run.
 
-    Step 5's monthly job (the 1st at 06:00 Dhaka) calls it; the button keeps working.
+    The monthly job (the 1st at 06:00 Dhaka, self-serve step 5a) calls it; the button keeps
+    working. Since 5a a system run bills self-serve institutes only (`platformMade`).
+
+  - **A first invoice** (self-serve step 5a, SS-5a.6): a self-serve subscriber's billing may start
+    on any day; its first invoice covers that day to the month's end (`period_start` the billing
+    start, `period_end` the month's last day), each line × days ÷ the month's days, rounded half
+    up, the total their sum. The platform's invoice list files it under its month.
 - **Payments** (`POST /platform/invoices/:id/payments`): cash, bKash or bank, with an optional
   reference and the date paid (not in the future). Never more than is left; the invoice is PAID
   once payments reach its total. Recorded by the signed-in admin, append-only.
@@ -640,10 +665,11 @@ next section); sign-up is step 6; subscribing, paying and lifting are step 5.
 - **On the platform:** the exit card says "Recorded by the system" with the kind ("Trial
   lapsed"); its history does too. Cancelling a lapsed trial's exit works as for any exit, but the
   next run lapses it again while `trial_ends_on` is past, so the cancel dialog says to move the
-  trial end on the plan first (SS-4a.6). There is no lift yet (step 5).
+  trial end on the plan first (SS-4a.6). There is no lift yet (step 5b).
 - **For the owner:** the read-only strip and the dashboard's notice say the free trial ended
   (`/me/context` gives `readOnlyKind`, `/me/exit-notice` the exit's `kind`). Everything else is
   read-only as for any exit: the owner reads and exports, staff and guardians are signed out.
+  The one exception (self-serve step 5a): the owner chooses a plan on `/billing` (below).
 
 ## Self-serve trials: reminders and switching modules (self-serve step 4b)
 
@@ -665,14 +691,14 @@ and "Request a trial".
   confirm); a claimed SMS that fails is not sent again that day (SS-4b.3, owner to confirm).
 - **The text** (`trialReminderSmsText` in `packages/shared/src/self-serve.ts`): bn or en by the
   institute's `default_locale`; the count in Bangla digits in bn; the institute's name only if it
-  adds no segment; the link `WEB_PUBLIC_URL` + `/plan` when that line is set. en fits one
-  segment, bn with a link two.
+  adds no segment; the link `WEB_PUBLIC_URL` + `/billing` (since self-serve step 5a) when that
+  line is set. en fits one segment, bn with a link two.
 - **Failures** (SS-4b.4): a failed lapse, a failed claim and each SMS that cannot be queued count
   one failure each; none stops the rest, and any fails the job after the run, so BullMQ retries
   it (the claims make the retry safe).
 - **The owners' card** (SS-4b.5): the trial banner on the dashboard, for a self-serve institute
-  shown to its owners only: "Free trial: N days left" with "Choose your plan" (to `/plan` until
-  step 5 builds `/billing`).
+  shown to its owners only: "Free trial: N days left" with "Choose your plan" (to `/billing`
+  since self-serve step 5a).
 - **Switching modules** (`PUT /plan/modules {module, enabled}`, OWNER; SS-4b.6 to SS-4b.10,
   SS-4b.12): one module (a known key, never CORE) and its new state (400 otherwise); answers
   `{module, enabled, changed}`. One module per call, so two owners, or an owner and a platform
@@ -693,6 +719,51 @@ and "Request a trial".
   accessible name is the module's name alone. An admin
   sees each module on or off and "Only the owner can switch modules". After the trial a
   self-serve institute shows the states and no request button.
+
+## Self-serve billing: subscribing and the monthly invoices (self-serve step 5a)
+
+Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built:
+subscribing and the monthly invoices (5a)" (SS-5a.1 to SS-5a.13). Tier C. Functions:
+[database.md](database.md) → "Subscribing and the first invoice (self-serve step 5a)". Only
+self-serve institutes (`tenants.origin = SELF_SERVE`). No payment here (5b: bKash, checked by
+hand), no price in code.
+
+- **`GET /billing`** (OWNER, CORE; `apps/api/src/billing`): whether self-serve, the state
+  (`trial`, `lapsed`, `waiting` for its first invoice's payment, `active`, `custom` (a platform
+  admin's FLAT or yearly plan) or `closed`), the trial end and billing start, the active students
+  now, the modules on, the institute's own plan and prices, the offer (the list's module prices,
+  minimum, packages on sale with their bands and `billing_models`, read on the platform login
+  through `PlatformSystemService.billingOffer()`), the institute's version and the offer's, the
+  next invoice's date and the last 12 invoices. The institute's own day is the database's.
+- **`PUT /billing/subscription {packageId, modules, version, offerVersion}`** (OWNER): a package
+  on sale or the institute's own (or `null`: build your own) and every module to be on besides
+  CORE. `billing_subscribe` decides everything (the person, the state, both versions, the
+  choice) and writes the plan through `set_plan`, the modules and the status, audited on both
+  sides with cause `BILLING_SUBSCRIBE`. A trial becomes ACTIVE at once and is billed from the day
+  after its trial; a lapsed trial (read-only) is billed from today, stays read-only until that
+  first invoice is paid (5b) and cannot choose again meanwhile; an ACTIVE subscriber's change
+  keeps its own prices and its billing start. Answers 403 for staff and `BILLING_NOT_OWNER`, 409
+  `BILLING_CHANGED` (either version moved: the page reloads) and `BILLING_CLOSED`, 400 for a bad
+  choice. After the commit the modules cache drops when a module was switched, and a first
+  invoice due at once is issued (`platform_system_first_invoices`; a failure is logged by its
+  name and the 09:00 run issues it).
+- **Read-only:** the request transaction's check lets a read-only owner through on a route marked
+  `@AllowedWhenTrialLapsed()`, and only while the open exit is `TRIAL_LAPSED`. Only
+  `PUT /billing/subscription` has it ([exit.md](exit.md) → Read-only).
+- **The jobs:** the daily trial job (09:00 Dhaka) issues the due first invoices last, after the
+  lapse, the moves and the reminders; a failed run counts one failure. The monthly job
+  (`src/platform/platform-invoices-job.ts`, queue `platform-billing`, kept at read-only;
+  scheduler `monthly-invoices`, `0 6 1 * *` Asia/Dhaka, retried as the trial job) runs
+  `platform_system_generate_invoices()`; it logs counts only.
+- **Web:** `/billing` (bn and en; the sidebar's "Billing" for a self-serve institute's owners;
+  `GET /me/context` has `selfServe`): where the institute stands, the packages on sale with
+  their band prices and "Build your own" with each module's price per student (CORE on and
+  locked), the month's total as the invoice works it out (`billingMonthly` in
+  `@jantrik/shared`), then "Subscribe" or "Save changes" with a confirm that says when billing
+  starts and that removing a module gives no refund; then the plan and the invoices. The form
+  loads only there. The trial banner's, `/plan`'s and the read-only strip's "Choose your plan"
+  open it. The platform's audit page labels the causes "Owner chose the plan" and "First
+  invoice".
 
 ## Support tickets (phase 2 item 7b)
 

@@ -3319,7 +3319,9 @@ model TenantSubscription {
   studentLimit          Int?         @map("student_limit")
   /// A ceiling on the institute's daily SMS cap (the lower of the two applies). NULL: none.
   smsDailyCap           Int?         @map("sms_daily_cap")
-  /// The first month invoiced (its first day). Set on activation (the next month); NULL: not yet.
+  /// The first day billed. A platform-made institute's is the 1st of a month (set on activation:
+  /// the next month); a self-serve subscriber's may be any day, its first invoice by days to its
+  /// month's end (self-serve step 5a, SS-5a.6). NULL: not yet.
   billingStartsOn       DateTime?    @map("billing_starts_on") @db.Date
   /// The institute's copy of a list package (self-serve step 2c, SS-2c.4): which package it came
   /// from, its names and its modules (never CORE, always included), copied by the plan's functions
@@ -3495,6 +3497,8 @@ enum PaymentMethod {
 model PlatformInvoice {
   id          String        @id @default(uuid(7)) @db.Uuid
   tenantId    String        @map("tenant_id") @db.Uuid
+  /// The 1st of the month billed, or a self-serve subscriber's billing start for its first
+  /// invoice, which ends with that month (self-serve step 5a, SS-5a.6).
   periodStart DateTime      @map("period_start") @db.Date
   periodEnd   DateTime      @map("period_end") @db.Date
   cycle       BillingCycle

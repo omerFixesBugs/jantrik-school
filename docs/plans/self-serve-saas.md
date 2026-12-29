@@ -1215,7 +1215,7 @@ institutes** (`tenants.origin = SELF_SERVE`, SS-15); platform-made ones keep the
 and today's billing. No institute is self-serve before step 6, so the tests make their own. No
 payment UI here (5b), no price in code.
 
-- **Database:** three migrations. The CHECKs that held a billing start and an invoice to the 1st
+- **Database:** two migrations. The CHECKs that held a billing start and an invoice to the 1st
   of a month, widened; then the functions: `set_plan` (the plan SQL, moved), `billing_offer`,
   `billing_version`, `billing_subscribe` with its helper, `generate_invoices` with the first
   invoice, `platform_system_first_invoices`, `platform_system_billing_offer`, the void-held list.
@@ -1269,8 +1269,10 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     (SS-5a.6). **The status stays as the exit left it:** `ARCHIVED` (read-only, its exit's
     `previous_status` TRIAL), or TRIAL until the move, which still makes it read-only. Read-only
     stays until that invoice is paid, which 5b lifts. Default, owner to confirm: **a lapsed trial
-    subscribes once** (409 `BILLING_CLOSED` while its billing start is set and the exit is open):
-    nobody subscribes repeatedly without paying, and the choice is changed after the lift.
+    may choose again only until its first invoice is issued** (then 409 `BILLING_CLOSED` while
+    the exit is open, the state `waiting`): nobody subscribes repeatedly without paying, and the
+    choice is changed after the lift. Before it is issued (the invoice after the commit failed,
+    or the choice came to ৳0) the owner may choose again.
   - **An ACTIVE self-serve subscriber** (SS-14): adding a module takes effect at once and is billed
     from the next invoice; removing one takes effect at once, with no refund, its data kept;
     switching between a package and build your own the same. `billing_starts_on` stays.
@@ -1281,8 +1283,8 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     (SS-5a.5). A person who is not an ACTIVE OWNER: 403 `BILLING_NOT_OWNER`.
 - **SS-5a.4 Lost updates.** Default: the call carries two versions the page showed, and either
   changed refuses it with 409 `BILLING_CHANGED` (the page reloads):
-  - `version`, `billing_version()`: an md5 of the institute's status, its plan row's `updated_at`
-    and the modules on. So a second owner's subscription (it rewrites the plan row), a trial
+  - `version`, `billing_version()`: an md5 of the institute's status, its plan row's `xmin` and
+    `updated_at` and the modules on. So a second owner's subscription (it rewrites the plan row), a trial
     switch on `/plan`, a platform admin's plan save or module switch, or the lapse, all change it.
   - `offerVersion`, `billing_offer()`'s: an md5 of the offer (the list prices and minimum, the
     packages on sale with their bands, the billing models). An owner never subscribes at a price
@@ -1294,8 +1296,10 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
   - Default, owner to confirm: **never issue a ৳0 invoice to a self-serve institute.** The
     existing generation already skips a total of ৳0 (`free`), and the invoices' CHECK holds a total
     above 0. A subscriber whose month comes to ৳0 (no active students and no minimum) gets no
-    invoice that month. A lapsed trial whose first invoice would be ৳0 is refused instead (409
-    `BILLING_CLOSED`): nothing would ever lift its read-only.
+    invoice that month. A lapsed trial whose first invoice would be ৳0 gets none (`free`) and
+    stays read-only (nothing lifts it), and may choose again; `/billing` keeps its Subscribe off
+    at ৳0 and says why. (The database does not refuse it: the month's total depends on the active
+    students counted when the invoice is issued.)
 - **SS-5a.6 The first invoice, by days (SS-13).** Default:
   - **Covers** `billing_starts_on` to the end of that month: the invoice's `period_start` is the
     billing start, `period_end` the month's last day, cycle MONTHLY, one month on each line. Each
@@ -1309,16 +1313,18 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     modules are 7 × ৳15 = ৳105, below the minimum by ৳95. CORE 7 × 1000 × 12 ÷ 31 = 2709.68 →
     2710 paisa; ATTENDANCE 7 × 500 × 12 ÷ 31 = 1354.84 → 1355; MINIMUM 9500 × 12 ÷ 31 =
     3677.42 → 3677 paisa. Total ৳77.42 (the minimum by days alone would be ৳77.419…).
-  - **A start on the 1st** has no part month: the monthly run bills that month in full, as today.
-    Checked: the monthly run already counts a mid-month start as `notStarted` for that month
+  - **A start on the 1st** has no part month: its first invoice is the whole month, issued by
+    whichever of the monthly run and the sweep below comes first (the other finds it, `exists`).
+    The monthly run counts a mid-month start as `notStarted` for that month
     (`billing_starts_on > v_period`), so the two never bill the same days; the overlap check holds
-    anyway. A lapsed trial subscribing on the 1st is the one exception: the monthly run skips a
-    read-only institute, so its first invoice is that whole month, from the sweep below.
+    anyway. A lapsed trial (read-only, which the monthly run skips) gets its first invoice from
+    the sweep alone.
   - **The CHECKs:** `tenant_subscriptions_billing_start_month` (a billing start on the 1st) is
     dropped; `platform_invoices_period` now allows a period that starts mid-month if it ends on its
     month's last day. `set_plan` refuses a mid-month start for a platform-made institute
-    (`PLATFORM_BAD_DATE`), so nothing changes for them; the platform's plan form still offers only
-    the 1st (and keeps a self-serve subscriber's own start as it is). The platform's invoice list
+    (`PLATFORM_BAD_BILLING_START`, 422 `BAD_BILLING_START`), so nothing changes for them; the
+    platform's plan form still offers only the 1st (and keeps a self-serve subscriber's own start
+    as it is, shown as its date). The platform's invoice list
     files a first invoice under its month.
 - **SS-5a.7 Who issues it: `platform_system_first_invoices()`.** Default: no parameters, no
   session; a definer owned by `jantrik_platform`, EXECUTE for `jantrik_platform_app` only, pinned,
@@ -1328,7 +1334,8 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
   - It issues every due first invoice: a self-serve subscriber with a plan whose `billing_starts_on`
     is not after its own today, ACTIVE with a start that is not the 1st, or with an open
     `TRIAL_LAPSED` exit (TRIAL or ARCHIVED). Skipped: `platformMade`, `noPlan`, `notStarted`,
-    `trial`, `suspended`, `fullMonth` (the monthly run's), `exists`, `voided`, `free`.
+    `trial`, `suspended`, `old` (below), `exists`, `voided`, `free` (and, as the monthly run,
+    `tooLarge` and `noPackage`).
   - Default, owner to confirm: **it reaches back one month at most** (a billing start in the
     institute's current or previous month), so a run missed at a month's end is caught the next day
     and nothing older is ever billed by itself.
@@ -1370,7 +1377,8 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     context (READ COMMITTED, the ACTIVE OWNER, self-serve, the state, both versions), so it needs
     no proof that its caller checked. schema-safety: the second exact exception to "only
     `jantrik_platform_app` runs `jantrik_platform`'s functions", and `billing_subscribe` pinned as
-    its only caller. A package id is its one uuid argument (schema-safety names it).
+    its only caller. The package id is passed as text (checked uuid-shaped inside), so neither
+    takes an id parameter.
   - `set_plan(…)`, `billing_offer()` and `billing_version()`: invokers owned by the migration's
     role, as `generate_invoices`. `set_plan` and `billing_offer` for `jantrik_platform` only
     (`set_plan`'s two callers pinned); `billing_version` for `jantrik_platform` and `jantrik_app`
@@ -1391,7 +1399,8 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
   - **Read-only:** the request transaction's check lets a read-only owner through on a route marked
     `@AllowedWhenTrialLapsed()`, and only while the open exit is `TRIAL_LAPSED`
     (`auth_my_institute_exit`, read only in that case). Only `PUT /billing/subscription` has it.
-    Every other write, staff, an `UNPAID` or an admin's exit still get 403 `INSTITUTE_READ_ONLY`.
+    Every other write, and this one under an `UNPAID` or an admin's exit, still get 403
+    `INSTITUTE_READ_ONLY`; staff of a read-only institute are refused as before (signed out, 403).
   - The trial reminder SMS's link is `/billing` now.
 - **SS-5a.12 The web.** Default: `/billing`, OWNER of a self-serve institute only (its menu entry
   too: `GET /me/context` gains `selfServe`). The packages on sale with their band prices, "build
