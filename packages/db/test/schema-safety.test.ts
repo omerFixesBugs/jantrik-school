@@ -34,9 +34,9 @@ describe('schema safety net', () => {
         // Self-serve step 2c (SS-2c.4): the institute's copy of its package's bands.
         'tenant_package_bands',
         // Self-serve step 5a (SS-5a.14): the history of its priced setting (charging by days),
-        // and its periods billed at ৳0 (the security review of #215).
+        // and its billing ledger (the security review of #215).
         'tenant_billing_settings',
-        'tenant_free_periods',
+        'tenant_billing_periods',
         'platform_invoices',
         'platform_invoice_lines',
         'platform_payments',
@@ -1195,16 +1195,16 @@ describe('schema safety net', () => {
   // SS-5a.14 (charging by days, the owner's decisions of 29 Dec 2026): what a catch-up is priced
   // from is written by the definers alone. The history (tenant_billing_settings) is append-only:
   // jantrik_platform inserts it (billing_record_setting, run by the definers that change a plan, a
-  // module or the status), and no role updates or deletes it. An invoice's paid setting is written
-  // with the invoice and never changed; its catch-up mark (caught_up_by) is set by
-  // generate_invoices; when the owner chose (subscribed_at, the review of #215, round 1, SF5) by
-  // billing_apply_subscription. So neither an institute's request (jantrik_app) nor another
-  // definer's owner (jantrik_auth) can rewrite what was in force or clear a month's catch-up, and
-  // a new caller of the recorder or of the catch-up fails here until a reviewed migration adds it.
-  // The security review of #215: the periods billed at ৳0 (tenant_free_periods) and each
-  // invoice's student count are written the same way: by generate_invoices, never changed but
-  // the catch-up mark.
-  it('only the definers write the setting history and the catch-up mark; nobody changes the history or a paid setting', async () => {
+  // module or the status), and no role updates or deletes it. When the owner chose (subscribed_at,
+  // the review of #215, round 1, SF5) is set by billing_apply_subscription. So neither an
+  // institute's request (jantrik_app) nor another definer's owner (jantrik_auth) can rewrite what
+  // was in force or clear a month's catch-up, and a new caller of the recorder or of the catch-up
+  // fails here until a reviewed migration adds it.
+  // The security review of #215: the billing ledger (tenant_billing_periods: each monthly period's
+  // paid setting, count, invoice or reason at ৳0, and catch-up mark) is written by
+  // generate_invoices alone; jantrik_platform may update its billing columns (a period billed
+  // again, its catch-up mark), never its institute or its period's end, and nobody deletes a row.
+  it('only the definers write the setting history and the billing ledger; nobody changes the history', async () => {
     const rows = await app.$queryRaw<{ col: string; updaters: string[] }[]>`
       SELECT c.tbl || '.' || c.col AS col,
              ARRAY(SELECT r.rolname::text FROM pg_roles r
@@ -1214,35 +1214,36 @@ describe('schema safety net', () => {
                      AND has_column_privilege(r.oid, c.tbl, c.col, 'UPDATE')
                    ORDER BY 1) AS updaters
       FROM (VALUES ('tenant_subscriptions', 'subscribed_at'),
-                   ('platform_invoices', 'caught_up_by'),
-                   ('platform_invoices', 'setting'),
-                   ('platform_invoices', 'active_students'),
-                   ('tenant_free_periods', 'caught_up_by'),
-                   ('tenant_free_periods', 'setting'),
-                   ('tenant_free_periods', 'active_students'),
-                   ('tenant_free_periods', 'period_start'),
-                   ('tenant_free_periods', 'period_end'),
-                   ('tenant_free_periods', 'reason'),
-                   ('tenant_free_periods', 'superseded_by'),
+                   ('tenant_billing_periods', 'id'),
+                   ('tenant_billing_periods', 'tenant_id'),
+                   ('tenant_billing_periods', 'period_start'),
+                   ('tenant_billing_periods', 'period_end'),
+                   ('tenant_billing_periods', 'setting'),
+                   ('tenant_billing_periods', 'active_students'),
+                   ('tenant_billing_periods', 'invoice_id'),
+                   ('tenant_billing_periods', 'free_reason'),
+                   ('tenant_billing_periods', 'caught_up_by'),
+                   ('tenant_billing_periods', 'created_at'),
                    ('tenant_billing_settings', 'effective_at'),
                    ('tenant_billing_settings', 'setting'),
                    ('tenant_billing_settings', 'starts')) AS c (tbl, col)
       ORDER BY 1`;
+    const platformOnly = ['jantrik_platform'];
     expect(rows).toEqual([
-      { col: 'platform_invoices.active_students', updaters: [] },
-      { col: 'platform_invoices.caught_up_by', updaters: ['jantrik_platform'] },
-      { col: 'platform_invoices.setting', updaters: [] },
+      { col: 'tenant_billing_periods.active_students', updaters: platformOnly },
+      { col: 'tenant_billing_periods.caught_up_by', updaters: platformOnly },
+      { col: 'tenant_billing_periods.created_at', updaters: [] },
+      { col: 'tenant_billing_periods.free_reason', updaters: platformOnly },
+      { col: 'tenant_billing_periods.id', updaters: [] },
+      { col: 'tenant_billing_periods.invoice_id', updaters: platformOnly },
+      { col: 'tenant_billing_periods.period_end', updaters: [] },
+      { col: 'tenant_billing_periods.period_start', updaters: platformOnly },
+      { col: 'tenant_billing_periods.setting', updaters: platformOnly },
+      { col: 'tenant_billing_periods.tenant_id', updaters: [] },
       { col: 'tenant_billing_settings.effective_at', updaters: [] },
       { col: 'tenant_billing_settings.setting', updaters: [] },
       { col: 'tenant_billing_settings.starts', updaters: [] },
-      { col: 'tenant_free_periods.active_students', updaters: [] },
-      { col: 'tenant_free_periods.caught_up_by', updaters: ['jantrik_platform'] },
-      { col: 'tenant_free_periods.period_end', updaters: [] },
-      { col: 'tenant_free_periods.period_start', updaters: [] },
-      { col: 'tenant_free_periods.reason', updaters: [] },
-      { col: 'tenant_free_periods.setting', updaters: [] },
-      { col: 'tenant_free_periods.superseded_by', updaters: ['jantrik_platform'] },
-      { col: 'tenant_subscriptions.subscribed_at', updaters: ['jantrik_platform'] },
+      { col: 'tenant_subscriptions.subscribed_at', updaters: platformOnly },
     ]);
     const writers = await app.$queryRaw<{ privilege: string; roles: string[] }[]>`
       SELECT w.t || ' ' || w.p AS privilege,
@@ -1251,18 +1252,29 @@ describe('schema safety net', () => {
                      AND r.oid <> (SELECT k.relowner FROM pg_class k WHERE k.oid = w.t::regclass)
                      AND has_table_privilege(r.oid, w.t, w.p)
                    ORDER BY 1) AS roles
-      FROM unnest(ARRAY['tenant_billing_settings', 'tenant_free_periods']) AS t (t)
+      FROM unnest(ARRAY['tenant_billing_settings', 'tenant_billing_periods']) AS t (t)
       CROSS JOIN unnest(ARRAY['DELETE', 'INSERT', 'TRUNCATE']) AS p (p)
       CROSS JOIN LATERAL (SELECT t.t, p.p) AS w
       ORDER BY 1`;
     expect(writers).toEqual([
+      { privilege: 'tenant_billing_periods DELETE', roles: [] },
+      { privilege: 'tenant_billing_periods INSERT', roles: platformOnly },
+      { privilege: 'tenant_billing_periods TRUNCATE', roles: [] },
       { privilege: 'tenant_billing_settings DELETE', roles: [] },
-      { privilege: 'tenant_billing_settings INSERT', roles: ['jantrik_platform'] },
+      { privilege: 'tenant_billing_settings INSERT', roles: platformOnly },
       { privilege: 'tenant_billing_settings TRUNCATE', roles: [] },
-      { privilege: 'tenant_free_periods DELETE', roles: [] },
-      { privilege: 'tenant_free_periods INSERT', roles: ['jantrik_platform'] },
-      { privilege: 'tenant_free_periods TRUNCATE', roles: [] },
     ]);
+    // The functions that write each (INSERT INTO or UPDATE, by the body's text): a new writer
+    // fails here until a reviewed migration adds it.
+    const writersOf = async (table: string) =>
+      (
+        await app.$queryRaw<{ fn: string }[]>`
+          SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn
+          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+            AND p.prosrc ~* ('(insert\\s+into|update)\\s+(public\\.)?"?' || ${table} || '\\M')
+          ORDER BY 1`
+      ).map((r) => r.fn);
     const planForm =
       'function platform_set_plan(uuid,text,text,jsonb,integer,integer,uuid,timestamp with time zone,text,integer,integer,date,date,text)';
     const billingHelper =
@@ -1288,6 +1300,10 @@ describe('schema safety net', () => {
     expect(
       await callersOf(app, 'billing_setting_month(jsonb, bigint)', 'billing_setting_month'),
     ).toEqual(['function billing_catch_up(uuid,jsonb,date,date,bigint)', billingHelper]);
+    expect(await writersOf('tenant_billing_periods')).toEqual([billingHelper]);
+    expect(await writersOf('tenant_billing_settings')).toEqual([
+      'function billing_record_setting(uuid,boolean)',
+    ]);
   });
 
   // The same review: any function jantrik_auth owns may run that helper, so its callers are pinned

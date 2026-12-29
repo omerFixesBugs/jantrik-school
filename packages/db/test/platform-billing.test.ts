@@ -1988,10 +1988,66 @@ describe('platform billing', () => {
     expect((seen.after[0]!['lines'] as { kind: string }[]).map((l) => l.kind)).toEqual(['MODULE']);
   });
 
-  // The security review of #215: a self-serve month at ৳0 is billed all the same (a free period).
-  // One free only because no student was active (NO_STUDENTS) may still be billed by the button,
-  // which then supersedes it; one free by its setting (SETTING_FREE) may not.
-  it('charging by days: a month free for want of students may still be billed by the button, its catch-up never twice; one free by its setting may not', async () => {
+  // The security review of #215: a self-serve month at ৳0 is billed all the same (a row in the
+  // ledger, tenant_billing_periods, with no invoice). One at ৳0 only because no student was active
+  // (NO_STUDENTS) may still be billed by the button, onto the same row, which keeps its catch-up
+  // mark through voids and reissues; one at ৳0 by its setting (SETTING_FREE) may not.
+  /**
+   * The ledger: [start, why ৳0, the month of the invoice that caught it up, its invoice's month,
+   * its invoice's status].
+   */
+  const ledgerIn = (tx: TenantTx, tenantId: string) =>
+    ownRows(tx, tenantId, async () => {
+      const rows = await tx.$queryRaw<{ v: (string | null)[] }[]>`
+        SELECT ARRAY[b.period_start::text, b.free_reason::text, c.period_start::text,
+                     i.period_start::text, i.status::text] AS v
+        FROM tenant_billing_periods b
+        LEFT JOIN platform_invoices c ON c.id = b.caught_up_by
+        LEFT JOIN platform_invoices i ON i.id = b.invoice_id
+        WHERE b.tenant_id = ${tenantId}::uuid ORDER BY b.period_start`;
+      return rows.map((r) => r.v);
+    });
+  /** An institute's live invoices as [month, total, its lines' kinds] (a session's transaction). */
+  const liveIn = async (tx: TenantTx, tenantId: string) => {
+    const ids = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM platform_list_invoices(${tenantId}::uuid, NULL, NULL, NULL, 0, 50)`;
+    const invoices: {
+      periodStart: string;
+      status: string;
+      totalPaisa: number;
+      lines: { kind: string }[];
+    }[] = [];
+    for (const { id } of ids) {
+      const [row] = await tx.$queryRaw<{ v: (typeof invoices)[number] }[]>`
+        SELECT platform_get_invoice(${id}::uuid) AS v`;
+      invoices.push(row!.v);
+    }
+    return invoices
+      .filter((i) => i.status !== 'VOID')
+      .sort((a, b) => a.periodStart.localeCompare(b.periodStart))
+      .map((i) => [i.periodStart, i.totalPaisa, i.lines.map((l) => l.kind)]);
+  };
+  /**
+   * The system's run in the caller's transaction: a month's (the monthly run's SQL, any month), or
+   * the first invoices (the daily sweep's) for no month.
+   */
+  const systemRunIn = async (tx: TenantTx, m: string | null) => {
+    await asPlatformRole(tx);
+    await noSessionIn(tx);
+    const [row] = await tx.$queryRaw<{ v: { created: number; skipped: Record<string, number> } }[]>`
+      SELECT generate_invoices(${m}::date, NULL, NULL, NULL, 'SYSTEM',
+                               ${m === null ? 'FIRST_INVOICE' : 'MONTHLY_INVOICES'},
+                               ${m === null}, NULL) AS v`;
+    return row!.v;
+  };
+  /** All of an institute's students made INACTIVE or ACTIVE again (its own rows). */
+  const studentsIn = (tx: TenantTx, tenantId: string, active: boolean) =>
+    ownRows(tx, tenantId, () =>
+      active
+        ? tx.$executeRaw`UPDATE students SET status = 'ACTIVE' WHERE tenant_id = ${tenantId}::uuid`
+        : tx.$executeRaw`UPDATE students SET status = 'INACTIVE' WHERE tenant_id = ${tenantId}::uuid`,
+    );
+  it('charging by days: a month free for want of students may still be billed by the button, onto its row; its catch-up is billed once, through a void and a second button; one free by its setting may not be billed', async () => {
     const [m0, m1, m2] = [month(-2), month(-1), month(0)];
     const day = (k: number) => `${m0.slice(0, 8)}${String(k).padStart(2, '0')} 12:00:00+06`;
     // none: both its students inactive at m0's run; zero: CORE at ৳0 (free by its setting).
@@ -2013,15 +2069,6 @@ describe('platform billing', () => {
         await asPlatformRole(tx);
         await sessionIn(tx);
       };
-      /** The system's run of month `m` (the monthly run's own SQL, for a past month). */
-      const systemFor = async (m: string) => {
-        await asPlatformRole(tx);
-        await noSessionIn(tx);
-        const [row] = await tx.$queryRaw<{ v: { skipped: Record<string, number> } }[]>`
-          SELECT generate_invoices(${m}::date, NULL, NULL, NULL, 'SYSTEM', 'MONTHLY_INVOICES',
-                                   false, NULL) AS v`;
-        return row!.v;
-      };
       const fees = async (tenantId: string, on: boolean, k: number) => {
         await asAdmin();
         await tx.$queryRaw`SELECT platform_set_module(${tenantId}::uuid, 'FEES', ${on}, NULL)`;
@@ -2035,84 +2082,145 @@ describe('platform billing', () => {
         await planIn(tx, t.id, { billingStartsOn: m0, core, attendance: 0, fees: 5000 });
         await movedTo(t.id, `${m0.slice(0, 8)}01 05:00:00+06`);
       }
-      await ownRows(
-        tx,
-        none.id,
-        () =>
-          tx.$executeRaw`UPDATE students SET status = 'INACTIVE' WHERE tenant_id = ${none.id}::uuid`,
-      );
-      await systemFor(m0); // both free: none for want of students, zero by its setting
+      await studentsIn(tx, none.id, false);
+      await systemRunIn(tx, m0); // both free: none for want of students, zero by its setting
       for (const t of [none, zero]) {
         await fees(t.id, true, 10);
         await fees(t.id, false, 20);
       }
-      await ownRows(
-        tx,
-        none.id,
-        () =>
-          tx.$executeRaw`UPDATE students SET status = 'ACTIVE' WHERE tenant_id = ${none.id}::uuid`,
-      );
-      await systemFor(m1); // m0's catch-up, on m1's invoice
-      const rerun = await systemFor(m0); // the system never bills a free month again
+      await studentsIn(tx, none.id, true);
+      await systemRunIn(tx, m1); // m0's catch-up, on m1's invoice
+      const rerun = await systemRunIn(tx, m0); // the system never bills a free month again
       await asAdmin();
       const button = await buttonIn(tx, m0); // none: billed after all; zero: still free
       const again = await buttonIn(tx, m0);
-      await systemFor(m2);
+      // none's m0 invoice voided, and billed again by the button: the same row, the same mark.
+      const [{ id }] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM platform_list_invoices(${none.id}::uuid, NULL, NULL, ${m0}::date, 0, 10)`;
+      await tx.$executeRaw`SELECT platform_void_invoice(${id}::uuid, 'issued by mistake', NULL)`;
+      const reissued = await buttonIn(tx, m0);
+      await systemRunIn(tx, m2);
       const out: Record<string, unknown> = {};
       for (const [name, t] of Object.entries({ none, zero })) {
         await asAdmin();
-        const ids = await tx.$queryRaw<{ id: string }[]>`
-          SELECT id FROM platform_list_invoices(${t.id}::uuid, NULL, NULL, NULL, 0, 50)`;
-        const invoices: { periodStart: string; status: string; lines: { kind: string }[] }[] = [];
-        for (const { id } of ids) {
-          const [row] = await tx.$queryRaw<{ v: (typeof invoices)[number] }[]>`
-            SELECT platform_get_invoice(${id}::uuid) AS v`;
-          invoices.push(row!.v);
-        }
-        const free = await ownRows(
-          tx,
-          t.id,
-          () => tx.$queryRaw<{ v: unknown[] }[]>`
-            SELECT ARRAY[f.period_start::text, f.reason::text, c.period_start::text,
-                         s.period_start::text] AS v
-            FROM tenant_free_periods f
-            LEFT JOIN platform_invoices c ON c.id = f.caught_up_by
-            LEFT JOIN platform_invoices s ON s.id = f.superseded_by
-            WHERE f.tenant_id = ${t.id}::uuid ORDER BY f.period_start`,
-        );
-        out[name] = {
-          free: free.map((r) => r.v),
-          invoices: invoices
-            .filter((i) => i.status !== 'VOID')
-            .sort((a, b) => a.periodStart.localeCompare(b.periodStart))
-            .map((i) => [i.periodStart, i.lines.map((l) => l.kind)]),
-        };
+        const invoices = await liveIn(tx, t.id);
+        out[name] = { ledger: await ledgerIn(tx, t.id), invoices };
       }
-      return { rerun, button, again, ...out } as {
+      return { rerun, button, again, reissued, ...out } as {
         rerun: { skipped: Record<string, number> };
         button: { skipped: Record<string, number> };
         again: { skipped: Record<string, number> };
-        none: { free: unknown[]; invoices: unknown[] };
-        zero: { free: unknown[]; invoices: unknown[] };
+        reissued: { created: number; skipped: Record<string, number> };
+        none: { ledger: unknown[]; invoices: [string, number, string[]][] };
+        zero: { ledger: unknown[]; invoices: [string, number, string[]][] };
       };
     });
     expect(seen.rerun.skipped['exists']).toBeGreaterThanOrEqual(2);
     expect(seen.button.skipped['exists']).toBeGreaterThanOrEqual(1); // zero
     expect(seen.again.skipped['exists']).toBeGreaterThanOrEqual(2);
-    // none: m0 free for want of students, its catch-up billed on m1, then superseded by the
-    // button's invoice, which keeps that mark: m2's invoice adds no second line.
-    expect(seen.none.free).toEqual([[m0, 'NO_STUDENTS', m1, m0]]);
-    expect(seen.none.invoices).toEqual([
+    expect(seen.reissued.created).toBeGreaterThanOrEqual(1);
+    // none: m0 free for want of students, its catch-up billed on m1; then billed by the button
+    // (voided, and billed again) onto the same row, which keeps its mark: no second catch-up.
+    // m1's (empty) catch-up went with the first m0 invoice, voided (default, owner to confirm).
+    expect(seen.none.ledger).toEqual([
+      [m0, null, m1, m0, 'ISSUED'],
+      [m1, null, m0, m1, 'ISSUED'],
+      [m2, null, null, m2, 'ISSUED'],
+    ]);
+    expect(seen.none.invoices.map(([m, , kinds]) => [m, kinds])).toEqual([
       [m0, ['MODULE']],
       [m1, ['MODULE', 'CATCH_UP']],
       [m2, ['MODULE']],
     ]);
-    // zero: m0 free by its setting: the button cannot bill it; its catch-up on m1 alone.
-    expect(seen.zero.free).toEqual([
-      [m0, 'SETTING_FREE', m1, null],
-      [m2, 'SETTING_FREE', null, null],
+    // zero: m0 free by its setting: the button cannot bill it; its catch-up on m1 alone; m2 free
+    // again, m1's (empty) catch-up waiting for the next invoice written.
+    expect(seen.zero.ledger).toEqual([
+      [m0, 'SETTING_FREE', m1, null, null],
+      [m1, null, null, m1, 'ISSUED'],
+      [m2, 'SETTING_FREE', null, null, null],
     ]);
-    expect(seen.zero.invoices).toEqual([[m1, ['CATCH_UP']]]);
+    expect(seen.zero.invoices.map(([m, , kinds]) => [m, kinds])).toEqual([[m1, ['CATCH_UP']]]);
+  });
+
+  // The security review of #215, scan 3: a first part month at ৳0 for want of students stays
+  // billable: by the daily sweep (within its reach) or by the button, by its days, once.
+  it('charging by days: a part month at ৳0 for want of students is billed by its days once its students are back, by the daily sweep or by the button, once', async () => {
+    const previous = month(-1);
+    const startsOn = `${previous.slice(0, 8)}16`;
+    const n = new Date(
+      Date.UTC(Number(previous.slice(0, 4)), Number(previous.slice(5, 7)), 0),
+    ).getUTCDate();
+    const sweepy = await subscriber({ students: 2 });
+    const buttony = await subscriber({ students: 2 });
+    const seen = await rolledBack(owner, async (tx) => {
+      const asAdmin = async () => {
+        await asPlatformRole(tx);
+        await sessionIn(tx);
+      };
+      for (const t of [sweepy, buttony]) {
+        await asAdmin();
+        await planIn(tx, t.id, { billingStartsOn: startsOn, attendance: 0 }); // CORE ৳10
+        await studentsIn(tx, t.id, false);
+      }
+      const first = await systemRunIn(tx, null); // both at ৳0 for want of students
+      const atZero = [await ledgerIn(tx, sweepy.id), await ledgerIn(tx, buttony.id)];
+      await studentsIn(tx, buttony.id, true);
+      await asAdmin();
+      await buttonIn(tx, previous); // buttony by its days; sweepy still at ৳0
+      const afterButton = [await ledgerIn(tx, sweepy.id), await ledgerIn(tx, buttony.id)];
+      await studentsIn(tx, sweepy.id, true);
+      const swept = await systemRunIn(tx, null); // sweepy by its days; buttony billed already
+      const sweptAgain = await systemRunIn(tx, null);
+      await asAdmin();
+      const buttonAgain = await buttonIn(tx, previous);
+      const monthRun = await systemRunIn(tx, previous);
+      const out: Record<string, unknown> = {};
+      for (const [name, t] of Object.entries({ sweepy, buttony })) {
+        await asAdmin();
+        const invoices = await liveIn(tx, t.id);
+        out[name] = { ledger: await ledgerIn(tx, t.id), invoices };
+      }
+      return {
+        first,
+        atZero,
+        afterButton,
+        swept,
+        sweptAgain,
+        buttonAgain,
+        monthRun,
+        ...out,
+      } as {
+        first: { skipped: Record<string, number> };
+        atZero: unknown[];
+        afterButton: unknown[];
+        swept: { created: number };
+        sweptAgain: { skipped: Record<string, number> };
+        buttonAgain: { skipped: Record<string, number> };
+        monthRun: { skipped: Record<string, number> };
+        sweepy: { ledger: unknown[]; invoices: unknown[] };
+        buttony: { ledger: unknown[]; invoices: unknown[] };
+      };
+    });
+    expect(seen.first.skipped['free']).toBeGreaterThanOrEqual(2);
+    expect(seen.atZero).toEqual([
+      [[startsOn, 'NO_STUDENTS', null, null, null]],
+      [[startsOn, 'NO_STUDENTS', null, null, null]],
+    ]);
+    expect(seen.afterButton).toEqual([
+      [[startsOn, 'NO_STUDENTS', null, null, null]],
+      [[startsOn, null, null, startsOn, 'ISSUED']],
+    ]);
+    expect(seen.swept.created).toBeGreaterThanOrEqual(1);
+    expect(seen.sweptAgain.skipped['exists']).toBeGreaterThanOrEqual(2);
+    expect(seen.buttonAgain.skipped['exists']).toBeGreaterThanOrEqual(2);
+    expect(seen.monthRun.skipped['exists']).toBeGreaterThanOrEqual(2);
+    // Each: its part month, the 16th to the month's end, CORE for 2 students by its days.
+    const days = n - 15;
+    const total = Math.floor((2 * 2000 * days + n) / (2 * n));
+    for (const name of ['sweepy', 'buttony'] as const) {
+      expect(seen[name].ledger, name).toEqual([[startsOn, null, null, startsOn, 'ISSUED']]);
+      expect(seen[name].invoices, name).toEqual([[startsOn, total, ['MODULE']]]);
+    }
   });
 
   // SS-3.2, review round 2 of #212: the billing locks each institute, then reads it, which sees a

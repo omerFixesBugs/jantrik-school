@@ -322,15 +322,19 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       WHERE l.tenant_id = ${tenantId}::uuid AND l.kind = 'CATCH_UP' AND i.status <> 'VOID'
       ORDER BY i.period_start, l.sort_order`;
   };
-  /** Each invoice's month and the month of the invoice that caught it up (null: not yet). */
+  /**
+   * Each period the ledger holds with a live invoice (tenant_billing_periods), and the month of
+   * the invoice that billed its catch-up (null: not yet).
+   */
   const caughtUpIn = async (tx: TenantTx, tenantId: string) => {
     await asOwnerRole(tx, tenantId);
     const rows = await tx.$queryRaw<{ month: string; by: string | null }[]>`
-      SELECT i.period_start::text AS month, c.period_start::text AS by
-      FROM platform_invoices i
-      LEFT JOIN platform_invoices c ON c.id = i.caught_up_by
-      WHERE i.tenant_id = ${tenantId}::uuid AND i.status <> 'VOID'
-      ORDER BY i.period_start`;
+      SELECT b.period_start::text AS month, c.period_start::text AS by
+      FROM tenant_billing_periods b
+      JOIN platform_invoices i ON i.id = b.invoice_id
+      LEFT JOIN platform_invoices c ON c.id = b.caught_up_by
+      WHERE b.tenant_id = ${tenantId}::uuid AND i.status <> 'VOID'
+      ORDER BY b.period_start`;
     return Object.fromEntries(rows.map((r) => [r.month, r.by]));
   };
   /** The platform's plan form, for a plan the test sets itself. */
@@ -2050,6 +2054,55 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(seen.voided.caughtUp).toEqual({ [m0]: m1, [m2]: null });
   }, 60_000);
 
+  it('a catch-up waiting goes on the next invoice written, a yearly one too: undiscounted, once (the security review of #215)', async () => {
+    const t = await school({ status: 'ACTIVE', students: S });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const m0 = addMonths(monthStart(today), -2);
+      const m1 = addMonths(m0, 1);
+      const prices = { CORE: 1000, FEES: 5000 };
+      await listIn(tx, { prices: { CORE: 1000 } });
+      await billedFromIn(tx, t, m0, prices);
+      await runFor(tx, m0);
+      await chooseAt(tx, t, at(plus(m0, 9)), { modules: ['FEES'] });
+      await chooseAt(tx, t, at(plus(m0, 19)), { modules: [] });
+      // The platform's form makes the plan yearly, 10% off, before m1's run.
+      await changeAt(tx, t.id, at(plus(m1, -1), '13:00'), () =>
+        planIn(tx, t.id, { prices, billingStartsOn: m0, cycle: 'YEARLY', discount: 10 }),
+      );
+      await runFor(tx, m1);
+      const rerun = await runFor(tx, m1);
+      return { m0, m1, rerun, ...(await billedIn(tx, t)) };
+    });
+    const { m0, m1 } = seen;
+    const n = daysOf(m0);
+    const catchUp = byDaysOf(S * 5000, 11, n);
+    expect(linesOf(seen.catchUps)).toEqual([[m1, plus(m0, 9), plus(m0, 19), S * 5000, catchUp]]);
+    expect(
+      seen.invoices.map((i) => [
+        i.period_start,
+        i.cycle,
+        i.total_paisa,
+        i.lines.map((l) => [l.kind, l.amount_paisa]),
+      ]),
+    ).toEqual([
+      [m0, 'MONTHLY', S * 1000, [['MODULE', S * 1000]]],
+      [
+        m1,
+        'YEARLY',
+        S * 12_000 - S * 1200 + catchUp,
+        [
+          ['MODULE', S * 12_000],
+          ['DISCOUNT', -S * 1200],
+          ['CATCH_UP', catchUp],
+        ],
+      ],
+    ]);
+    expect(seen.rerun.skipped['exists']).toBeGreaterThanOrEqual(1);
+    // m0 caught up by the yearly invoice; the year itself has no row in the ledger.
+    expect(seen.caughtUp).toEqual({ [m0]: m1 });
+  }, 60_000);
+
   it('no day before billing starts: not before the first invoice’s billing start, nor a trial’s setting on the day its owner subscribed', async () => {
     // first: a dearer setting before its billing start; then FEES from the 6th day of billing.
     const first = await school({ status: 'ACTIVE', students: S });
@@ -2236,13 +2289,14 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(seen.made).toEqual([]);
   });
 
-  it('the history is written through billing_record_setting only: the app login reads it and writes nothing; the pricing functions run for jantrik_platform only', async () => {
+  it('the history and the ledger are written by the definers only: the app login reads them and writes nothing; the pricing functions run for jantrik_platform only', async () => {
     const [row] = await owner.$queryRaw<{ v: Record<string, unknown> }[]>`
       SELECT jsonb_build_object(
-        'table', (SELECT jsonb_object_agg(r, ARRAY(
+        'table', (SELECT jsonb_object_agg(t || ' ' || r, ARRAY(
                     SELECT p FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS p
-                    WHERE has_table_privilege(r, 'tenant_billing_settings', p)))
-                  FROM unnest(ARRAY['jantrik_app', 'jantrik_auth', 'jantrik_platform',
+                    WHERE has_table_privilege(r, t, p)))
+                  FROM unnest(ARRAY['tenant_billing_settings', 'tenant_billing_periods']) AS t,
+                       unnest(ARRAY['jantrik_app', 'jantrik_auth', 'jantrik_platform',
                                     'jantrik_platform_app', 'jantrik_login_app',
                                     'jantrik_ingest_app']) AS r),
         'functions', (SELECT jsonb_object_agg(f, ARRAY(
@@ -2255,17 +2309,22 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
                                         'billing_setting_month(jsonb,bigint)',
                                         'billing_record_setting(uuid,boolean)',
                                         'billing_catch_up(uuid,jsonb,date,date,bigint)']) AS f),
-        'rls', (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class
-                WHERE oid = 'tenant_billing_settings'::regclass)) AS v`;
+        'rls', (SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class
+                WHERE oid IN ('tenant_billing_settings'::regclass,
+                              'tenant_billing_periods'::regclass))) AS v`;
+    // jantrik_platform's UPDATE on the ledger is column by column (schema-safety.test.ts).
+    const table = Object.fromEntries(
+      ['tenant_billing_settings', 'tenant_billing_periods'].flatMap((t) => [
+        [`${t} jantrik_app`, ['SELECT']],
+        [`${t} jantrik_auth`, []],
+        [`${t} jantrik_platform`, ['SELECT', 'INSERT']],
+        [`${t} jantrik_platform_app`, []],
+        [`${t} jantrik_login_app`, []],
+        [`${t} jantrik_ingest_app`, []],
+      ]),
+    );
     expect(row!.v).toEqual({
-      table: {
-        jantrik_app: ['SELECT'],
-        jantrik_auth: [],
-        jantrik_platform: ['SELECT', 'INSERT'],
-        jantrik_platform_app: [],
-        jantrik_login_app: [],
-        jantrik_ingest_app: [],
-      },
+      table,
       functions: {
         'billing_setting(uuid)': ['jantrik_platform'],
         'billing_setting_lines(jsonb,bigint)': ['jantrik_platform'],
@@ -2277,22 +2336,22 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     });
   });
 
-  // The security review of #215 (the coordinator's addendum, 29 Dec 2026): a period at ৳0 is billed
-  // all the same (tenant_free_periods), and a catch-up is priced at no fewer students than its
-  // period's own count.
+  // The security review of #215 (the coordinator's addenda, 29 Dec 2026): a period at ৳0 is billed
+  // all the same (a row in the ledger, tenant_billing_periods, with no invoice), and a catch-up is
+  // priced at no fewer students than its period's own count.
 
-  /** The free periods: [start, end, the month of the invoice that caught it up, why ৳0]. */
+  /** The periods at ৳0: [start, end, the month of the invoice that caught it up, why ৳0]. */
   const freeIn = async (tx: TenantTx, tenantId: string) => {
     await asOwnerRole(tx, tenantId);
     const rows = await tx.$queryRaw<
       { start: string; end: string; by: string | null; reason: string }[]
     >`
-      SELECT f.period_start::text AS start, f.period_end::text AS "end",
-             c.period_start::text AS by, f.reason::text AS reason
-      FROM tenant_free_periods f
-      LEFT JOIN platform_invoices c ON c.id = f.caught_up_by
-      WHERE f.tenant_id = ${tenantId}::uuid
-      ORDER BY f.period_start`;
+      SELECT b.period_start::text AS start, b.period_end::text AS "end",
+             c.period_start::text AS by, b.free_reason::text AS reason
+      FROM tenant_billing_periods b
+      LEFT JOIN platform_invoices c ON c.id = b.caught_up_by
+      WHERE b.tenant_id = ${tenantId}::uuid AND b.free_reason IS NOT NULL
+      ORDER BY b.period_start`;
     return rows.map((r) => [r.start, r.end, r.by, r.reason]);
   };
 
