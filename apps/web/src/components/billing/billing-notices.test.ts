@@ -70,6 +70,12 @@ const rendered = (locale: 'bn' | 'en', v: BillingView, choice: BillingChoice) =>
     ),
   ).replace(/<[^>]*>/g, '|');
 
+/** Each notice's text, exactly (the markup's text nodes, in order). */
+const texts = (locale: 'bn' | 'en', v: BillingView, choice: BillingChoice) =>
+  rendered(locale, v, choice)
+    .split('|')
+    .filter((t) => t !== '');
+
 describe('the notice of a change that switches a module off', () => {
   it('a module this month’s invoice paid for: no refund, on again within the month costs nothing extra', () => {
     const off = { packageId: null, modules: ['FEES'] } as BillingChoice;
@@ -96,13 +102,35 @@ describe('the notice of a change that switches a module off', () => {
       paid: { packageId: null, package: null, modules: ['EXAMS'], backFree: false },
     });
     const off = { packageId: null, modules: ['FEES'] } as BillingChoice;
-    // The sentence ends there (its element closes): no promise after it.
-    const en = rendered('en', changed, off);
-    expect(en).toContain('|EXAMS: No refund for this month.|');
-    expect(en).not.toContain('costs nothing extra');
-    const bn = rendered('bn', changed, off);
-    expect(bn).toContain('|EXAMS: এই মাসের টাকা ফেরত হবে না।|');
-    expect(bn).not.toContain('বাড়তি কিছু লাগবে না');
+    expect(texts('en', changed, off)).toEqual(['EXAMS: No refund for this month.']);
+    expect(texts('bn', changed, off)).toEqual(['EXAMS: এই মাসের টাকা ফেরত হবে না।']);
+  });
+
+  it('a package this month’s invoice paid for, left for a cheaper month: its own notice, named once (the review of #215, round 2, N5)', () => {
+    const bands = [{ upToStudents: null, pricePaisa: 80_000 }];
+    const pkg = { id: 'p1', nameBn: 'মানক', nameEn: 'Standard', modules: ['EXAMS' as const] };
+    const onPackage = (backFree: boolean) =>
+      view({
+        modulesOn: ['EXAMS'],
+        plan: {
+          ...view().plan!,
+          name: 'Standard',
+          pricing: 'PACKAGE',
+          package: { ...pkg, bands, onSale: true },
+        },
+        paid: { packageId: 'p1', package: { ...pkg, bands }, modules: ['EXAMS'], backFree },
+      });
+    // Building one's own with nothing on: ৳70 a month, cheaper than the package's ৳800.
+    const left = { packageId: null, modules: [] } as BillingChoice;
+    expect(texts('en', onPackage(true), left)).toEqual([
+      'Standard: No refund for this month. Switching back to it within this month costs nothing extra.',
+    ]);
+    expect(texts('bn', onPackage(true), left)).toEqual([
+      'Standard: এই মাসের টাকা ফেরত হবে না। এই মাসের মধ্যে আবার এতে ফিরলে বাড়তি কিছু লাগবে না।',
+    ]);
+    // After a platform admin's change since the invoice: no promise (S1).
+    expect(texts('en', onPackage(false), left)).toEqual(['Standard: No refund for this month.']);
+    expect(texts('bn', onPackage(false), left)).toEqual(['Standard: এই মাসের টাকা ফেরত হবে না।']);
   });
 
   it('nothing in a trial, before billing starts', () => {
@@ -116,7 +144,6 @@ describe('the notice of a change that switches a module off', () => {
       paid: null,
     });
     const off = { packageId: null, modules: [] } as BillingChoice;
-    expect(renderToStaticMarkup(createElement('div'))).toBe('<div></div>');
     for (const locale of ['bn', 'en'] as const) expect(rendered(locale, trial, off)).toBe('');
   });
 });
