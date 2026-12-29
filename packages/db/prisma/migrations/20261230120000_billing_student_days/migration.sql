@@ -30,10 +30,16 @@
 --              20261229120100_billing_subscribe/migration.sql) \
 --            <(sed -n '/^CREATE OR REPLACE FUNCTION generate_invoices(/,/^END \$\$;/p' \
 --              20261230120000_billing_student_days/migration.sql)
---     shows only "OR REPLACE", the count, and one comment's "counted above".
+--     shows only "OR REPLACE", the count, one comment's "counted above", and the catch-up lines'
+--     kind, now each line's own (CATCH_UP or CATCH_UP_STUDENTS).
 --   * billing_catch_up (made again, same signature): each line at the average of its own days
---     (SS-5a2.5); p_active (the period's own count) now counts only the days with no row.
---   * platform_get_invoice (made again by its owner, jantrik_platform): `averageStudents`.
+--     (SS-5a2.5); p_active (the period's own count) now counts only the days with no row. And the
+--     count's true-up (SS-5a2.9; the second security scan of 30 Dec 2026, default, owner to
+--     confirm): the period's own average above the count it billed, at its paid setting, by its
+--     days, one CATCH_UP_STUDENTS line (the enum value: 20261230115900_invoice_line_students);
+--     platform_invoice_lines_catch_up now allows either kind.
+--   * platform_get_invoice (made again by its owner, jantrik_platform): `averageStudents`, and a
+--     true-up line's days and setting as a catch-up's (`catchUp`).
 -- Every definer pins search_path with pg_temp last, names its tables with `public.`, and is
 -- granted before OWNER TO (docs/database.md → definer rules). No new role, no new queue.
 
@@ -76,6 +82,19 @@ CREATE POLICY platform_update ON tenant_student_days FOR UPDATE TO jantrik_platf
   USING (true) WITH CHECK (true);
 ALTER TABLE tenant_student_days
   ADD CONSTRAINT tenant_student_days_students CHECK (active_students >= 0);
+
+-- A catch-up line (CATCH_UP: a dearer setting's days; CATCH_UP_STUDENTS: the count's true-up,
+-- SS-5a2.9) names its days, in one month, and its setting (the dearer, or the paid); no other
+-- line does. As 20261229120100's, with the second kind.
+ALTER TABLE platform_invoice_lines
+  DROP CONSTRAINT platform_invoice_lines_catch_up,
+  ADD CONSTRAINT platform_invoice_lines_catch_up
+    CHECK ((kind IN ('CATCH_UP', 'CATCH_UP_STUDENTS')) = (catch_up_from IS NOT NULL)
+       AND (kind IN ('CATCH_UP', 'CATCH_UP_STUDENTS')) = (catch_up_to IS NOT NULL)
+       AND (kind IN ('CATCH_UP', 'CATCH_UP_STUDENTS')) = (catch_up_setting IS NOT NULL)
+       AND (catch_up_from IS NULL
+            OR (catch_up_to >= catch_up_from
+                AND date_trunc('month', catch_up_from) = date_trunc('month', catch_up_to))));
 
 -- ─────────────────────────── The count (SS-5a2.2, SS-5a2.3) ───────────────────────────
 -- Invokers owned by the migration's role (as generate_invoices), search_path pinned, read under
@@ -691,11 +710,13 @@ BEGIN
                                                  unit_paisa, months, amount_paisa, sort_order)
       VALUES (gen_random_uuid(), c.id, v_invoice, 'DISCOUNT', NULL, 0, 12, -v_discount, 901);
     END IF;
-    -- The catch-up (SS-5a.14): one month each, the students both settings were priced at.
+    -- The catch-up (SS-5a.14): one month each, the students both settings were priced at; and
+    -- since 5a-2 the count's true-up (SS-5a2.9), each line of its own kind.
     INSERT INTO public.platform_invoice_lines (id, tenant_id, invoice_id, kind, active_students,
                                                unit_paisa, months, amount_paisa, sort_order,
                                                catch_up_from, catch_up_to, catch_up_setting)
-    SELECT gen_random_uuid(), c.id, v_invoice, 'CATCH_UP', (l->>'students')::int,
+    SELECT gen_random_uuid(), c.id, v_invoice, (l->>'kind')::public.invoice_line_kind,
+           (l->>'students')::int,
            (l->>'unit')::int, 1, (l->>'amount')::int, (l->>'sort')::int,
            (l->>'catchUpFrom')::date, (l->>'catchUpTo')::date, l->'catchUpSetting'
     FROM jsonb_array_elements(v_catch) l;
@@ -779,8 +800,19 @@ END $$;
 -- priced at A, the average of its own days rounded up (its days with a row only; with none,
 -- `p_active`): (H's month at A − the paid month at A) × days ÷ the month's days, rounded to the
 -- paisa half up; a line at ৳0 or less is left out (no refund). `students` is A. Still fixed by
--- history: no change before a run can lower it. Made again by its owner, the migration's role
--- (signature, grants and settings kept); generate_invoices passes the period's count as before.
+-- history: no change before a run can lower it.
+-- Then the count's true-up (SS-5a2.9; the second security scan of 30 Dec 2026, default, owner to
+-- confirm): an in-advance invoice's count is fixed when it is issued, so students who came after
+-- were never billed for that month. A_M, the period's own average (each of its days' n, as
+-- above: a day before the first row counts as the billed `p_active`, so nothing recorded is
+-- nothing owed), rounded up; if the paid setting at A_M prices above it at `p_active`, one
+-- CATCH_UP_STUDENTS line: that difference × the period's days ÷ the month's (a first part month
+-- by its own days), half up, `students` A_M, its setting the paid one. Never a credit (A_M below
+-- the count: none). The setting lines price both settings at their own days' A; this one prices
+-- the paid setting at the count's difference: they never bill the same thing. A ৳0 period's too
+-- (NO_STUDENTS included: the month stays final, this is a line on the next invoice). Made again
+-- by its owner, the migration's role (signature, grants and settings kept); generate_invoices
+-- passes the period's count as before.
 CREATE OR REPLACE FUNCTION billing_catch_up(p_tenant uuid, p_paid jsonb, p_from date, p_to date,
                                             p_active bigint)
 RETURNS jsonb
@@ -797,6 +829,9 @@ DECLARE
   v_counted int;
   v_avg bigint;
   v_unit bigint;
+  -- Every day's count, for the period's own average (the true-up).
+  v_all_sum bigint := 0;
+  v_all_days int := 0;
 BEGIN
   IF p_paid IS NULL OR p_active IS NULL OR p_from IS NULL OR p_to IS NULL OR p_to < p_from
      OR date_trunc('month', p_from) <> date_trunc('month', p_to) THEN
@@ -814,7 +849,7 @@ BEGIN
       SELECT x.day, x.students AS recorded, coalesce(x.students, p_active) AS students
       FROM public.billing_student_days(p_tenant, p_from, p_to) x
     )
-    SELECT n.day, n.recorded, best.setting,
+    SELECT n.day, n.recorded, n.students, best.setting,
            coalesce(best.month > public.billing_setting_month(p_paid, n.students), false)
              AS dearer
     FROM n
@@ -831,9 +866,13 @@ BEGIN
       LIMIT 1
     ) best ON true
     UNION ALL
-    SELECT p_to + 1, NULL, NULL, false
+    SELECT p_to + 1, NULL, NULL, NULL, false
     ORDER BY 1
   LOOP
+    IF d.day <= p_to THEN
+      v_all_sum := v_all_sum + d.students;
+      v_all_days := v_all_days + 1;
+    END IF;
     IF d.dearer AND v_set IS NOT NULL AND v_set = d.setting AND v_to = d.day - 1 THEN
       v_to := d.day;
       v_sum := v_sum + coalesce(d.recorded, 0);
@@ -860,6 +899,17 @@ BEGIN
       v_counted := (d.recorded IS NOT NULL)::int;
     END IF;
   END LOOP;
+  -- The count's true-up (SS-5a2.9): the period's own average above the count it billed, at the
+  -- paid setting, by its days.
+  v_avg := ceil(v_all_sum::numeric / v_all_days)::bigint;
+  v_unit := public.billing_setting_month(p_paid, v_avg)
+            - public.billing_setting_month(p_paid, p_active);
+  IF v_unit > 0 THEN
+    v_lines := v_lines || jsonb_build_array(jsonb_build_object(
+      'kind', 'CATCH_UP_STUDENTS', 'students', v_avg, 'unit', v_unit,
+      'amount', round(v_unit::numeric * (p_to - p_from + 1) / v_month_days)::bigint,
+      'catchUpFrom', p_from, 'catchUpTo', p_to, 'catchUpSetting', p_paid));
+  END IF;
   RETURN (SELECT coalesce(jsonb_agg(l.v ORDER BY l.n), '[]'::jsonb)
           FROM jsonb_array_elements(v_lines) WITH ORDINALITY AS l (v, n)
           WHERE (l.v ->> 'amount')::bigint > 0);
@@ -867,8 +917,9 @@ END $$;
 
 -- ─────────────────────────── The platform's invoice (SS-5a2.7) ───────────────────────────
 -- platform_get_invoice: word for word 20261229120100's but `averageStudents` (a self-serve
--- institute's: its per-student and catch-up lines bill the average daily count). Replaced in
--- place by its owner: the signature, grants and settings are kept.
+-- institute's: its per-student and catch-up lines bill the average daily count) and a true-up
+-- line's `catchUp` (its month's days and paid setting, SS-5a2.9). Replaced in place by its owner:
+-- the signature, grants and settings are kept.
 SET ROLE jantrik_platform;
 
 CREATE OR REPLACE FUNCTION platform_get_invoice(p_invoice_id uuid) RETURNS jsonb
@@ -894,7 +945,9 @@ BEGIN
                              'nameBn', l.package_name_bn, 'nameEn', l.package_name_en,
                              'fromStudents', l.band_from_students,
                              'toStudents', l.band_to_students) END,
-                'catchUp', CASE WHEN l.kind = 'CATCH_UP' THEN jsonb_build_object(
+                -- And a true-up's (5a-2, SS-5a2.9): its month's days and its paid setting.
+                'catchUp', CASE WHEN l.kind IN ('CATCH_UP', 'CATCH_UP_STUDENTS')
+                                THEN jsonb_build_object(
                              'from', l.catch_up_from, 'to', l.catch_up_to,
                              'pricing', l.catch_up_setting ->> 'pricing',
                              'packageNameBn', l.catch_up_setting -> 'package' ->> 'nameBn',

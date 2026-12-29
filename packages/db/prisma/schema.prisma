@@ -3603,6 +3603,9 @@ enum InvoiceLineKind {
   /// Self-serve step 5a (SS-5a.14): a past month's days on which a dearer setting than the one
   /// its invoice billed was in force, by days.
   CATCH_UP
+  /// Self-serve step 5a-2 (SS-5a2.9): a past month's own average daily count above the count its
+  /// invoice billed, the difference at its paid setting, by its days (the count's true-up).
+  CATCH_UP_STUDENTS
 
   @@map("invoice_line_kind")
 }
