@@ -510,7 +510,6 @@
     "modulesHintTrialOwner": "ফ্রি ট্রায়ালে যেকোনো মডিউল চালু বা বন্ধ করতে পারেন। বন্ধ করলেও তথ্য থেকে যায়।",
     "modulesHintTrialAdmin": "ফ্রি ট্রায়ালে মডিউল চালু বা বন্ধ শুধু প্রতিষ্ঠান প্রধান করতে পারেন।",
     "modulesHintSelfServe": "আপনার প্রতিষ্ঠানে কী কী আছে।",
-    "switchLabel": "{module}: চালু",
     "switchedOn": "{module} চালু হয়েছে",
     "switchedOff": "{module} বন্ধ হয়েছে",
     "switchOffTitle": "{module} বন্ধ করবেন?",

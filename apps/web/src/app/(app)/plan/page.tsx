@@ -22,13 +22,18 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useMeContext } from '@/lib/hooks';
-import { useModuleName, useSwitchTrialModules } from '@/lib/plan';
+import { useModuleName } from '@/lib/plan';
 import { useHideChecklist, useSetupChecklistData } from '@/lib/setup-checklist-data';
 
 // A self-serve trial's switches (self-serve step 4b, SS-4b.9): only loaded where they show.
+const switchLoading = () => <Skeleton className="size-(--control-h)" />;
 const ModuleSwitch = dynamic(
   () => import('@/components/plan/module-switch').then((m) => m.ModuleSwitch),
-  { loading: () => <Skeleton className="size-(--control-h)" /> },
+  { loading: switchLoading },
+);
+const CoreSwitch = dynamic(
+  () => import('@/components/plan/module-switch').then((m) => m.CoreSwitch),
+  { loading: switchLoading },
 );
 
 /**
@@ -106,7 +111,6 @@ function ModulesCard({ context }: { context: MeContext }) {
   // A self-serve trial not yet ended, in an institute not read-only: the switches (SS-4b.9).
   const switching =
     selfServe && status?.trial != null && status.trial.daysLeft >= 0 && !context.readOnly;
-  const save = useSwitchTrialModules();
   const on = LOCKABLE_MODULES.filter((m) => context.modules.includes(m));
   const off = LOCKABLE_MODULES.filter((m) => !context.modules.includes(m));
   const hint = switching
@@ -139,21 +143,8 @@ function ModulesCard({ context }: { context: MeContext }) {
             </span>
             <span className="text-muted-foreground text-sm">{tModules('about.CORE')}</span>
           </span>
-          {switching && owner && (
-            // Core is always on: its switch is shown on and locked.
-            <span className="inline-flex min-h-(--control-h) min-w-(--control-h) items-center justify-center">
-              <input
-                type="checkbox"
-                role="switch"
-                checked
-                readOnly
-                disabled
-                aria-label={t('switchLabel', { module: t('core') })}
-                className="accent-primary size-5 shrink-0 disabled:opacity-60"
-                data-testid="module-switch-CORE"
-              />
-            </span>
-          )}
+          {/* Core is always on: its switch is shown on and locked. */}
+          {switching && owner && <CoreSwitch name={t('core')} />}
         </li>
         {/* While switching, the order stays put (a switched module does not jump). */}
         {(switching ? LOCKABLE_MODULES : [...on, ...off]).map((m) => {
@@ -179,12 +170,7 @@ function ModulesCard({ context }: { context: MeContext }) {
                 <span className="text-muted-foreground text-sm">{tModules(`about.${m}`)}</span>
               </span>
               {switching && owner ? (
-                <ModuleSwitch
-                  module={m}
-                  name={moduleName(m)}
-                  enabled={context.modules}
-                  save={save}
-                />
+                <ModuleSwitch module={m} name={moduleName(m)} enabled={enabled} />
               ) : (
                 !enabled && owner && !selfServe && <ModuleTrialAction module={m} owner />
               )}

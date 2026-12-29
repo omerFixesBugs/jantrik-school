@@ -1,6 +1,6 @@
 'use client';
 
-import { LOCKABLE_MODULES, type LockableModule } from '@jantrik/shared';
+import type { LockableModule } from '@jantrik/shared';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -15,38 +15,70 @@ import {
 } from '@/components/ui/dialog';
 import { ApiError } from '@/lib/api/errors';
 import { useErrorMessage } from '@/lib/hooks';
-import type { useSwitchTrialModules } from '@/lib/plan';
+import { useSwitchTrialModule } from '@/lib/plan';
+import { cn } from '@/lib/utils';
+
+// A self-serve institute's owner switches modules during the free trial (self-serve step 4b,
+// SS-4b.9). Loaded only for a self-serve trial, so /plan carries none of it otherwise. Each switch's
+// accessible name is its module's name alone: role="switch" and its checked state say the rest
+// (review of #214, round 1, N1).
+
+const BOX = 'inline-flex min-h-(--control-h) min-w-(--control-h) items-center justify-center';
+const INPUT = 'accent-primary size-5 shrink-0 disabled:cursor-not-allowed disabled:opacity-60';
 
 /**
- * A self-serve institute's owner switches a module during the free trial (self-serve step 4b,
- * SS-4b.9): on at once, off after a confirm saying its data stays (for every module: whether one
- * has data cannot be told cheaply, and the answer would be the same). Every row shares the page's
- * one save, so two switches never race: each sends the whole list, and all wait while one saves.
- * Loaded only for a self-serve trial, so /plan carries none of it otherwise.
+ * What a switch's change does (SS-4b.9): switched on, it saves at once; switched off, it asks
+ * first, saying the module's data stays (for every module: whether one has data cannot be told
+ * cheaply, and the answer would be the same).
+ */
+export function switchStep(checked: boolean): 'save' | 'confirm' {
+  return checked ? 'save' : 'confirm';
+}
+
+/** Core's switch: Core is always on, so it is shown on and locked. */
+export function CoreSwitch({ name }: { name: string }) {
+  return (
+    <span className={BOX}>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label={name}
+        checked
+        readOnly
+        disabled
+        className={INPUT}
+        data-testid="module-switch-CORE"
+      />
+    </span>
+  );
+}
+
+/**
+ * One module's switch. It sends only its own module (PUT /plan/modules {module, enabled}), so two
+ * owners, or an owner and a platform admin, never undo each other's switch of another module; the
+ * page then shows the server's state, read again (review of #214, round 1, SF1).
  */
 export function ModuleSwitch({
   module,
   name,
   enabled,
-  save,
 }: {
   module: LockableModule;
   name: string;
-  /** The modules on now (the context's). */
-  enabled: readonly string[];
-  save: ReturnType<typeof useSwitchTrialModules>;
+  /** The module is on now (the context's). */
+  enabled: boolean;
 }) {
   const t = useTranslations('plan');
   const tSetup = useTranslations('setup');
   const describe = useErrorMessage();
+  const save = useSwitchTrialModule();
   const [confirming, setConfirming] = useState(false);
-  const on = enabled.includes(module);
-  // While saving, the switch shows the value being saved.
-  const shown = save.isPending && save.variables ? save.variables.includes(module) : on;
+  // While saving, the switch shows the state being saved.
+  const shown = save.isPending && save.variables ? save.variables.enabled : enabled;
 
   const apply = (next: boolean) =>
     save.mutate(
-      LOCKABLE_MODULES.filter((m) => (m === module ? next : enabled.includes(m))),
+      { module, enabled: next },
       {
         onSuccess: () => toast.success(t(next ? 'switchedOn' : 'switchedOff', { module: name })),
         onError: (e) =>
@@ -61,15 +93,17 @@ export function ModuleSwitch({
 
   return (
     <>
-      <label className="inline-flex min-h-(--control-h) min-w-(--control-h) cursor-pointer items-center justify-center">
+      <label className={cn(BOX, 'cursor-pointer')}>
         <input
           type="checkbox"
           role="switch"
-          aria-label={t('switchLabel', { module: name })}
+          aria-label={name}
           checked={shown}
           disabled={save.isPending}
-          onChange={(e) => (e.target.checked ? apply(true) : setConfirming(true))}
-          className="accent-primary size-5 shrink-0 disabled:cursor-not-allowed disabled:opacity-60"
+          onChange={(e) =>
+            switchStep(e.target.checked) === 'save' ? apply(true) : setConfirming(true)
+          }
+          className={INPUT}
           data-testid={`module-switch-${module}`}
         />
       </label>

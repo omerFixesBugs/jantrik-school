@@ -510,7 +510,6 @@
     "modulesHintTrialOwner": "Your free trial: switch any module on or off. Switching one off keeps its data.",
     "modulesHintTrialAdmin": "Only the owner can switch modules during the free trial.",
     "modulesHintSelfServe": "What your institute has.",
-    "switchLabel": "{module}: on",
     "switchedOn": "{module} is on",
     "switchedOff": "{module} is off",
     "switchOffTitle": "Switch {module} off?",
