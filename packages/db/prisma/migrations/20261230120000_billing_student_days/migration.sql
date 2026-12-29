@@ -173,9 +173,9 @@ GRANT EXECUTE ON FUNCTION billing_average_students(uuid, date, date) TO jantrik_
 --     that average. So an institute that grows pays its count now, one that shrinks (or drops
 --     its students just before the run) its average; a NO_STUDENTS period at ৳0 needs both at 0.
 -- Every in-advance invoice: the month's, a first part month, a year, and the button's reissue of
--- a month never settled (a settled one keeps its ledger baseline). The window is here alone, so
--- the owner's alternative (each period trued up to its own average on the next invoice) changes
--- only this function and its callers.
+-- a month never settled (a settled one keeps its ledger baseline). The window is here alone; an
+-- ended month whose own average came out higher is trued up on the next invoice
+-- (billing_catch_up, SS-5a2.9).
 CREATE FUNCTION billing_advance_students(p_tenant uuid, p_start date) RETURNS integer
 LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT greatest(public.billing_average_students(p_tenant, (p_start - interval '1 month')::date,
