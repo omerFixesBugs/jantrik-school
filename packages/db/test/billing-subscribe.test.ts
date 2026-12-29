@@ -93,6 +93,12 @@ interface School {
   id: string;
   ownerId: string;
 }
+/** billing_paid(): the billing ledger's row over today, while billed (null: none). */
+interface Paid {
+  periodEnd: string;
+  setting: Record<string, unknown>;
+  backFree: boolean;
+}
 
 describe('self-serve step 5a: subscribing and the first invoice by days', () => {
   let app: PrismaClient;
@@ -326,6 +332,32 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       WHERE b.tenant_id = ${tenantId}::uuid AND i.status <> 'VOID'
       ORDER BY b.period_start`;
     return Object.fromEntries(rows.map((r) => [r.month, r.by]));
+  };
+  /**
+   * What this month paid for, billing_paid() (the review of #215, round 3, N-c), as the institute
+   * reads it (the owner role in its signed context, under its RLS, as GET /billing's app login
+   * does) and as the restore reads it (jantrik_platform in the signed context, inside
+   * billing_apply_subscription).
+   */
+  const paidIn = async (tx: TenantTx, tenantId: string) => {
+    await asOwnerRole(tx, tenantId);
+    const [own] = await tx.$queryRaw<{ v: Paid | null }[]>`SELECT billing_paid() AS v`;
+    await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+    await setSignedContext(tx, { tenantId });
+    const [restore] = await tx.$queryRaw<{ v: Paid | null }[]>`SELECT billing_paid() AS v`;
+    return { own: own!.v, restore: restore!.v };
+  };
+  /** A list package taken off sale (the platform's package form; the rest as it is). */
+  const offSaleIn = async (tx: TenantTx, id: string) => {
+    await asPlatform(tx);
+    await tx.$queryRaw`
+      SELECT platform_update_package(p.id, p.name_bn, p.name_en, to_jsonb(p.modules),
+        (SELECT jsonb_agg(jsonb_build_object('upToStudents', b.up_to_students,
+                                             'pricePaisa', b.price_paisa)
+                          ORDER BY b.up_to_students NULLS LAST)
+         FROM platform_package_bands b WHERE b.package_id = p.id),
+        false, p.updated_at, NULL)::text
+      FROM platform_packages p WHERE p.id = ${id}::uuid`;
   };
   /** The platform's plan form, for a plan the test sets itself. */
   const planIn = async (
@@ -1128,14 +1160,17 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     }
   });
 
-  it('the app login runs billing_subscribe and billing_version only; it has no UPDATE on the plan, modules or institute', async () => {
+  it('the app login runs billing_subscribe, billing_version and billing_paid only; it has no UPDATE on the plan, modules or institute', async () => {
     const made = await school();
     // Through the app login, in the owner's context: the chain runs (the helper refuses a
-    // platform-made institute), and a non-owner is refused by billing_subscribe itself.
+    // platform-made institute), and a non-owner is refused by billing_subscribe itself. What this
+    // month paid for (GET /billing; the review of #215, round 3, N-c): none for this one.
     const viaApp = (userId: string) =>
       withContext(app, { tenantId: made.id, userId }, async (tx) => {
         const [v] = await tx.$queryRaw<{ v: string }[]>`SELECT billing_version() AS v`;
         expect(v!.v).toMatch(/^[0-9a-f]{32}$/);
+        const [paid] = await tx.$queryRaw<{ v: unknown }[]>`SELECT billing_paid() AS v`;
+        expect(paid!.v).toBeNull();
         return tx.$queryRaw`SELECT billing_subscribe(NULL, '{}'::text[], ${v!.v}, 'x')`;
       });
     await expect(viaApp(made.ownerId)).rejects.toThrow(/BILLING_CLOSED/);
@@ -2828,6 +2863,81 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(seen.repriced.actors).toEqual(['ADMIN', 'OWNER', 'ADMIN', 'OWNER', 'OWNER']);
     expect(seen.switched.actors).toEqual(['ADMIN', 'OWNER', 'ADMIN', 'OWNER']);
     expect(seen.untouched.actors).toEqual(['ADMIN', 'OWNER', 'OWNER', 'OWNER']);
+  }, 60_000);
+
+  // The review of #215, round 3 (N-c): what this month paid for, and whether going back to it is
+  // free (backFree), had two copies, one in GET /billing (Prisma) and one in the restore (SQL).
+  // Now one invoker, billing_paid(), read under the caller's RLS: GET /billing runs it on the app
+  // login, billing_apply_subscription on jantrik_platform. The two views and the restore agree.
+  const PAID_BANDS = [
+    { upToStudents: 10, pricePaisa: 30_000 },
+    { upToStudents: null, pricePaisa: 50_000 },
+  ];
+  /**
+   * A self-serve subscriber that paid this month on its own copy of `pkg` (bands PAID_BANDS), with
+   * FEES priced at ৳5 and off, then left the package for building its own (CORE).
+   */
+  const paidThenLeftIn = async (tx: TenantTx, thisMonth: string, ts: School[], pkgs: string[]) => {
+    for (const [i, t] of ts.entries()) {
+      await billedFromIn(tx, t, thisMonth, { CORE: 1000, FEES: 500 });
+      await subscribeIn(tx, t, { packageId: pkgs[i]!, modules: [] });
+    }
+    await runFor(tx, thisMonth); // this month paid on each package (৳300 for 2 students)
+    for (const t of ts) await subscribeIn(tx, t, { modules: [] }); // left
+  };
+
+  it('this month’s paid setting has one source, billing_paid(): the institute’s view (GET /billing) and the restore’s agree, with and without a platform admin’s change since the settlement (the review of #215, round 3, N-c)', async () => {
+    const untouched = await school({ status: 'ACTIVE', students: S });
+    const changed = await school({ status: 'ACTIVE', students: S });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const thisMonth = monthStart(today);
+      await listIn(tx, { prices: { CORE: 1000 } });
+      const a = await packageIn(tx, { modules: ['EXAMS'], bands: PAID_BANDS });
+      const b = await packageIn(tx, { modules: ['EXAMS'], bands: PAID_BANDS });
+      const before = await paidIn(tx, untouched.id); // nothing settled yet
+      await paidThenLeftIn(tx, thisMonth, [untouched, changed], [a.id, b.id]);
+      // A platform admin's change since the settlement: FEES switched on.
+      await asPlatform(tx);
+      await tx.$queryRaw`SELECT platform_set_module(${changed.id}::uuid, 'FEES', true, NULL)`;
+      for (const p of [a, b]) await offSaleIn(tx, p.id);
+      const paid = {
+        untouched: await paidIn(tx, untouched.id),
+        changed: await paidIn(tx, changed.id),
+      };
+      return {
+        today,
+        a,
+        b,
+        before,
+        paid,
+        back: {
+          untouched: await attempt(tx, () =>
+            subscribeIn(tx, untouched, { packageId: a.id, modules: [] }),
+          ),
+          changed: await attempt(tx, () =>
+            subscribeIn(tx, changed, { packageId: b.id, modules: [] }),
+          ),
+        },
+      };
+    });
+    expect(seen.before).toEqual({ own: null, restore: null });
+    for (const [name, p] of [
+      ['untouched', seen.a],
+      ['changed', seen.b],
+    ] as const) {
+      const { own, restore } = seen.paid[name];
+      expect(own, name).toEqual(restore);
+      expect(own, name).toMatchObject({
+        periodEnd: monthEnd(seen.today),
+        setting: { pricing: 'PACKAGE', package: { id: p.id, modules: ['EXAMS'] } },
+      });
+    }
+    expect(seen.paid.untouched.own!.backFree).toBe(true);
+    expect(seen.paid.changed.own!.backFree).toBe(false);
+    // The restore does what billing_paid() says: back as paid (off sale now) only while backFree.
+    expect(seen.back.untouched).toBeNull();
+    expect(seen.back.changed).toMatch(/BILLING_BAD_CHOICE/);
   }, 60_000);
 
   // The review of #215, round 2 (S3): voided months are billed again by the admin's button alone

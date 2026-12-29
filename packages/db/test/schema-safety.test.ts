@@ -1144,8 +1144,10 @@ describe('schema safety net', () => {
   // or any object's recorded dependency). The plan SQL (set_plan) and the offer (billing_offer)
   // are invokers any function jantrik_platform owns may run: their callers are pinned too, and
   // like generate_invoices no runtime login may run them. billing_version is the app's to run (it
-  // reads only what the app reads of its own institute).
-  it('only billing_subscribe runs the subscription writes; set_plan, billing_offer and billing_version are pinned', async () => {
+  // reads only what the app reads of its own institute), and so is billing_paid (GET /billing and
+  // the restore's one source: the review of #215, round 3, N-c), an invoker read under the
+  // caller's RLS, never a definer.
+  it('only billing_subscribe runs the subscription writes; set_plan, billing_offer, billing_version and billing_paid are pinned', async () => {
     expect(
       await callersOf(
         app,
@@ -1167,6 +1169,9 @@ describe('schema safety net', () => {
       'function billing_apply_subscription(text,text[],text,text)',
       'function platform_system_billing_offer()',
     ]);
+    expect(await callersOf(app, 'billing_paid()', 'billing_paid')).toEqual([
+      'function billing_apply_subscription(text,text[],text,text)',
+    ]);
     const rows = await app.$queryRaw<
       { fn: string; definer: boolean; temp_last: boolean; runners: string[]; platform: boolean }[]
     >`
@@ -1177,10 +1182,17 @@ describe('schema safety net', () => {
              has_function_privilege('jantrik_platform', p.oid, 'EXECUTE') AS platform
       FROM pg_proc p
       WHERE p.pronamespace = 'public'::regnamespace
-        AND p.proname IN ('set_plan', 'billing_offer', 'billing_version')
+        AND p.proname IN ('set_plan', 'billing_offer', 'billing_version', 'billing_paid')
       ORDER BY 1`;
     expect(rows).toEqual([
       { fn: 'billing_offer', definer: false, temp_last: true, runners: [], platform: true },
+      {
+        fn: 'billing_paid',
+        definer: false,
+        temp_last: true,
+        runners: ['jantrik_app'],
+        platform: true,
+      },
       {
         fn: 'billing_version',
         definer: false,
