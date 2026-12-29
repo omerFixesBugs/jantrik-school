@@ -194,6 +194,34 @@ export function billingMonthly(input: {
   return { lines, totalPaisa: lines.reduce((s, l) => s + l.amountPaisa, 0) };
 }
 
+/** A first invoice's estimate: the month's lines by days, and the days it counts. */
+export interface BillingFirstInvoiceEstimate extends BillingEstimate {
+  /** From the billing start to its month's end, both counted. */
+  days: number;
+  monthDays: number;
+}
+
+/**
+ * A first invoice (SS-5a.6), worked out as generate_invoices works it: from `start` to the end of
+ * its month, each of the month's lines (`month`, billingMonthly's) × the days ÷ the month's days,
+ * rounded to the paisa half up (SQL's round() of a positive numeric), the MINIMUM line too; the
+ * total is their sum. Whole-number arithmetic, so no float lands a half on the wrong side.
+ */
+export function billingFirstInvoice(
+  month: BillingEstimate,
+  start: IsoDate,
+): BillingFirstInvoiceEstimate {
+  const [y, m, d] = start.split('-').map(Number) as [number, number, number];
+  const monthDays = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const days = monthDays - d + 1;
+  const lines = month.lines.map((l) => ({
+    ...l,
+    // round(a × days ÷ monthDays) half up, for a ≥ 0: ⌊(2·a·days + monthDays) ÷ (2·monthDays)⌋.
+    amountPaisa: Math.floor((2 * l.amountPaisa * days + monthDays) / (2 * monthDays)),
+  }));
+  return { lines, totalPaisa: lines.reduce((s, l) => s + l.amountPaisa, 0), days, monthDays };
+}
+
 /** The choice as PUT /billing/subscription takes it: the modules in the modules' order. */
 export function billingSubscriptionPayload(choice: {
   packageId: string | null;

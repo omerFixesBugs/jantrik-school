@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { PRICED_MODULES, zeroModulePrices } from '@jantrik/shared';
+import {
+  billingFirstInvoice,
+  billingMonthly,
+  PRICED_MODULES,
+  zeroModulePrices,
+  type BillingEstimate,
+} from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   findOrCreateUser,
@@ -1020,6 +1026,107 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
   });
 
   // ─────────────────────────── The first invoice by days (SS-5a.6, SS-5a.7) ───────────────────────────
+
+  it('the page’s first-invoice estimate (billingFirstInvoice) is the invoice: a mid-month start, the half-paisa edge, the minimum, a package (the review of #215, round 1)', async () => {
+    // The days come from the database's clock: a leap February cannot be reached here, so the
+    // shared tests hold it (billing.test.ts); the SQL takes the month's days from the dates.
+    const mid = await school({ status: 'ACTIVE', modules: ['ATTENDANCE'], students: 7 });
+    const edge = await school({ status: 'ACTIVE', students: 1 });
+    const pkgSchool = await school({ students: 3 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const previous = plus(monthStart(today), -1);
+      const n = daysOf(previous);
+      // The last 12 days of last month; and half of it (or nearly: a month of odd days has no
+      // exact half), at a price whose by-days amount is nearest to a half paisa.
+      const midStart = plus(monthEnd(previous), -11);
+      const half = Math.floor(n / 2);
+      const edgeStart = plus(monthEnd(previous), -(half - 1));
+      let unit = 1;
+      for (let a = 1; a <= 2 * n; a++) {
+        const off = (x: number) => Math.abs(((2 * x * half) % (2 * n)) - n);
+        if (off(a) < off(unit)) unit = a;
+      }
+      unit += 2 * n * 50; // the same fraction, at a price of some taka
+      await selfServeIn(tx, mid.id);
+      await planIn(tx, mid.id, {
+        prices: { CORE: 1000, ATTENDANCE: 500 },
+        minimum: 20_000,
+        billingStartsOn: midStart,
+      });
+      await selfServeIn(tx, edge.id);
+      await planIn(tx, edge.id, { prices: { CORE: unit }, billingStartsOn: edgeStart });
+      await firstInvoicesIn(tx);
+      // A package with a module outside it, from today: issued with the owner's choice.
+      await listIn(tx, { prices: { CORE: 1000, ATTENDANCE: 500, FEES: 701 } });
+      const pkg = await packageIn(tx, {
+        modules: ['ATTENDANCE'],
+        bands: [{ upToStudents: null, pricePaisa: 50_001 }],
+      });
+      await selfServeIn(tx, pkgSchool.id, plus(today, -1));
+      await subscribeIn(tx, pkgSchool, { packageId: pkg.id, modules: ['FEES'] });
+      return {
+        today,
+        midStart,
+        edgeStart,
+        unit,
+        mid: await invoicesIn(tx, mid.id),
+        edge: await invoicesIn(tx, edge.id),
+        pkg: await invoicesIn(tx, pkgSchool.id),
+      };
+    });
+    const lines = (estimate: BillingEstimate) =>
+      estimate.lines.map((l) => [l.kind, l.module, l.amountPaisa]);
+    const stored = (invoices: Awaited<ReturnType<typeof invoicesIn>>) => {
+      expect(invoices).toHaveLength(1);
+      return {
+        lines: invoices[0]!.lines.map((l) => [l.kind, l.module_key, l.amount_paisa]),
+        total: invoices[0]!.total_paisa,
+      };
+    };
+    const prices = zeroModulePrices();
+    for (const [invoices, start, month] of [
+      [
+        seen.mid,
+        seen.midStart,
+        billingMonthly({
+          activeStudents: 7,
+          modulePrices: { ...prices, CORE: 1000, ATTENDANCE: 500 },
+          minimumPaisa: 20_000,
+          pkg: null,
+          modules: ['ATTENDANCE'],
+        }),
+      ],
+      [
+        seen.edge,
+        seen.edgeStart,
+        billingMonthly({
+          activeStudents: 1,
+          modulePrices: { ...prices, CORE: seen.unit },
+          minimumPaisa: 0,
+          pkg: null,
+          modules: [],
+        }),
+      ],
+      [
+        seen.pkg,
+        seen.today,
+        billingMonthly({
+          activeStudents: 3,
+          modulePrices: { ...prices, CORE: 1000, ATTENDANCE: 500, FEES: 701 },
+          minimumPaisa: 0,
+          pkg: { modules: ['ATTENDANCE'], bands: [{ upToStudents: null, pricePaisa: 50_001 }] },
+          modules: ['FEES'],
+        }),
+      ],
+    ] as const) {
+      const estimate = billingFirstInvoice(month, start);
+      expect(stored(invoices), start).toEqual({
+        lines: lines(estimate),
+        total: estimate.totalPaisa,
+      });
+    }
+  });
 
   it('a first invoice: from the billing start to its month’s end, each line by days rounded half up, the minimum too', async () => {
     const t = await school({ status: 'ACTIVE', modules: ['ATTENDANCE'], students: 7 });

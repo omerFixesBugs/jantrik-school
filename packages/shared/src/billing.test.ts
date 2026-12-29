@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { BILLED_MODULES, billingMonthly, billingSubscriptionPayload } from './billing.js';
+import {
+  BILLED_MODULES,
+  billingFirstInvoice,
+  billingMonthly,
+  billingSubscriptionPayload,
+} from './billing.js';
 import { billingSubscriptionSchema } from './billing-schema.js';
 import { PRICED_MODULES, zeroModulePrices } from './platform.js';
 
@@ -99,6 +104,54 @@ describe('billingMonthly', () => {
         modules: ['FEES'],
       }),
     ).toEqual({ lines: [], totalPaisa: 0 });
+  });
+});
+
+describe('billingFirstInvoice', () => {
+  const prices = { ...zeroModulePrices(), CORE: 1000, ATTENDANCE: 500 };
+  const month = billingMonthly({
+    activeStudents: 7,
+    modulePrices: prices,
+    minimumPaisa: 20_000,
+    pkg: null,
+    modules: ['ATTENDANCE'],
+  });
+
+  it('a mid-month start: each line × its days ÷ the month’s, the minimum too (the plan’s example)', () => {
+    // 20 to 31 January: 12 of 31 days.
+    const first = billingFirstInvoice(month, '2027-01-20');
+    expect([first.days, first.monthDays]).toEqual([12, 31]);
+    expect(first.lines.map((l) => [l.kind, l.module, l.amountPaisa])).toEqual([
+      ['MODULE', 'CORE', 2710], // 7000 × 12 ÷ 31 = 2709.68
+      ['MODULE', 'ATTENDANCE', 1355], // 3500 × 12 ÷ 31 = 1354.84
+      ['MINIMUM', null, 3677], // 9500 × 12 ÷ 31 = 3677.42
+    ]);
+    expect(first.totalPaisa).toBe(2710 + 1355 + 3677);
+  });
+
+  it('a leap February counts 29 days; a start on the 1st is the whole month', () => {
+    const leap = billingFirstInvoice(month, '2028-02-15');
+    expect([leap.days, leap.monthDays]).toEqual([15, 29]);
+    expect(leap.lines[0]!.amountPaisa).toBe(3621); // 7000 × 15 ÷ 29 = 3620.69
+    expect(billingFirstInvoice(month, '2027-02-15').monthDays).toBe(28);
+    const whole = billingFirstInvoice(month, '2027-03-01');
+    expect(whole.lines.map((l) => l.amountPaisa)).toEqual(month.lines.map((l) => l.amountPaisa));
+    expect(whole.totalPaisa).toBe(20_000);
+  });
+
+  it('half a paisa rounds up, just below half rounds down', () => {
+    const one = (amountPaisa: number, start: string) =>
+      billingFirstInvoice(
+        {
+          lines: [{ kind: 'MINIMUM', module: null, students: null, unitPaisa: 0, amountPaisa }],
+          totalPaisa: amountPaisa,
+        },
+        start,
+      ).totalPaisa;
+    expect(one(1001, '2027-04-16')).toBe(501); // 1001 × 15 ÷ 30 = 500.5
+    expect(one(999, '2027-04-16')).toBe(500); // 499.5
+    expect(one(1000, '2027-01-31')).toBe(32); // 32.26
+    expect(one(0, '2027-01-31')).toBe(0);
   });
 });
 
