@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { withTenant } from '@jantrik/db';
 import {
   addMonths,
@@ -7,6 +8,12 @@ import {
   type PlatformInvoicePage,
   type PlatformVoidHeld,
 } from '@jantrik/shared';
+import { Queue } from 'bullmq';
+import {
+  PlatformInvoicesJob,
+  PlatformInvoicesProcessor,
+  STUDENT_DAYS_JOB,
+} from '../src/platform/platform-invoices-job.js';
 import { PlatformSystemService } from '../src/platform/platform-system.js';
 import {
   createHarness,
@@ -188,5 +195,28 @@ describe('platform: the system run (self-serve step 3)', () => {
     expect(held.institutes).toContainEqual({ id: t.id, name: 'Test Institute', slug: t.slug });
     // A platform session only.
     await platform(h).get('/platform/invoices/void-held').expect(401);
+  });
+
+  // Self-serve 5a-2 (SS-5a2.2; the third security scan of 30 Dec 2026): an hour's tick adds one
+  // sample at a random moment, and BullMQ itself keeps one per hour by its id (which it takes: no
+  // ':'). On a queue of the test's own, which no worker reads, so no sample runs here.
+  it('an hour’s tick adds one delayed sample to a real queue, and a second tick that hour none', async () => {
+    const queue = new Queue(`student-days-check-${randomUUID()}`, {
+      connection: { url: process.env['REDIS_URL']! },
+      prefix: 'jantrik-test-check',
+    });
+    try {
+      const processor = new PlatformInvoicesProcessor(queue, h.app.get(PlatformInvoicesJob));
+      await processor.sampleLater(new Date('2027-01-15T04:00:00.000Z'));
+      await processor.sampleLater(new Date('2027-01-15T04:20:00.000Z'));
+      const jobs = await queue.getJobs(['delayed', 'waiting']);
+      expect(jobs.map((j) => [j.id, j.name])).toEqual([
+        ['student-days-2027-01-15-10', STUDENT_DAYS_JOB],
+      ]);
+      expect(jobs[0]!.opts.delay).toBeLessThan(55 * 60_000);
+    } finally {
+      await queue.obliterate({ force: true });
+      await queue.close();
+    }
   });
 });

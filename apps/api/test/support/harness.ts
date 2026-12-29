@@ -48,6 +48,7 @@ import { PAYMENTS_QUEUE, PAYMENTS_SWEEP_JOB } from '../../src/payments/payments.
 import {
   MONTHLY_INVOICES_JOB,
   PLATFORM_BILLING_QUEUE,
+  STUDENT_DAYS_HOUR_JOB,
   STUDENT_DAYS_JOB,
 } from '../../src/platform/platform-invoices-job.js';
 import { PLATFORM_TRIALS_QUEUE, TRIAL_DAILY_JOB } from '../../src/platform/platform-trials.js';
@@ -131,9 +132,13 @@ export async function createHarness(
   await app.get<Queue>(getQueueToken(PLATFORM_TRIALS_QUEUE)).removeJobScheduler(TRIAL_DAILY_JOB);
   // Nor the billing queue's jobs (self-serve 5a, 5a-2: tests call PlatformSystemService): the
   // hourly student counts would write every self-serve institute's day while billing tests run.
+  // Nor an hour's sample an earlier run's tick added (a delayed job outlives its app).
   const billingQueue = app.get<Queue>(getQueueToken(PLATFORM_BILLING_QUEUE));
   await billingQueue.removeJobScheduler(MONTHLY_INVOICES_JOB);
-  await billingQueue.removeJobScheduler(STUDENT_DAYS_JOB);
+  await billingQueue.removeJobScheduler(STUDENT_DAYS_HOUR_JOB);
+  for (const job of await billingQueue.getJobs(['delayed', 'waiting'])) {
+    if (job.name === STUDENT_DAYS_JOB && job.id) await billingQueue.remove(job.id);
+  }
   const prisma = createPrismaClient(process.env['DATABASE_URL']!);
   return {
     app,
