@@ -1988,6 +1988,133 @@ describe('platform billing', () => {
     expect((seen.after[0]!['lines'] as { kind: string }[]).map((l) => l.kind)).toEqual(['MODULE']);
   });
 
+  // The security review of #215: a self-serve month at ৳0 is billed all the same (a free period).
+  // One free only because no student was active (NO_STUDENTS) may still be billed by the button,
+  // which then supersedes it; one free by its setting (SETTING_FREE) may not.
+  it('charging by days: a month free for want of students may still be billed by the button, its catch-up never twice; one free by its setting may not', async () => {
+    const [m0, m1, m2] = [month(-2), month(-1), month(0)];
+    const day = (k: number) => `${m0.slice(0, 8)}${String(k).padStart(2, '0')} 12:00:00+06`;
+    // none: both its students inactive at m0's run; zero: CORE at ৳0 (free by its setting).
+    const none = await subscriber({ students: 2 });
+    const zero = await subscriber({ students: 2 });
+    const seen = await rolledBack(owner, async (tx) => {
+      /** Moves the institute's setting row just recorded to `moment` (the clock cannot move). */
+      const movedTo = (tenantId: string, moment: string) =>
+        ownRows(
+          tx,
+          tenantId,
+          () => tx.$executeRaw`
+            UPDATE tenant_billing_settings SET effective_at = ${moment}::timestamptz
+            WHERE tenant_id = ${tenantId}::uuid
+              AND effective_at = (SELECT max(effective_at) FROM tenant_billing_settings
+                                  WHERE tenant_id = ${tenantId}::uuid)`,
+        );
+      const asAdmin = async () => {
+        await asPlatformRole(tx);
+        await sessionIn(tx);
+      };
+      /** The system's run of month `m` (the monthly run's own SQL, for a past month). */
+      const systemFor = async (m: string) => {
+        await asPlatformRole(tx);
+        await noSessionIn(tx);
+        const [row] = await tx.$queryRaw<{ v: { skipped: Record<string, number> } }[]>`
+          SELECT generate_invoices(${m}::date, NULL, NULL, NULL, 'SYSTEM', 'MONTHLY_INVOICES',
+                                   false, NULL) AS v`;
+        return row!.v;
+      };
+      const fees = async (tenantId: string, on: boolean, k: number) => {
+        await asAdmin();
+        await tx.$queryRaw`SELECT platform_set_module(${tenantId}::uuid, 'FEES', ${on}, NULL)`;
+        await movedTo(tenantId, day(k));
+      };
+      for (const [t, core] of [
+        [none, 1000],
+        [zero, 0],
+      ] as const) {
+        await asAdmin();
+        await planIn(tx, t.id, { billingStartsOn: m0, core, attendance: 0, fees: 5000 });
+        await movedTo(t.id, `${m0.slice(0, 8)}01 05:00:00+06`);
+      }
+      await ownRows(
+        tx,
+        none.id,
+        () =>
+          tx.$executeRaw`UPDATE students SET status = 'INACTIVE' WHERE tenant_id = ${none.id}::uuid`,
+      );
+      await systemFor(m0); // both free: none for want of students, zero by its setting
+      for (const t of [none, zero]) {
+        await fees(t.id, true, 10);
+        await fees(t.id, false, 20);
+      }
+      await ownRows(
+        tx,
+        none.id,
+        () =>
+          tx.$executeRaw`UPDATE students SET status = 'ACTIVE' WHERE tenant_id = ${none.id}::uuid`,
+      );
+      await systemFor(m1); // m0's catch-up, on m1's invoice
+      const rerun = await systemFor(m0); // the system never bills a free month again
+      await asAdmin();
+      const button = await buttonIn(tx, m0); // none: billed after all; zero: still free
+      const again = await buttonIn(tx, m0);
+      await systemFor(m2);
+      const out: Record<string, unknown> = {};
+      for (const [name, t] of Object.entries({ none, zero })) {
+        await asAdmin();
+        const ids = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM platform_list_invoices(${t.id}::uuid, NULL, NULL, NULL, 0, 50)`;
+        const invoices: { periodStart: string; status: string; lines: { kind: string }[] }[] = [];
+        for (const { id } of ids) {
+          const [row] = await tx.$queryRaw<{ v: (typeof invoices)[number] }[]>`
+            SELECT platform_get_invoice(${id}::uuid) AS v`;
+          invoices.push(row!.v);
+        }
+        const free = await ownRows(
+          tx,
+          t.id,
+          () => tx.$queryRaw<{ v: unknown[] }[]>`
+            SELECT ARRAY[f.period_start::text, f.reason::text, c.period_start::text,
+                         s.period_start::text] AS v
+            FROM tenant_free_periods f
+            LEFT JOIN platform_invoices c ON c.id = f.caught_up_by
+            LEFT JOIN platform_invoices s ON s.id = f.superseded_by
+            WHERE f.tenant_id = ${t.id}::uuid ORDER BY f.period_start`,
+        );
+        out[name] = {
+          free: free.map((r) => r.v),
+          invoices: invoices
+            .filter((i) => i.status !== 'VOID')
+            .sort((a, b) => a.periodStart.localeCompare(b.periodStart))
+            .map((i) => [i.periodStart, i.lines.map((l) => l.kind)]),
+        };
+      }
+      return { rerun, button, again, ...out } as {
+        rerun: { skipped: Record<string, number> };
+        button: { skipped: Record<string, number> };
+        again: { skipped: Record<string, number> };
+        none: { free: unknown[]; invoices: unknown[] };
+        zero: { free: unknown[]; invoices: unknown[] };
+      };
+    });
+    expect(seen.rerun.skipped['exists']).toBeGreaterThanOrEqual(2);
+    expect(seen.button.skipped['exists']).toBeGreaterThanOrEqual(1); // zero
+    expect(seen.again.skipped['exists']).toBeGreaterThanOrEqual(2);
+    // none: m0 free for want of students, its catch-up billed on m1, then superseded by the
+    // button's invoice, which keeps that mark: m2's invoice adds no second line.
+    expect(seen.none.free).toEqual([[m0, 'NO_STUDENTS', m1, m0]]);
+    expect(seen.none.invoices).toEqual([
+      [m0, ['MODULE']],
+      [m1, ['MODULE', 'CATCH_UP']],
+      [m2, ['MODULE']],
+    ]);
+    // zero: m0 free by its setting: the button cannot bill it; its catch-up on m1 alone.
+    expect(seen.zero.free).toEqual([
+      [m0, 'SETTING_FREE', m1, null],
+      [m2, 'SETTING_FREE', null, null],
+    ]);
+    expect(seen.zero.invoices).toEqual([[m1, ['CATCH_UP']]]);
+  });
+
   // SS-3.2, review round 2 of #212: the billing locks each institute, then reads it, which sees a
   // change committed meanwhile only at READ COMMITTED (MD-31). The API's transactions are READ
   // COMMITTED and check it; the helper itself also refuses any other level, for the system run

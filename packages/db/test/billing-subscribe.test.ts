@@ -2281,17 +2281,19 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
   // all the same (tenant_free_periods), and a catch-up is priced at no fewer students than its
   // period's own count.
 
-  /** The free periods: [start, end, the month of the invoice that caught it up]. */
+  /** The free periods: [start, end, the month of the invoice that caught it up, why ৳0]. */
   const freeIn = async (tx: TenantTx, tenantId: string) => {
     await asOwnerRole(tx, tenantId);
-    const rows = await tx.$queryRaw<{ start: string; end: string; by: string | null }[]>`
+    const rows = await tx.$queryRaw<
+      { start: string; end: string; by: string | null; reason: string }[]
+    >`
       SELECT f.period_start::text AS start, f.period_end::text AS "end",
-             c.period_start::text AS by
+             c.period_start::text AS by, f.reason::text AS reason
       FROM tenant_free_periods f
       LEFT JOIN platform_invoices c ON c.id = f.caught_up_by
       WHERE f.tenant_id = ${tenantId}::uuid
       ORDER BY f.period_start`;
-    return rows.map((r) => [r.start, r.end, r.by]);
+    return rows.map((r) => [r.start, r.end, r.by, r.reason]);
   };
 
   it('a ৳0 setting at each run does not escape: the month (or the first part month) is billed at ৳0, and a module on between the runs is caught up', async () => {
@@ -2341,8 +2343,8 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     // m0 billed at ৳0, caught up by m1's invoice: its own month ৳0, the catch-up a real invoice.
     // (This month at ৳0 too, its catch-up waiting for the month to end.)
     expect(seen.zero.free).toEqual([
-      [m0, monthEnd(m0), m1],
-      [thisMonth, monthEnd(thisMonth), null],
+      [m0, monthEnd(m0), m1, 'SETTING_FREE'],
+      [thisMonth, monthEnd(thisMonth), null, 'SETTING_FREE'],
     ]);
     expect(linesOf(seen.zero.catchUps)).toEqual([[m1, m0, monthEnd(m0), S * 5000, S * 5000]]);
     expect(
@@ -2350,7 +2352,9 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     ).toEqual([[m1, S * 5000, ['CATCH_UP']]]);
     // The first part month billed at ৳0; its 4 days of FEES on this month's invoice.
     const n = daysOf(seen.previous);
-    expect(seen.zeroFirst.free).toEqual([[seen.startsOn, monthEnd(seen.previous), thisMonth]]);
+    expect(seen.zeroFirst.free).toEqual([
+      [seen.startsOn, monthEnd(seen.previous), thisMonth, 'SETTING_FREE'],
+    ]);
     expect(linesOf(seen.zeroFirst.catchUps)).toEqual([
       [
         thisMonth,
@@ -2400,6 +2404,41 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(totalsOf(seen.same.invoices)).toEqual([
       [m0, 3 * 6000],
       [m1, 1 * 6000],
+    ]);
+  }, 60_000);
+
+  it('more students before the run do not shrink a catch-up either: priced at the month’s own count and at the run’s, the larger billed', async () => {
+    // Per student (CORE) paid; the dear package from the 10th to the 20th; 48 students join
+    // before the next run. At 50 students the package is only ৳400 dearer, at 2 it is ৳880.
+    const t = await school({ status: 'ACTIVE', students: S });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const m0 = addMonths(monthStart(today), -2);
+      const m1 = addMonths(m0, 1);
+      await listIn(tx, { prices: { CORE: 1000 } });
+      const dear = await packageIn(tx, { bands: [{ upToStudents: null, pricePaisa: 90_000 }] });
+      await billedFromIn(tx, t, m0, { CORE: 1000 });
+      await runFor(tx, m0);
+      await chooseAt(tx, t, at(plus(m0, 9)), { packageId: dear.id, modules: [] });
+      await chooseAt(tx, t, at(plus(m0, 19)), { modules: [] });
+      await asOwnerRole(tx, t.id);
+      await tx.$executeRaw`
+        INSERT INTO students (id, tenant_id, student_code, name_en)
+        SELECT gen_random_uuid(), ${t.id}::uuid, 'N-' || n, 'Student N-' || n
+        FROM generate_series(1, 48) AS n`;
+      await runFor(tx, m1);
+      return { m0, m1, ...(await billedIn(tx, t)) };
+    });
+    const { m0, m1 } = seen;
+    const n = daysOf(m0);
+    const unit = 90_000 - S * 1000;
+    expect(linesOf(seen.catchUps)).toEqual([
+      [m1, plus(m0, 9), plus(m0, 19), unit, byDaysOf(unit, 11, n)],
+    ]);
+    expect(seen.catchUps[0]!.students).toBe(S);
+    expect(totalsOf(seen.invoices)).toEqual([
+      [m0, S * 1000],
+      [m1, 50 * 1000 + byDaysOf(unit, 11, n)],
     ]);
   }, 60_000);
 });

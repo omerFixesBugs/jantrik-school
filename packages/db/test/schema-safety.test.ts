@@ -1222,6 +1222,8 @@ describe('schema safety net', () => {
                    ('tenant_free_periods', 'active_students'),
                    ('tenant_free_periods', 'period_start'),
                    ('tenant_free_periods', 'period_end'),
+                   ('tenant_free_periods', 'reason'),
+                   ('tenant_free_periods', 'superseded_by'),
                    ('tenant_billing_settings', 'effective_at'),
                    ('tenant_billing_settings', 'setting'),
                    ('tenant_billing_settings', 'starts')) AS c (tbl, col)
@@ -1237,7 +1239,9 @@ describe('schema safety net', () => {
       { col: 'tenant_free_periods.caught_up_by', updaters: ['jantrik_platform'] },
       { col: 'tenant_free_periods.period_end', updaters: [] },
       { col: 'tenant_free_periods.period_start', updaters: [] },
+      { col: 'tenant_free_periods.reason', updaters: [] },
       { col: 'tenant_free_periods.setting', updaters: [] },
+      { col: 'tenant_free_periods.superseded_by', updaters: ['jantrik_platform'] },
       { col: 'tenant_subscriptions.subscribed_at', updaters: ['jantrik_platform'] },
     ]);
     const writers = await app.$queryRaw<{ privilege: string; roles: string[] }[]>`
@@ -1283,7 +1287,7 @@ describe('schema safety net', () => {
     ).toEqual(['function billing_setting_month(jsonb,bigint)', billingHelper]);
     expect(
       await callersOf(app, 'billing_setting_month(jsonb, bigint)', 'billing_setting_month'),
-    ).toEqual(['function billing_catch_up(uuid,jsonb,date,date,bigint)']);
+    ).toEqual(['function billing_catch_up(uuid,jsonb,date,date,bigint)', billingHelper]);
   });
 
   // The same review: any function jantrik_auth owns may run that helper, so its callers are pinned
