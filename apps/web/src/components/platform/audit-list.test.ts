@@ -104,7 +104,7 @@ describe('the platform audit list: who acted', () => {
     expect(html).toContain('Green School');
   });
 
-  // Self-serve 5a-2 (SS-5a2.2): the hourly sample of the day's student counts, as the system, with
+  // Self-serve 5a-2 (SS-5a2.2): the daily sample of the day's student counts, as the system, with
   // its day and counts, only when it wrote a row.
   it('a student-days sample is "System", the cause STUDENT_DAYS, with its day and counts', () => {
     const html = render(
