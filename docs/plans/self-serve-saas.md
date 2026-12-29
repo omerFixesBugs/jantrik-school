@@ -1487,7 +1487,9 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     - **A row's baseline is set once, at first settlement; later writes only attach.** The one
       later change: a voided month billed again by the admin's button (a first part month too,
       by its days: round 2's S3) takes the new invoice, at the same baseline (the row's stored
-      setting, count and days), its catch-up mark untouched.
+      setting, count and days), its catch-up mark untouched. If it comes to ৳0 then (its own
+      setting at ৳0, invoiced before only for an earlier month's catch-up, which the void left
+      billed), it becomes a ৳0 row: final, its own catch-up still billed (round 2's N3; tested).
       One exception, the owner-confirmed SF4 (SS-5a.7): a lapsed trial whose first invoice was
       voided, choosing again, is billed at its new choice and its row settled anew; only while the
       row's catch-up was never billed, so nothing was priced against the old baseline (a lapsed

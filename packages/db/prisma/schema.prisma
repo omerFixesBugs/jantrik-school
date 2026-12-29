@@ -3422,9 +3422,10 @@ model TenantBillingSetting {
 /// period always ends with its month, so one row per month); a yearly plan's year has none. Its
 /// baseline (the paid setting and the active students counted) is set once, when the period is
 /// first settled. A period at ৳0 is final. The one later change: a voided month billed again takes
-/// the new invoice, at the same baseline (but a lapsed trial's voided first invoice chosen again by
-/// its owner, SF4, is settled anew at the new choice). And whether its catch-up (the days a dearer setting was
-/// in force, billed on the next invoice written once the period is over) has been billed:
+/// the new invoice, at the same baseline, or comes to ৳0 and becomes a ৳0 row (round 2's N3; but
+/// a lapsed trial's voided first invoice chosen again by its owner, SF4, is settled anew at the
+/// new choice). And whether its catch-up (the days a dearer setting was in force, billed on the
+/// next invoice written once the period is over) has been billed:
 /// `caught_up_by`, set once and never cleared, so a void, a reissue or a rerun never bills it
 /// twice. Written only by generate_invoices.
 model TenantBillingPeriod {

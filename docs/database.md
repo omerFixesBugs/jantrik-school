@@ -3298,14 +3298,16 @@ columns and a line kind (below); no new role, and no Docker or deploy change.
       cleared. The one later change: a voided month billed again by the button takes the new
       invoice at the same baseline (a voided first part month too, by its own days from the
       billing start: the month's run no longer counts it `notStarted` once it is in the ledger;
-      the review of #215, round 2, S3), and SF4's lapsed trial choosing again after a void is
+      the review of #215, round 2, S3; coming to ৳0 then, it becomes a ৳0 row, final, its own
+      catch-up still billed: N3), and SF4's lapsed trial choosing again after a void is
       settled anew while its catch-up was never billed. Written by `generate_invoices` alone
       (pinned).
     - Both are tenant tables: forced RLS and `tenant_isolation`; `jantrik_app` SELECT;
       `jantrik_platform` SELECT and INSERT (`platform_read`, `platform_insert`), and on the ledger
-      UPDATE of `invoice_id`, `caught_up_by`, `updated_at` and (SF4's exception) `period_start`,
-      `setting`, `active_students` only (`platform_update`); no DELETE or TRUNCATE for anyone
-      (pinned in `schema-safety.test.ts`). Exit class `JANTRIK_ACCOUNTS` ([exit.md](exit.md)).
+      UPDATE of `invoice_id`, `free_reason` (N3), `caught_up_by`, `updated_at` and (SF4's
+      exception) `period_start`, `setting`, `active_students` only (`platform_update`); no DELETE
+      or TRUNCATE for anyone (pinned in `schema-safety.test.ts`). Exit class `JANTRIK_ACCOUNTS`
+      ([exit.md](exit.md)).
     - **`platform_invoice_lines.catch_up_from`, `catch_up_to`** (date) and **`catch_up_setting`**
       (jsonb): set exactly on a `CATCH_UP` line (CHECK: the days within one month). Its
       `unit_paisa` is the dearer setting's month less the paid one's, `amount_paisa` that × days
