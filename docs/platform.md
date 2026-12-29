@@ -766,7 +766,7 @@ hand), no price in code.
 - **Charged by days** (SS-5a.14, the owner's decisions of 29 Dec 2026): each setting is billed
   for the days it was in effect; a dearer one held between invoices (a module switched on, a
   dearer package, a module kept beside a package) adds a pro-rated line on the next invoice, at
-  the larger of the period's student count and the run's. Nothing is refunded or credited for a
+  the period's own student count (the one its invoice counted). Nothing is refunded or credited for a
   removal, and switching back on within a paid month costs nothing extra. `/billing` says "A
   change that adds to your plan is charged by days on the next invoice." `GET /billing`'s `paid`
   is this month's paid setting (the ledger row's, while its invoice is live or it was ৳0), which

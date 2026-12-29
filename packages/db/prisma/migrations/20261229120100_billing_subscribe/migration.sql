@@ -90,11 +90,11 @@
 --     part month by days), with an invoice or at ৳0, keyed by the institute and the period's last
 --     day (every period ends with its month: one row per month); a yearly plan's year has none.
 --     Its baseline, set once when the period is first settled: the paid setting (`setting`) and
---     the active students counted (`active_students`; a catch-up is priced at this count and at
---     the count of the run that bills it, and the larger is billed). `invoice_id`, the invoice
---     that billed it, or NULL with `free_reason` when it came to ৳0 (no ৳0 invoice is issued,
---     SS-5a.5; SETTING_FREE or NO_STUDENTS, kept as information): a period at ৳0 is final, no run
---     bills it again. The one later change: a voided month billed again by the admin's button
+--     the active students counted (`active_students`); its catch-up is priced at this count only,
+--     never the count of the run that bills it (the review of #215, round 2, MF1). `invoice_id`,
+--     the invoice that billed it, or NULL with `free_reason` when it came to ৳0 (no ৳0 invoice is
+--     issued, SS-5a.5; SETTING_FREE or NO_STUDENTS, kept as information): a period at ৳0 is final,
+--     no run bills it again. The one later change: a voided month billed again by the admin's button
 --     takes the new invoice, at the same baseline; but a lapsed trial whose first invoice was
 --     voided, choosing again (SF4, owner-confirmed), is billed and settled anew at its new choice
 --     (its catch-up never billed: nothing was priced against the old baseline).
@@ -593,9 +593,9 @@ GRANT EXECUTE ON FUNCTION billing_record_setting(uuid, boolean) TO jantrik_platf
 -- H is the monthly total of the dearest setting in force at any moment of it (several changes in
 -- a day: charged once, at the dearest), among the rows since the latest starting row before the
 -- day's end (none: nothing in force yet); P is the paid setting's. Both priced alike, by
--- billing_setting_month with the same `p_active` students (the caller's: the greater of the
--- period's own count and the writing run's) and each setting's own prices, so an unchanged
--- setting, or a count that changed, never makes a line. A day above
+-- billing_setting_month with the same `p_active` students (the caller's: the period's own count,
+-- fixed at its settlement; the review of #215, round 2, MF1) and each setting's own prices, so an
+-- unchanged setting, or a count that changed, never makes a line. A day above
 -- P adds (H − P) ÷ the month's days; one line per run of days with the same dearest setting:
 -- (H − P) × days ÷ the month's days, rounded to the paisa half up (round() of a positive numeric,
 -- as SS-13); a line of ৳0 is left out. A lower setting never makes a line: no refund (the owner,
@@ -743,8 +743,8 @@ RESET ROLE;
 --     gets none (SS-3.3). The periods' invoices are locked FOR UPDATE after the institute (a void
 --     waits, or is seen); the ledger is written under the institute's lock only.
 --     billing_catch_up prices a period's days, the dearer settings and the paid one alike, at the
---     period's own count and at the count now, and the larger of the two is billed (the security
---     review of #215: changing the count before the run cannot shrink it, whichever way); its
+--     period's own count only, fixed at its settlement (the review of #215, round 2, MF1: the
+--     count now never enters a catch-up, so changing it before the run changes nothing); its
 --     lines (CATCH_UP, sort 910 on, by period) come after the invoice's own and are not
 --     discounted (the yearly discount is the year's). Once the invoice is written (never when it
 --     is skipped: `exists`, `voided`, `suspended`, `free`… keep the periods waiting for the next
@@ -798,9 +798,6 @@ DECLARE
   v_resettle boolean;
   -- The active students the invoice's own lines bill: those counted now, or the row's.
   v_billed bigint;
-  -- A period's catch-up priced at its own count and at the count now (the larger is billed).
-  v_at_period jsonb;
-  v_at_run jsonb;
   v_own bigint;
   v_subtotal bigint;
   v_discount bigint;
@@ -1056,7 +1053,7 @@ BEGIN
         -- first.
         -- Their invoices are locked after the institute, as above (a void waits, or is seen);
         -- the ledger is written under the institute's lock only. Priced at the period's own count
-        -- and at the count now, the larger billed (the security review of #215).
+        -- only (the review of #215, round 2, MF1).
         v_catch := '[]'::jsonb;
         v_settled := '{}'::uuid[];
         v_settled_starts := '[]'::jsonb;
@@ -1080,16 +1077,8 @@ BEGIN
                                 AND i.status <> 'VOID'))
             ORDER BY b.period_end
           LOOP
-            v_at_period := public.billing_catch_up(c.id, m.setting, m.period_start, m.period_end,
-                                                   m.active_students);
-            v_at_run := public.billing_catch_up(c.id, m.setting, m.period_start, m.period_end,
-                                                v_active);
-            v_catch := v_catch || CASE
-              WHEN (SELECT coalesce(sum((l->>'amount')::bigint), 0)
-                    FROM jsonb_array_elements(v_at_run) l)
-                   > (SELECT coalesce(sum((l->>'amount')::bigint), 0)
-                      FROM jsonb_array_elements(v_at_period) l)
-                THEN v_at_run ELSE v_at_period END;
+            v_catch := v_catch || public.billing_catch_up(c.id, m.setting, m.period_start,
+                                                          m.period_end, m.active_students);
             v_settled := v_settled || m.id;
             v_settled_starts := v_settled_starts || to_jsonb(m.period_start);
           END LOOP;

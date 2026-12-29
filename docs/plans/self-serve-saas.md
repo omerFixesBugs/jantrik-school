@@ -1498,9 +1498,11 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     paid setting, both priced alike; the days a dearer one was in force, grouped by setting, make
     one `CATCH_UP` line each (the month's difference × days ÷ the month's days, rounded half up;
     the invoice's dialog names the days and the setting). Not discounted. A ৳0 month with a
-    catch-up above ৳0 is a real invoice. Both settings are priced at the period's own count and
-    at the writing run's count, and the larger catch-up is billed (default, owner to confirm), so
-    changing the count before the run cannot shrink it.
+    catch-up above ৳0 is a real invoice. Both settings are priced at the period's own count only,
+    fixed when the period was settled (the review of #215, round 2, MF1; it replaces "the larger
+    of the period's count and the writing run's", which could make a setting look dearer than it
+    was while it was held, or bill students the month never counted). So changing the count
+    before the run changes no catch-up; the count dodge left is the month's own (below).
   - **Once:** writing the invoice sets `caught_up_by` on every period it priced, lines or not, in
     the same transaction, and nothing clears it: a rerun, the button, a void or a reissue never
     bills a period's catch-up twice. Nothing marks a period caught up without pricing it. A
@@ -1528,9 +1530,11 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     institute can be self-serve until then. The monthly invoice counts the students active when
     its run writes it, and the run is automatic at a known time (06:00 Dhaka on the 1st). So
     deactivating every student at 05:59 and reactivating them at 06:01 makes a per-student month
-    ৳0, final (and lowers any month's count the same way); a catch-up cannot shrink, but the
-    month's own invoice can. The candidate rule: **count the students active at any moment since
-    the last run**, which needs each student's status-change times. Students have no such
+    ৳0, final (and lowers any month's count the same way). Since a month's catch-up is priced at
+    that month's own count (MF1, round 2), the same dodge lowers the month's catch-up too; a
+    count changed before a later run changes nothing already settled. So the base month's own
+    count is the one dodge left. The candidate rule: **count the students active at any moment
+    since the last run**, which needs each student's status-change times. Students have no such
     column: `status` alone, `left_on` (a date the school enters when a student leaves) and
     `updated_at` (moved by any edit). The institute's audit log (`audit_logs`) records a status
     change made on the student screens (old and new status, with the time), but it is written by

@@ -3340,7 +3340,8 @@ columns and a line kind (below); no new role, and no Docker or deploy change.
       (`billing_setting_lines`), or for a voided month billed again the ledger row's stored
       setting and count; and the catch-up of every ledger period ended, not caught up and billed
       (its invoice live, or at ৳0), none over its own days, oldest first, priced at the period's
-      count and at its own, the larger billed, whatever its cycle. After the invoice it writes the
+      own count only (fixed at its settlement; the run's count never enters it: the review of
+      #215, round 2, MF1), whatever its cycle. After the invoice it writes the
       month's ledger row (or attaches the invoice to it) and sets `caught_up_by` on each period
       it priced, under the institute's lock and the periods' invoices' locks (`FOR UPDATE`, after
       the institute). At ৳0 (`free`) an ACTIVE self-serve month gets its row with the reason.
