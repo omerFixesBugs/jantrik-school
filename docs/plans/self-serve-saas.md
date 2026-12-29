@@ -1361,13 +1361,20 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     `(tenant_id, period_start)` refuses a second.
   - **Voided** (the owner, 29 Dec 2026: confirmed as built): SS-3.3's clause word for word: a
     void over the part month holds the daily sweep off it until an admin bills the institute
-    again. **An owner's new choice issues it again** (the review of #215, round 1, SF4). Voiding a lapsed trial's first
-    invoice reopens its choice (`BILLING_CLOSED` looks at live invoices only), and the invoice
-    issued with that choice is not held by the void: the choice came after it and asks for the
-    invoice. Otherwise the institute would stay read-only with nothing to pay, since the button
-    issues no first invoice and the void-held list names the monthly run's only. (The other
-    option, listing first-invoice holds on the void-held list, would leave the owner waiting on
-    an admin.)
+    again. **A lapsed trial's first choice after the void issues it again** (the review of #215,
+    round 1, SF4; the owner's words: "if an admin voids a lapsed trial's first invoice and the
+    owner then chooses a plan again, a new first invoice is issued"). Voiding a lapsed trial's
+    first invoice reopens its choice (`BILLING_CLOSED` looks at live invoices only), and the
+    invoice issued with that choice is not held by the void: the choice came after it and asks
+    for the invoice. Otherwise the institute would stay read-only with nothing to pay: the button
+    skips a lapsed trial (read-only, `trial` or `suspended`). (The other option, listing
+    first-invoice holds on the void-held list, would leave the owner waiting on an admin.) An
+    ACTIVE subscriber's change is no first choice and issues nothing.
+  - **An ACTIVE subscriber's voided first part month** (the review of #215, round 2, S3): the
+    admin's button bills it again (SS-3.3: voided months are billed again only by the button),
+    by its own days from the billing start, at the ledger row's baseline (its setting and count),
+    once. The month's run no longer counts that month `notStarted` once its first part month is
+    in the ledger: a live invoice is `exists`, a system run holds it (`voided`).
   - **Locks** as `generate_invoices` (each candidate's institute row, in the run's order, then a
     re-read), under READ COMMITTED only. Its run row (`INVOICES_GENERATE`, cause `FIRST_INVOICE`)
     is written only when it issued something: it runs daily.
@@ -1476,8 +1483,9 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     that billed it (or why ৳0, as information), and the invoice that billed its catch-up
     (`caught_up_by`). The rules, in a few lines:
     - **A row's baseline is set once, at first settlement; later writes only attach.** The one
-      later change: a voided month billed again by the admin's button takes the new invoice, at
-      the same baseline (the row's stored setting, count and days), its catch-up mark untouched.
+      later change: a voided month billed again by the admin's button (a first part month too,
+      by its days: round 2's S3) takes the new invoice, at the same baseline (the row's stored
+      setting, count and days), its catch-up mark untouched.
       One exception, the owner-confirmed SF4 (SS-5a.7): a lapsed trial whose first invoice was
       voided, choosing again, is billed at its new choice and its row settled anew; only while the
       row's catch-up was never billed, so nothing was priced against the old baseline (a lapsed

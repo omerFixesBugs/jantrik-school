@@ -782,6 +782,12 @@ RESET ROLE;
 --     invoice written), each such period gets `caught_up_by` = this invoice, lines or not: billed
 --     once, whatever reruns, voids, reissues or buttons follow. A ৳0 month with a catch-up above
 --     ৳0 is a real invoice.
+--   * A voided first part month (the review of #215, round 2, S3): a month's run whose month holds
+--     the first part month a self-serve institute's ledger settled (its row starts on the billing
+--     start) is not `notStarted`: with a live invoice it `exists`, a system run holds it
+--     (`voided`), and the admin's button bills it again by its own days from the billing start,
+--     at the row's baseline (as any voided month billed again), so SS-3.3 ("billed again only by
+--     the admin's button") holds for it too.
 --   * `exists`, with the ledger (SS-5a.14, the security review of #215): a live invoice over these
 --     days, or a ledger period over them that has a live invoice or is at ৳0; for a year, any
 --     ledger period over them (a year never covers a month the ledger holds). A period at ৳0 is
@@ -982,7 +988,17 @@ BEGIN
         WHEN c.status = 'TRIAL' THEN 'trial'
         WHEN c.status <> 'ACTIVE' THEN 'suspended'
         WHEN c.plan_name IS NULL THEN 'noPlan'
-        WHEN c.billing_starts_on IS NULL OR c.billing_starts_on > v_period THEN 'notStarted'
+        -- A billing start later in the run's month is not started, unless that first part month
+        -- was settled already (its row in the ledger starts on the billing start): its invoice
+        -- voided, it is billed again by its own days, as the month's, at the row's baseline (the
+        -- review of #215, round 2, S3: voided months are billed again by the button, SS-3.3); a
+        -- system run holds it as `voided` below.
+        WHEN c.billing_starts_on IS NULL
+             OR (c.billing_starts_on > v_period
+                 AND NOT EXISTS (SELECT 1 FROM public.tenant_billing_periods b
+                                 WHERE b.tenant_id = c.id AND b.period_start = c.billing_starts_on
+                                   AND b.period_end = v_end AND v_months = 1))
+          THEN 'notStarted'
       END;
       -- Then the invoices over these days, for every run (v_start: the run's month, or the first
       -- invoice's billing start).

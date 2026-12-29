@@ -3292,8 +3292,11 @@ columns and a line kind (below); no new role, and no Docker or deploy change.
       settlement; its invoice, or why ৳0 (`SETTING_FREE`, `NO_STUDENTS`: information, a ৳0 month
       is final either way); and the invoice that billed its catch-up, set once and never
       cleared. The one later change: a voided month billed again by the button takes the new
-      invoice at the same baseline (and SF4's lapsed trial choosing again after a void is settled
-      anew while its catch-up was never billed). Written by `generate_invoices` alone (pinned).
+      invoice at the same baseline (a voided first part month too, by its own days from the
+      billing start: the month's run no longer counts it `notStarted` once it is in the ledger;
+      the review of #215, round 2, S3), and SF4's lapsed trial choosing again after a void is
+      settled anew while its catch-up was never billed. Written by `generate_invoices` alone
+      (pinned).
     - Both are tenant tables: forced RLS and `tenant_isolation`; `jantrik_app` SELECT;
       `jantrik_platform` SELECT and INSERT (`platform_read`, `platform_insert`), and on the ledger
       UPDATE of `invoice_id`, `caught_up_by`, `updated_at` and (SF4's exception) `period_start`,
