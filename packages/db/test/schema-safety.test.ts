@@ -343,6 +343,8 @@ describe('schema safety net', () => {
     'jantrik_app: retention_institutes',
     'jantrik_app: retention_sms_delete',
     'jantrik_app: retention_sms_redact',
+    // Self-serve step 4b (SS-4b.6): the modules switched, of the context's institute.
+    'jantrik_app: trial_set_modules',
     'jantrik_login_app: auth_context_key', // the request context key (P1-J8), not the hash
     'jantrik_login_app: auth_find_user_for_password_login', // the hash: the password login only
   ];
@@ -475,6 +477,8 @@ describe('schema safety net', () => {
       'retention_sms_delete',
       'retention_sms_redact',
       'search_student_ids',
+      // Self-serve step 4b (SS-4b.6): the context's institute and person only.
+      'trial_set_modules',
     ]);
     expect(scoped.filter((r) => !r.scoped)).toEqual([]);
   });
@@ -852,6 +856,8 @@ describe('schema safety net', () => {
     platform_system_generate_invoices: '',
     // Self-serve step 4a (SS-4a.4): the trial lapse, for the daily trial job.
     platform_system_lapse: '',
+    // Self-serve step 4b (SS-4b.3): the day's trial reminders, claimed for the same job.
+    platform_system_trial_reminders: '',
   };
 
   it('every platform function is owned by jantrik_platform and (after login) needs a session', async () => {
