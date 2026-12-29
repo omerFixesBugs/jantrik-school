@@ -1948,9 +1948,9 @@ describe('platform billing', () => {
       await buttonIn(tx, m1);
       const [carrier] = await invoicesIn(tx, x.id, m1);
       const rerun = await buttonIn(tx, m1);
-      const [{ id }] = await tx.$queryRaw<{ id: string }[]>`
+      const [listed] = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM platform_list_invoices(${x.id}::uuid, NULL, NULL, ${m1}::date, 0, 10)`;
-      await tx.$executeRaw`SELECT platform_void_invoice(${id}::uuid, 'issued by mistake', NULL)`;
+      await tx.$executeRaw`SELECT platform_void_invoice(${listed!.id}::uuid, 'issued by mistake', NULL)`;
       const again = await buttonIn(tx, m1);
       const after = (await invoicesIn(tx, x.id, m1)).filter((i) => i['status'] !== 'VOID');
       return { carrier, rerun, again, after };
@@ -2070,9 +2070,9 @@ describe('platform billing', () => {
   /** Voids an institute's invoice of month `m`. */
   const voidIn = async (tx: TenantTx, tenantId: string, m: string) => {
     await asAdminIn(tx);
-    const [{ id }] = await tx.$queryRaw<{ id: string }[]>`
+    const [listed] = await tx.$queryRaw<{ id: string }[]>`
       SELECT id FROM platform_list_invoices(${tenantId}::uuid, NULL, NULL, ${m}::date, 0, 10)`;
-    await tx.$executeRaw`SELECT platform_void_invoice(${id}::uuid, 'issued by mistake', NULL)`;
+    await tx.$executeRaw`SELECT platform_void_invoice(${listed!.id}::uuid, 'issued by mistake', NULL)`;
   };
   /** What a test reads of an institute: its ledger and its live invoices. */
   const billedOf = async (tx: TenantTx, tenantId: string) => {
