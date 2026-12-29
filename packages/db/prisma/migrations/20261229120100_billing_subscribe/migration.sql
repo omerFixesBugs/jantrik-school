@@ -1,5 +1,5 @@
 -- Subscribing and the first invoice (self-serve step 5a, docs/plans/self-serve-saas.md → "Part 4
--- as built: subscribing and the monthly invoices (5a)", SS-5a.1 to SS-5a.13; Tier C). After
+-- as built: subscribing and the monthly invoices (5a)", SS-5a.1 to SS-5a.14; Tier C). After
 -- 20261229120000_billing_part_month (the CHECKs that held billing to the 1st of a month).
 --   * set_plan(…) (SS-5a.2): platform_set_plan's body, moved into an invoker helper (as step 3
 --     moved the billing SQL into generate_invoices), so the platform's plan form and an owner's
@@ -10,8 +10,9 @@
 --     rest of the month a self-serve subscriber's billing starts in, by days). The six-argument
 --     helper is dropped once its two callers are made again with `false`. The system's runs bill
 --     self-serve institutes only (`platformMade`, SYSTEM only).
---   * platform_system_first_invoices() (SS-5a.7): the first invoices, for the daily job and after a
---     subscription; SYSTEM, cause FIRST_INVOICE. No parameters and no session.
+--   * platform_system_first_invoices() (SS-5a.7): the first invoices, for the daily job; SYSTEM,
+--     cause FIRST_INVOICE. No parameters and no session. (An owner's choice issues its own first
+--     invoice through generate_invoices' p_tenant: the review of #215, round 1, SF7.)
 --   * billing_offer() and platform_system_billing_offer() (SS-5a.4, SS-5a.5): what an owner may
 --     choose (the list prices and minimum, the packages on sale, the billing models) with its
 --     version; the second reads it on the platform login for GET /billing.
@@ -24,7 +25,8 @@
 --   * platform_list_invoices: its month filter finds a first invoice (which starts mid-month)
 --     under its month.
 --   * Billed since the last run (SS-5a.14, the review of #215, round 1): two columns the owner's
---     choice sets and the run that writes the institute's invoice clears, below.
+--     choice sets and the run that writes the institute's invoice clears, and when the owner last
+--     chose (subscribed_at, SF5), below.
 -- Every definer pins search_path with pg_temp last, names its tables with `public.`, and is
 -- granted before OWNER TO (docs/database.md → definer rules).
 --
@@ -54,7 +56,10 @@
 -- periodEnd and days; and the run's row written for the first invoices only when one was issued.
 -- So the admin's button and the monthly run (for a self-serve institute) bill exactly as before.
 -- Since the review of #215 (round 1), generate_invoices also works out each setting the owner had
--- since the last run (SS-5a.14) and bills the dearest, so those diffs show that loop too.
+-- since the last run (SS-5a.14) and bills the dearest, takes p_tenant (SF7), skips `yearly` and a
+-- lapsed trial its owner did not choose for (SF5) among the first invoices, and lets an owner's
+-- own choice past a void (SF4), so those diffs show these too. set_plan's diff also shows the
+-- bookkeeping columns left out of its audit snapshots.
 
 -- ─────────────────────────── Billed since the last run (SS-5a.14) ───────────────────────────
 -- A run bills the highest setting in force since the last run, so an owner cannot switch a module
@@ -62,10 +67,10 @@
 -- 1). Written only by the definers (billing_apply_subscription sets them, generate_invoices clears
 -- them): jantrik_app has no UPDATE on either table (tested), jantrik_auth only its three module
 -- columns (4b), and jantrik_platform's table grants (20261022000000) cover the new columns.
---   * tenant_modules.bill_next_run: switched on by the owner since the last run (beside a package or
---     building one's own; a package's own modules go with the package), or, for a module that
---     needs another, made usable since then. The next run bills the module even if it is off
---     again by then.
+--   * tenant_modules.bill_next_run: made billable on its own by an owner's choice since the last run
+--     (on, not the package's own, every module it needs on): switched on, kept beside another
+--     package or building one's own, or made usable. The next run bills the module even if it is
+--     off again by then.
 --   * tenant_subscriptions.bill_next_packages: each package the owner left since the last run, as
 --     the institute's copy (id, names, modules, bands), in the order left; the next run bills the
 --     dearest of them and the plan as it stands. A JSON array (CHECK); '[]': none.
@@ -525,9 +530,9 @@ BEGIN
       -- left since the last run, in the order left (bill_next_packages). Each is worked out in
       -- full, with the same students, the institute's own prices and minimum, and by days for a
       -- first invoice; the dearest total is billed, the plan on a tie. In every one, a module is
-      -- billed when it was usable since the last run: flagged (bill_next_run: switched on by the
-      -- owner since then, or, for one that needs another, made usable since then), or on now with
-      -- every module it needs on or flagged (SS-2b.10). A flagged module that needs another is not
+      -- billed when it was usable since the last run: flagged (bill_next_run: made billable on its
+      -- own by an owner's choice since then), or on now with every module it needs on or flagged
+      -- (SS-2b.10). A flagged module that needs another is not
       -- checked again: its flag says it was usable. Without flags or held packages (a
       -- platform-made institute always), the plan alone, as before.
       v_total := NULL;
@@ -977,8 +982,8 @@ DECLARE
   -- The packages held for the next run (SS-5a.14), and the copy of the one this choice leaves.
   v_holds jsonb;
   v_copy jsonb;
-  -- The modules this choice switches on (SS-5a.14).
-  v_switched public.module_key[] := '{}';
+  -- The modules billable on their own before the choice (SS-5a.14).
+  v_before public.module_key[];
   -- The first invoice issued with the choice (SF7): the sweep's answer for this institute.
   v_run jsonb;
 BEGIN
@@ -1124,12 +1129,21 @@ BEGIN
     UPDATE public.tenant_modules SET bill_next_run = false
     WHERE tenant_id = v_tenant AND bill_next_run;
   END IF;
+  -- Billed since the last run (SS-5a.14): the modules billable on their own before the choice
+  -- (on, not the current package's own, every module they need on), to compare with after it.
+  v_before := ARRAY(
+    SELECT m.module_key FROM public.tenant_modules m
+    WHERE m.tenant_id = v_tenant AND m.enabled
+      AND NOT (m.module_key = ANY (CASE WHEN c.pricing = 'PACKAGE'
+                                        THEN coalesce(c.package_modules, '{}')
+                                        ELSE '{}'::public.module_key[] END))
+      AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
+                      WHERE n.module_key = m.module_key
+                        AND NOT EXISTS (SELECT 1 FROM public.tenant_modules x
+                                        WHERE x.tenant_id = v_tenant AND x.module_key = n.needs
+                                          AND x.enabled)));
   -- The modules: CORE (never switched here), the package's, and the ones chosen. A module
-  -- switched on is flagged for the next run (SS-5a.14): billed then even if it is off again; one
-  -- switched off keeps its flag (on since the last run, it is billed at the next). Not the
-  -- package's own: they go with the package (held when it is left), never billed per student
-  -- beside another setting. A module that needs another is flagged below, when it becomes
-  -- usable, not here.
+  -- switched off keeps its flag (billable since the last run, it is billed at the next).
   v_on := ARRAY(SELECT DISTINCT k FROM unnest(v_pkg_modules || p_modules::public.module_key[]) AS k);
   FOR v_key IN SELECT k.key FROM unnest(enum_range(NULL::public.module_key)) AS k (key)
                WHERE k.key <> 'CORE' ORDER BY k.key
@@ -1145,15 +1159,8 @@ BEGIN
     END IF;
     CONTINUE WHEN v_was = v_want;
     UPDATE public.tenant_modules
-    SET enabled = v_want, enabled_at = CASE WHEN v_want THEN now() END, updated_at = now(),
-        bill_next_run = bill_next_run
-                        OR (v_want AND NOT (v_key = ANY (v_pkg_modules))
-                            AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
-                                            WHERE n.module_key = v_key))
+    SET enabled = v_want, enabled_at = CASE WHEN v_want THEN now() END, updated_at = now()
     WHERE tenant_id = v_tenant AND module_key = v_key;
-    IF v_want THEN
-      v_switched := v_switched || v_key;
-    END IF;
     INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, entity, entity_id, action,
                                    old_values, new_values)
     VALUES (gen_random_uuid(), v_tenant, v_user, 'tenant_module', v_tenant, 'UPDATE',
@@ -1168,19 +1175,19 @@ BEGIN
             jsonb_build_object('module', v_key, 'cause', 'BILLING_SUBSCRIBE', 'userId', v_user));
     v_changed := v_changed + 1;
   END LOOP;
-  -- A module that needs another (module_needs) is flagged when this choice makes it usable (the
-  -- review of #215, round 1, MF1 addendum): it, or a module it needs, switched on now, and every
-  -- module it needs on after the choice. So it is billed at the next run when it was usable at
-  -- some time since the last one, whichever was switched on first; one on while a module it needs
-  -- stays off does nothing and is not flagged (SS-2b.10). The module it needs is flagged only
-  -- when switched on itself: on at the last run, that run billed it in advance. Nothing switched
-  -- on (an unchanged save): nothing flagged. Not one of the package's own (above).
+  -- One rule flags them all (the review of #215, round 1, MF1 and its two addenda): every module
+  -- billable on its own after the choice that was not before it is flagged, so the next run
+  -- bills it even if it is off again by then. Billable on its own: on, not one of the new
+  -- package's own (they go with the package, held when it is left), and every module it needs
+  -- on (SS-2b.10). That is a module switched on; a package's module kept beside another package,
+  -- or kept building one's own; and a module whose needed module was just switched on (usable
+  -- now). The needed module is flagged only when it became billable itself: on at the last run,
+  -- that run billed it in advance. A module switched on while one it needs stays off is not
+  -- flagged; a plan saved unchanged flags nothing.
   UPDATE public.tenant_modules d SET bill_next_run = true
-  WHERE d.tenant_id = v_tenant AND d.enabled AND NOT d.bill_next_run
+  WHERE d.tenant_id = v_tenant AND d.enabled AND NOT d.bill_next_run AND d.module_key <> 'CORE'
     AND NOT (d.module_key = ANY (v_pkg_modules))
-    AND EXISTS (SELECT 1 FROM public.module_needs() n
-                WHERE n.module_key = d.module_key
-                  AND (d.module_key = ANY (v_switched) OR n.needs = ANY (v_switched)))
+    AND NOT (d.module_key = ANY (v_before))
     AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
                     WHERE n.module_key = d.module_key
                       AND NOT EXISTS (SELECT 1 FROM public.tenant_modules m
