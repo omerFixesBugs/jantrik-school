@@ -33,8 +33,10 @@ describe('schema safety net', () => {
         'tenant_module_prices',
         // Self-serve step 2c (SS-2c.4): the institute's copy of its package's bands.
         'tenant_package_bands',
-        // Self-serve step 5a (SS-5a.14): the history of its priced setting (charging by days).
+        // Self-serve step 5a (SS-5a.14): the history of its priced setting (charging by days),
+        // and its periods billed at ৳0 (the security review of #215).
         'tenant_billing_settings',
+        'tenant_free_periods',
         'platform_invoices',
         'platform_invoice_lines',
         'platform_payments',
@@ -1199,6 +1201,9 @@ describe('schema safety net', () => {
   // billing_apply_subscription. So neither an institute's request (jantrik_app) nor another
   // definer's owner (jantrik_auth) can rewrite what was in force or clear a month's catch-up, and
   // a new caller of the recorder or of the catch-up fails here until a reviewed migration adds it.
+  // The security review of #215: the periods billed at ৳0 (tenant_free_periods) and each
+  // invoice's student count are written the same way: by generate_invoices, never changed but
+  // the catch-up mark.
   it('only the definers write the setting history and the catch-up mark; nobody changes the history or a paid setting', async () => {
     const rows = await app.$queryRaw<{ col: string; updaters: string[] }[]>`
       SELECT c.tbl || '.' || c.col AS col,
@@ -1211,32 +1216,48 @@ describe('schema safety net', () => {
       FROM (VALUES ('tenant_subscriptions', 'subscribed_at'),
                    ('platform_invoices', 'caught_up_by'),
                    ('platform_invoices', 'setting'),
+                   ('platform_invoices', 'active_students'),
+                   ('tenant_free_periods', 'caught_up_by'),
+                   ('tenant_free_periods', 'setting'),
+                   ('tenant_free_periods', 'active_students'),
+                   ('tenant_free_periods', 'period_start'),
+                   ('tenant_free_periods', 'period_end'),
                    ('tenant_billing_settings', 'effective_at'),
                    ('tenant_billing_settings', 'setting'),
                    ('tenant_billing_settings', 'starts')) AS c (tbl, col)
       ORDER BY 1`;
     expect(rows).toEqual([
+      { col: 'platform_invoices.active_students', updaters: [] },
       { col: 'platform_invoices.caught_up_by', updaters: ['jantrik_platform'] },
       { col: 'platform_invoices.setting', updaters: [] },
       { col: 'tenant_billing_settings.effective_at', updaters: [] },
       { col: 'tenant_billing_settings.setting', updaters: [] },
       { col: 'tenant_billing_settings.starts', updaters: [] },
+      { col: 'tenant_free_periods.active_students', updaters: [] },
+      { col: 'tenant_free_periods.caught_up_by', updaters: ['jantrik_platform'] },
+      { col: 'tenant_free_periods.period_end', updaters: [] },
+      { col: 'tenant_free_periods.period_start', updaters: [] },
+      { col: 'tenant_free_periods.setting', updaters: [] },
       { col: 'tenant_subscriptions.subscribed_at', updaters: ['jantrik_platform'] },
     ]);
     const writers = await app.$queryRaw<{ privilege: string; roles: string[] }[]>`
-      SELECT w.p AS privilege,
+      SELECT w.t || ' ' || w.p AS privilege,
              ARRAY(SELECT r.rolname::text FROM pg_roles r
                    WHERE r.rolname LIKE 'jantrik%'
-                     AND r.oid <> (SELECT k.relowner FROM pg_class k
-                                   WHERE k.oid = 'tenant_billing_settings'::regclass)
-                     AND has_table_privilege(r.oid, 'tenant_billing_settings', w.p)
+                     AND r.oid <> (SELECT k.relowner FROM pg_class k WHERE k.oid = w.t::regclass)
+                     AND has_table_privilege(r.oid, w.t, w.p)
                    ORDER BY 1) AS roles
-      FROM unnest(ARRAY['DELETE', 'INSERT', 'TRUNCATE']) AS w (p)
+      FROM unnest(ARRAY['tenant_billing_settings', 'tenant_free_periods']) AS t (t)
+      CROSS JOIN unnest(ARRAY['DELETE', 'INSERT', 'TRUNCATE']) AS p (p)
+      CROSS JOIN LATERAL (SELECT t.t, p.p) AS w
       ORDER BY 1`;
     expect(writers).toEqual([
-      { privilege: 'DELETE', roles: [] },
-      { privilege: 'INSERT', roles: ['jantrik_platform'] },
-      { privilege: 'TRUNCATE', roles: [] },
+      { privilege: 'tenant_billing_settings DELETE', roles: [] },
+      { privilege: 'tenant_billing_settings INSERT', roles: ['jantrik_platform'] },
+      { privilege: 'tenant_billing_settings TRUNCATE', roles: [] },
+      { privilege: 'tenant_free_periods DELETE', roles: [] },
+      { privilege: 'tenant_free_periods INSERT', roles: ['jantrik_platform'] },
+      { privilege: 'tenant_free_periods TRUNCATE', roles: [] },
     ]);
     const planForm =
       'function platform_set_plan(uuid,text,text,jsonb,integer,integer,uuid,timestamp with time zone,text,integer,integer,date,date,text)';
