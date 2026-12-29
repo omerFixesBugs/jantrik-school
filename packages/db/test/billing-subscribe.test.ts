@@ -2672,4 +2672,107 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       ]);
     }
   }, 60_000);
+
+  // The review of #215, round 2 (S3): voided months are billed again by the admin's button alone
+  // (SS-3.3), so the button must be able to bill a voided first part month: by its own days, from
+  // the billing start, at the ledger row's fixed baseline, once. The daily sweep and the month's
+  // run hold it.
+  it('a TRIAL → ACTIVE subscriber’s voided first part month: held by the sweep and the month’s run, billed again by the button by its own days at its baseline, once (the review of #215, round 2, S3)', async () => {
+    const t = await school({ students: S });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const previous = plus(monthStart(today), -1);
+      const startsOn = plus(monthEnd(previous), -11); // 12 days of the previous month
+      const month = monthStart(previous);
+      await listIn(tx, { prices: { CORE: 1000, FEES: 5000 } });
+      await selfServeIn(tx, t.id, plus(today, 3));
+      const subscribed = await subscribeIn(tx, t, { modules: [] }); // TRIAL → ACTIVE, CORE
+      // Its trial ended earlier than the test can wait for: billing from startsOn.
+      await asOwnerRole(tx, t.id);
+      await tx.$executeRaw`
+        UPDATE tenant_subscriptions
+        SET trial_ends_on = ${plus(startsOn, -1)}::date, billing_starts_on = ${startsOn}::date
+        WHERE tenant_id = ${t.id}::uuid`;
+      const first = await firstInvoicesIn(tx);
+      const [issued] = await invoicesIn(tx, t.id);
+      await asPlatform(tx);
+      await tx.$executeRaw`SELECT platform_void_invoice(${issued!.id}::uuid, 'wrong start', NULL)`;
+      // Dearer since (FEES on), and a student more: the reissue keeps the row's baseline.
+      await subscribeIn(tx, t, { modules: ['FEES'] });
+      await asOwnerRole(tx, t.id);
+      await tx.$executeRaw`INSERT INTO students (id, tenant_id, student_code, name_en)
+        VALUES (gen_random_uuid(), ${t.id}::uuid, 'S-new', 'Student S-new')`;
+      const sweep = await firstInvoicesIn(tx);
+      const monthRun = await runFor(tx, month);
+      const button = async () => {
+        await asPlatform(tx);
+        const [row] = await tx.$queryRaw<{ v: Run }[]>`
+          SELECT platform_generate_invoices(${month}::date, NULL, '127.0.0.1') AS v`;
+        return row!.v;
+      };
+      const byButton = await button();
+      const again = await button();
+      await asOwnerRole(tx, t.id);
+      const ledger = await tx.$queryRaw<
+        { start: string; students: number; modules: unknown; live: boolean }[]
+      >`
+        SELECT b.period_start::text AS start, b.active_students AS students,
+               b.setting -> 'modules' AS modules, i.status <> 'VOID' AS live
+        FROM tenant_billing_periods b JOIN platform_invoices i ON i.id = b.invoice_id
+        WHERE b.tenant_id = ${t.id}::uuid`;
+      const [audit] = await tx.$queryRaw<{ details: Record<string, unknown> }[]>`
+        SELECT a.details FROM platform_audit_logs a
+        JOIN platform_invoices i ON i.id::text = a.entity_id
+        WHERE a.target_tenant_id = ${t.id}::uuid AND a.action = 'INVOICE_ISSUE'
+          AND a.actor = 'ADMIN' AND i.status <> 'VOID'`;
+      return {
+        previous,
+        startsOn,
+        subscribed,
+        first,
+        sweep,
+        monthRun,
+        byButton,
+        again,
+        ledger,
+        audit: audit?.details,
+        invoices: await invoicesIn(tx, t.id),
+      };
+    });
+    const n = daysOf(seen.previous);
+    const amount = byDaysOf(S * 1000, 12, n);
+    expect(seen.subscribed.status).toBe('ACTIVE');
+    expect(seen.first.created).toBe(1);
+    expect(seen.sweep.skipped['voided']).toBeGreaterThanOrEqual(1);
+    expect(seen.monthRun.skipped['voided']).toBeGreaterThanOrEqual(1);
+    expect(seen.byButton.created).toBeGreaterThanOrEqual(1);
+    expect(seen.again.skipped['exists']).toBeGreaterThanOrEqual(1);
+    // The voided invoice and its reissue: the same days, the same amount (CORE for 2, 12 days).
+    expect(
+      seen.invoices.map((i) => [
+        i.status,
+        i.period_start,
+        i.period_end,
+        i.total_paisa,
+        i.lines.map((l) => [l.kind, l.module_key, l.active_students, l.amount_paisa]),
+      ]),
+    ).toEqual(
+      ['VOID', 'ISSUED'].map((status) => [
+        status,
+        seen.startsOn,
+        monthEnd(seen.previous),
+        amount,
+        [['MODULE', 'CORE', S, amount]],
+      ]),
+    );
+    expect(seen.ledger).toEqual([
+      { start: seen.startsOn, students: S, modules: { CORE: 1000 }, live: true },
+    ]);
+    expect(seen.audit).toMatchObject({
+      periodStart: seen.startsOn,
+      periodEnd: monthEnd(seen.previous),
+      days: 12,
+      totalPaisa: amount,
+    });
+  }, 60_000);
 });
