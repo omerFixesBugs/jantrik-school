@@ -1156,9 +1156,10 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
 
   // ─────────────────────────── The daily job (SS-5a2.2) ───────────────────────────
 
-  // The security scan of 30 Dec 2026 (default, owner to confirm): the job samples every hour at
-  // :30, not once at a time an owner could plan around, and a day keeps its highest sample: every
-  // count kept was true at some moment of the day, as a day's setting is its dearest.
+  // The security scans of 30 Dec 2026 (default, owner to confirm): the job samples once an hour,
+  // at a random moment before :55 (the API's scheduler; here fixed moments), not at a time an
+  // owner could plan around, and a day keeps its highest sample: every count kept was true at some
+  // moment of the day, as a day's setting is its dearest.
   it('the job samples each hour and keeps the day’s highest count: a drop seen by one sample but not another leaves the day at the higher; one row a day', async () => {
     const t = await school();
     const u = await school();

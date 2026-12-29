@@ -3466,8 +3466,8 @@ model TenantBillingPeriod {
 /// A self-serve institute's active students on one Asia/Dhaka day (self-serve step 5a-2; the
 /// owner's decision of 30 Dec 2026: bill per student on the average daily active count). Written
 /// by the student-days system job (platform_system_record_student_days), which samples the
-/// students ACTIVE and not deleted (billing_active_students) every hour at :30 Dhaka; the day
-/// keeps its highest sample, so it is never lowered. Read by the billing
+/// students ACTIVE and not deleted (billing_active_students) once an hour, at a random moment
+/// before :55 Dhaka; the day keeps its highest sample, so it is never lowered. Read by the billing
 /// (billing_average_students): a missing day takes the latest earlier row's count. Never deleted.
 model TenantStudentDay {
   id             String   @id @default(uuid(7)) @db.Uuid

@@ -69,7 +69,7 @@ export interface TrialReminder {
  * The trial lapse (step 4a, SS-4a.4), the trial reminders' claim (step 4b, SS-4b.3) and the first
  * invoices (step 5a, SS-5a.7) are run by the daily trial job (platform-trials.ts); the month's
  * invoices by the monthly job (platform-invoices-job.ts, SS-5a.8), and the day's student counts
- * (step 5a-2, SS-5a2.2) by the same queue's hourly job. The owner's /billing (src/billing)
+ * (step 5a-2, SS-5a2.2) by the same queue's hourly samples, each at a random moment. The owner's /billing (src/billing)
  * reads the offer here and, after a subscription whose billing has started, runs the first
  * invoices. The other system functions (the lift, the self-serve sign-up, online payments) come
  * with steps 5b, 6 and 7 (SS-3.7).

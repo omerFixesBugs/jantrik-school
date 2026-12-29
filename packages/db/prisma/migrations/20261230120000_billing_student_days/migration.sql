@@ -20,8 +20,8 @@
 --     default; one small function, so the owner's alternative is a local change) and the students
 --     active now (the security scan of 30 Dec 2026, default, owner to confirm).
 --   * billing_record_student_days(at) and platform_system_record_student_days() (SS-5a2.2): the
---     job's writes, as SYSTEM with cause STUDENT_DAYS; it samples every hour at :30 (the security
---     scan of 30 Dec 2026) and a day keeps its highest sample.
+--     job's writes, as SYSTEM with cause STUDENT_DAYS; it samples once an hour, at a random
+--     moment before :55 (the security scans of 30 Dec 2026), and a day keeps its highest sample.
 --   * generate_invoices (made again: CREATE OR REPLACE, same signature, owner and grants): word
 --     for word 20261229120100's but the count, a self-serve institute's from
 --     billing_advance_students(institute, the invoice's first day), a platform-made one's from
@@ -175,13 +175,13 @@ REVOKE ALL ON FUNCTION billing_advance_students(uuid, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_advance_students(uuid, date) TO jantrik_platform, jantrik_app;
 
 -- ─────────────────────────── The job (SS-5a2.2) ───────────────────────────
--- A sample of the day's counts, for the Asia/Dhaka day of `p_at` (the job passes now(), every hour
--- at :30: the security scan of 30 Dec 2026, so no one time of day can be planned around; a test,
--- a moment at the day's edge): one row per institute covered, its students counted by
--- billing_active_students. A later sample the same day keeps the larger count (ON CONFLICT …
--- WHERE larger: GREATEST without a write): a day is never lowered, it holds its highest sample,
--- and every count kept was true at some moment of the day, as a day's setting is its dearest at
--- any moment (SS-5a.14).
+-- A sample of the day's counts, for the Asia/Dhaka day of `p_at` (the job passes now(), once an
+-- hour at a random moment before :55: the security scans of 30 Dec 2026, so no time of day can be
+-- planned around; a test, a moment at the day's edge): one row per institute covered, its
+-- students counted by billing_active_students. A later sample the same day keeps the larger count
+-- (ON CONFLICT … WHERE larger: GREATEST without a write): a day is never lowered, it holds its
+-- highest sample, and every count kept was true at some moment of the day, as a day's setting is
+-- its dearest at any moment (SS-5a.14).
 -- The institutes covered (default, owner to confirm): self-serve ones in every state the billing
 -- reads (TRIAL: a first invoice's window is the trial; ACTIVE; SUSPENDED; read-only under a
 -- TRIAL_LAPSED or UNPAID exit). Not a DELETED one, nor one whose leaving has started: an open
@@ -239,9 +239,10 @@ REVOKE ALL ON FUNCTION billing_record_student_days(timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_record_student_days(timestamptz) TO jantrik_platform;
 
 -- The job (SS-5a2.2): a sample of today's counts in Asia/Dhaka, as SYSTEM with cause STUDENT_DAYS,
--- every hour at :30. No parameters and no session; it takes nothing from its caller. Idempotent
--- (a later sample writes a day only to raise it). Its audit row (STUDENT_DAYS_RECORD: the day and
--- the counts) only when it wrote a row (default): the day's first sample, and any that raised one. READ COMMITTED only. A definer owned by
+-- once an hour at a random moment before :55 (the API's scheduler). No parameters and no session;
+-- it takes nothing from its caller. Idempotent (a later sample writes a day only to raise it). Its
+-- audit row (STUDENT_DAYS_RECORD: the day and the counts) only when it wrote a row (default): the
+-- day's first sample, and any that raised one. READ COMMITTED only. A definer owned by
 -- jantrik_platform, EXECUTE for jantrik_platform_app only (PlatformSystemService).
 CREATE FUNCTION platform_system_record_student_days() RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$

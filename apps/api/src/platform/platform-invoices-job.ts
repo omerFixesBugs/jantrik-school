@@ -1,5 +1,7 @@
+import { randomInt } from 'node:crypto';
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { dhakaHour, todayIn } from '@jantrik/shared';
 import type { Job, Queue } from 'bullmq';
 import { PlatformSystemService } from './platform-system.js';
 import { TRIAL_DAILY_JOB_OPTS } from './platform-trials.js';
@@ -12,15 +14,23 @@ import { TRIAL_DAILY_JOB_OPTS } from './platform-trials.js';
 export const PLATFORM_BILLING_QUEUE = 'platform-billing';
 export const MONTHLY_INVOICES_JOB = 'monthly-invoices';
 /**
- * A sample of the day's student counts, every hour at :30 in Dhaka (SS-5a2.2; the security scan of
- * 30 Dec 2026: a single daily sample is predictable; default, owner to confirm).
+ * The hour's tick (SS-5a2.2): every hour at :00 in Dhaka a scheduler adds that hour's sample of the
+ * day's student counts (STUDENT_DAYS_JOB), delayed to a random moment before :55. It samples
+ * nothing itself. The security scans of 30 Dec 2026 (default, owner to confirm): a sample at a
+ * fixed time, once a day or each hour at :30, lets an owner switch students off around it.
  */
+export const STUDENT_DAYS_HOUR_JOB = 'student-days-hour';
+/** One sample of the day's student counts (SS-5a2.2): one per hour, its id the Dhaka hour's. */
 export const STUDENT_DAYS_JOB = 'student-days';
+/** A sample lands before this much of its hour has passed: :55, so 23:xx's is still that day's. */
+export const STUDENT_DAYS_WINDOW_MS = 55 * 60_000;
+const HOUR_MS = 3_600_000;
+
 /**
  * As the daily trial job's (TRIAL_DAILY_JOB_OPTS): a run that fails is tried twice more, a minute
  * and then two minutes later. The run is idempotent (an invoice already issued is `exists`), so a
- * retry issues only what the failed run did not. The student-days job's too: a later sample only
- * raises a day's count.
+ * retry issues only what the failed run did not. The student-days jobs' too: a later sample only
+ * raises a day's count, and a retried tick adds no second sample for its hour (the job's id).
  */
 export const MONTHLY_INVOICES_JOB_OPTS = TRIAL_DAILY_JOB_OPTS;
 
@@ -81,9 +91,9 @@ export class PlatformInvoicesProcessor extends WorkerHost implements OnModuleIni
   }
 
   /**
-   * The month's invoices at 06:00 in Dhaka on the 1st; a sample of the day's student counts every
-   * hour at :30 in Dhaka (its day's last at 23:30, before the 1st's 06:00 run). Both with
-   * MONTHLY_INVOICES_JOB_OPTS' retries.
+   * The month's invoices at 06:00 in Dhaka on the 1st; the hour's tick every hour at :00 in Dhaka
+   * (its sample lands before :55, so a day's last is before midnight, and the 1st's 06:00 run
+   * reads a month whose days are all recorded). Both with MONTHLY_INVOICES_JOB_OPTS' retries.
    */
   async onModuleInit(): Promise<void> {
     await this.queue.upsertJobScheduler(
@@ -92,15 +102,40 @@ export class PlatformInvoicesProcessor extends WorkerHost implements OnModuleIni
       { name: MONTHLY_INVOICES_JOB, opts: MONTHLY_INVOICES_JOB_OPTS },
     );
     await this.queue.upsertJobScheduler(
+      STUDENT_DAYS_HOUR_JOB,
+      { pattern: '0 * * * *', tz: 'Asia/Dhaka' },
+      { name: STUDENT_DAYS_HOUR_JOB, opts: MONTHLY_INVOICES_JOB_OPTS },
+    );
+  }
+
+  /**
+   * The hour's sample (SS-5a2.2): one job, delayed by node:crypto's randomInt over what is left of
+   * the hour before :55 (all 55 minutes for a tick on time; at once for one run after :55), so
+   * nobody can tell the moment in advance. Its id is the Dhaka date and hour
+   * (`student-days-2027-01-15-23`; BullMQ refuses ':' in an id), so a retried or repeated tick adds
+   * no second sample while the hour's waits or runs. One that already ran is removed
+   * (removeOnComplete, as the other jobs), and a later duplicate would only sample again: harmless,
+   * as a sample keeps a count true at its moment. Asia/Dhaka is a whole hour from UTC (no daylight
+   * saving), so the time into its hour is the UTC one's.
+   */
+  async sampleLater(now: Date = new Date()): Promise<void> {
+    const left = Math.max(1, STUDENT_DAYS_WINDOW_MS - (now.getTime() % HOUR_MS));
+    const hour = String(dhakaHour(now)).padStart(2, '0');
+    await this.queue.add(
       STUDENT_DAYS_JOB,
-      { pattern: '30 * * * *', tz: 'Asia/Dhaka' },
-      { name: STUDENT_DAYS_JOB, opts: MONTHLY_INVOICES_JOB_OPTS },
+      {},
+      {
+        ...MONTHLY_INVOICES_JOB_OPTS,
+        jobId: `${STUDENT_DAYS_JOB}-${todayIn('Asia/Dhaka', now)}-${hour}`,
+        delay: randomInt(0, left),
+      },
     );
   }
 
   /** The job its name says; a failure (thrown by the run) fails the job for BullMQ's retry. */
   async process(job: Job): Promise<void> {
     if (job.name === MONTHLY_INVOICES_JOB) await this.job.run();
+    else if (job.name === STUDENT_DAYS_HOUR_JOB) await this.sampleLater();
     else if (job.name === STUDENT_DAYS_JOB) await this.job.recordStudentDays();
   }
 }
