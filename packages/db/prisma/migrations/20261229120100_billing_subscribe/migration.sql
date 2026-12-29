@@ -88,6 +88,17 @@
 --     month's catch-up, set once whether or not it made a line (FK in the institute, CHECK not
 --     itself). jantrik_platform inserts both (its INSERT grant, 20261023000000) and may UPDATE
 --     caught_up_by (added to the columns its functions change, 20261023010000), not `setting`.
+--   * platform_invoices.active_students: the active students the run counted, kept with the paid
+--     setting (self-serve only). A month's catch-up prices both settings at the greater of this
+--     and the count of the run that writes it, so lowering the count before that run cannot
+--     shrink it (the security review of #215).
+--   * tenant_free_periods: a self-serve ACTIVE institute's month (or first part month) that came
+--     to ৳0. No invoice is issued for ৳0 (SS-5a.5, platform_invoices' total > 0 kept), yet the
+--     period is billed, at its paid setting and students, and caught up as an invoice's month is
+--     (the security review of #215: a ৳0 setting at each run no longer escapes the catch-up). It
+--     counts as billed (`exists`): no later run bills it again. Written by generate_invoices
+--     only; a tenant table as the history is (jantrik_app reads it, jantrik_platform reads,
+--     inserts and sets caught_up_by).
 --   * platform_invoice_lines.catch_up_from, catch_up_to (the days, in one month) and
 --     catch_up_setting (the dearer setting), set exactly on a CATCH_UP line (CHECK).
 -- And when the owner last chose (the review of #215, round 1, SF5): tenant_subscriptions.
@@ -113,8 +124,28 @@ CREATE UNIQUE INDEX "tenant_billing_settings_tenant_id_effective_at_key" ON "ten
 
 ALTER TABLE "tenant_billing_settings" ADD CONSTRAINT "tenant_billing_settings_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
-ALTER TABLE "platform_invoices" ADD COLUMN "caught_up_by" UUID,
+ALTER TABLE "platform_invoices" ADD COLUMN "active_students" INTEGER,
+ADD COLUMN "caught_up_by" UUID,
 ADD COLUMN "setting" JSONB;
+
+CREATE TABLE "tenant_free_periods" (
+    "id" UUID NOT NULL,
+    "tenant_id" UUID NOT NULL,
+    "period_start" DATE NOT NULL,
+    "period_end" DATE NOT NULL,
+    "setting" JSONB NOT NULL,
+    "active_students" INTEGER NOT NULL,
+    "caught_up_by" UUID,
+    "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "tenant_free_periods_pkey" PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "tenant_free_periods_tenant_id_period_start_key" ON "tenant_free_periods"("tenant_id", "period_start");
+
+ALTER TABLE "tenant_free_periods" ADD CONSTRAINT "tenant_free_periods_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+ALTER TABLE "tenant_free_periods" ADD CONSTRAINT "tenant_free_periods_tenant_id_caught_up_by_fkey" FOREIGN KEY ("tenant_id", "caught_up_by") REFERENCES "platform_invoices"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 ALTER TABLE "platform_invoices" ADD CONSTRAINT "platform_invoices_tenant_id_caught_up_by_fkey" FOREIGN KEY ("tenant_id", "caught_up_by") REFERENCES "platform_invoices"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
@@ -139,10 +170,34 @@ ALTER TABLE tenant_billing_settings
     CHECK (jsonb_typeof(setting) = 'object'
            AND setting ->> 'pricing' IN ('PER_STUDENT', 'PACKAGE', 'FLAT'));
 GRANT UPDATE (caught_up_by) ON platform_invoices TO jantrik_platform;
+
+ALTER TABLE tenant_free_periods ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenant_free_periods FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON tenant_free_periods
+  USING (tenant_id = (SELECT app_current_tenant_id()))
+  WITH CHECK (tenant_id = (SELECT app_current_tenant_id()));
+GRANT SELECT ON tenant_free_periods TO jantrik_app;
+GRANT SELECT, INSERT ON tenant_free_periods TO jantrik_platform;
+GRANT UPDATE (caught_up_by) ON tenant_free_periods TO jantrik_platform;
+CREATE POLICY platform_read ON tenant_free_periods FOR SELECT TO jantrik_platform USING (true);
+CREATE POLICY platform_insert ON tenant_free_periods FOR INSERT TO jantrik_platform
+  WITH CHECK (true);
+CREATE POLICY platform_update ON tenant_free_periods FOR UPDATE TO jantrik_platform
+  USING (true) WITH CHECK (true);
+ALTER TABLE tenant_free_periods
+  ADD CONSTRAINT tenant_free_periods_period
+    CHECK (period_end >= period_start
+           AND date_trunc('month', period_start) = date_trunc('month', period_end)
+           AND period_end = (date_trunc('month', period_start) + interval '1 month - 1 day')::date),
+  ADD CONSTRAINT tenant_free_periods_setting
+    CHECK (jsonb_typeof(setting) = 'object'
+           AND setting ->> 'pricing' IN ('PER_STUDENT', 'PACKAGE', 'FLAT')),
+  ADD CONSTRAINT tenant_free_periods_students CHECK (active_students >= 0);
 ALTER TABLE platform_invoices
   ADD CONSTRAINT platform_invoices_setting
     CHECK (setting IS NULL OR jsonb_typeof(setting) = 'object'),
-  ADD CONSTRAINT platform_invoices_caught_up CHECK (caught_up_by <> id);
+  ADD CONSTRAINT platform_invoices_caught_up CHECK (caught_up_by <> id),
+  ADD CONSTRAINT platform_invoices_active_students CHECK (active_students >= 0);
 ALTER TABLE platform_invoice_lines
   ADD CONSTRAINT platform_invoice_lines_catch_up
     CHECK ((kind = 'CATCH_UP') = (catch_up_from IS NOT NULL)
@@ -531,8 +586,9 @@ GRANT EXECUTE ON FUNCTION billing_record_setting(uuid, boolean) TO jantrik_platf
 -- H is the monthly total of the dearest setting in force at any moment of it (several changes in
 -- a day: charged once, at the dearest), among the rows since the latest starting row before the
 -- day's end (none: nothing in force yet); P is the paid setting's. Both priced alike, by
--- billing_setting_month with the same `p_active` students (the writing run's count) and each
--- setting's own prices, so an unchanged setting or more students never make a line. A day above
+-- billing_setting_month with the same `p_active` students (the caller's: the greater of the
+-- period's own count and the writing run's) and each setting's own prices, so an unchanged
+-- setting, or a count that changed, never makes a line. A day above
 -- P adds (H − P) ÷ the month's days; one line per run of days with the same dearest setting:
 -- (H − P) × days ÷ the month's days, rounded to the paisa half up (round() of a positive numeric,
 -- as SS-13); a line of ৳0 is left out. A lower setting never makes a line: no refund (the owner,
@@ -666,16 +722,26 @@ RESET ROLE;
 --     invoice, by the same SQL, in the owner's own choice (billing_apply_subscription); NULL:
 --     every institute (the daily sweep). A void does not hold it (SF4): the choice came after it.
 --   * Charging by days (SS-5a.14, the owner's decision of 29 Dec 2026), self-serve only: the
---     invoice keeps its paid setting (`setting`, billing_setting() when written). And it carries
---     the catch-up of every past month of the institute not caught up yet: a live MONTHLY invoice
---     with a paid setting, no `caught_up_by`, whose days are over (by Asia/Dhaka's today), locked
---     FOR UPDATE after the institute (a void or a payment waits, or is seen). billing_catch_up
---     prices its days with the active students counted now; its lines (CATCH_UP, sort 910 on, by
---     month) come after the invoice's own and are not discounted (the yearly discount is the
---     year's). Once the invoice is written (never when it is skipped: `exists`, `voided`,
---     `suspended`, `free`… keep the months waiting for the next invoice written), each such month
---     gets `caught_up_by` = this invoice, lines or not: billed once, whatever reruns, retries or
---     buttons follow. A ৳0 month with a catch-up above ৳0 is a real invoice.
+--     invoice keeps its paid setting (`setting`, billing_setting() when written) and the active
+--     students counted (`active_students`). And it carries the catch-up of every past period of
+--     the institute not caught up yet: a live MONTHLY invoice with a paid setting, or a free
+--     period (below), with no `caught_up_by` and whose days are over (by Asia/Dhaka's today); the
+--     invoices locked FOR UPDATE after the institute (a void or a payment waits, or is seen), the
+--     free periods written under the institute's lock only. billing_catch_up prices its days, the
+--     dearer settings and the paid one alike, at the greater of the period's own count and the
+--     count now (the security review of #215: lowering the count before the run cannot shrink
+--     it); its lines (CATCH_UP, sort 910 on, by period) come after the invoice's own and are not
+--     discounted (the yearly discount is the year's). Once the invoice is written (never when it
+--     is skipped: `exists`, `voided`, `suspended`, `free`… keep the periods waiting for the next
+--     invoice written), each such period gets `caught_up_by` = this invoice, lines or not: billed
+--     once, whatever reruns, retries or buttons follow. A ৳0 month with a catch-up above ৳0 is a
+--     real invoice.
+--   * A free period (SS-5a.14, the security review of #215): a self-serve ACTIVE institute's
+--     month (or first part month) that comes to ৳0, with no catch-up above it, issues no invoice
+--     (`free`, SS-5a.5) but is recorded in tenant_free_periods with its paid setting and count, so
+--     a dearer setting on its days is caught up as an invoice's month is. It counts as billed
+--     (`exists`) for every later run over its days. Not for a lapsed trial (its read-only lifts
+--     with a first invoice it must still be able to get) nor a yearly plan's year.
 -- Run only inside platform_generate_invoices, platform_system_generate_invoices,
 -- platform_system_first_invoices and billing_apply_subscription (pinned in
 -- schema-safety.test.ts).
@@ -706,6 +772,7 @@ DECLARE
   v_lines jsonb;
   v_catch jsonb;
   v_settled uuid[];
+  v_settled_free uuid[];
   v_own bigint;
   v_subtotal bigint;
   v_discount bigint;
@@ -786,7 +853,7 @@ BEGIN
         WHEN r.lapsed AND r.status IN ('TRIAL', 'ARCHIVED') THEN NULL
         WHEN r.status = 'TRIAL' THEN 'trial'
         WHEN r.status <> 'ACTIVE' THEN 'suspended'
-        -- Billed already (any live invoice over its days): never locked again.
+        -- Billed already (any live invoice, or free period, over its days): never locked again.
         WHEN EXISTS (SELECT 1 FROM public.platform_invoices i
                      WHERE i.tenant_id = r.id AND i.status <> 'VOID'
                        AND i.period_start <= CASE
@@ -795,7 +862,12 @@ BEGIN
                                THEN (r.billing_starts_on + interval '12 months - 1 day')::date
                              ELSE (date_trunc('month', r.billing_starts_on)
                                    + interval '1 month - 1 day')::date END
-                       AND i.period_end >= r.billing_starts_on) THEN 'exists'
+                       AND i.period_end >= r.billing_starts_on)
+             OR EXISTS (SELECT 1 FROM public.tenant_free_periods f
+                        WHERE f.tenant_id = r.id
+                          AND f.period_start <= (date_trunc('month', r.billing_starts_on)
+                                                 + interval '1 month - 1 day')::date
+                          AND f.period_end >= r.billing_starts_on) THEN 'exists'
       END
       WHEN r.status = 'TRIAL' THEN 'trial'
       WHEN r.status <> 'ACTIVE' THEN 'suspended'
@@ -861,7 +933,11 @@ BEGIN
       v_reason := coalesce(v_reason, CASE
         WHEN EXISTS (SELECT 1 FROM public.platform_invoices i
                      WHERE i.tenant_id = c.id AND i.status <> 'VOID'
-                       AND i.period_start <= v_end AND i.period_end >= v_start) THEN 'exists'
+                       AND i.period_start <= v_end AND i.period_end >= v_start)
+             -- A free period over these days is billed too (SS-5a.14).
+             OR EXISTS (SELECT 1 FROM public.tenant_free_periods f
+                        WHERE f.tenant_id = c.id
+                          AND f.period_start <= v_end AND f.period_end >= v_start) THEN 'exists'
         -- SYSTEM only (SS-3.3): a VOID invoice over these months holds the institute until an
         -- admin bills it again: until a live invoice of it is created after the void by an
         -- admin's run (its INVOICE_ISSUE row, written with it, says ADMIN), never by a system
@@ -917,23 +993,40 @@ BEGIN
         v_discount := CASE WHEN v_months = 12
                            THEN round(v_own * c.yearly_discount_percent / 100.0)::bigint
                            ELSE 0 END;
-        -- The past months' catch-up (SS-5a.14): each over, live, with a paid setting and not
-        -- caught up, locked after the institute (as above), oldest first.
+        -- The past periods' catch-up (SS-5a.14): each over, not caught up, a live invoice with a
+        -- paid setting (locked after the institute, as above) or a free period, oldest first;
+        -- priced at no fewer students than the period's own (the security review of #215).
         v_catch := '[]'::jsonb;
         v_settled := '{}'::uuid[];
+        v_settled_free := '{}'::uuid[];
         IF c.origin = 'SELF_SERVE' THEN
+          PERFORM 1 FROM public.platform_invoices i
+          WHERE i.tenant_id = c.id AND i.status <> 'VOID' AND i.cycle = 'MONTHLY'
+            AND i.setting IS NOT NULL AND i.caught_up_by IS NULL
+            AND i.period_end < (now() AT TIME ZONE 'Asia/Dhaka')::date
+          ORDER BY i.period_start, i.id
+          FOR UPDATE;
           FOR m IN
-            SELECT i.id, i.period_start, i.period_end, i.setting
+            SELECT false AS free, i.id, i.period_start, i.period_end, i.setting, i.active_students
             FROM public.platform_invoices i
             WHERE i.tenant_id = c.id AND i.status <> 'VOID' AND i.cycle = 'MONTHLY'
               AND i.setting IS NOT NULL AND i.caught_up_by IS NULL
               AND i.period_end < (now() AT TIME ZONE 'Asia/Dhaka')::date
-            ORDER BY i.period_start, i.id
-            FOR UPDATE
+            UNION ALL
+            SELECT true, f.id, f.period_start, f.period_end, f.setting, f.active_students
+            FROM public.tenant_free_periods f
+            WHERE f.tenant_id = c.id AND f.caught_up_by IS NULL
+              AND f.period_end < (now() AT TIME ZONE 'Asia/Dhaka')::date
+            ORDER BY 3, 2
           LOOP
-            v_catch := v_catch || public.billing_catch_up(c.id, m.setting, m.period_start,
-                                                          m.period_end, v_active);
-            v_settled := v_settled || m.id;
+            v_catch := v_catch || public.billing_catch_up(
+              c.id, m.setting, m.period_start, m.period_end,
+              greatest(coalesce(m.active_students, 0), v_active));
+            IF m.free THEN
+              v_settled_free := v_settled_free || m.id;
+            ELSE
+              v_settled := v_settled || m.id;
+            END IF;
           END LOOP;
           SELECT coalesce(jsonb_agg(l.v || jsonb_build_object('sort', 909 + l.n) ORDER BY l.n),
                           '[]'::jsonb)
@@ -952,6 +1045,19 @@ BEGIN
       END IF;
     END IF;
     IF v_reason IS NOT NULL THEN
+      -- A free period (SS-5a.14): a self-serve ACTIVE institute's month at ৳0 is billed all the
+      -- same, at its paid setting and count, for its catch-up (never a lapsed trial, never a
+      -- year). Its own catch-up of past periods waits for the next invoice written.
+      -- (`free` is decided after the lock, so `c` is this institute's; nested, as plpgsql reads
+      -- every field an expression names, and `c` is unset until a first candidate.)
+      IF v_reason = 'free' THEN
+        IF c.origin = 'SELF_SERVE' AND c.status = 'ACTIVE' AND v_months = 1 THEN
+          INSERT INTO public.tenant_free_periods (id, tenant_id, period_start, period_end,
+                                                  setting, active_students)
+          VALUES (gen_random_uuid(), c.id, v_start, v_end, v_setting, v_active)
+          ON CONFLICT (tenant_id, period_start) DO NOTHING;
+        END IF;
+      END IF;
       v_skipped := jsonb_set(v_skipped, ARRAY[v_reason],
                              to_jsonb(coalesce((v_skipped->>v_reason)::int, 0) + 1));
       IF v_reason = 'voided' THEN -- SYSTEM only (above)
@@ -963,11 +1069,13 @@ BEGIN
     v_issued := coalesce(p_issued_on, (now() AT TIME ZONE c.timezone)::date);
     v_invoice := NULL;
     INSERT INTO public.platform_invoices (id, tenant_id, period_start, period_end, cycle,
-                                          issued_on, due_on, total_paisa, setting)
+                                          issued_on, due_on, total_paisa, setting,
+                                          active_students)
     VALUES (gen_random_uuid(), c.id, v_start,
             v_end, CASE WHEN v_months = 12 THEN 'YEARLY' ELSE 'MONTHLY' END::public.billing_cycle,
             v_issued, v_issued + c.due_days, v_total,
-            CASE WHEN c.origin = 'SELF_SERVE' THEN v_setting END)
+            CASE WHEN c.origin = 'SELF_SERVE' THEN v_setting END,
+            CASE WHEN c.origin = 'SELF_SERVE' THEN v_active END)
     ON CONFLICT (tenant_id, period_start) WHERE status <> 'VOID' DO NOTHING
     RETURNING id INTO v_invoice;
     IF v_invoice IS NULL THEN -- issued meanwhile by another admin
@@ -1005,6 +1113,8 @@ BEGIN
     -- institute's lock and the months' own locks, taken above.
     UPDATE public.platform_invoices SET caught_up_by = v_invoice, updated_at = now()
     WHERE tenant_id = c.id AND id = ANY (v_settled);
+    UPDATE public.tenant_free_periods SET caught_up_by = v_invoice
+    WHERE tenant_id = c.id AND id = ANY (v_settled_free);
     INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,
                                             entity_id, details, ip)
     VALUES (gen_random_uuid(), v_admin, p_actor, 'INVOICE_ISSUE', c.id, 'platform_invoice',
@@ -1016,10 +1126,12 @@ BEGIN
                       THEN jsonb_build_object('periodEnd', v_end, 'days', v_days,
                                               'monthDays', v_month_days)
                       ELSE '{}'::jsonb END
-              -- The past months it caught up (SS-5a.14), and what their lines came to.
-              || CASE WHEN cardinality(v_settled) > 0
+              -- The past periods it caught up (SS-5a.14): invoices and free periods, and what
+              -- their lines came to.
+              || CASE WHEN cardinality(v_settled) + cardinality(v_settled_free) > 0
                       THEN jsonb_build_object(
                              'caughtUp', to_jsonb(v_settled),
+                             'caughtUpFree', to_jsonb(v_settled_free),
                              'catchUpPaisa', (SELECT coalesce(sum((l->>'amount')::bigint), 0)
                                               FROM jsonb_array_elements(v_catch) l))
                       ELSE '{}'::jsonb END,

@@ -955,6 +955,7 @@ model Tenant {
   modulePrices        TenantModulePrice[]
   packageBands        TenantPackageBand[]
   billingSettings     TenantBillingSetting[]
+  freePeriods         TenantFreePeriod[]
   onboarding          OnboardingProgress?
   invoices            PlatformInvoice[]
   invoiceLines        PlatformInvoiceLine[]
@@ -3411,6 +3412,31 @@ model TenantBillingSetting {
   @@map("tenant_billing_settings")
 }
 
+/// A self-serve institute's month (or first part month) billed at ৳0 (self-serve step 5a,
+/// SS-5a.14; the security review of #215): no invoice is issued for ৳0 (SS-5a.5), yet the period is
+/// billed, at its paid setting and active students, so a dearer setting in force on its days is
+/// caught up on the next invoice written, as an invoice's month is. A period here counts as billed:
+/// no later run bills it again. Written only by generate_invoices (an ACTIVE institute, monthly).
+model TenantFreePeriod {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  periodStart    DateTime @map("period_start") @db.Date
+  periodEnd      DateTime @map("period_end") @db.Date
+  /// The setting in force when the run billed it at ৳0 (as `platform_invoices.setting`).
+  setting        Json
+  /// The active students the run counted (as `platform_invoices.active_students`).
+  activeStudents Int      @map("active_students")
+  /// The invoice that billed its catch-up, once (as `platform_invoices.caught_up_by`).
+  caughtUpBy     String?  @map("caught_up_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant            Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  caughtUpByInvoice PlatformInvoice? @relation("FreePeriodCatchUp", fields: [tenantId, caughtUpBy], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, periodStart])
+  @@map("tenant_free_periods")
+}
+
 /// The new owner's setup wizard (step 8, part 5): one row per institute the platform creates.
 /// Institutes without one (made before the wizard, the demo ones) never see the wizard.
 model OnboardingProgress {
@@ -3527,33 +3553,37 @@ enum PaymentMethod {
 /// The institute may read its own; only the platform functions write. Overdue = ISSUED and past
 /// due_on (computed, not stored). History: no DELETE for anyone.
 model PlatformInvoice {
-  id          String        @id @default(uuid(7)) @db.Uuid
-  tenantId    String        @map("tenant_id") @db.Uuid
+  id             String        @id @default(uuid(7)) @db.Uuid
+  tenantId       String        @map("tenant_id") @db.Uuid
   /// The 1st of the month billed, or a self-serve subscriber's billing start for its first
   /// invoice, which ends with that month (self-serve step 5a, SS-5a.6).
-  periodStart DateTime      @map("period_start") @db.Date
-  periodEnd   DateTime      @map("period_end") @db.Date
-  cycle       BillingCycle
-  issuedOn    DateTime      @map("issued_on") @db.Date
-  dueOn       DateTime      @map("due_on") @db.Date
-  status      InvoiceStatus @default(ISSUED)
-  totalPaisa  Int           @map("total_paisa")
-  paidPaisa   Int           @default(0) @map("paid_paisa")
-  voidReason  String?       @map("void_reason")
-  voidedAt    DateTime?     @map("voided_at") @db.Timestamptz(3)
+  periodStart    DateTime      @map("period_start") @db.Date
+  periodEnd      DateTime      @map("period_end") @db.Date
+  cycle          BillingCycle
+  issuedOn       DateTime      @map("issued_on") @db.Date
+  dueOn          DateTime      @map("due_on") @db.Date
+  status         InvoiceStatus @default(ISSUED)
+  totalPaisa     Int           @map("total_paisa")
+  paidPaisa      Int           @default(0) @map("paid_paisa")
+  voidReason     String?       @map("void_reason")
+  voidedAt       DateTime?     @map("voided_at") @db.Timestamptz(3)
   /// A self-serve institute's priced setting when the invoice was written (its paid setting, as
   /// `tenant_billing_settings.setting`); NULL for a platform-made one (self-serve step 5a,
   /// SS-5a.14).
-  setting     Json?
+  setting        Json?
+  /// The active students the run counted for it, with the paid setting (self-serve only): a
+  /// catch-up of this month prices both settings at no fewer (SS-5a.14; the security review).
+  activeStudents Int?          @map("active_students")
   /// The invoice that billed this month's catch-up (the days a dearer setting was in force), once:
   /// set when that invoice is written, lines or not (SS-5a.14). NULL: not yet.
-  caughtUpBy  String?       @map("caught_up_by") @db.Uuid
-  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  caughtUpBy     String?       @map("caught_up_by") @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant            Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   caughtUpByInvoice PlatformInvoice?      @relation("InvoiceCatchUp", fields: [tenantId, caughtUpBy], references: [tenantId, id], onDelete: Restrict)
   caughtUp          PlatformInvoice[]     @relation("InvoiceCatchUp")
+  caughtUpFree      TenantFreePeriod[]    @relation("FreePeriodCatchUp")
   lines             PlatformInvoiceLine[]
   payments          PlatformPayment[]
 
