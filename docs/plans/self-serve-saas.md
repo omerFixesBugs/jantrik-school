@@ -69,17 +69,17 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 
 ## Build order, tiers and what must come first
 
-| Step | Part                                                                        | State on 28 Dec 2026                                                                        | Tier                                                                          | Needs first                                         | Size         |
-| ---- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
-| 1    | Demo server (part 1)                                                        | Built ([deploy-demo.md](../deploy-demo.md)); the server is the owner's                      | C (merged)                                                                    | nothing                                             | done         |
-| –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                                       | B (merged)                                                                    | nothing                                             | done         |
-| 2    | Module keys and prices (part 4a, backlog S3)                                | 2a merged (#208, 28 Dec 2026); 2b merged (#209, 28 Dec 2026); 2c merged (#211, 28 Dec 2026) | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
-| 3    | System actor (shared, below)                                                | Merged (#212, 28 Dec 2026)                                                                  | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
-| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a: #213, Tier C draft; 4b built, Tier C draft stacked on it (below)                        | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
-| 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | Not built                                                                                   | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
-| 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                                                   | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
-| 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                   | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
-| –    | "Start free trial" on Jantrik's website (SS-20)                             | Not built                                                                                   | none here if the website lives elsewhere; B if this repo gets a page          | the website and the domain                          | XS–S         |
+| Step | Part                                                                        | State on 28 Dec 2026                                                                                                                                                                                               | Tier                                                                          | Needs first                                         | Size         |
+| ---- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
+| 1    | Demo server (part 1)                                                        | Built ([deploy-demo.md](../deploy-demo.md)); the server is the owner's                                                                                                                                             | C (merged)                                                                    | nothing                                             | done         |
+| –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                                                                                                                                                              | B (merged)                                                                    | nothing                                             | done         |
+| 2    | Module keys and prices (part 4a, backlog S3)                                | 2a merged (#208, 28 Dec 2026); 2b merged (#209, 28 Dec 2026); 2c merged (#211, 28 Dec 2026)                                                                                                                        | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
+| 3    | System actor (shared, below)                                                | Merged (#212, 28 Dec 2026)                                                                                                                                                                                         | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
+| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a merged (#213, 29 Dec 2026); 4b #214                                                                                                                                                                             | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
+| 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | 5a (`/billing`, subscribing, the first invoice by days, the monthly job): built, Tier C draft stacked on #214; 5b (paying by bKash, checked by hand; the lift) next; 5c (the `UNPAID` grace, the invoice SMS) last | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
+| 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                                                                                                                                                                          | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
+| 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                                                                                                                                          | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
+| –    | "Start free trial" on Jantrik's website (SS-20)                             | Not built                                                                                                                                                                                                          | none here if the website lives elsewhere; B if this repo gets a page          | the website and the domain                          | XS–S         |
 
 **Tiers:** every PR of steps 2–7 is Tier C. Each is built as a draft and reviewed, then "ready:
 #N" goes to the owner, who merges it. Nothing in them is Tier B except a website page, if this
@@ -613,8 +613,8 @@ the trial's `sms_daily_cap`), `/billing`, subscribing, paying and lifting (step 
   (its time zone, as the lapse counts it). A reminder goes when it is 7, 3, 1 or 0 (the last day),
   to a self-serve institute in TRIAL with no open exit (an admin's exit means it is leaving: no
   "choose your plan"). A missed run sends nothing for its day; the next due day still sends.
-  - Default, owner to confirm: **no catch-up SMS** (a run on day 6 after a missed day 7 sends
-    nothing).
+  - Default, confirmed by the owner (owner, 29 Dec 2026): **no catch-up SMS** (a run on day 6
+    after a missed day 7 sends nothing).
 - **SS-4b.2 The SMS.** Default: a platform SMS, Jantrik's own like login codes: `SmsService` (the
   `sms` queue), logged in `platform_sms_logs` with the new purpose `TRIAL_REMINDER`.
   - **To** every ACTIVE OWNER, at the phone their staff profile holds (the number the platform's
@@ -644,9 +644,9 @@ the trial's `sms_daily_cap`), `/billing`, subscribing, paying and lifting (step 
     worker writes its rows after the send, one per phone, so they cannot claim the day first.
   - **A moved `trial_ends_on`** (an admin extends the trial) is a new key, so the new date's
     reminders go, the same day too if one is due.
-  - Default, owner to confirm: **a claimed send that then fails is not retried that day**:
-    missing one SMS is safer than sending two. The claim stays when an SMS cannot be queued (a
-    failure the job counts; its retry claims nothing new). A reminder is sent in one attempt: a
+  - Default, confirmed by the owner (owner, 29 Dec 2026): **a claimed send that then fails is not
+    retried that day**: missing one SMS is safer than sending two. The claim stays when an SMS
+    cannot be queued (a failure the job counts; its retry claims nothing new). A reminder is sent in one attempt: a
     gateway error logs it FAILED in `platform_sms_logs`. Login codes keep their three attempts.
   - **The table:** Jantrik's own, with `institute_id` like `tenant_exits` (no `tenant_id`, no
     RLS). Only `jantrik_platform` has rights: SELECT and INSERT. Nothing updates or deletes a row.
@@ -688,8 +688,8 @@ the trial's `sms_daily_cap`), `/billing`, subscribing, paying and lifting (step 
     up to 5 minutes old. So two owners, or an owner and a platform admin's `platform_set_module`,
     undid each other's switch, and the audit named the wrong person. Each call now switches only its
     own module, so every switch stands (tested).
-  - Default, owner to confirm: **owned by `jantrik_auth`**. It runs for `jantrik_app` in the
-    institute's signed context. `jantrik_platform`'s functions are for the platform login only
+  - Default, confirmed by the owner (owner, 29 Dec 2026): **owned by `jantrik_auth`**. It runs for
+    `jantrik_app` in the institute's signed context. `jantrik_platform`'s functions are for the platform login only
     (schema-safety), and a role of its own would need the roles scripts (Docker, deploy), which
     this step may not touch. `jantrik_auth` already makes the one other change an institute's own
     request makes to its standing (the move to read-only). It gets only what this function needs,
@@ -747,8 +747,8 @@ the trial's `sms_daily_cap`), `/billing`, subscribing, paying and lifting (step 
     names it, or any object that depends on it (a policy, a column DEFAULT, a CHECK, a trigger's
     WHEN), fails the test, as for the billing helper (review of #214, round 2).
 
-    Default, owner to confirm: **the platform row's actor is `SYSTEM`**, with cause
-    `TRIAL_MODULES` and the owner's user id in `details.userId`. No admin took it, and the existing
+    Default, confirmed by the owner (owner, 29 Dec 2026): **the platform row's actor is
+    `SYSTEM`**, with cause `TRIAL_MODULES` and the owner's user id in `details.userId`. No admin took it, and the existing
     CHECK (no admin, no ip, a cause) fits as it is, with no new enum value. The platform's audit
     list shows it as "System" with the cause "Owner's trial switch".
 
@@ -798,8 +798,8 @@ the trial's `sms_daily_cap`), `/billing`, subscribing, paying and lifting (step 
     (`{to, text, purpose}`) sends it once and logs it as `OTP`, since its purpose was fixed. That
     only matters if a deploy overlaps the 09:00 trial job, and only the label is wrong: the usage
     page sums every purpose.
-- **SS-4b.12 An open exit** (review of #214, round 1). Default, owner to confirm: **no switching
-  while the institute has an open exit**. An admin's exit in its notice period leaves the status
+- **SS-4b.12 An open exit** (review of #214, round 1). Default, confirmed by the owner (owner, 29 Dec
+  2026): **no switching while the institute has an open exit**. An admin's exit in its notice period leaves the status
   TRIAL, and the reminders and the lapse already skip such an institute. "Open" is as they test
   it: a `tenant_exits` row not cancelled. `trial_set_module` refuses it (`TRIAL_CLOSED`, so 409
   `TRIAL_MODULES_CLOSED`), and so does the restrictive policy `auth_trial_modules_only`, through
@@ -1201,6 +1201,211 @@ own.
   institute is on a package until the new release sets one); only a plan saved from the previous
   release between `migrate` and the restart fails (its function is dropped). Deployed with 2b, 2b's
   rule (stop first) covers it.
+
+### Part 4 as built: subscribing and the monthly invoices (5a)
+
+**Tier C draft (the owner merges), stacked on 4b (#214). Built 29 Dec 2026.** Step 5 is three
+PRs: **5a** (this one): `/billing`, subscribing, the first invoice by days (SS-13), the monthly job
+on the 1st, and the institutes a void holds off the system run (SS-3.7); **5b** (next): paying by
+bKash, checked by hand (4d): Jantrik's bKash number as a platform setting (never in code), the
+owner's claim, "Payments to check", approve or reject, and `platform_system_lift` once the invoice
+is paid; **5c** (last): the `UNPAID` grace (SS-16, a pending claim adding 3 days) and the invoice
+SMS on the issue day, the due day and 7 days after it. Every rule holds **only for self-serve
+institutes** (`tenants.origin = SELF_SERVE`, SS-15); platform-made ones keep the platform's plan
+and today's billing. No institute is self-serve before step 6, so the tests make their own. No
+payment UI here (5b), no price in code.
+
+- **Database:** three migrations. The CHECKs that held a billing start and an invoice to the 1st
+  of a month, widened; then the functions: `set_plan` (the plan SQL, moved), `billing_offer`,
+  `billing_version`, `billing_subscribe` with its helper, `generate_invoices` with the first
+  invoice, `platform_system_first_invoices`, `platform_system_billing_offer`, the void-held list.
+- **API:** `src/billing`: `GET /billing`, `PUT /billing/subscription`; the read-only exemption;
+  the first invoices in the 09:00 trial job; the monthly job (`platform-billing` queue);
+  `GET /platform/invoices/void-held`; `GET /me/context` gains `selfServe` (the menu).
+- **Web:** `/billing` (bn and en), its menu entry, the "Choose your plan" links, the platform
+  billing page's void-held list, the first invoice's part month on invoices.
+
+**Decisions** (the owner's go-ahead of 29 Dec 2026: the safest default each, as asked):
+
+- **SS-5a.1 The choice.** Default: a package on sale, or "build your own" (CORE always on, plus
+  the modules ticked). Monthly only (SS-19). The call carries `packageId` (null: build your own),
+  `modules` (every module to be on besides CORE), and the two versions of SS-5a.4.
+  - With a package, its modules are always on; another module ticked beside it is billed per
+    student (SS-2c.6). Which models an owner may choose is the platform setting `billing_models`
+    (SS-2c.7, read here for the first time): a package needs `PACKAGES` or `BOTH`; build your own,
+    and a module beside a package, need `MODULES` or `BOTH`.
+  - Refused as a bad choice (400 `BILLING_BAD_CHOICE`): an unknown key, CORE, a duplicate, a
+    package not in the list or off sale (but the institute's own current one), a model the setting
+    does not allow.
+- **SS-5a.2 What subscribing sets.** Default: the plan, through the platform's own plan SQL:
+  `platform_set_plan`'s body moves into an invoker helper `set_plan(…, p_admin, p_actor, p_cause,
+p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it as ADMIN and
+  saves a plan exactly as before (its tests unchanged); the subscription calls it as SYSTEM. There
+  is no second copy of the price logic.
+  - **Prices (SS-12):** the first subscription (from a trial, or from a lapsed trial) copies the
+    list: every module's list price (a missing row is 0), the list minimum, and for a package its
+    names, modules and bands, as "Use the list prices" and "Use the list package" do.
+  - Default, owner to confirm: **an ACTIVE subscriber's later change keeps its own prices** (as
+    copied, or as a platform admin set them): its module prices and minimum stay, its current
+    package stays as copied, and only a package it newly chooses is copied from the list. A later
+    list change never touches a customer (SS-12), and an owner can never undo a price a platform
+    admin set for it.
+  - **The rest of the plan:** `pricing` PER_STUDENT or PACKAGE, cycle MONTHLY, no yearly discount,
+    `due_days` 10 (issue + 10 days to pay), the plan's name (the package's English name, or
+    "Build your own"), `trial_ends_on` unchanged, `billing_starts_on` as in SS-5a.3.
+  - **Modules:** CORE on; every other module on exactly as chosen. A module on without the one it
+    needs is allowed, not billed, and warned about (SS-2b.10).
+  - **Audit, both sides**, as the platform's own actions write them, with actor SYSTEM, cause
+    `BILLING_SUBSCRIBE` and the owner's user id: the plan (`INSTITUTE_PLAN`, before and after), each
+    module switched (`INSTITUTE_MODULE_ON`/`_OFF`), and TRIAL → ACTIVE (`INSTITUTE_ACTIVATE`).
+    The institute's own rows name the owner as the actor, `via: 'system'` with the cause.
+- **SS-5a.3 When, and billing's start.** Default:
+  - **In a self-serve TRIAL** (no open exit): TRIAL → ACTIVE at once, so the lapse and the
+    reminders stop. `billing_starts_on` = `trial_ends_on` + 1: the trial's remaining days stay free.
+    A trial already past its end but not lapsed yet (before the 09:00 run) starts billing today
+    (the later of the two), its first invoice issued at once.
+  - **From a lapsed trial** (an open `TRIAL_LAPSED` exit; read-only, or not moved yet):
+    `billing_starts_on` = today (the institute's own), and the first invoice is issued at once
+    (SS-5a.6). **The status stays as the exit left it:** `ARCHIVED` (read-only, its exit's
+    `previous_status` TRIAL), or TRIAL until the move, which still makes it read-only. Read-only
+    stays until that invoice is paid, which 5b lifts. Default, owner to confirm: **a lapsed trial
+    subscribes once** (409 `BILLING_CLOSED` while its billing start is set and the exit is open):
+    nobody subscribes repeatedly without paying, and the choice is changed after the lift.
+  - **An ACTIVE self-serve subscriber** (SS-14): adding a module takes effect at once and is billed
+    from the next invoice; removing one takes effect at once, with no refund, its data kept;
+    switching between a package and build your own the same. `billing_starts_on` stays.
+    Default, owner to confirm: **refused while the plan is FLAT or YEARLY** (a platform admin's
+    custom deal: only a platform admin changes it).
+  - **Refused** (409 `BILLING_CLOSED`): a platform-made institute, SUSPENDED, DELETED, any open
+    exit but `TRIAL_LAPSED` (an admin's in its notice period, `UNPAID`: 5c), nothing on sale
+    (SS-5a.5). A person who is not an ACTIVE OWNER: 403 `BILLING_NOT_OWNER`.
+- **SS-5a.4 Lost updates.** Default: the call carries two versions the page showed, and either
+  changed refuses it with 409 `BILLING_CHANGED` (the page reloads):
+  - `version`, `billing_version()`: an md5 of the institute's status, its plan row's `updated_at`
+    and the modules on. So a second owner's subscription (it rewrites the plan row), a trial
+    switch on `/plan`, a platform admin's plan save or module switch, or the lapse, all change it.
+  - `offerVersion`, `billing_offer()`'s: an md5 of the offer (the list prices and minimum, the
+    packages on sale with their bands, the billing models). An owner never subscribes at a price
+    the page did not show. A package copied meanwhile out of date is `PLATFORM_STALE`, the same 409.
+- **SS-5a.5 Nothing on sale.** Default: the offer is on sale when the models allow packages and
+  one is on sale, or allow modules and a module's list price or the list minimum is above 0.
+  Otherwise `/billing` says plans are not on sale yet and subscribing is refused
+  (`BILLING_CLOSED`).
+  - Default, owner to confirm: **never issue a ৳0 invoice to a self-serve institute.** The
+    existing generation already skips a total of ৳0 (`free`), and the invoices' CHECK holds a total
+    above 0. A subscriber whose month comes to ৳0 (no active students and no minimum) gets no
+    invoice that month. A lapsed trial whose first invoice would be ৳0 is refused instead (409
+    `BILLING_CLOSED`): nothing would ever lift its read-only.
+- **SS-5a.6 The first invoice, by days (SS-13).** Default:
+  - **Covers** `billing_starts_on` to the end of that month: the invoice's `period_start` is the
+    billing start, `period_end` the month's last day, cycle MONTHLY, one month on each line. Each
+    line (MODULE, PACKAGE, FLAT) is × days ÷ days in the month, and so is the MINIMUM line (the
+    month's minimum less the month's modules, as the monthly run works it out, then by days).
+  - **The students:** the active students counted when it is issued, as the monthly run counts
+    them.
+  - Default, owner to confirm: **each line rounded to the nearest paisa, half up; the total is the
+    sum of the lines.** Worked example: the trial ends on 19 Jan 2027, so billing starts on 20 Jan:
+    12 of 31 days. 7 active students; CORE ৳10, ATTENDANCE ৳5, minimum ৳200. The full month's
+    modules are 7 × ৳15 = ৳105, below the minimum by ৳95. CORE 7 × 1000 × 12 ÷ 31 = 2709.68 →
+    2710 paisa; ATTENDANCE 7 × 500 × 12 ÷ 31 = 1354.84 → 1355; MINIMUM 9500 × 12 ÷ 31 =
+    3677.42 → 3677 paisa. Total ৳77.42 (the minimum by days alone would be ৳77.419…).
+  - **A start on the 1st** has no part month: the monthly run bills that month in full, as today.
+    Checked: the monthly run already counts a mid-month start as `notStarted` for that month
+    (`billing_starts_on > v_period`), so the two never bill the same days; the overlap check holds
+    anyway. A lapsed trial subscribing on the 1st is the one exception: the monthly run skips a
+    read-only institute, so its first invoice is that whole month, from the sweep below.
+  - **The CHECKs:** `tenant_subscriptions_billing_start_month` (a billing start on the 1st) is
+    dropped; `platform_invoices_period` now allows a period that starts mid-month if it ends on its
+    month's last day. `set_plan` refuses a mid-month start for a platform-made institute
+    (`PLATFORM_BAD_DATE`), so nothing changes for them; the platform's plan form still offers only
+    the 1st (and keeps a self-serve subscriber's own start as it is). The platform's invoice list
+    files a first invoice under its month.
+- **SS-5a.7 Who issues it: `platform_system_first_invoices()`.** Default: no parameters, no
+  session; a definer owned by `jantrik_platform`, EXECUTE for `jantrik_platform_app` only, pinned,
+  in `SYSTEM_PLATFORM`; actor SYSTEM, cause `FIRST_INVOICE`. It runs `generate_invoices` with a new
+  last argument, `p_first` (the old six-argument helper is dropped; its two callers are made again
+  with `false`), so there is one billing path and one lock order:
+  - It issues every due first invoice: a self-serve subscriber with a plan whose `billing_starts_on`
+    is not after its own today, ACTIVE with a start that is not the 1st, or with an open
+    `TRIAL_LAPSED` exit (TRIAL or ARCHIVED). Skipped: `platformMade`, `noPlan`, `notStarted`,
+    `trial`, `suspended`, `fullMonth` (the monthly run's), `exists`, `voided`, `free`.
+  - Default, owner to confirm: **it reaches back one month at most** (a billing start in the
+    institute's current or previous month), so a run missed at a month's end is caught the next day
+    and nothing older is ever billed by itself.
+  - **Idempotent:** a live invoice overlapping the part month is `exists` (checked before the lock
+    too, so a subscriber already billed is never locked again), and the live-invoice unique index
+    `(tenant_id, period_start)` refuses a second.
+  - **Voided:** SS-3.3's clause word for word: a void over the part month holds the system off it
+    until an admin bills the institute again.
+  - **Locks** as `generate_invoices` (each candidate's institute row, in the run's order, then a
+    re-read), under READ COMMITTED only. Its run row (`INVOICES_GENERATE`, cause `FIRST_INVOICE`)
+    is written only when it issued something: it runs daily.
+  - **When:** in the 09:00 trial job, after the lapse, the moves and the reminders; a failure counts
+    and the job retries. And after a subscription commits whose billing has started (a lapsed trial,
+    or a trial past its end), the API runs it at once (afterCommit); a failure there is logged and
+    the next 09:00 run catches up.
+- **SS-5a.8 The monthly job (4c).** Default: queue `platform-billing` (`KEPT_QUEUES`: its one job
+  names no institute), scheduler `monthly-invoices`, `0 6 1 * *` Asia/Dhaka, in `src/platform` as
+  the trial job. It runs `platform_system_generate_invoices()` through `PlatformSystemService`; a
+  failure fails the job, retried as `TRIAL_DAILY_JOB_OPTS` (it is idempotent). Its log line has
+  counts only. The admin's button keeps working; both stay idempotent with each other.
+  - Default, owner to confirm: **the system's runs bill self-serve institutes only.** A
+    platform-made institute is skipped as `platformMade` (SYSTEM only), and a platform admin bills
+    it with the button as today (SS-15). Step 3 built the run for every due institute; started on
+    the 1st as it was, it would have billed every existing customer automatically from the first
+    month after this merge. The step 3 tests of the system run now make their institutes
+    self-serve.
+- **SS-5a.9 The institutes a void holds off (SS-3.7).** Default: the platform's billing page lists
+  the institutes named in the latest monthly system run's `details.voidedTenants`, by name, each a
+  link to its page, with the run's date (`platform_void_held()`, `GET /platform/invoices/void-held`).
+  bn and en.
+- **SS-5a.10 Functions and grants.** Default, owner to confirm, as 4b's audit helper:
+  - `billing_subscribe(p_package_id, p_modules, p_version, p_offer_version)`: a definer owned by
+    `jantrik_auth`, EXECUTE for `jantrik_app` only, pinned, READ COMMITTED only. It takes the
+    institute and the person from the signed context only, checks an ACTIVE OWNER, and calls the
+    helper. `jantrik_auth` gets no new right but EXECUTE on the helper.
+  - `billing_apply_subscription(…)` (the same arguments): a definer owned by `jantrik_platform`,
+    EXECUTE for `jantrik_auth` only; the money writes (the plan through `set_plan`, the modules, the
+    status, the billing start) and both audits. **It re-checks everything itself** from the signed
+    context (READ COMMITTED, the ACTIVE OWNER, self-serve, the state, both versions), so it needs
+    no proof that its caller checked. schema-safety: the second exact exception to "only
+    `jantrik_platform_app` runs `jantrik_platform`'s functions", and `billing_subscribe` pinned as
+    its only caller. A package id is its one uuid argument (schema-safety names it).
+  - `set_plan(…)`, `billing_offer()` and `billing_version()`: invokers owned by the migration's
+    role, as `generate_invoices`. `set_plan` and `billing_offer` for `jantrik_platform` only
+    (`set_plan`'s two callers pinned); `billing_version` for `jantrik_platform` and `jantrik_app`
+    (it reads what the app may read of its own institute).
+  - `platform_system_billing_offer()`: the offer for `GET /billing`, read on the platform login
+    (`PlatformSystemService`): no parameters, no session, no write; in `SYSTEM_PLATFORM`.
+  - `jantrik_app` still has no UPDATE on `tenant_modules`, `tenants` or `tenant_subscriptions`
+    (tested). No new role, no Docker or deploy change.
+- **SS-5a.11 The API.** Default: `src/billing`, `@RequireModule('CORE')`, OWNER only.
+  - `GET /billing`: whether self-serve, the state (trial, lapsed, waiting for payment, active,
+    custom, closed), the trial end and billing start, the active students, the modules on, the
+    institute's own plan and prices, the offer (read on the platform login), both versions, the next
+    invoice's date, and the last 12 invoices.
+  - `PUT /billing/subscription {packageId, modules, version, offerVersion}` (zod in shared): 403
+    for staff and `BILLING_NOT_OWNER`; 409 `BILLING_CHANGED`, `BILLING_CLOSED`; 400 for a bad
+    choice. After a commit that switched a module, the modules cache drops
+    (`invalidateModulesAfterCommit`); after one whose billing has started, the first invoices run.
+  - **Read-only:** the request transaction's check lets a read-only owner through on a route marked
+    `@AllowedWhenTrialLapsed()`, and only while the open exit is `TRIAL_LAPSED`
+    (`auth_my_institute_exit`, read only in that case). Only `PUT /billing/subscription` has it.
+    Every other write, staff, an `UNPAID` or an admin's exit still get 403 `INSTITUTE_READ_ONLY`.
+  - The trial reminder SMS's link is `/billing` now.
+- **SS-5a.12 The web.** Default: `/billing`, OWNER of a self-serve institute only (its menu entry
+  too: `GET /me/context` gains `selfServe`). The packages on sale with their band prices, "build
+  your own" with each module's switch and price per student (CORE on and locked), the live total
+  ("N active students × ৳… = ৳… a month", the minimum line when it applies; a shared function that
+  bills as the monthly run does), pre-filled with the modules on now; "Subscribe" or "Save changes"
+  with a confirm that says when billing starts and that removing a module gives no refund; then the
+  plan, the next invoice's date and the invoices. No payment UI (5b). The banner's and `/plan`'s
+  "Choose your plan" open `/billing`. The form loads only on `/billing`, lazily.
+- **SS-5a.13 Deploy.** Default: `migrate` does not need the API stopped. The previous release
+  calls `platform_set_plan` and `platform_generate_invoices` with the same arguments (made again
+  in the same migration, after the helper's new signature), saves and bills as before, and never
+  calls the new functions or the system run. The widened CHECKs only allow more. No deploy.md
+  paragraph.
 
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 
