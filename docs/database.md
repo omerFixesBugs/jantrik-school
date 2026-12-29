@@ -426,7 +426,11 @@ references such as `sections.shift_id`. A row can only point at rows of its own 
   in `schema-safety.test.ts` with its parameters ([platform.md](platform.md) → Database access).
   An invoker helper the platform functions share (`generate_invoices`, `package_snapshot`,
   `module_needs()`) is owned by the migration's role, pins `search_path`, and only
-  `jantrik_platform` may run it; its name does not start with `platform_`.
+  `jantrik_platform` may run it; its name does not start with `platform_`. The one exception to
+  "`jantrik_platform_app` only" is `trial_module_platform_audit` (self-serve step 4b): EXECUTE for
+  `jantrik_auth` alone, so the trial switch (`trial_set_module`, its only caller, pinned) writes
+  the platform's audit row without any right on `platform_audit_logs`. `schema-safety.test.ts`
+  names it by its exact signature.
 - **Ingest functions** (owned by `jantrik_ingest`): EXECUTE for `jantrik_ingest_app` only, the
   same way. Their helpers (`ingest_uuid7`, `ingest_find_device`, `ingest_find_device_at`) are owned
   by `jantrik_ingest` too, pinned, and nobody else may run them. `schema-safety.test.ts` checks by
