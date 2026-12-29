@@ -3254,4 +3254,91 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       totalPaisa: amount,
     });
   }, 60_000);
+
+  // The review of #215, round 3 (N-a): the button billed a voided first part month again only
+  // when the month's run asked for one month and the billing start was still the row's start. A
+  // yearly plan's run asks for a year (from the 1st), and a billing start an admin moved within
+  // that month no longer matched the row: both were `notStarted`, never billed again. Now the
+  // ledger's row of that month is billed again as a month, by its own days, at its baseline.
+  it('a voided first part month of a yearly plan, or of one whose billing start an admin moved within that month: held by the month’s run, billed again by the button by the row’s days, as a month, once (the review of #215, round 3, N-a)', async () => {
+    const yearly = await school({ status: 'ACTIVE', students: S });
+    const moved = await school({ status: 'ACTIVE', students: S });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const previous = plus(monthStart(today), -1);
+      const month = monthStart(previous);
+      const startsOn = plus(month, 15); // the 16th
+      for (const [t, cycle] of [
+        [yearly, 'YEARLY'],
+        [moved, 'MONTHLY'],
+      ] as const) {
+        await selfServeIn(tx, t.id);
+        await planIn(tx, t.id, {
+          prices: { CORE: 1000 },
+          cycle,
+          discount: 10,
+          billingStartsOn: startsOn,
+        });
+      }
+      const first = await firstInvoicesIn(tx);
+      for (const t of [yearly, moved]) {
+        const [issued] = await invoicesIn(tx, t.id);
+        await asPlatform(tx);
+        await tx.$executeRaw`SELECT platform_void_invoice(${issued!.id}::uuid, 'wrong start', NULL)`;
+      }
+      // An admin moves moved's billing start within that month, to the 20th.
+      await planIn(tx, moved.id, { prices: { CORE: 1000 }, billingStartsOn: plus(month, 19) });
+      const monthRun = await runFor(tx, month);
+      // The button last (it locks every institute with a plan, till the rollback: SF4).
+      const button = async () => {
+        await asPlatform(tx);
+        const [row] = await tx.$queryRaw<{ v: Run }[]>`
+          SELECT platform_generate_invoices(${month}::date, NULL, '127.0.0.1') AS v`;
+        return row!.v;
+      };
+      const byButton = await button();
+      const again = await button();
+      return {
+        previous,
+        startsOn,
+        first,
+        monthRun,
+        byButton,
+        again,
+        yearly: await invoicesIn(tx, yearly.id),
+        moved: await invoicesIn(tx, moved.id),
+      };
+    });
+    const n = daysOf(seen.previous);
+    const amount = byDaysOf(S * 1000, n - 15, n);
+    expect(seen.first.created).toBeGreaterThanOrEqual(2);
+    expect(seen.monthRun.skipped['voided']).toBeGreaterThanOrEqual(2);
+    expect(seen.byButton.created).toBeGreaterThanOrEqual(2);
+    expect(seen.again.skipped['exists']).toBeGreaterThanOrEqual(2);
+    // The voided invoice and its reissue: the row's days (from the 16th), a month, no discount.
+    for (const name of ['yearly', 'moved'] as const) {
+      expect(
+        seen[name]
+          .map((i) => [
+            i.status,
+            i.cycle,
+            i.period_start,
+            i.period_end,
+            i.total_paisa,
+            i.lines.map((l) => [l.kind, l.module_key, l.active_students, l.months, l.amount_paisa]),
+          ])
+          .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+        name,
+      ).toEqual(
+        ['ISSUED', 'VOID'].map((status) => [
+          status,
+          'MONTHLY',
+          seen.startsOn,
+          monthEnd(seen.previous),
+          amount,
+          [['MODULE', 'CORE', S, 1, amount]],
+        ]),
+      );
+    }
+  }, 60_000);
 });
