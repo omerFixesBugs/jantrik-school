@@ -1183,6 +1183,32 @@ describe('schema safety net', () => {
     ]);
   });
 
+  // The review of #215, round 1 (SS-5a.14): what is billed since the last run is written by the
+  // definers alone: billing_apply_subscription (owned by jantrik_platform) sets it, and
+  // generate_invoices (run by jantrik_platform's definers) clears it. No other role may UPDATE
+  // these columns, so neither an institute's request (jantrik_app has no UPDATE on either table)
+  // nor another definer's owner (jantrik_auth's 4b grant is three other columns) can clear a
+  // flag or a held package. jantrik_app may still INSERT a tenant_modules row, the provisioning's,
+  // only while its institute has none (`provisioning_only`): a flag set there bills more, never
+  // less.
+  it('only jantrik_platform may update what is billed since the last run', async () => {
+    const rows = await app.$queryRaw<{ col: string; updaters: string[] }[]>`
+      SELECT c.tbl || '.' || c.col AS col,
+             ARRAY(SELECT r.rolname::text FROM pg_roles r
+                   WHERE r.rolname LIKE 'jantrik%'
+                     AND r.oid <> (SELECT k.relowner FROM pg_class k
+                                   WHERE k.oid = c.tbl::regclass)
+                     AND has_column_privilege(r.oid, c.tbl, c.col, 'UPDATE')
+                   ORDER BY 1) AS updaters
+      FROM (VALUES ('tenant_modules', 'bill_next_run'),
+                   ('tenant_subscriptions', 'bill_next_packages')) AS c (tbl, col)
+      ORDER BY 1`;
+    expect(rows).toEqual([
+      { col: 'tenant_modules.bill_next_run', updaters: ['jantrik_platform'] },
+      { col: 'tenant_subscriptions.bill_next_packages', updaters: ['jantrik_platform'] },
+    ]);
+  });
+
   // The same review: any function jantrik_auth owns may run that helper, so its callers are pinned
   // as the billing helper's are (by the body's text, or any object's recorded dependency). A second
   // caller fails until it is added here, in a reviewed migration.

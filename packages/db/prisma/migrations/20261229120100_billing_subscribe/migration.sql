@@ -23,6 +23,8 @@
 --   * platform_void_held() (SS-5a.9, SS-3.7): the institutes the latest monthly run held off.
 --   * platform_list_invoices: its month filter finds a first invoice (which starts mid-month)
 --     under its month.
+--   * Billed since the last run (SS-5a.14, the review of #215, round 1): two columns the owner's
+--     choice sets and the run that writes the institute's invoice clears, below.
 -- Every definer pins search_path with pg_temp last, names its tables with `public.`, and is
 -- granted before OWNER TO (docs/database.md → definer rules).
 --
@@ -51,6 +53,26 @@
 -- invoice's period_start and cycle; the audit rows' periodStart (v_start) and a first invoice's
 -- periodEnd and days; and the run's row written for the first invoices only when one was issued.
 -- So the admin's button and the monthly run (for a self-serve institute) bill exactly as before.
+-- Since the review of #215 (round 1), generate_invoices also works out each setting the owner had
+-- since the last run (SS-5a.14) and bills the dearest, so those diffs show that loop too.
+
+-- ─────────────────────────── Billed since the last run (SS-5a.14) ───────────────────────────
+-- A run bills the highest setting in force since the last run, so an owner cannot switch a module
+-- or a dearer package off just before a run and on again just after it (the review of #215, round
+-- 1). Written only by the definers (billing_apply_subscription sets them, generate_invoices clears
+-- them): jantrik_app has no UPDATE on either table (tested), jantrik_auth only its three module
+-- columns (4b), and jantrik_platform's table grants (20261022000000) cover the new columns.
+--   * tenant_modules.bill_next_run: switched on by the owner since the last run. The next run bills
+--     the module (and counts it as on for module_needs) even if it is off again by then.
+--   * tenant_subscriptions.bill_next_packages: each package the owner chose since the last run, as
+--     copied (id, names, modules, bands), in the order chosen; the next run bills the dearest of
+--     them and the plan as it stands. A JSON array (CHECK); '[]': none.
+ALTER TABLE "tenant_modules" ADD COLUMN "bill_next_run" BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE "tenant_subscriptions"
+  ADD COLUMN "bill_next_packages" JSONB NOT NULL DEFAULT '[]',
+  ADD CONSTRAINT tenant_subscriptions_bill_next_packages
+    CHECK (jsonb_typeof(bill_next_packages) = 'array');
 
 -- ─────────────────────────── The plan SQL (SS-5a.2) ───────────────────────────
 -- An institute's plan: its name, pricing (every module's price and the minimum, a flat price, or a
@@ -131,8 +153,10 @@ BEGIN
                      WHERE t.id = p_tenant_id AND t.origin = 'SELF_SERVE') THEN
     RAISE EXCEPTION 'PLATFORM_BAD_BILLING_START';
   END IF;
+  -- The plan as audited: not the billing's own bookkeeping (SS-5a.14), which no plan save sets.
   SELECT to_jsonb(s) - 'id' - 'tenant_id' - 'created_at' - 'updated_at' - 'student_limit'
-         - 'sms_daily_cap' - 'core_paisa' - 'attendance_paisa' - 'fees_paisa' - 'exams_paisa',
+         - 'sms_daily_cap' - 'core_paisa' - 'attendance_paisa' - 'fees_paisa' - 'exams_paisa'
+         - 'bill_next_packages',
          s.package_id, s.package_id, s.package_name_bn, s.package_name_en, s.package_modules
   INTO v_old, v_current, v_pkg_id, v_pkg_name_bn, v_pkg_name_en, v_pkg_modules
   FROM public.tenant_subscriptions s WHERE s.tenant_id = p_tenant_id
@@ -195,7 +219,8 @@ BEGIN
     FROM public.platform_package_bands b WHERE b.package_id = p_package_id;
   END IF;
   SELECT (to_jsonb(s) - 'id' - 'tenant_id' - 'created_at' - 'updated_at' - 'student_limit'
-          - 'sms_daily_cap' - 'core_paisa' - 'attendance_paisa' - 'fees_paisa' - 'exams_paisa')
+          - 'sms_daily_cap' - 'core_paisa' - 'attendance_paisa' - 'fees_paisa' - 'exams_paisa'
+          - 'bill_next_packages')
          || jsonb_build_object('module_prices',
                                (SELECT jsonb_object_agg(p.module_key, p.unit_paisa)
                                 FROM public.tenant_module_prices p
@@ -306,6 +331,18 @@ DECLARE
   v_skipped jsonb := '{}'::jsonb;
   -- The institutes a SYSTEM run skipped as `voided` (SS-3.3), in the run's order.
   v_voided jsonb := '[]'::jsonb;
+  -- The settings since the last run (SS-5a.14): each worked out in full; the dearest is billed.
+  v_set record;
+  v_pricing public.plan_pricing;
+  v_bands jsonb;
+  v_pkg_name_bn text;
+  v_pkg_name_en text;
+  v_pkg_modules public.module_key[];
+  v_set_lines jsonb;
+  v_set_subtotal bigint;
+  v_set_discount bigint;
+  -- The held package billed (a copy from bill_next_packages), or NULL: the plan as it stands.
+  v_held jsonb;
 BEGIN
   -- The actor fits (SS-3.2): ADMIN for an admin, with no cause; SYSTEM for no admin and no ip,
   -- with a cause. Checked before anything is read or written.
@@ -390,7 +427,7 @@ BEGIN
       PERFORM 1 FROM public.tenants t WHERE t.id = r.id FOR NO KEY UPDATE;
       SELECT t.id, t.status, t.timezone, s.plan_name, s.pricing, s.minimum_paisa, s.flat_paisa,
              s.cycle, s.yearly_discount_percent, s.due_days, s.billing_starts_on,
-             s.package_name_bn, s.package_name_en, s.package_modules,
+             s.package_name_bn, s.package_name_en, s.package_modules, s.bill_next_packages,
              t.origin, (now() AT TIME ZONE t.timezone)::date AS today,
              p_first AND EXISTS (SELECT 1 FROM public.tenant_exits e
                                  WHERE e.institute_id = t.id AND e.cancelled_at IS NULL
@@ -457,105 +494,159 @@ BEGIN
     IF v_reason IS NULL THEN
       SELECT count(*) INTO v_active FROM public.students st
       WHERE st.tenant_id = c.id AND st.status = 'ACTIVE' AND st.deleted_at IS NULL;
-      IF c.pricing = 'FLAT' THEN
-        v_lines := jsonb_build_array(
-          jsonb_build_object('kind', 'FLAT', 'active', NULL, 'unit', c.flat_paisa, 'sort', 0));
-      ELSIF c.pricing = 'PACKAGE' THEN
-        -- The band of the active students counted now (as the MODULE lines'): the first whose
-        -- upper count reaches them, else the open band (NULL, the last).
-        SELECT b.up_to_students, b.price_paisa INTO v_band_to, v_band_price
-        FROM public.tenant_package_bands b
-        WHERE b.tenant_id = c.id AND (b.up_to_students IS NULL OR b.up_to_students >= v_active)
-        ORDER BY b.up_to_students NULLS LAST
-        LIMIT 1;
-        IF NOT FOUND THEN
-          v_reason := 'noPackage'; -- not possible through the plan's functions
-          v_lines := '[]'::jsonb;
-        ELSE
+      -- The settings to bill by (SS-5a.14): the plan as it stands (0), then each package the owner
+      -- chose since the last run, in the order chosen (bill_next_packages). Each is worked out in
+      -- full, with the same students, the institute's own prices and minimum, and by days for a
+      -- first invoice; the dearest total is billed, the plan on a tie. In every one, a module
+      -- counts as on while it is on or was switched on by the owner since the last run
+      -- (bill_next_run), for its own line and for module_needs alike. Without either (a
+      -- platform-made institute always), the plan alone, as before.
+      v_total := NULL;
+      v_held := NULL;
+      FOR v_set IN
+        SELECT 0::bigint AS n, NULL::jsonb AS pkg
+        UNION ALL
+        SELECT h.n, h.pkg
+        FROM jsonb_array_elements(coalesce(c.bill_next_packages, '[]'::jsonb))
+               WITH ORDINALITY AS h (pkg, n)
+        ORDER BY 1
+      LOOP
+        v_pricing := CASE WHEN v_set.pkg IS NULL THEN c.pricing ELSE 'PACKAGE' END;
+        IF v_pricing = 'FLAT' THEN
+          v_set_lines := jsonb_build_array(
+            jsonb_build_object('kind', 'FLAT', 'active', NULL, 'unit', c.flat_paisa, 'sort', 0));
+        ELSIF v_pricing = 'PACKAGE' THEN
+          -- The institute's copy (its bands are tenant_package_bands), or a held copy (its own).
+          IF v_set.pkg IS NULL THEN
+            SELECT coalesce(jsonb_agg(jsonb_build_object('up_to_students', b.up_to_students,
+                                                         'price_paisa', b.price_paisa)),
+                            '[]'::jsonb)
+            INTO v_bands
+            FROM public.tenant_package_bands b WHERE b.tenant_id = c.id;
+            v_pkg_name_bn := c.package_name_bn;
+            v_pkg_name_en := c.package_name_en;
+            v_pkg_modules := c.package_modules;
+          ELSE
+            v_bands := coalesce(v_set.pkg -> 'bands', '[]'::jsonb);
+            v_pkg_name_bn := v_set.pkg ->> 'nameBn';
+            v_pkg_name_en := v_set.pkg ->> 'nameEn';
+            v_pkg_modules := ARRAY(SELECT jsonb_array_elements_text(v_set.pkg -> 'modules'))
+                               ::public.module_key[];
+          END IF;
+          -- The band of the active students counted now (as the MODULE lines'): the first whose
+          -- upper count reaches them, else the open band (NULL, the last).
+          SELECT b.up_to_students, b.price_paisa INTO v_band_to, v_band_price
+          FROM jsonb_to_recordset(v_bands) AS b (up_to_students int, price_paisa int)
+          WHERE b.up_to_students IS NULL OR b.up_to_students >= v_active
+          ORDER BY b.up_to_students NULLS LAST
+          LIMIT 1;
+          IF NOT FOUND THEN
+            -- Not possible through the plan's functions. The plan: nothing to bill it by; a held
+            -- copy: no setting to bill by.
+            IF v_set.pkg IS NULL THEN
+              v_reason := 'noPackage';
+              EXIT;
+            END IF;
+            CONTINUE;
+          END IF;
           -- Its lowest count: the band below's upper count + 1, or 0 for the first band.
           SELECT coalesce(max(b.up_to_students) + 1, 0) INTO v_band_from
-          FROM public.tenant_package_bands b
-          WHERE b.tenant_id = c.id AND b.up_to_students < coalesce(v_band_to, 2147483647);
+          FROM jsonb_to_recordset(v_bands) AS b (up_to_students int, price_paisa int)
+          WHERE b.up_to_students < coalesce(v_band_to, 2147483647);
           -- One PACKAGE line, the band's price a month (৳0 is written too: it names the plan).
           -- `active` stays NULL (the amount is the price, not per student); `students` is the
           -- count that picked the band. Sort 0: CORE, always included, is never a line beside it.
-          v_lines := jsonb_build_array(jsonb_build_object(
+          v_set_lines := jsonb_build_array(jsonb_build_object(
             'kind', 'PACKAGE', 'active', NULL, 'students', v_active, 'unit', v_band_price,
-            'sort', 0, 'nameBn', c.package_name_bn, 'nameEn', c.package_name_en,
+            'sort', 0, 'nameBn', v_pkg_name_bn, 'nameEn', v_pkg_name_en,
             'from', v_band_from, 'to', v_band_to));
           -- The modules on outside the package, per student as in 2b (CORE never: it is always
           -- included). A module whose required module is off is not billed (SS-2b.10); a
           -- required module inside the package counts as on only if it is on in tenant_modules.
-          SELECT v_lines || coalesce(jsonb_agg(jsonb_build_object(
-                                       'kind', 'MODULE', 'module', p.module_key,
-                                       'active', v_active, 'unit', p.unit_paisa,
-                                       'sort', array_position(enum_range(NULL::public.module_key),
-                                                              p.module_key) - 1)
-                                     ORDER BY p.module_key), '[]'::jsonb)
-          INTO v_lines
+          SELECT v_set_lines || coalesce(jsonb_agg(jsonb_build_object(
+                                           'kind', 'MODULE', 'module', p.module_key,
+                                           'active', v_active, 'unit', p.unit_paisa,
+                                           'sort', array_position(
+                                                     enum_range(NULL::public.module_key),
+                                                     p.module_key) - 1)
+                                         ORDER BY p.module_key), '[]'::jsonb)
+          INTO v_set_lines
           FROM public.tenant_module_prices p
           WHERE p.tenant_id = c.id AND p.unit_paisa > 0 AND p.module_key <> 'CORE'
-            AND p.module_key <> ALL (c.package_modules)
+            AND p.module_key <> ALL (v_pkg_modules)
             AND EXISTS (SELECT 1 FROM public.tenant_modules tm
-                        WHERE tm.tenant_id = c.id AND tm.module_key = p.module_key AND tm.enabled)
+                        WHERE tm.tenant_id = c.id AND tm.module_key = p.module_key
+                          AND (tm.enabled OR tm.bill_next_run))
             AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
                             WHERE n.module_key = p.module_key
                               AND NOT EXISTS (SELECT 1 FROM public.tenant_modules tm
                                               WHERE tm.tenant_id = c.id
-                                                AND tm.module_key = n.needs AND tm.enabled));
+                                                AND tm.module_key = n.needs
+                                                AND (tm.enabled OR tm.bill_next_run)));
+        ELSE
+          -- CORE always; the other modules while on (or on since the last run). A price of 0 (or
+          -- no row) is free: no line. A module whose required module is off does nothing and is
+          -- not billed (the owner, 28 Dec 2026, SS-2b.10), so the minimum below is compared
+          -- without it. In module_key's order (CORE first, then PLATFORM_MODULES'), sorted by the
+          -- key's place.
+          SELECT coalesce(jsonb_agg(jsonb_build_object(
+                            'kind', 'MODULE', 'module', p.module_key, 'active', v_active,
+                            'unit', p.unit_paisa,
+                            'sort', array_position(enum_range(NULL::public.module_key),
+                                                   p.module_key) - 1)
+                          ORDER BY p.module_key), '[]'::jsonb)
+          INTO v_set_lines
+          FROM public.tenant_module_prices p
+          WHERE p.tenant_id = c.id AND p.unit_paisa > 0
+            AND (p.module_key = 'CORE'
+                 OR EXISTS (SELECT 1 FROM public.tenant_modules tm
+                            WHERE tm.tenant_id = c.id AND tm.module_key = p.module_key
+                              AND (tm.enabled OR tm.bill_next_run)))
+            AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
+                            WHERE n.module_key = p.module_key
+                              AND NOT EXISTS (SELECT 1 FROM public.tenant_modules tm
+                                              WHERE tm.tenant_id = c.id
+                                                AND tm.module_key = n.needs
+                                                AND (tm.enabled OR tm.bill_next_run)));
+          -- Below the monthly minimum, a MINIMUM line adds the difference (for each month).
+          SELECT coalesce(sum((l->>'unit')::bigint * (l->>'active')::bigint), 0)
+          INTO v_month_paisa FROM jsonb_array_elements(v_set_lines) l;
+          IF v_month_paisa < c.minimum_paisa THEN
+            v_set_lines := v_set_lines || jsonb_build_array(jsonb_build_object(
+              'kind', 'MINIMUM', 'active', NULL, 'unit', c.minimum_paisa - v_month_paisa,
+              'sort', 900));
+          END IF;
         END IF;
-      ELSE
-        -- CORE always; the other modules while enabled. A price of 0 (or no row) is free: no line.
-        -- A module whose required module is off does nothing and is not billed (the owner, 28 Dec
-        -- 2026, SS-2b.10), so the minimum below is compared without it.
-        -- In module_key's order (CORE first, then PLATFORM_MODULES'), sorted by the key's place.
-        SELECT coalesce(jsonb_agg(jsonb_build_object(
-                          'kind', 'MODULE', 'module', p.module_key, 'active', v_active,
-                          'unit', p.unit_paisa,
-                          'sort', array_position(enum_range(NULL::public.module_key), p.module_key) - 1)
-                        ORDER BY p.module_key), '[]'::jsonb)
-        INTO v_lines
-        FROM public.tenant_module_prices p
-        WHERE p.tenant_id = c.id AND p.unit_paisa > 0
-          AND (p.module_key = 'CORE'
-               OR EXISTS (SELECT 1 FROM public.tenant_modules tm
-                          WHERE tm.tenant_id = c.id AND tm.module_key = p.module_key
-                            AND tm.enabled))
-          AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
-                          WHERE n.module_key = p.module_key
-                            AND NOT EXISTS (SELECT 1 FROM public.tenant_modules tm
-                                            WHERE tm.tenant_id = c.id AND tm.module_key = n.needs
-                                              AND tm.enabled));
-        -- Below the monthly minimum, a MINIMUM line adds the difference (for each month).
-        SELECT coalesce(sum((l->>'unit')::bigint * (l->>'active')::bigint), 0)
-        INTO v_month_paisa FROM jsonb_array_elements(v_lines) l;
-        IF v_month_paisa < c.minimum_paisa THEN
-          v_lines := v_lines || jsonb_build_array(jsonb_build_object(
-            'kind', 'MINIMUM', 'active', NULL, 'unit', c.minimum_paisa - v_month_paisa,
-            'sort', 900));
+        -- A first invoice (SS-5a.6): each line × its days ÷ the month's days, rounded to the
+        -- paisa, half up (round() of a positive numeric), the MINIMUM line too; the total is their
+        -- sum.
+        IF p_first THEN
+          v_days := v_end - v_start + 1;
+          v_month_days := extract(day FROM v_end)::int;
+          SELECT coalesce(jsonb_agg(l.v || jsonb_build_object(
+                            'amount', round((l.v->>'unit')::numeric
+                                            * coalesce((l.v->>'active')::numeric, 1)
+                                            * v_days / v_month_days)::bigint)
+                          ORDER BY l.n), '[]'::jsonb)
+          INTO v_set_lines FROM jsonb_array_elements(v_set_lines) WITH ORDINALITY AS l (v, n);
         END IF;
-      END IF;
-      -- A first invoice (SS-5a.6): each line × its days ÷ the month's days, rounded to the paisa,
-      -- half up (round() of a positive numeric), the MINIMUM line too; the total is their sum.
-      IF p_first AND v_reason IS NULL THEN
-        v_days := v_end - v_start + 1;
-        v_month_days := extract(day FROM v_end)::int;
-        SELECT coalesce(jsonb_agg(l.v || jsonb_build_object(
-                          'amount', round((l.v->>'unit')::numeric
-                                          * coalesce((l.v->>'active')::numeric, 1)
-                                          * v_days / v_month_days)::bigint)
-                        ORDER BY l.n), '[]'::jsonb)
-        INTO v_lines FROM jsonb_array_elements(v_lines) WITH ORDINALITY AS l (v, n);
-      END IF;
-      -- A line's amount: its own (a first invoice's), else unit × students × months.
-      SELECT coalesce(sum(coalesce((l->>'amount')::bigint,
-                                   (l->>'unit')::bigint * coalesce((l->>'active')::bigint, 1)
-                                     * v_months)), 0)
-      INTO v_subtotal FROM jsonb_array_elements(v_lines) l;
-      v_discount := CASE WHEN v_months = 12
-                         THEN round(v_subtotal * c.yearly_discount_percent / 100.0)::bigint
-                         ELSE 0 END;
-      v_total := v_subtotal - v_discount;
+        -- A line's amount: its own (a first invoice's), else unit × students × months.
+        SELECT coalesce(sum(coalesce((l->>'amount')::bigint,
+                                     (l->>'unit')::bigint * coalesce((l->>'active')::bigint, 1)
+                                       * v_months)), 0)
+        INTO v_set_subtotal FROM jsonb_array_elements(v_set_lines) l;
+        v_set_discount := CASE WHEN v_months = 12
+                               THEN round(v_set_subtotal * c.yearly_discount_percent / 100.0)::bigint
+                               ELSE 0 END;
+        -- The dearest so far (the plan, first, wins a tie).
+        IF v_total IS NULL OR v_set_subtotal - v_set_discount > v_total THEN
+          v_lines := v_set_lines;
+          v_subtotal := v_set_subtotal;
+          v_discount := v_set_discount;
+          v_total := v_set_subtotal - v_set_discount;
+          v_held := v_set.pkg;
+        END IF;
+      END LOOP;
       IF v_reason IS NOT NULL THEN
         NULL; -- noPackage (2c): nothing to bill it by
       ELSIF v_total <= 0 THEN
@@ -615,6 +706,10 @@ BEGIN
               || CASE WHEN p_first
                       THEN jsonb_build_object('periodEnd', v_end, 'days', v_days,
                                               'monthDays', v_month_days)
+                      ELSE '{}'::jsonb END
+              -- A package held since the last run billed instead of the plan (SS-5a.14).
+              || CASE WHEN v_held IS NOT NULL
+                      THEN jsonb_build_object('heldPackageId', v_held ->> 'id')
                       ELSE '{}'::jsonb END,
             p_ip);
     INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, entity, entity_id, action,
@@ -626,6 +721,15 @@ BEGIN
                       ELSE '{}'::jsonb END
               || CASE WHEN p_actor = 'SYSTEM' THEN jsonb_build_object('via', 'system')
                       ELSE jsonb_build_object('via', 'platform', 'platformAdminId', v_admin) END);
+    -- Everything since the last run is billed now (SS-5a.14): the held packages and the modules'
+    -- flags are cleared, for this institute only and only now that its invoice is written (one
+    -- skipped keeps them for the next run). Under the institute's lock, taken above, which every
+    -- choice takes first; in a choice's order (the plan row, then the modules). updated_at stays:
+    -- it marks a real switch (module_off_since, P2-1.7).
+    UPDATE public.tenant_subscriptions SET bill_next_packages = '[]'::jsonb
+    WHERE tenant_id = c.id AND bill_next_packages <> '[]'::jsonb;
+    UPDATE public.tenant_modules SET bill_next_run = false
+    WHERE tenant_id = c.id AND bill_next_run;
     v_created := v_created + 1;
   END LOOP;
   -- The run's row; the first invoices' (daily) only when they issued one.
@@ -832,6 +936,9 @@ DECLARE
   v_want boolean;
   v_was boolean;
   v_changed int := 0;
+  -- The packages held for the next run (SS-5a.14), and the copy this choice adds.
+  v_holds jsonb;
+  v_copy jsonb;
 BEGIN
   IF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'BILLING_READ_COMMITTED: a plan is chosen under READ COMMITTED only';
@@ -858,6 +965,7 @@ BEGIN
   SELECT t.origin, t.status, t.timezone, s.plan_name, s.pricing, s.cycle, s.minimum_paisa,
          s.flat_paisa, s.yearly_discount_percent, s.due_days, s.trial_ends_on,
          s.billing_starts_on, s.package_id, s.package_name_en, s.package_modules,
+         s.bill_next_packages,
          EXISTS (SELECT 1 FROM public.tenant_exits e
                  WHERE e.institute_id = t.id AND e.cancelled_at IS NULL
                    AND e.kind = 'TRIAL_LAPSED') AS lapsed,
@@ -943,7 +1051,38 @@ BEGIN
     v_package, v_seen, 'MONTHLY', CASE WHEN v_first THEN 0 ELSE c.yearly_discount_percent END,
     CASE WHEN v_first THEN 10 ELSE c.due_days END, c.trial_ends_on, v_start,
     NULL, NULL, 'SYSTEM', 'BILLING_SUBSCRIBE', v_user);
-  -- The modules: CORE (never switched here), the package's, and the ones chosen.
+  -- Billed since the last run (SS-5a.14): a package newly chosen is held, as copied, until the
+  -- next run that writes the institute's invoice (it bills the dearest of the plan and the held
+  -- ones, then clears them), so a dearer package chosen after a run and left before the next is
+  -- billed. The current package kept as it is adds nothing: chosen since the last run, it is held
+  -- already; in force at it, that run billed it. A lapsed trial's choice replaces its earlier
+  -- ones (read-only: none of them was ever in force).
+  v_holds := CASE WHEN c.lapsed THEN '[]'::jsonb
+                  ELSE coalesce(c.bill_next_packages, '[]'::jsonb) END;
+  IF v_package IS NOT NULL AND NOT v_keep THEN
+    SELECT jsonb_build_object(
+             'id', s.package_id, 'nameBn', s.package_name_bn, 'nameEn', s.package_name_en,
+             'modules', to_jsonb(s.package_modules),
+             'bands', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                                         'up_to_students', b.up_to_students,
+                                         'price_paisa', b.price_paisa)
+                                       ORDER BY b.up_to_students NULLS LAST), '[]'::jsonb)
+                       FROM public.tenant_package_bands b WHERE b.tenant_id = v_tenant))
+    INTO v_copy
+    FROM public.tenant_subscriptions s WHERE s.tenant_id = v_tenant;
+    IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_holds) h WHERE h.value = v_copy) THEN
+      v_holds := v_holds || jsonb_build_array(v_copy);
+    END IF;
+  END IF;
+  UPDATE public.tenant_subscriptions SET bill_next_packages = v_holds
+  WHERE tenant_id = v_tenant AND bill_next_packages IS DISTINCT FROM v_holds;
+  IF c.lapsed THEN
+    UPDATE public.tenant_modules SET bill_next_run = false
+    WHERE tenant_id = v_tenant AND bill_next_run;
+  END IF;
+  -- The modules: CORE (never switched here), the package's, and the ones chosen. A module
+  -- switched on is flagged for the next run (SS-5a.14): billed then even if it is off again; one
+  -- switched off keeps its flag (on since the last run, it is billed at the next).
   v_on := ARRAY(SELECT DISTINCT k FROM unnest(v_pkg_modules || p_modules::public.module_key[]) AS k);
   FOR v_key IN SELECT k.key FROM unnest(enum_range(NULL::public.module_key)) AS k (key)
                WHERE k.key <> 'CORE' ORDER BY k.key
@@ -959,7 +1098,8 @@ BEGIN
     END IF;
     CONTINUE WHEN v_was = v_want;
     UPDATE public.tenant_modules
-    SET enabled = v_want, enabled_at = CASE WHEN v_want THEN now() END, updated_at = now()
+    SET enabled = v_want, enabled_at = CASE WHEN v_want THEN now() END, updated_at = now(),
+        bill_next_run = bill_next_run OR v_want
     WHERE tenant_id = v_tenant AND module_key = v_key;
     INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, entity, entity_id, action,
                                    old_values, new_values)

@@ -1202,13 +1202,17 @@ model Tenant {
 }
 
 model TenantModule {
-  id        String    @id @default(uuid(7)) @db.Uuid
-  tenantId  String    @map("tenant_id") @db.Uuid
-  moduleKey ModuleKey @map("module_key")
-  enabled   Boolean   @default(true)
-  enabledAt DateTime? @map("enabled_at") @db.Timestamptz(3)
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  moduleKey   ModuleKey @map("module_key")
+  enabled     Boolean   @default(true)
+  enabledAt   DateTime? @map("enabled_at") @db.Timestamptz(3)
+  /// Switched on by a self-serve owner since the last invoice run: the next run bills it even if
+  /// it is off again by then, and clears this (self-serve step 5a, SS-5a.14). Only the billing's
+  /// definer functions write it.
+  billNextRun Boolean   @default(false) @map("bill_next_run")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
@@ -3331,6 +3335,11 @@ model TenantSubscription {
   packageNameBn         String?      @map("package_name_bn")
   packageNameEn         String?      @map("package_name_en")
   packageModules        ModuleKey[]  @default([]) @map("package_modules")
+  /// Each package a self-serve owner chose since the last invoice run, as copied (id, names,
+  /// modules, bands), in the order chosen: the next run bills the dearest of them and the plan,
+  /// then clears this (self-serve step 5a, SS-5a.14). A JSON array (CHECK); only the billing's
+  /// definer functions write it.
+  billNextPackages      Json         @default("[]") @map("bill_next_packages")
   createdAt             DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
