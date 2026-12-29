@@ -1196,7 +1196,7 @@ describe('schema safety net', () => {
   // flag or a held package. jantrik_app may still INSERT a tenant_modules row, the provisioning's,
   // only while its institute has none (`provisioning_only`): a flag set there bills more, never
   // less.
-  it('only jantrik_platform may update what is billed since the last run', async () => {
+  it('only jantrik_platform may update what is billed since the last run, and when the owner chose', async () => {
     const rows = await app.$queryRaw<{ col: string; updaters: string[] }[]>`
       SELECT c.tbl || '.' || c.col AS col,
              ARRAY(SELECT r.rolname::text FROM pg_roles r
@@ -1206,11 +1206,13 @@ describe('schema safety net', () => {
                      AND has_column_privilege(r.oid, c.tbl, c.col, 'UPDATE')
                    ORDER BY 1) AS updaters
       FROM (VALUES ('tenant_modules', 'bill_next_run'),
-                   ('tenant_subscriptions', 'bill_next_packages')) AS c (tbl, col)
+                   ('tenant_subscriptions', 'bill_next_packages'),
+                   ('tenant_subscriptions', 'subscribed_at')) AS c (tbl, col)
       ORDER BY 1`;
     expect(rows).toEqual([
       { col: 'tenant_modules.bill_next_run', updaters: ['jantrik_platform'] },
       { col: 'tenant_subscriptions.bill_next_packages', updaters: ['jantrik_platform'] },
+      { col: 'tenant_subscriptions.subscribed_at', updaters: ['jantrik_platform'] },
     ]);
   });
 

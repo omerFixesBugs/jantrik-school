@@ -67,10 +67,14 @@
 --   * tenant_subscriptions.bill_next_packages: each package the owner chose since the last run, as
 --     copied (id, names, modules, bands), in the order chosen; the next run bills the dearest of
 --     them and the plan as it stands. A JSON array (CHECK); '[]': none.
+-- And when the owner last chose (the same review, SF5): tenant_subscriptions.subscribed_at, set by
+-- billing_apply_subscription only. A lapsed trial is billed (its first invoice) only when its
+-- owner chose after the lapse: a billing start a platform admin set on it issues nothing.
 ALTER TABLE "tenant_modules" ADD COLUMN "bill_next_run" BOOLEAN NOT NULL DEFAULT false;
 
 ALTER TABLE "tenant_subscriptions"
   ADD COLUMN "bill_next_packages" JSONB NOT NULL DEFAULT '[]',
+  ADD COLUMN "subscribed_at" TIMESTAMPTZ(3),
   ADD CONSTRAINT tenant_subscriptions_bill_next_packages
     CHECK (jsonb_typeof(bill_next_packages) = 'array');
 
@@ -153,10 +157,11 @@ BEGIN
                      WHERE t.id = p_tenant_id AND t.origin = 'SELF_SERVE') THEN
     RAISE EXCEPTION 'PLATFORM_BAD_BILLING_START';
   END IF;
-  -- The plan as audited: not the billing's own bookkeeping (SS-5a.14), which no plan save sets.
+  -- The plan as audited: not the billing's own bookkeeping (SS-5a.14, SF5), which no plan save
+  -- sets.
   SELECT to_jsonb(s) - 'id' - 'tenant_id' - 'created_at' - 'updated_at' - 'student_limit'
          - 'sms_daily_cap' - 'core_paisa' - 'attendance_paisa' - 'fees_paisa' - 'exams_paisa'
-         - 'bill_next_packages',
+         - 'bill_next_packages' - 'subscribed_at',
          s.package_id, s.package_id, s.package_name_bn, s.package_name_en, s.package_modules
   INTO v_old, v_current, v_pkg_id, v_pkg_name_bn, v_pkg_name_en, v_pkg_modules
   FROM public.tenant_subscriptions s WHERE s.tenant_id = p_tenant_id
@@ -220,7 +225,7 @@ BEGIN
   END IF;
   SELECT (to_jsonb(s) - 'id' - 'tenant_id' - 'created_at' - 'updated_at' - 'student_limit'
           - 'sms_daily_cap' - 'core_paisa' - 'attendance_paisa' - 'fees_paisa' - 'exams_paisa'
-          - 'bill_next_packages')
+          - 'bill_next_packages' - 'subscribed_at')
          || jsonb_build_object('module_prices',
                                (SELECT jsonb_object_agg(p.module_key, p.unit_paisa)
                                 FROM public.tenant_module_prices p
@@ -288,7 +293,7 @@ RESET ROLE;
 --     invoices. A self-serve subscriber with a plan whose billing_starts_on is not after its own
 --     today and not before the 1st of the month before it (else `notStarted`, `old`): an ACTIVE
 --     one, or a lapsed trial that subscribed (an open TRIAL_LAPSED exit; ARCHIVED, or TRIAL until
---     the move), gets one invoice from its billing start to the end of that month, issued today:
+--     the move; its owner chose after the lapse: subscribed_at, SF5), gets one invoice from its billing start to the end of that month, issued today:
 --     cycle MONTHLY, one month on each line, and each line (the MINIMUM line too) × the days ÷ the
 --     month's days, rounded to the paisa (round() of a positive numeric: half up); the total is the
 --     sum. The lines are worked out as a month's run works them out (the active students counted
@@ -385,11 +390,14 @@ BEGIN
     SELECT t.id, t.status, t.timezone, s.plan_name, s.pricing, s.minimum_paisa, s.flat_paisa,
            s.cycle, s.yearly_discount_percent, s.due_days, s.billing_starts_on,
            -- Self-serve step 5a: the marker, the institute's own today, and (first invoices only)
-           -- an open TRIAL_LAPSED exit: a lapsed trial that subscribed (SS-5a.3).
+           -- an open TRIAL_LAPSED exit: a lapsed trial that subscribed (SS-5a.3), its owner's
+           -- choice made after the lapse (subscribed_at; the review of #215, round 1, SF5): a
+           -- plan a platform admin set on it is no subscription (`trial` or `suspended`).
            t.origin, (now() AT TIME ZONE t.timezone)::date AS today,
            p_first AND EXISTS (SELECT 1 FROM public.tenant_exits e
                                WHERE e.institute_id = t.id AND e.cancelled_at IS NULL
-                                 AND e.kind = 'TRIAL_LAPSED') AS lapsed
+                                 AND e.kind = 'TRIAL_LAPSED'
+                                 AND s.subscribed_at >= e.created_at) AS lapsed
     FROM public.tenants t
     LEFT JOIN public.tenant_subscriptions s ON s.tenant_id = t.id
     WHERE p_tenant IS NULL OR t.id = p_tenant
@@ -438,7 +446,8 @@ BEGIN
              t.origin, (now() AT TIME ZONE t.timezone)::date AS today,
              p_first AND EXISTS (SELECT 1 FROM public.tenant_exits e
                                  WHERE e.institute_id = t.id AND e.cancelled_at IS NULL
-                                   AND e.kind = 'TRIAL_LAPSED') AS lapsed
+                                   AND e.kind = 'TRIAL_LAPSED'
+                                   AND s.subscribed_at >= e.created_at) AS lapsed
       INTO c
       FROM public.tenants t
       LEFT JOIN public.tenant_subscriptions s ON s.tenant_id = t.id
@@ -1096,8 +1105,9 @@ BEGIN
       v_holds := v_holds || jsonb_build_array(v_copy);
     END IF;
   END IF;
-  UPDATE public.tenant_subscriptions SET bill_next_packages = v_holds
-  WHERE tenant_id = v_tenant AND bill_next_packages IS DISTINCT FROM v_holds;
+  -- When the owner chose (SF5): what makes a lapsed trial's plan a subscription for the billing.
+  UPDATE public.tenant_subscriptions SET bill_next_packages = v_holds, subscribed_at = now()
+  WHERE tenant_id = v_tenant;
   IF c.lapsed THEN
     UPDATE public.tenant_modules SET bill_next_run = false
     WHERE tenant_id = v_tenant AND bill_next_run;
