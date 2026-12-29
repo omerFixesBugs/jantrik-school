@@ -2563,4 +2563,113 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       [m1, 12 * 4000 + byDaysOf(4 * 3000, n - 15, n)],
     ]);
   }, 60_000);
+
+  // The review of #215, round 2 (S1): /billing says switching back to the package this month's
+  // invoice paid for costs nothing extra. Choosing it again within that month restores the
+  // institute's copy from the paid setting (its names, modules and bands), whatever the list says
+  // now, and even off sale (keeping one's own package is always allowed, SS-5a.1).
+  it('the package this month paid for, chosen again within the month, is restored as it was paid: a raised list price adds no line, and one off sale may be chosen again (the review of #215, round 2, S1)', async () => {
+    const raised = await school({ status: 'ACTIVE', students: S });
+    const offSale = await school({ status: 'ACTIVE', students: S });
+    const paidBands = [
+      { upToStudents: 10, pricePaisa: 30_000 },
+      { upToStudents: null, pricePaisa: 50_000 },
+    ];
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const thisMonth = monthStart(today);
+      /** The platform's package form: new bands, or off sale; the rest as it is. */
+      const updatePackageIn = async (
+        id: string,
+        change: { bands?: typeof paidBands; onSale?: boolean },
+      ) => {
+        await asPlatform(tx);
+        await tx.$queryRaw`
+          SELECT platform_update_package(p.id, p.name_bn, p.name_en, to_jsonb(p.modules),
+            coalesce(${change.bands ? JSON.stringify(change.bands) : null}::jsonb,
+                     (SELECT jsonb_agg(jsonb_build_object('upToStudents', b.up_to_students,
+                                                          'pricePaisa', b.price_paisa)
+                                       ORDER BY b.up_to_students NULLS LAST)
+                      FROM platform_package_bands b WHERE b.package_id = p.id)),
+            coalesce(${change.onSale ?? null}::boolean, p.on_sale), p.updated_at, NULL)::text
+          FROM platform_packages p WHERE p.id = ${id}::uuid`;
+      };
+      /** This month's catch-up as the next invoice would price it, from the ledger's row. */
+      const catchUpOf = async (t: School) => {
+        await asOwnerRole(tx, t.id);
+        const [row] = await tx.$queryRaw<{ setting: unknown; count: number }[]>`
+          SELECT setting, active_students AS count FROM tenant_billing_periods
+          WHERE tenant_id = ${t.id}::uuid AND period_start <= ${today}::date
+            AND period_end >= ${today}::date`;
+        await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+        const [v] = await tx.$queryRaw<{ v: unknown[] }[]>`
+          SELECT billing_catch_up(${t.id}::uuid, ${JSON.stringify(row!.setting)}::jsonb,
+                                  ${thisMonth}::date, ${monthEnd(today)}::date,
+                                  ${row!.count}::bigint) AS v`;
+        return v!.v;
+      };
+      await listIn(tx, { prices: { CORE: 1000 } });
+      const a = await packageIn(tx, { modules: ['EXAMS'], bands: paidBands });
+      const b = await packageIn(tx, { modules: ['EXAMS'], bands: paidBands });
+      for (const [t, p] of [
+        [raised, a],
+        [offSale, b],
+      ] as const) {
+        await billedFromIn(tx, t, thisMonth, { CORE: 1000 });
+        await subscribeIn(tx, t, { packageId: p.id, modules: [] });
+      }
+      await runFor(tx, thisMonth); // this month paid on each package (৳300 for 2 students)
+      for (const t of [raised, offSale]) await subscribeIn(tx, t, { modules: [] }); // left
+      await updatePackageIn(a.id, {
+        bands: [
+          { upToStudents: 10, pricePaisa: 45_000 },
+          { upToStudents: null, pricePaisa: 60_000 },
+        ],
+      });
+      await updatePackageIn(b.id, { onSale: false });
+      const back = {
+        raised: await attempt(tx, () => subscribeIn(tx, raised, { packageId: a.id, modules: [] })),
+        offSale: await attempt(tx, () =>
+          subscribeIn(tx, offSale, { packageId: b.id, modules: [] }),
+        ),
+      };
+      const out = {
+        back,
+        a,
+        b,
+        raised: { state: await stateIn(tx, raised.id), catchUp: await catchUpOf(raised) },
+        offSale: { state: await stateIn(tx, offSale.id), catchUp: await catchUpOf(offSale) },
+      };
+      // Next month's invoice bills the restored copy (this month's catch-up waits for its end).
+      await runFor(tx, addMonths(thisMonth, 1));
+      return {
+        ...out,
+        next: addMonths(thisMonth, 1),
+        raisedInvoices: totalsOf(await invoicesIn(tx, raised.id)),
+        offSaleInvoices: totalsOf(await invoicesIn(tx, offSale.id)),
+        thisMonth,
+      };
+    });
+    expect(seen.back).toEqual({ raised: null, offSale: null });
+    for (const [name, p] of [
+      ['raised', seen.a],
+      ['offSale', seen.b],
+    ] as const) {
+      const o = seen[name];
+      expect(o.state.plan, name).toMatchObject({
+        pricing: 'PACKAGE',
+        package_id: p.id,
+        package_name_en: p.nameEn,
+        package_modules: ['EXAMS'],
+      });
+      expect(o.state.bands, name).toEqual(paidBands);
+      expect(o.catchUp, name).toEqual([]);
+    }
+    for (const invoices of [seen.raisedInvoices, seen.offSaleInvoices]) {
+      expect(invoices).toEqual([
+        [seen.thisMonth, 30_000],
+        [seen.next, 30_000],
+      ]);
+    }
+  }, 60_000);
 });
