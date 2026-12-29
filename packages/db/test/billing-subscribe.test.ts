@@ -347,6 +347,36 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     const [restore] = await tx.$queryRaw<{ v: Paid | null }[]>`SELECT billing_paid() AS v`;
     return { own: own!.v, restore: restore!.v };
   };
+  /** Who made each change in the institute's history, oldest first. */
+  const actorsOf = async (tx: TenantTx, tenantId: string) => {
+    await asOwnerRole(tx, tenantId);
+    const rows = await tx.$queryRaw<{ actor: string }[]>`
+      SELECT actor::text FROM tenant_billing_settings
+      WHERE tenant_id = ${tenantId}::uuid ORDER BY effective_at`;
+    return rows.map((r) => r.actor);
+  };
+  /**
+   * The catch-up of the ledger's period over `day`, as the next invoice would price it (its paid
+   * setting and count, its days), without writing that invoice.
+   */
+  const pendingCatchUpIn = async (tx: TenantTx, tenantId: string, day: string) => {
+    await asOwnerRole(tx, tenantId);
+    const [row] = await tx.$queryRaw<
+      { setting: unknown; count: number; from: string; to: string }[]
+    >`
+      SELECT setting, active_students AS count, period_start::text AS "from",
+             period_end::text AS "to"
+      FROM tenant_billing_periods
+      WHERE tenant_id = ${tenantId}::uuid AND period_start <= ${day}::date
+        AND period_end >= ${day}::date`;
+    await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+    const [v] = await tx.$queryRaw<
+      { v: { catchUpFrom: string; catchUpTo: string; unit: number; amount: number }[] }[]
+    >`
+      SELECT billing_catch_up(${tenantId}::uuid, ${JSON.stringify(row!.setting)}::jsonb,
+                              ${row!.from}::date, ${row!.to}::date, ${row!.count}::bigint) AS v`;
+    return v!.v.map((l) => [l.catchUpFrom, l.catchUpTo, l.unit, l.amount]);
+  };
   /** A list package taken off sale (the platform's package form; the rest as it is). */
   const offSaleIn = async (tx: TenantTx, id: string) => {
     await asPlatform(tx);
@@ -2938,6 +2968,105 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     // The restore does what billing_paid() says: back as paid (off sale now) only while backFree.
     expect(seen.back.untouched).toBeNull();
     expect(seen.back.changed).toMatch(/BILLING_BAD_CHOICE/);
+  }, 60_000);
+
+  // The review of #215, round 3 (SF1): an admin's change that left the billed setting equal (a
+  // price of a module that is off is in no setting) wrote no history row, so the promise and the
+  // restore stayed, and switching the module back on was then charged at the admin's new price.
+  // A platform admin's (or the system's) change is now recorded even when the setting is equal:
+  // the owner's decision (30 Dec 2026) "no 'costs nothing extra' promise after an admin change
+  // that month" holds for every admin change.
+  it('a platform admin’s change that leaves the setting equal is recorded (ADMIN): a module off by the owner, its price raised meanwhile, makes no promise, as the database then charges it; the restore agrees (the review of #215, round 3, SF1)', async () => {
+    // probe (r3probe/s1-offmodule.sql): ATTENDANCE paid this month at ৳5, switched off by the
+    // owner, its price raised to ৳20 by an admin's plan form while off, switched back on.
+    const probe = await school({ status: 'ACTIVE', modules: ['ATTENDANCE'], students: S });
+    // left: paid on its own copy of a package, then left it (FEES at ৳5, off); FEES raised to ৳20
+    // by an admin while off; then back to the package, off sale now.
+    const left = await school({ status: 'ACTIVE', students: S });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const thisMonth = monthStart(today);
+      await listIn(tx, { prices: { CORE: 1000 } });
+      const a = await packageIn(tx, { modules: ['EXAMS'], bands: PAID_BANDS });
+      await billedFromIn(tx, probe, thisMonth, { CORE: 1000, ATTENDANCE: 500 });
+      await paidThenLeftIn(tx, thisMonth, [left], [a.id]); // runs this month: probe's too
+      await subscribeIn(tx, probe, { modules: [] }); // the owner switches ATTENDANCE off
+      const rows = (await historyIn(tx, probe.id)).length;
+      await planIn(tx, probe.id, {
+        prices: { CORE: 1000, ATTENDANCE: 2000 },
+        billingStartsOn: thisMonth,
+      });
+      await planIn(tx, left.id, { prices: { CORE: 1000, FEES: 2000 }, billingStartsOn: thisMonth });
+      const history = await historyIn(tx, probe.id);
+      const paid = { probe: await paidIn(tx, probe.id), left: await paidIn(tx, left.id) };
+      await offSaleIn(tx, a.id);
+      const back = await attempt(tx, () => subscribeIn(tx, left, { packageId: a.id, modules: [] }));
+      // Back on (the owner): the database charges the raised price for the rest of the month.
+      await subscribeIn(tx, probe, { modules: ['ATTENDANCE'] });
+      return {
+        today,
+        rows,
+        history,
+        actors: { probe: await actorsOf(tx, probe.id), left: await actorsOf(tx, left.id) },
+        paid,
+        back,
+        catchUp: await pendingCatchUpIn(tx, probe.id, today),
+      };
+    });
+    // One row more for the admin's save, the setting as it was (ATTENDANCE off).
+    expect(seen.history).toHaveLength(seen.rows + 1);
+    expect(seen.history.at(-1)!.setting).toEqual(seen.history.at(-2)!.setting);
+    expect(seen.actors.probe).toEqual(['ADMIN', 'OWNER', 'ADMIN', 'OWNER']);
+    expect(seen.actors.left.at(-1)).toBe('ADMIN');
+    // No promise, and no restore: both views of billing_paid() say so, and the restore agrees.
+    for (const name of ['probe', 'left'] as const) {
+      expect(seen.paid[name].own, name).toEqual(seen.paid[name].restore);
+      expect(seen.paid[name].own, name).toMatchObject({ backFree: false });
+    }
+    expect(seen.back).toMatch(/BILLING_BAD_CHOICE/);
+    // Why: back on, ATTENDANCE is charged at ৳20 against the ৳5 paid, for the rest of the month.
+    const days = Number(monthEnd(seen.today).slice(8)) - Number(seen.today.slice(8)) + 1;
+    expect(seen.catchUp).toEqual([
+      [seen.today, monthEnd(seen.today), S * 1500, byDaysOf(S * 1500, days, daysOf(seen.today))],
+    ]);
+  }, 60_000);
+
+  it('an equal row (an admin’s save that changes nothing billed) changes no catch-up (the review of #215, round 3, SF1)', async () => {
+    const t = await school({ status: 'ACTIVE', students: S });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const m0 = addMonths(monthStart(today), -1);
+      const prices = { CORE: 1000, FEES: 5000 };
+      await listIn(tx, { prices: { CORE: 1000 } });
+      await billedFromIn(tx, t, m0, prices);
+      await runFor(tx, m0); // paid: CORE
+      await chooseAt(tx, t, at(plus(m0, 9)), { modules: ['FEES'] }); // FEES the 10th to the 20th
+      await chooseAt(tx, t, at(plus(m0, 19)), { modules: [] });
+      const before = await pendingCatchUpIn(tx, t.id, m0);
+      // The admin saves the plan unchanged three times: before, inside and after FEES's days.
+      const recorded = [];
+      for (const [k, on] of [
+        [4, false],
+        [14, true],
+        [24, false],
+      ] as const) {
+        // Inside FEES's days the setting in force has FEES on: the save is made with it on.
+        if (on) await subscribeIn(tx, t, { modules: ['FEES'] });
+        recorded.push(
+          await changeAt(tx, t.id, at(plus(m0, k), '13:00'), () =>
+            planIn(tx, t.id, { prices, billingStartsOn: m0 }),
+          ),
+        );
+        if (on) await subscribeIn(tx, t, { modules: [] });
+      }
+      return { m0, before, recorded, after: await pendingCatchUpIn(tx, t.id, m0) };
+    });
+    expect(seen.recorded).toEqual([1, 1, 1]);
+    const n = daysOf(seen.m0);
+    expect(seen.before).toEqual([
+      [plus(seen.m0, 9), plus(seen.m0, 19), S * 5000, byDaysOf(S * 5000, 11, n)],
+    ]);
+    expect(seen.after).toEqual(seen.before);
   }, 60_000);
 
   // The review of #215, round 2 (S3): voided months are billed again by the admin's button alone
