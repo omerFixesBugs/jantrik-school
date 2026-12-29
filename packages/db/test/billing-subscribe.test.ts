@@ -2905,16 +2905,19 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(seen.byButton.created).toBeGreaterThanOrEqual(1);
     expect(seen.again.skipped['exists']).toBeGreaterThanOrEqual(1);
     // The voided invoice and its reissue: the same days, the same amount (CORE for 2, 12 days).
+    // By status: both were written in the test's one transaction (the same created_at).
     expect(
-      seen.invoices.map((i) => [
-        i.status,
-        i.period_start,
-        i.period_end,
-        i.total_paisa,
-        i.lines.map((l) => [l.kind, l.module_key, l.active_students, l.amount_paisa]),
-      ]),
+      seen.invoices
+        .map((i) => [
+          i.status,
+          i.period_start,
+          i.period_end,
+          i.total_paisa,
+          i.lines.map((l) => [l.kind, l.module_key, l.active_students, l.amount_paisa]),
+        ])
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
     ).toEqual(
-      ['VOID', 'ISSUED'].map((status) => [
+      ['ISSUED', 'VOID'].map((status) => [
         status,
         seen.startsOn,
         monthEnd(seen.previous),
