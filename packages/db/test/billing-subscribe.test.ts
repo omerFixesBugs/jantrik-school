@@ -711,6 +711,32 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     ]);
   });
 
+  it('a lapsed trial is billed from its owner’s choice only: a billing start an admin set on it issues nothing (the review of #215, round 1, SF5)', async () => {
+    const moved = await school({ students: 1 });
+    const notMoved = await school({ students: 1 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const out: Record<string, unknown> = {};
+      for (const [name, t, archived] of [
+        ['moved', moved, true],
+        ['notMoved', notMoved, false],
+      ] as const) {
+        await selfServeIn(tx, t.id, plus(today, -3));
+        await exitIn(tx, t.id, 'TRIAL_LAPSED', { archived });
+        // A platform admin's plan form, billing from today: not the owner's choice.
+        await planIn(tx, t.id, {
+          prices: { CORE: 2000 },
+          billingStartsOn: today,
+          trialEndsOn: plus(today, -3),
+        });
+        await firstInvoicesIn(tx);
+        out[name] = await invoicesIn(tx, t.id);
+      }
+      return out;
+    });
+    expect(seen).toEqual({ moved: [], notMoved: [] });
+  });
+
   it('an ACTIVE subscriber’s change keeps its own prices and billing start; FLAT or YEARLY is refused', async () => {
     const t = await school({ status: 'ACTIVE', modules: ['FEES'] });
     const custom = await school({ status: 'ACTIVE' });
