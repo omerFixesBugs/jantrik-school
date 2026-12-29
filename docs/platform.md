@@ -236,9 +236,10 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     `platform_system_generate_invoices` and `platform_system_lapse`). The billing helper they share with the button
     (`generate_invoices`) runs as its caller, and only `jantrik_platform` may run it. Only
     `platform_generate_invoices` and `platform_system_generate_invoices` call it. A third
-    function whose body calls `generate_invoices(` fails the test, and so does one with a
-    SQL-standard body (`BEGIN ATOMIC`, `RETURN`) that depends on the helper (reviews 1 and 2 of
-    #212).
+    function whose body calls `generate_invoices(` fails the test, and so does any object that
+    depends on the helper: a function with a SQL-standard body (`BEGIN ATOMIC`, `RETURN`), a
+    policy, a column DEFAULT, a CHECK, a trigger's WHEN or a view (reviews 1 and 2 of #212;
+    review of #214, round 2).
   - These are the only definer functions allowed to take an id parameter.
 
 ## Institutes (part 2)
@@ -483,11 +484,13 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   segment costs Jantrik, ৳0.30 to start, changed on `/platform/settings` (`PUT /platform/settings`,
   ৳0 to ৳100, audited as `SETTINGS_SMS_COST`). The API may read only the rate.
 - **Costs are stored when an SMS is sent:** `sms_logs.cost_paisa` (an institute's SMS, set when it
-  is marked SENT) and `platform_sms_logs.cost_paisa` (login codes, SENT rows) = segments × the rate
+  is marked SENT) and `platform_sms_logs.cost_paisa` (login codes and, from self-serve step 4b,
+  trial reminders; SENT rows) = segments × the rate
   then. Changing the rate never changes past costs. Held, cancelled and failed SMS cost nothing.
   SMS sent before part 4 have no cost (nothing to backfill: no real institute has sent any yet).
 - **`/platform/usage`** (`GET /platform/usage?month=YYYY-MM`): for a month, institutes' SMS and
-  login codes (count, segments, cost), the total, and every institute by cost (SMS sent, segments,
+  Jantrik's own (login codes and trial reminders, every purpose summed; count, segments, cost),
+  the total, and every institute by cost (SMS sent, segments,
   cost, imports that month). Institute and student counts, and last activity, are as of now (the
   page says so). Months are the institute's local date for its SMS and Dhaka time for login codes.
 - **The institute page** shows the month's SMS cost next to the SMS count.
@@ -549,12 +552,14 @@ platform code, no money, no SMS. Tables: [database.md](database.md) → Self-ser
 - **Web:** the dashboard's "Getting started" card (`components/dashboard/getting-started.tsx`,
   `useSetupChecklist` in `lib/setup-checklist.ts`): "x of n done", the next step's link
   (`CHECKLIST_HREF`), "Continue setup" while the wizard is open, and Hide for an owner.
-- **The trial banner** (`GET /plan/trial`, OWNER and ADMIN): `{trial: null}` unless
-  `tenants.status` is TRIAL and `tenant_subscriptions.trial_ends_on` is set; otherwise `endsOn` and
-  `daysLeft` in the institute's time zone (0 is the last day; negative after it, since a trial past
+- **The trial banner** (`GET /plan/trial`, OWNER and ADMIN): `selfServe` (`tenants.origin`,
+  self-serve step 4b) and `trial`, null unless `tenants.status` is TRIAL and
+  `tenant_subscriptions.trial_ends_on` is set; otherwise `endsOn` and `daysLeft` in the
+  institute's time zone (0 is the last day; negative after it, since a platform-made trial past
   its end stays a trial, decision 6). It reads with the SELECT grants and RLS that exist. Web:
   `components/trial-banner.tsx` on the dashboard (a warning in the last 7 days) and on `/plan`; no
-  price, no pay button.
+  price, no pay button. A self-serve institute's shows to its owners only and links "Choose your
+  plan" to `/plan` ("Self-serve trials: reminders and switching modules" below).
 - **Requesting a trial of a module** (`GET /plan/module-requests`, OWNER and ADMIN;
   `POST /plan/module-requests {module}`, OWNER): one OPEN row per module and off-period in
   `module_trial_requests`. 409 `MODULE_ALREADY_ON`; 409 `TRIAL_ALREADY_REQUESTED` (with
@@ -587,13 +592,14 @@ platform code, no money, no SMS. Tables: [database.md](database.md) → Self-ser
   module, "Admission enquiries (CRM)" (`OWN_NAME` and `modules.name.*` in `lib/plan.ts`).
 - **`/plan`** ("Plan and modules", OWNER and ADMIN, CORE): the trial, every module (on, or not in
   the plan with the request button), and the owner's "Show on the dashboard" switch for the
-  checklist.
+  checklist. A self-serve institute has switches in its trial instead, and no request button
+  (below).
 
 ## Self-serve trials: the lapse (self-serve step 4a)
 
 Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 3 as built: the
-trial lapse (4a)" (SS-4a.1 to SS-4a.9). Tier C. Reminders and `trial_set_modules` are 4b; sign-up
-is step 6; subscribing, paying and lifting are step 5.
+trial lapse (4a)" (SS-4a.1 to SS-4a.9). Tier C. Reminders and `trial_set_module` are 4b (the
+next section); sign-up is step 6; subscribing, paying and lifting are step 5.
 
 - **The marker** (`tenants.origin`: `PLATFORM`, the default, or `SELF_SERVE`; SS-4a.1): only a
   self-serve institute's trial lapses. No login role can set `SELF_SERVE` today: the app's role
@@ -615,10 +621,9 @@ is step 6; subscribing, paying and lifting are step 5.
   later; a move that never runs because the worker stopped after the lapse committed is made
   when BullMQ runs the stalled job again. Failing those, the next run makes it, and before that
   the sweep (once listed) or the next sign-in, refresh or switch of a member, as for an admin's
-  exit. Step 4b's reminders join this job, so they must be sent at most once a day: a retry runs
-  the whole job again. The job's own log lines carry counts only (lapsed,
-  re-driven, read-only, failures); the shared move logs the institute's id, as it does for an
-  admin's exit.
+  exit. Step 4b's reminders run in this job after the moves (next section). The job's own log
+  line carries counts only (lapsed, re-driven, read-only, reminded, SMS queued, failures); the
+  shared move logs the institute's id, as it does for an admin's exit.
 - **`platform_system_lapse()`** (SS-4a.4): an institute lapses when it is self-serve, in TRIAL,
   its trial ended before today in its own time zone, and it has no open exit. A quick look finds
   them; each is then locked (`FOR NO KEY UPDATE`) and read again in a separate statement, so a
@@ -639,6 +644,55 @@ is step 6; subscribing, paying and lifting are step 5.
 - **For the owner:** the read-only strip and the dashboard's notice say the free trial ended
   (`/me/context` gives `readOnlyKind`, `/me/exit-notice` the exit's `kind`). Everything else is
   read-only as for any exit: the owner reads and exports, staff and guardians are signed out.
+
+## Self-serve trials: reminders and switching modules (self-serve step 4b)
+
+Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 3 as built:
+reminders and switching modules (4b)" (SS-4b.1 to SS-4b.12). Tier C. Tables and functions:
+[database.md](database.md) → "Trial reminders and switching modules (self-serve step 4b)". Only
+self-serve institutes (`tenants.origin = SELF_SERVE`): platform-created ones keep their banner
+and "Request a trial".
+
+- **The reminder SMS** (SS-4b.1 to SS-4b.4): the daily trial job, after the lapse and the moves,
+  calls `platform_system_trial_reminders()` through `PlatformSystemService.trialReminders()`
+  (its own transaction, no session). It claims the day's reminders (7, 3, 1 and 0 days before
+  the trial's end by the institute's own today, a self-serve TRIAL with no open exit) and returns
+  only those it claimed now. A second run, a retry or a stalled job's re-run the same day gets
+  none; a moved trial end is a new claim. Then one platform SMS per ACTIVE owner's staff-profile
+  phone (`SmsService.send(phone, text, 'TRIAL_REMINDER')`: one attempt, logged in
+  `platform_sms_logs` with purpose `TRIAL_REMINDER`). Jantrik's own: not in the institute's
+  `sms_logs` and not on its `sms_daily_cap`. No catch-up for a missed day (SS-4b.1, owner to
+  confirm); a claimed SMS that fails is not sent again that day (SS-4b.3, owner to confirm).
+- **The text** (`trialReminderSmsText` in `packages/shared/src/self-serve.ts`): bn or en by the
+  institute's `default_locale`; the count in Bangla digits in bn; the institute's name only if it
+  adds no segment; the link `WEB_PUBLIC_URL` + `/plan` when that line is set. en fits one
+  segment, bn with a link two.
+- **Failures** (SS-4b.4): a failed lapse, a failed claim and each SMS that cannot be queued count
+  one failure each; none stops the rest, and any fails the job after the run, so BullMQ retries
+  it (the claims make the retry safe).
+- **The owners' card** (SS-4b.5): the trial banner on the dashboard, for a self-serve institute
+  shown to its owners only: "Free trial: N days left" with "Choose your plan" (to `/plan` until
+  step 5 builds `/billing`).
+- **Switching modules** (`PUT /plan/modules {module, enabled}`, OWNER; SS-4b.6 to SS-4b.10,
+  SS-4b.12): one module (a known key, never CORE) and its new state (400 otherwise); answers
+  `{module, enabled, changed}`. One module per call, so two owners, or an owner and a platform
+  admin's switch on the institute page, never undo each other's switch of another module.
+  `trial_set_module` checks the person and the trial, writes only a real switch and audits it on
+  both sides. The platform's row (actor System, cause "Owner's trial switch", `TRIAL_MODULES`)
+  is written by `trial_module_platform_audit`, the one `jantrik_platform` function the auth role
+  may run, from the signed context; the auth role has no right on `platform_audit_logs`. After a
+  commit that switched it, the institute's modules cache is dropped, so a module switched off is
+  refused at once. 403 for staff and `TRIAL_NOT_OWNER`; 409 `TRIAL_MODULES_CLOSED` for a
+  platform-made institute, once the trial has ended, or while an exit is open (SS-4b.12, owner
+  to confirm); 403 `INSTITUTE_READ_ONLY` first for a read-only one. A module on without the
+  module it needs is allowed, with `/plan`'s warning (SS-4b.7).
+- **On `/plan`** (SS-4b.9): while a self-serve trial runs (not read-only), the owner sees a switch
+  per module (CORE shown on and locked; `components/plan/module-switch.tsx`, loaded only then).
+  Switching one on saves at once; switching one off asks first and says its data stays. Each
+  saves only its own module, and the page then reads the institute's modules again. A switch's
+  accessible name is the module's name alone. An admin
+  sees each module on or off and "Only the owner can switch modules". After the trial a
+  self-serve institute shows the states and no request button.
 
 ## Support tickets (phase 2 item 7b)
 

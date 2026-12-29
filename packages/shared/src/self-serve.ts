@@ -1,6 +1,8 @@
 import type { ModuleKey } from './api.js';
 import type { IsoDate } from './dates.js';
+import { formatCount, type UiLocale } from './format.js';
 import type { OnboardingStep } from './onboarding.js';
+import { smsLength } from './sms.js';
 
 // Self-serve UX (phase 2 item 1, docs/plans/phase2.md → P2-1): the owner's setup checklist, the
 // trial's days left and the modules an institute does not have yet (with a trial request that only
@@ -70,8 +72,15 @@ export function setupChecklistSummary(
 
 // ───────────────────────────── The trial ─────────────────────────────
 
-/** GET /plan/trial (OWNER, ADMIN): null unless the institute is in its trial with an end date. */
+/** GET /plan/trial (OWNER, ADMIN). */
 export interface TrialStatus {
+  /**
+   * The institute signed itself up (`tenants.origin = SELF_SERVE`, self-serve step 4b): its trial
+   * banner is the owners' alone, and its owner switches modules on /plan while the trial runs
+   * (SS-4b.5, SS-4b.9). Platform-created institutes keep the banner and "Request a trial".
+   */
+  selfServe: boolean;
+  /** Null unless the institute is in its trial with an end date. */
   trial: {
     /** The trial's last day. */
     endsOn: IsoDate;
@@ -86,6 +95,16 @@ export interface TrialStatus {
  */
 export interface PlanPackageView {
   package: { nameBn: string; nameEn: string; modules: LockableModule[] } | null;
+}
+
+/**
+ * PUT /plan/modules (OWNER, self-serve step 4b, SS-4b.8): the module, its state now, and whether
+ * this call switched it (false: it already was, and nothing was written).
+ */
+export interface TrialModuleResult {
+  module: LockableModule;
+  enabled: boolean;
+  changed: boolean;
 }
 
 /** Calendar days from `today` to the trial's last day (0 on that day, negative after it). */
@@ -159,4 +178,52 @@ export interface ModuleTrialRequestView {
   module: LockableModule;
   /** When the owner asked. */
   requestedAt: string;
+}
+
+// ───────────────────────────── The trial reminder SMS ─────────────────────────────
+
+/** The days before the trial's end a reminder SMS goes (SS-4b.1): 0 is the last day. */
+export const TRIAL_REMINDER_DAYS = [7, 3, 1, 0] as const;
+
+/**
+ * The trial reminder SMS to an owner (self-serve step 4b, SS-4b.2), in the institute's language;
+ * the count in Bangla digits in bn, the link in ASCII. `link` is the web app's /plan, or null when
+ * the server has no public web address (the text then asks without one). The institute's name goes
+ * in only if it adds no segment: Jantrik pays for each.
+ */
+export function trialReminderSmsText(input: {
+  locale: UiLocale;
+  daysLeft: number;
+  name?: string | null;
+  link?: string | null;
+}): string {
+  const name = (input.name ?? '').replace(/\s+/g, ' ').trim();
+  const plain = reminderText(input.locale, input.daysLeft, null, input.link ?? null);
+  if (!name) return plain;
+  const named = reminderText(input.locale, input.daysLeft, name, input.link ?? null);
+  return smsLength(named).segments <= smsLength(plain).segments ? named : plain;
+}
+
+function reminderText(
+  locale: UiLocale,
+  daysLeft: number,
+  name: string | null,
+  link: string | null,
+) {
+  if (locale === 'en') {
+    const whose = name ? `${name}'s` : 'your';
+    const ask = link ? `Choose your plan: ${link}` : 'Choose your plan.';
+    const when =
+      daysLeft <= 0
+        ? `today is the last day of ${whose} free trial.`
+        : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left in ${whose} free trial.`;
+    return `Jantrik: ${when} ${ask}`;
+  }
+  const whose = name ? `${name}-এর ` : '';
+  const ask = link ? `প্ল্যান বেছে নিন: ${link}` : 'প্ল্যান বেছে নিন।';
+  const when =
+    daysLeft <= 0
+      ? `${whose}ফ্রি ট্রায়ালের আজই শেষ দিন।`
+      : `${whose}ফ্রি ট্রায়াল আর ${formatCount(daysLeft, 'bn')} দিন বাকি।`;
+  return `জান্ত্রিক: ${when} ${ask}`;
 }

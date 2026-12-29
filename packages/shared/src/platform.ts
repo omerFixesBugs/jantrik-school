@@ -72,9 +72,15 @@ export type PlatformActor = (typeof PLATFORM_ACTORS)[number];
 /**
  * Why a system function acted (a SYSTEM entry's `details.cause`). MONTHLY_INVOICES:
  * `platform_system_generate_invoices` (step 5's monthly job). TRIAL_LAPSED: `platform_system_lapse`
- * (the daily trial job, self-serve step 4a). Each later system function adds its own (SS-3.7).
+ * (the daily trial job, self-serve step 4a). TRIAL_MODULES: `trial_set_module` (through
+ * `trial_module_platform_audit`), a self-serve owner's switch in the trial (step 4b, SS-4b.6;
+ * `details.userId` names the owner). Each later system function adds its own (SS-3.7).
  */
-export const PLATFORM_SYSTEM_CAUSES = ['MONTHLY_INVOICES', 'TRIAL_LAPSED'] as const;
+export const PLATFORM_SYSTEM_CAUSES = [
+  'MONTHLY_INVOICES',
+  'TRIAL_LAPSED',
+  'TRIAL_MODULES',
+] as const;
 export type PlatformSystemCause = (typeof PLATFORM_SYSTEM_CAUSES)[number];
 
 export interface PlatformAuditEntry {

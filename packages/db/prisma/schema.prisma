@@ -405,9 +405,11 @@ enum SmsStatus {
   @@map("sms_status")
 }
 
-/// SMS sent before any tenant is known (login OTP); platform cost.
+/// Jantrik's own SMS (platform cost): login codes, sent before any tenant is known, and since
+/// self-serve step 4b the trial reminders to a self-serve institute's owners (SS-4b.2).
 enum PlatformSmsPurpose {
   OTP
+  TRIAL_REMINDER
 
   @@map("platform_sms_purpose")
 }
@@ -2993,6 +2995,24 @@ model PlatformSmsLog {
 
   @@index([createdAt(sort: Desc)])
   @@map("platform_sms_logs")
+}
+
+/// A trial reminder's claim (self-serve step 4b, SS-4b.3): one row per institute, trial end and
+/// days left, written by `platform_system_trial_reminders()` before the reminder SMS go, so a
+/// second run, a retry or a second instance sends nothing. A moved trial end is a new key. A
+/// platform table, Jantrik's own record (`institute_id`, not `tenant_id`, like tenant_exits; no
+/// RLS; grants only: jantrik_platform SELECT and INSERT). No foreign key: its check would lock the
+/// institute's row while the claims are made. Never updated or deleted.
+model PlatformTrialReminder {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  instituteId String   @map("institute_id") @db.Uuid
+  trialEndsOn DateTime @map("trial_ends_on") @db.Date
+  /// Days from the institute's today to `trial_ends_on` when it was claimed: 7, 3, 1 or 0.
+  daysLeft    Int      @map("days_left") @db.SmallInt
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([instituteId, trialEndsOn, daysLeft], map: "platform_trial_reminders_once")
+  @@map("platform_trial_reminders")
 }
 
 // ───────────────────────────── The request context key (P1-J8) ─────────────────────────────

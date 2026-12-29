@@ -1,24 +1,29 @@
-import { Body, Controller, Get, Injectable, Module, Post } from '@nestjs/common';
+import { Body, Controller, Get, Injectable, Module, Post, Put } from '@nestjs/common';
 import { Prisma, type ModuleKey } from '@jantrik/db';
 import {
   isLockableModule,
   moduleTrialRequestSchema,
   todayIn,
   trialDaysLeft,
+  trialModuleSchema,
   type IsoDate,
   type LockableModule,
   type ModuleTrialRequestView,
   type PlanPackageView,
+  type TrialModuleResult,
   type TrialStatus,
 } from '@jantrik/shared';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { RequireModule, Roles } from '../common/decorators.js';
+import { raised } from '../common/prisma-error.filter.js';
 import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
 import { Db } from '../tenancy/db.service.js';
+import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 
 class ModuleTrialRequestDto extends zodDto(moduleTrialRequestSchema) {}
+class TrialModuleDto extends zodDto(trialModuleSchema) {}
 
 const isoDate = (d: Date): IsoDate => d.toISOString().slice(0, 10);
 
@@ -39,7 +44,9 @@ const alreadyRequested = (requestedAt?: Date) =>
  * P2-1): the trial's days left, and owners' requests for a trial of a module the institute does
  * not have. Read-only towards the plan itself: `tenant_subscriptions` and `tenant_modules` are the
  * platform's, read here under RLS with the grants that exist (SELECT); a request only tells
- * Jantrik and switches nothing on (P2-1.4). No price, no payment: billing is not built.
+ * Jantrik and switches nothing on (P2-1.4). The one exception is a self-serve institute's owner
+ * during its trial (self-serve step 4b, SS-4b.8): `trial_set_module` switches its modules one at a
+ * time, the database checking who and when. No price, no payment: billing is not built.
  */
 @Injectable()
 export class PlanService {
@@ -47,18 +54,55 @@ export class PlanService {
     private readonly db: Db,
     private readonly audit: AuditService,
     private readonly context: RequestContext,
+    private readonly access: TenantAccessService,
   ) {}
 
-  /** The trial's last day and the days left, while the institute is in TRIAL with an end date. */
+  /**
+   * Whether the institute signed itself up (SS-4b.5), and the trial's last day and the days left
+   * while it is in TRIAL with an end date.
+   */
   async trial(): Promise<TrialStatus> {
     const tx = this.db.tx;
     const [tenant, plan] = await Promise.all([
-      tx.tenant.findFirstOrThrow({ select: { status: true, timezone: true } }),
+      tx.tenant.findFirstOrThrow({ select: { status: true, timezone: true, origin: true } }),
       tx.tenantSubscription.findFirst({ select: { trialEndsOn: true } }),
     ]);
-    if (tenant.status !== 'TRIAL' || !plan?.trialEndsOn) return { trial: null };
+    const selfServe = tenant.origin === 'SELF_SERVE';
+    if (tenant.status !== 'TRIAL' || !plan?.trialEndsOn) return { selfServe, trial: null };
     const endsOn = isoDate(plan.trialEndsOn);
-    return { trial: { endsOn, daysLeft: trialDaysLeft(todayIn(tenant.timezone), endsOn) } };
+    return {
+      selfServe,
+      trial: { endsOn, daysLeft: trialDaysLeft(todayIn(tenant.timezone), endsOn) },
+    };
+  }
+
+  /**
+   * The owner of a self-serve institute switches one module on or off while the trial runs
+   * (self-serve step 4b, SS-4b.6 to SS-4b.8). One module per call: two owners, or an owner and a
+   * platform admin, never undo each other's switch of another module. `trial_set_module` checks
+   * the person (an ACTIVE OWNER) and the trial (self-serve, TRIAL, not past its last day, no open
+   * exit), writes only a real switch and audits it on both sides. Refusals: 403 TRIAL_NOT_OWNER,
+   * 409 TRIAL_MODULES_CLOSED. After a commit that switched it, the institute's modules cache is
+   * dropped, so a module switched off is refused at once, as after the platform's switch.
+   */
+  async setModule(module: LockableModule, enabled: boolean): Promise<TrialModuleResult> {
+    const tenantId = this.context.requireTenantId();
+    let result: TrialModuleResult;
+    try {
+      const [row] = await this.db.tx.$queryRaw<{ v: TrialModuleResult }[]>`
+        SELECT public.trial_set_module(${module}::text, ${enabled}::boolean) AS v`;
+      result = row!.v;
+    } catch (error) {
+      if (raised(error, 'TRIAL_NOT_OWNER')) {
+        throw apiError(403, 'TRIAL_NOT_OWNER', 'Only the owner can switch modules');
+      }
+      if (raised(error, 'TRIAL_CLOSED')) {
+        throw apiError(409, 'TRIAL_MODULES_CLOSED', 'Modules are switched here only in the trial');
+      }
+      throw error;
+    }
+    if (result.changed) await this.access.invalidateModulesAfterCommit(tenantId);
+    return result;
   }
 
   /**
@@ -163,7 +207,10 @@ export class PlanService {
   }
 }
 
-/** OWNER and ADMIN read the trial and the requests; only an OWNER asks for a trial. */
+/**
+ * OWNER and ADMIN read the trial and the requests; only an OWNER asks for a trial, or switches a
+ * self-serve trial's modules.
+ */
 @Controller('plan')
 @RequireModule('CORE')
 @Roles('OWNER', 'ADMIN')
@@ -189,6 +236,13 @@ export class PlanController {
   @Roles('OWNER')
   request(@Body() dto: ModuleTrialRequestDto): Promise<ModuleTrialRequestView> {
     return this.plan.request(dto.module);
+  }
+
+  /** Self-serve step 4b (SS-4b.8): one module on or off; answers its state and if it changed. */
+  @Put('modules')
+  @Roles('OWNER')
+  setModule(@Body() dto: TrialModuleDto): Promise<TrialModuleResult> {
+    return this.plan.setModule(dto.module, dto.enabled);
   }
 }
 

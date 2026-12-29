@@ -37,12 +37,12 @@ import type { Redis } from 'ioredis';
 import { AttendanceSettingsService } from '../attendance/attendance-settings.service.js';
 import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
+import { raised } from '../common/prisma-error.filter.js';
 import { RequestContext } from '../common/request-context.js';
 import { kioskLoginLockKey, recordKioskLock } from './kiosk-locks.js';
 import { RateLimiter } from '../redis/rate-limiter.service.js';
 import { REDIS } from '../redis/redis.constants.js';
 import { Db } from '../tenancy/db.service.js';
-import { raised } from './device-log-import.service.js';
 import { DevicePeopleRoster } from './device-people-roster.js';
 import {
   DEVICES_QUEUE,

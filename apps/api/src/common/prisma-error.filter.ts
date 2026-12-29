@@ -47,6 +47,21 @@ export function isRetryableConflict(
 }
 
 /**
+ * Whether a database function raised this marker (its message): a definer's `RAISE EXCEPTION
+ * 'MARKER: …'`, read from the error's message or, through the pg adapter, the driver's original
+ * message. Services turn the markers they know into their API errors and rethrow the rest.
+ */
+export function raised(error: unknown, marker: string): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  const cause = (error.meta as { driverAdapterError?: { cause?: { originalMessage?: unknown } } })
+    ?.driverAdapterError?.cause;
+  return (
+    error.message.includes(marker) ||
+    (typeof cause?.originalMessage === 'string' && cause.originalMessage.includes(marker))
+  );
+}
+
+/**
  * Constraint violations that slipped past a service's own checks (usually a race between two
  * requests) become 409s instead of 500s. Services still check first: a violation aborts the
  * request's transaction, so nothing else in it can run. A lock wait that ran out (`isLockTimeout`),

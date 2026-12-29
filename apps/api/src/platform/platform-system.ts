@@ -7,6 +7,8 @@ import { PlatformPrismaService } from './platform-prisma.service.js';
 const GENERATE_TX_TIMEOUT_MS = 60_000;
 /** The trial lapse: every lapsing institute locked and recorded in one transaction, as the invoices. */
 const LAPSE_TX_TIMEOUT_MS = 60_000;
+/** The trial reminders' claim: one insert of the day's claims, no institute locked. */
+const REMINDERS_TX_TIMEOUT_MS = 30_000;
 
 /** A self-serve institute with an open TRIAL_LAPSED exit, and the day its access ends. */
 export interface LapsedTrial {
@@ -26,6 +28,21 @@ export interface TrialLapse {
 }
 
 /**
+ * A self-serve trial's reminder claimed by this run (self-serve step 4b, SS-4b.3): its name and
+ * language for the text, and its ACTIVE owners' phones (Bangladeshi mobiles, as their staff
+ * profiles hold them).
+ */
+export interface TrialReminder {
+  tenantId: string;
+  name: string;
+  locale: 'bn' | 'en';
+  trialEndsOn: IsoDate;
+  /** 7, 3, 1 or 0 (the last day), by the institute's own today. */
+  daysLeft: number;
+  phones: string[];
+}
+
+/**
  * The platform's system functions (self-serve step 3, SS-3.5; docs/platform.md → Database
  * access): platform actions no admin takes, recorded in the platform audit log as
  * `actor = SYSTEM` with their cause. Each runs one `platform_system_*` function in its own
@@ -33,7 +50,8 @@ export interface TrialLapse {
  * take nothing from the caller, and do one fixed thing. The transaction runs READ COMMITTED and
  * checks it (MD-31), as withPlatformSession's do.
  *
- * The trial lapse (step 4a, SS-4a.4) is run by the daily trial job (platform-trials.ts). No route
+ * The trial lapse (step 4a, SS-4a.4) and the trial reminders' claim (step 4b, SS-4b.3) are run by
+ * the daily trial job (platform-trials.ts). No route
  * and no job for the invoices here: step 5 adds the monthly invoice job (plans/self-serve-saas.md
  * → 4c), which calls `generateInvoices()`. The other system functions (the lift, the self-serve
  * sign-up, online payments) come with steps 5, 6 and 7 (SS-3.7).
@@ -77,6 +95,20 @@ export class PlatformSystemService {
         SELECT public.platform_system_lapse() AS v`;
       return row!.v;
     }, LAPSE_TX_TIMEOUT_MS);
+  }
+
+  /**
+   * The day's trial reminders (self-serve step 4b, SS-4b.1, SS-4b.3): claims a reminder for each
+   * self-serve trial 7, 3, 1 or 0 days from its end with no open exit, and returns only those
+   * claimed now, so a second run, a retry or another instance gets none. The caller sends them
+   * after this commit; logs nothing of them.
+   */
+  async trialReminders(): Promise<TrialReminder[]> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: { reminders: TrialReminder[] } }[]>`
+        SELECT public.platform_system_trial_reminders() AS v`;
+      return row!.v.reminders;
+    }, REMINDERS_TX_TIMEOUT_MS);
   }
 
   /** A system function's own transaction on the platform login: READ COMMITTED, checked first. */

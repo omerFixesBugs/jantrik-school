@@ -83,8 +83,9 @@ export class TenantAccessService {
   }
 
   /**
-   * Drop the institute's cached modules once the current request commits (the platform switched
-   * one on or off; tenant_modules is written only by the platform functions).
+   * Drop the institute's cached modules once the current request commits (a module was switched
+   * on or off; tenant_modules is written only by the platform functions and by trial_set_module,
+   * the owner's switch in a self-serve trial).
    */
   async invalidateModulesAfterCommit(tenantId: string): Promise<void> {
     await this.context.afterCommit(() => this.redis.incr(modulesVersionKey(tenantId)));

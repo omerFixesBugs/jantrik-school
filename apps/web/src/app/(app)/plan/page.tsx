@@ -8,6 +8,7 @@ import {
 } from '@jantrik/shared';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2Icon, PackageIcon } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import { useLocale, useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { SectionCard, ToggleField } from '@/components/form-kit';
@@ -15,7 +16,7 @@ import { Pill } from '@/components/kit/pill';
 import { PageGate } from '@/components/page-gate';
 import { ModuleNeedsWarning } from '@/components/plan/module-needs-warning';
 import { ModuleTrialAction } from '@/components/plan/module-trial';
-import { TrialBanner } from '@/components/trial-banner';
+import { TrialBanner, useTrial } from '@/components/trial-banner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
@@ -24,11 +25,26 @@ import { useErrorMessage, useMeContext } from '@/lib/hooks';
 import { useModuleName } from '@/lib/plan';
 import { useHideChecklist, useSetupChecklistData } from '@/lib/setup-checklist-data';
 
+// A self-serve trial's switches (self-serve step 4b, SS-4b.9): only loaded where they show.
+const switchLoading = () => <Skeleton className="size-(--control-h)" />;
+const ModuleSwitch = dynamic(
+  () => import('@/components/plan/module-switch').then((m) => m.ModuleSwitch),
+  { loading: switchLoading },
+);
+const CoreSwitch = dynamic(
+  () => import('@/components/plan/module-switch').then((m) => m.CoreSwitch),
+  { loading: switchLoading },
+);
+
 /**
  * The institute's plan, for its owners and admins (phase 2 item 1, docs/plans/phase2.md → P2-1.6):
  * the trial's days left, every module with "on" or "not in your plan" (an owner asks Jantrik for a
  * trial), and whether the dashboard shows the setup checklist. A module on without the module it
  * needs says it is not billed (SS-2b.10). No price and no payment: billing is not built.
+ *
+ * A self-serve institute (self-serve step 4b, SS-4b.9): while its trial runs, its owner switches
+ * each module on and off here instead of asking Jantrik (an admin sees the states); after it, no
+ * request button. Platform-created institutes keep "Request a trial".
  */
 export default function PlanPage() {
   const { data: context } = useMeContext();
@@ -36,7 +52,7 @@ export default function PlanPage() {
     <PageGate page="plan">
       {context && (
         <div className="flex flex-col gap-5">
-          <TrialBanner link={false} className="" />
+          <TrialBanner owner={context.roles.includes('OWNER')} link={false} className="" />
           <PackageCard />
           <ModulesCard context={context} />
           <ChecklistCard owner={context.roles.includes('OWNER')} />
@@ -90,14 +106,24 @@ function ModulesCard({ context }: { context: MeContext }) {
   const moduleName = useModuleName();
   const pkg = usePlanPackage();
   const owner = context.roles.includes('OWNER');
+  const status = useTrial().data;
+  const selfServe = status?.selfServe ?? false;
+  // A self-serve trial not yet ended, in an institute not read-only: the switches (SS-4b.9).
+  const switching =
+    selfServe && status?.trial != null && status.trial.daysLeft >= 0 && !context.readOnly;
   const on = LOCKABLE_MODULES.filter((m) => context.modules.includes(m));
   const off = LOCKABLE_MODULES.filter((m) => !context.modules.includes(m));
+  const hint = switching
+    ? owner
+      ? t('modulesHintTrialOwner')
+      : t('modulesHintTrialAdmin')
+    : selfServe
+      ? t('modulesHintSelfServe')
+      : owner
+        ? t('modulesHintOwner')
+        : t('modulesHintAdmin');
   return (
-    <SectionCard
-      id="plan-modules"
-      title={t('modulesTitle')}
-      hint={owner ? t('modulesHintOwner') : t('modulesHintAdmin')}
-    >
+    <SectionCard id="plan-modules" title={t('modulesTitle')} hint={hint}>
       {/* A module on without the module it needs does nothing and is not billed (SS-2b.10); one
           inside the package is paid for by it, and only does nothing. */}
       <ModuleNeedsWarning
@@ -117,8 +143,11 @@ function ModulesCard({ context }: { context: MeContext }) {
             </span>
             <span className="text-muted-foreground text-sm">{tModules('about.CORE')}</span>
           </span>
+          {/* Core is always on: its switch is shown on and locked. */}
+          {switching && owner && <CoreSwitch name={t('core')} />}
         </li>
-        {[...on, ...off].map((m) => {
+        {/* While switching, the order stays put (a switched module does not jump). */}
+        {(switching ? LOCKABLE_MODULES : [...on, ...off]).map((m) => {
           const enabled = context.modules.includes(m);
           return (
             <li
@@ -135,12 +164,16 @@ function ModulesCard({ context }: { context: MeContext }) {
                       {t('on')}
                     </Pill>
                   ) : (
-                    <Pill tone="neutral">{tModules('notInPlan')}</Pill>
+                    <Pill tone="neutral">{switching ? t('off') : tModules('notInPlan')}</Pill>
                   )}
                 </span>
                 <span className="text-muted-foreground text-sm">{tModules(`about.${m}`)}</span>
               </span>
-              {!enabled && owner && <ModuleTrialAction module={m} owner />}
+              {switching && owner ? (
+                <ModuleSwitch module={m} name={moduleName(m)} enabled={enabled} />
+              ) : (
+                !enabled && owner && !selfServe && <ModuleTrialAction module={m} owner />
+              )}
             </li>
           );
         })}
