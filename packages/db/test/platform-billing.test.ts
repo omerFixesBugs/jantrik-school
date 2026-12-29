@@ -2168,8 +2168,8 @@ describe('platform billing', () => {
     expect(seen.again.skipped['exists']).toBeGreaterThanOrEqual(3);
     // m0's FEES days (11) on m1's invoice, priced at m0's own count, once (the review of #215,
     // round 2, MF1): zero's 2 students; none had no student active, so its catch-up (at 0) is
-    // nothing, though marked billed all the same (the count at a run is the open item before
-    // step 6).
+    // nothing, though marked billed all the same (the count at a run: the owner decided the
+    // average daily count on 30 Dec 2026, built in 5a-2).
     const catchUp = feesByDays(m0, 11);
     expect(seen.none.ledger).toEqual([
       [m0, 'NO_STUDENTS', m1, null, null],

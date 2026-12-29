@@ -155,7 +155,12 @@ describe('the notice of a change that switches a module off', () => {
         package: { ...pkg, bands, onSale: true },
       },
       offer: { ...view().offer!, packages: [{ ...pkg, bands }, dearer] },
-      paid: { packageId: 'p1', package: { ...pkg, bands }, modules: ['EXAMS', 'FEES'], backFree: true },
+      paid: {
+        packageId: 'p1',
+        package: { ...pkg, bands },
+        modules: ['EXAMS', 'FEES'],
+        backFree: true,
+      },
     });
     // EXAMS stays on beside the new package; FEES goes with the old one.
     const moved = { packageId: 'q1', modules: ['EXAMS'] } as BillingChoice;

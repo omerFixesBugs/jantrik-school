@@ -771,11 +771,17 @@ hand), no price in code.
   month's invoice paid for, chosen again within the month, is restored as it was paid (its
   bands, on sale or not), and `/billing` offers it so; but only while every change to the setting
   since the month was settled is the owner's own: after a platform admin's change it goes the
-  list's way, and the notices promise nothing (only "No refund for this month."). `/billing` says
+  list's way, and the notices promise nothing (only "No refund for this month."; the owner, 30 Dec
+  2026; every admin change counts, even one that leaves the setting equal). The promise shows only
+  where it is true (the owner, 30 Dec 2026): a paid module switched off gets it only while the
+  choice keeps the paid package (or still builds its own); moved to another package, only "No
+  refund for this month." `/billing` says
   "A change that adds to your plan is charged by days on the next invoice." `GET /billing`'s
   `paid` is this month's paid setting (the ledger row's, while its invoice is live or it was ৳0),
   with its package as it was paid (none after an admin's change) and `backFree` (no admin's
-  change since), which the removal notices compare against.
+  change since), which the removal notices compare against: one source, `billing_paid()`, the
+  restore's too. The page's version holds the paid period, so a page of another month is stale
+  (`BILLING_CHANGED`).
 - **Read-only:** the request transaction's check lets a read-only owner through on a route marked
   `@AllowedWhenTrialLapsed()`, and only while the open exit is `TRIAL_LAPSED`. Only
   `PUT /billing/subscription` has it ([exit.md](exit.md) → Read-only).

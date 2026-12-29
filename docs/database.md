@@ -3275,8 +3275,11 @@ columns and a line kind (below); no new role, and no Docker or deploy change.
       jsonb, `starts`, `actor`, `created_at`; unique `(tenant_id, effective_at)`): a self-serve
       institute's priced setting (`billing_setting()`: pricing, the modules on with their prices,
       the package with its bands, the minimum, the flat price) each time it changes, written by
-      `billing_record_setting(tenant, starts, actor)` under the institute's lock (only when it
-      differs from the latest; `effective_at` after the latest), called by
+      `billing_record_setting(tenant, starts, actor)` under the institute's lock (an owner's
+      choice only when it differs from the latest; a platform admin's or the system's change
+      always, even when equal: the review of #215, round 3, SF1, so the month's promise and
+      restore end with any admin change; an equal row changes no catch-up; `effective_at` after
+      the latest), called by
       `billing_apply_subscription` (as OWNER), `platform_set_plan`, `platform_set_module` and
       `platform_set_institute_status` (as ADMIN; the callers and each one's actor pinned). A
       `starts` row (the first, a first subscription's, an admin's activation) begins billing: a
@@ -3297,9 +3300,10 @@ columns and a line kind (below); no new role, and no Docker or deploy change.
       settlement; its invoice, or why ৳0 (`SETTING_FREE`, `NO_STUDENTS`: information, a ৳0 month
       is final either way); and the invoice that billed its catch-up, set once and never
       cleared. The one later change: a voided month billed again by the button takes the new
-      invoice at the same baseline (a voided first part month too, by its own days from the
-      billing start: the month's run no longer counts it `notStarted` once it is in the ledger;
-      the review of #215, round 2, S3; coming to ৳0 then, it becomes a ৳0 row, final, its own
+      invoice at the same baseline (a voided first part month too, by its row's days: the
+      month's run no longer counts it `notStarted` once the ledger holds that month, the review of
+      #215, round 2, S3; a yearly plan's as one month, and after an admin moved the billing start
+      within that month: round 3, N-a; coming to ৳0 then, it becomes a ৳0 row, final, its own
       catch-up still billed: N3), and SF4's lapsed trial choosing again after a void is
       settled anew while its catch-up was never billed. Written by `generate_invoices` alone
       (pinned).
@@ -3369,8 +3373,18 @@ columns and a line kind (below); no new role, and no Docker or deploy change.
     list minimum, every module's list price (a missing row 0), the packages on sale with their
     bands (none when the models are MODULES), `onSale` and `version` (an md5 of the rest). An
     invoker, `STABLE`, pinned, EXECUTE for `jantrik_platform` only.
+  - **`billing_paid()`** (SS-5a.14; the review of #215, round 3, N-c): what this month paid for,
+    the one source for GET /billing and the restore: the ledger's row over the signed
+    institute's today, billed (its invoice live, or at ৳0), as `{periodEnd, setting, backFree}`
+    (`backFree`: no ADMIN or SYSTEM history row from a millisecond before the row's
+    `created_at`); NULL without one. An invoker read under the caller's RLS (never a definer
+    with an institute parameter), `STABLE`, pinned, EXECUTE for `jantrik_app` (GET /billing) and
+    `jantrik_platform` (inside `billing_apply_subscription` and `billing_version`, its callers
+    pinned).
   - **`billing_version()`** (SS-5a.4): the signed institute's version, an md5 of its status, its
-    plan row's `xmin` and `updated_at` (UTC, to the microsecond) and the modules on. An invoker,
+    plan row's `xmin` and `updated_at` (UTC, to the microsecond), the modules on, and the paid
+    period (`billing_paid()`'s `periodEnd` and `backFree`, or without a row the institute's own
+    month: the review of #215, round 3, N-b, so a page of another month is stale). An invoker,
     pinned, EXECUTE for `jantrik_app` (GET /billing reads it) and `jantrik_platform`.
   - **`billing_apply_subscription(p_package text, p_modules text[], p_version text,
 p_offer_version text)`** (SS-5a.1 to SS-5a.5): the choice's writes, re-checked from the signed
