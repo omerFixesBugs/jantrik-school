@@ -679,7 +679,9 @@ BEGIN
       WHERE s.tenant_id = p_tenant
     )
     SELECT g.day, best.setting, best.month
-    FROM (SELECT x::date AS day FROM generate_series(p_from, p_to, interval '1 day') x) g
+    -- The days as dates (p_from + i), never stepped as timestamps in the session's time zone,
+    -- where a midnight a clock change skips would lose the last day (N1, round 2).
+    FROM (SELECT p_from + i AS day FROM generate_series(0, p_to - p_from) AS i) g
     LEFT JOIN LATERAL (
       SELECT h.setting, public.billing_setting_month(h.setting, p_active) AS month,
              h.effective_at
