@@ -74,8 +74,8 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 | 1    | Demo server (part 1)                                                        | Built ([deploy-demo.md](../deploy-demo.md)); the server is the owner's                      | C (merged)                                                                    | nothing                                             | done         |
 | –    | Setup checklist, trial banner, `/plan`, locked-module page (phase 2 item 1) | Built                                                                                       | B (merged)                                                                    | nothing                                             | done         |
 | 2    | Module keys and prices (part 4a, backlog S3)                                | 2a merged (#208, 28 Dec 2026); 2b merged (#209, 28 Dec 2026); 2c merged (#211, 28 Dec 2026) | C: money (the billing SQL), a migration run as `jantrik_platform` (like #176) | nothing                                             | M, 5–6 days  |
-| 3    | System actor (shared, below)                                                | Building 3: draft #212                                                                      | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
-| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | Not built                                                                                   | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
+| 3    | System actor (shared, below)                                                | Merged (#212, 28 Dec 2026)                                                                  | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
+| 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a built (the lapse, below; Tier C draft); 4b (reminders, `trial_set_modules`) after it     | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
 | 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | Not built                                                                                   | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
 | 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                                                   | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
 | 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                   | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
@@ -236,6 +236,8 @@ step 5 adds the monthly job.
       institute moved to MONTHLY with the button run for March, was still skipped by every
       system run until December, and the audit named nobody.
     - Only SYSTEM has this branch: the admin's path is unchanged.
+    - The owner confirmed this rule on 28 Dec 2026: the automatic run skips a month an admin
+      voided; only an admin's button run bills it again.
 - **SS-3.4 schema-safety.** Default: a `SYSTEM_PLATFORM` list (today
   `platform_system_generate_invoices` only) is the only exception beside `PRE_SESSION_PLATFORM`
   to "needs a session". A test checks that the `platform_system_*` definer functions are exactly
@@ -257,8 +259,9 @@ step 5 adds the monthly job.
   `PlatformActor` (`ADMIN`, `CLI`, `SYSTEM`) and `PLATFORM_SYSTEM_CAUSES` type the audit entry
   and the API's row (`platform-auth.service.ts`); a db test pins the actors against the enum.
 - **SS-3.7 The other four system functions come later, each with the step that defines its
-  rules.** Default: `platform_system_lapse` and `platform_system_lift` with step 4 (they need
-  `tenant_exits.kind`, step 4's exit change); `platform_system_register_institute` with step 6
+  rules.** Default: `platform_system_lapse` with step 4 (it needs `tenant_exits.kind`, step 4's
+  exit change; built in 4a, SS-4a.4); `platform_system_lift` with step 5 (lifting needs a
+  payment, part 4; 4a adds no lift, SS-4a.7); `platform_system_register_institute` with step 6
   (sign-up, using step 4's trial settings); `platform_system_record_online_payment` with step 7
   (SSLCommerz). Each adds its function to `SYSTEM_PLATFORM`, its cause to
   `PLATFORM_SYSTEM_CAUSES`, and the cause's label to the audit list.
@@ -442,6 +445,146 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
 - **New:** the trial settings, the exit `kind` and system exits, the reminder job and texts, the
   trial card, `trial_set_modules` and its switches on `/plan`, and the platform filters. **Size
   M**, in 1–2 PRs.
+
+### Part 3 as built: the trial lapse (4a)
+
+**Tier C draft (the owner merges).** Step 4 is built in two PRs. **4a** (this one): the self-serve
+marker, the trial settings, the exit `kind` with system exits, `platform_system_lapse`, the daily
+trial job that lapses trials, and the platform list's filters. **4b** (next): the reminders (the
+dashboard card, the SMS 7, 3 and 1 days before the end and on the last day), `trial_set_modules`
+and its switches on `/plan`. Every rule here holds **only for self-serve institutes** (SS-15).
+Sign-up is step 6, so in 4a no institute is self-serve yet: nothing changes for any existing
+institute, and the tests make their own.
+
+- **Database:** two migrations. The columns, enums, CHECKs and grants; then the functions
+  (`platform_system_lapse`, the trial settings, and the readers of exits and institutes).
+- **API:** the daily trial job in `src/platform` (a BullMQ scheduler, 09:00 Dhaka), the settings
+  route, the list's filters. The move to read-only is the exit's existing path.
+- **Web:** the settings fields, the marker and filters, "the system" on exits, the cancel
+  dialog's note, the owner's strip and notice for a lapsed trial. bn and en.
+
+**Decisions** (the owner asleep on 28–29 Dec 2026: the safest default each, as asked):
+
+- **SS-4a.1 The self-serve marker.** Default: `tenants.origin`, an enum `tenant_origin` with
+  `PLATFORM` (the default: every existing row and every institute the platform creates) and
+  `SELF_SERVE`. On `tenants`, not on the plan row: part 2 shows "self-serve, no plan" for a
+  sign-up that stopped part-way, which has no `tenant_subscriptions` row.
+  - Default, owner to confirm: **no login role can set `SELF_SERVE` in 4a.** `jantrik_app` had
+    UPDATE on `tenants` revoked already (part 2 of the platform), and a restrictive policy
+    (`app_insert_platform_origin`) lets it insert only `PLATFORM` institutes. (A column grant
+    without `origin` was tried first: the app's database client names every column that has a
+    default, so it would refuse every new institute.) `jantrik_platform` gets no UPDATE on it.
+    Step 6's `platform_system_register_institute` sets it (`PLATFORM` → `SELF_SERVE`, once), with
+    the grant it needs, in its own migration.
+  - The platform's list and institute page show "Self-serve" (bn: নিজে সাইন আপ) beside the
+    status.
+- **SS-4a.2 The trial settings.** Default: `platform_settings.trial_days` (15; any value from 7 to
+  60, SS-7) and `trial_sms_daily_cap` (30, SS-8). Both set on `/platform/settings` in one form
+  (`PUT /platform/settings/trial`, `platform_set_trial_settings`), audited as `SETTINGS_TRIAL`
+  with both values before and after, as 2b's settings are. **Nothing reads them until step 6's
+  sign-up** (it copies them into the new institute's `trial_ends_on` and `sms_daily_cap`), so
+  changing them changes no institute.
+  - Default, owner to confirm: **`trial_sms_daily_cap` from 0 to 100 a day.** 0 means no SMS
+    during a trial; 100 a day for a 60-day trial is at most 6 000 SMS (about ৳1 800 at ৳0.30 a
+    segment) per fake institute. A real school that needs more during its trial gets it from a
+    platform admin (the institute's limits, as today).
+- **SS-4a.3 The exit kind.** Default: `tenant_exits.kind`, an enum `exit_kind`: `ADMIN` (the
+  default, every existing row), `TRIAL_LAPSED` (4a) and `UNPAID` (step 5's, added now so step 5
+  adds no enum value). `requested_by` may be NULL.
+  - A CHECK (`tenant_exits_requester`) holds `(kind = 'ADMIN') = (requested_by IS NOT NULL)`: an
+    admin's exit names its admin, and a system exit never names one. Stricter than "NULL only
+    for a non-ADMIN kind", in the safe direction: a system exit cannot be passed off as an
+    admin's.
+  - What reads exits keeps working with no requester and says "the system" (bn: সিস্টেম) where it
+    names one: the platform's exit card and history (`platform_institute_exits` joins the
+    requester with a LEFT JOIN and returns the kind), the cancel, the owners' notice and strip
+    (`auth_my_institute_exit` returns the kind; the dates and "read-only" as before). Exports
+    never carry `tenant_exits` (it is `JANTRIK`), and the move to read-only reads no requester.
+  - The owners' notice and the read-only strip of a `TRIAL_LAPSED` exit say the free trial has
+    ended (instead of "Jantrik will close this institute's access"), with the same export window
+    and deletion date. `GET /me/context` gains `readOnlyKind` (the open exit's kind while
+    read-only, else null) for the strip; `GET /me/exit-notice` gains `kind`.
+- **SS-4a.4 `platform_system_lapse()`.** Default: no parameters; a definer owned by
+  `jantrik_platform`, EXECUTE for `jantrik_platform_app` only, `search_path` pinned, in
+  `SYSTEM_PLATFORM`; READ COMMITTED only (`PLATFORM_READ_COMMITTED`, as the billing helper).
+  - **Lapses** a self-serve institute in `TRIAL` whose `trial_ends_on` is before today and that
+    has no open exit. **Skips** a platform-created institute, any other status, a NULL
+    `trial_ends_on` (no plan row, or none set), a trial that ends today or later, an open exit.
+  - **Today** is the institute's own day (its time zone, Asia/Dhaka for every institute today),
+    as the exit dates and the list's "trial ended" filter count it.
+  - **Records** a `TRIAL_LAPSED` exit that takes nothing from the caller: `requested_by` NULL;
+    the reason "The free trial ended on <date>." (the platform's card shows it; the owners never
+    see a reason); `access_ends_on` the run's day, which is the day after `trial_ends_on`, or
+    later after a missed run (never in the past); `export_until` 30 days after (SS-10);
+    `delete_after` the same day, the first the exit's CHECK allows, as `platform_record_exit`
+    defaults it. It meets that function's rules: TRIAL only, one open exit (the partial unique
+    index), the 30-day window.
+  - **Audit:** for each institute a platform row `INSTITUTE_EXIT_RECORDED`, `actor = SYSTEM`,
+    cause `TRIAL_LAPSED`, naming the institute (`target_tenant_id`) and its exit, with the kind and
+    the dates; and the institute's own `tenant_exit` CREATE row, `via: system`, as an admin's exit
+    writes one. Default: no row for a run that lapses nothing (it runs daily); the run's counts
+    are in the job's log line.
+  - **Locks:** a quick look first, with no lock: only a self-serve TRIAL institute past its end
+    with no open exit is a candidate, so no other institute is ever locked. Each candidate's
+    institute row is locked (`FOR NO KEY UPDATE`, as `platform_record_exit` and a plan save take
+    it), then read again in a separate statement, so a plan save or exit committed meanwhile
+    counts (step 3's lesson).
+  - **Returns** `{lapsed: [{tenantId, accessEndsOn}], pending: [...]}`. Idempotent: the exit it
+    records is open, so a second run the same day (or any day) lapses nothing new. `pending` is
+    every open `TRIAL_LAPSED` exit not yet read-only, those lapsed now among them (review of #213,
+    SF1), read as the move decides (`auth_archive_due_exit`, `archiveIfDue`): not cancelled or
+    purged, `archived_at` not set, the institute in TRIAL, ACTIVE or SUSPENDED, its access ended
+    by its own today. A plain read with no lock; the move locks and checks again. One function
+    rather than a second read: the set is read in the transaction that just wrote the lapses, so
+    nothing can fall between two transactions, and no second definer needs its grants, owner,
+    pinned path and `SYSTEM_PLATFORM` entry.
+  - **The move to read-only** is an admin exit's, unchanged: after the function's commit, the job
+    lists each institute in `pending` for the 00:05 sweep (`InstituteExitService.track`) and,
+    since its access has ended, makes the move at once (`archiveIfDue`: the status, sessions,
+    devices, kiosks, gateway, SMS, the dropped queues), as the platform route does for an exit
+    ending today. No new archive code. The listing and the move are tried apart, so either
+    failing still tries the other. A listing or move that fails fails the job once every
+    institute has been tried, so BullMQ's retry makes it a minute later (review of #213, round
+    2); one that never runs because the worker stopped after the commit (a lapse is recorded
+    once: its exit is open) is made when BullMQ runs the stalled job again. Failing those, the
+    next run makes it, and before that the sweep (once listed) or the next sign-in, refresh or
+    switch of any member, as for an admin's exit.
+- **SS-4a.5 The daily trial job.** Default: queue `platform-trials` (`KEPT_QUEUES`: its one job
+  names no institute), scheduler `trial-daily`, `0 9 * * *` Asia/Dhaka, upserted by id (one for
+  all instances), built like the exit sweep, in `src/platform`. It runs `platform_system_lapse()`
+  through `PlatformSystemService` (its own transaction on the platform login, no session), then
+  the move for each institute in its `pending` (SS-4a.4). A failed run is tried twice more, a
+  minute and then two minutes later (`attempts: 3`, exponential backoff; review of #213). A run
+  fails when the lapse's transaction fails or when any listing or move failed (after every
+  institute was tried). The run is idempotent: a retry lapses nothing new and makes the moves
+  still pending. So 4b's reminders, which join this job, must be sent at most once a day.
+  The job's own log lines carry counts only (lapsed, re-driven, read-only, failures); the shared
+  move logs the institute's id, as it does for an admin's exit. 4b adds the reminders to the same
+  job.
+  - Default, owner to confirm: **at 09:00 a trial is usable until 09:00 on the day after its last
+    day** (up to 9 hours more), since nothing makes the exit before the job runs. The brief's
+    time is kept (4b's reminders go out at 09:00 with it); an earlier run (say 00:10) would close
+    the gap.
+- **SS-4a.6 Extending a lapsed trial (an admin's cancel).** Default, owner to confirm: the
+  existing cancel restores `TRIAL`; if `trial_ends_on` is still past, the next job lapses the
+  institute again: the safe direction (never free forever). So the admin moves `trial_ends_on`
+  first (the plan), then cancels the exit. The platform's cancel dialog says so for a
+  `TRIAL_LAPSED` exit.
+- **SS-4a.7 Lifting.** Default: `platform_system_lift` needs a payment (part 4, step 5), so it is
+  not built here (SS-3.7). Until then only an admin's cancel ends a lapse.
+- **SS-4a.8 The platform list.** Default: one filter, "Self-serve", with four choices: all
+  self-serve institutes; self-serve in trial; lapsed (an open `TRIAL_LAPSED` exit); lapsed, past
+  the delete date (that exit's `delete_after` before today). `platform_list_institutes` takes it
+  as a last parameter with a default, so the previous release's call still resolves. Each row
+  carries the marker and its open exit's kind and delete date ("Trial lapsed" beside the status).
+  Step 6 adds "self-serve, no plan" and "signed up today".
+- **SS-4a.9 Deploy.** Default: `migrate` does not need the API stopped. The previous release
+  creates `PLATFORM` institutes (which the policy allows), reads exits through
+  `platform_institute_exits` and `auth_my_institute_exit` (same signatures and columns, plus the
+  kind), lists institutes through the same call (the new parameter has a default), and its
+  database client never reads the new columns. No exit without a requester exists until the new
+  release's job runs. The two functions dropped and made again (the list, the owners' exit
+  reader) are made again in the same migration, right after the drop. No deploy.md paragraph.
 
 ## Part 4. The subscription
 

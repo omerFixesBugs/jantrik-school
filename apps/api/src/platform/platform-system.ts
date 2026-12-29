@@ -1,9 +1,29 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { PlatformGenerateResult } from '@jantrik/shared';
+import type { TenantTx } from '@jantrik/db';
+import type { IsoDate, PlatformGenerateResult } from '@jantrik/shared';
 import { PlatformPrismaService } from './platform-prisma.service.js';
 
 /** As the admin's button (`POST /platform/invoices/generate`): every institute in one transaction. */
 const GENERATE_TX_TIMEOUT_MS = 60_000;
+/** The trial lapse: every lapsing institute locked and recorded in one transaction, as the invoices. */
+const LAPSE_TX_TIMEOUT_MS = 60_000;
+
+/** A self-serve institute with an open TRIAL_LAPSED exit, and the day its access ends. */
+export interface LapsedTrial {
+  tenantId: string;
+  accessEndsOn: IsoDate;
+}
+
+/** What one lapse did, and what the job moves to read-only after it (SS-4a.4). */
+export interface TrialLapse {
+  /** The institutes lapsed by this run. */
+  lapsed: LapsedTrial[];
+  /**
+   * Every open TRIAL_LAPSED exit not yet read-only, those lapsed by this run among them: an
+   * earlier run's move that failed or never ran is made again (the review of #213, SF1).
+   */
+  pending: LapsedTrial[];
+}
 
 /**
  * The platform's system functions (self-serve step 3, SS-3.5; docs/platform.md → Database
@@ -13,9 +33,10 @@ const GENERATE_TX_TIMEOUT_MS = 60_000;
  * take nothing from the caller, and do one fixed thing. The transaction runs READ COMMITTED and
  * checks it (MD-31), as withPlatformSession's do.
  *
- * No route and no job here: step 5 adds the monthly invoice job (plans/self-serve-saas.md → 4c),
- * which calls `generateInvoices()`. The other system functions (the trial lapse and lift, the
- * self-serve sign-up, online payments) come with steps 4, 6 and 7 (SS-3.7).
+ * The trial lapse (step 4a, SS-4a.4) is run by the daily trial job (platform-trials.ts). No route
+ * and no job for the invoices here: step 5 adds the monthly invoice job (plans/self-serve-saas.md
+ * → 4c), which calls `generateInvoices()`. The other system functions (the lift, the self-serve
+ * sign-up, online payments) come with steps 5, 6 and 7 (SS-3.7).
  */
 @Injectable()
 export class PlatformSystemService {
@@ -29,10 +50,41 @@ export class PlatformSystemService {
    * counts only, never an institute's name or id.
    */
   async generateInvoices(): Promise<PlatformGenerateResult> {
-    const result = await this.prisma.client.$transaction(
+    const result = await this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: PlatformGenerateResult }[]>`
+        SELECT public.platform_system_generate_invoices() AS v`;
+      return row!.v;
+    }, GENERATE_TX_TIMEOUT_MS);
+    const skipped = Object.entries(result.skipped)
+      .map(([reason, count]) => `${reason} ${count}`)
+      .join(', ');
+    this.logger.log(
+      `Monthly invoices: ${result.created} created; skipped: ${skipped === '' ? 'none' : skipped}`,
+    );
+    return result;
+  }
+
+  /**
+   * The trial lapse (self-serve step 4a, SS-4a.4): every self-serve institute in TRIAL whose trial
+   * ended before its own today and that has no open exit gets a TRIAL_LAPSED exit, audited as
+   * SYSTEM. Idempotent: a second run lapses nothing new. Returns the institutes it lapsed and
+   * every lapsed one not yet read-only, for the caller's move to read-only (the exit's existing
+   * path); logs nothing of them.
+   */
+  async lapseTrials(): Promise<TrialLapse> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: TrialLapse }[]>`
+        SELECT public.platform_system_lapse() AS v`;
+      return row!.v;
+    }, LAPSE_TX_TIMEOUT_MS);
+  }
+
+  /** A system function's own transaction on the platform login: READ COMMITTED, checked first. */
+  private run<T>(fn: (tx: TenantTx) => Promise<T>, timeout: number): Promise<T> {
+    return this.prisma.client.$transaction(
       async (tx) => {
-        // The billing locks each institute, then reads it: right only at READ COMMITTED. The
-        // client states that level for every transaction (MD-31); read it back and refuse any
+        // The system functions lock each institute, then read it: right only at READ COMMITTED.
+        // The client states that level for every transaction (MD-31); read it back and refuse any
         // other before the function runs, as withPlatformSession does, so a driver or Prisma
         // change that stopped sending it fails closed (the review of #212).
         const [here] = await tx.$queryRaw<{ level: string }[]>`
@@ -43,18 +95,9 @@ export class PlatformSystemService {
               'MD-31, docs/database.md → Querying).',
           );
         }
-        const [row] = await tx.$queryRaw<{ v: PlatformGenerateResult }[]>`
-          SELECT public.platform_system_generate_invoices() AS v`;
-        return row!.v;
+        return fn(tx as unknown as TenantTx);
       },
-      { timeout: GENERATE_TX_TIMEOUT_MS, maxWait: 5_000 },
+      { timeout, maxWait: 5_000 },
     );
-    const skipped = Object.entries(result.skipped)
-      .map(([reason, count]) => `${reason} ${count}`)
-      .join(', ');
-    this.logger.log(
-      `Monthly invoices: ${result.created} created; skipped: ${skipped === '' ? 'none' : skipped}`,
-    );
-    return result;
   }
 }

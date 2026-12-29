@@ -74,9 +74,49 @@ describe('the platform audit list: who acted', () => {
 
   it('an unknown cause shows as its key', () => {
     const html = render(
-      entry({ actor: 'SYSTEM', adminName: null, ip: null, details: { cause: 'TRIAL_LAPSED' } }),
+      entry({ actor: 'SYSTEM', adminName: null, ip: null, details: { cause: 'SOMETHING_NEW' } }),
     );
-    expect(html).toMatch(/data-testid="platform-audit-cause"[^>]*>TRIAL_LAPSED</);
+    expect(html).toMatch(/data-testid="platform-audit-cause"[^>]*>SOMETHING_NEW</);
+  });
+
+  // Self-serve step 4a: the daily trial job records a lapsed trial's exit as the system.
+  it('a lapsed trial’s exit is "System", the cause TRIAL_LAPSED, with the exit’s reason', () => {
+    const html = render(
+      entry({
+        actor: 'SYSTEM',
+        adminName: null,
+        ip: null,
+        action: 'INSTITUTE_EXIT_RECORDED',
+        targetTenantName: 'Green School',
+        entity: 'tenant_exit',
+        details: {
+          cause: 'TRIAL_LAPSED',
+          kind: 'TRIAL_LAPSED',
+          reason: 'The free trial ended on 2026-12-27.',
+          accessEndsOn: '2026-12-29',
+        },
+      }),
+    );
+    expect(actorOf(html)).toContain('platform.actorSystem');
+    expect(html).toContain('platform.cause_TRIAL_LAPSED');
+    expect(html).toContain('platform.action_INSTITUTE_EXIT_RECORDED');
+    expect(html).toContain('platform.auditReason');
+    expect(html).toContain('Green School');
+  });
+
+  it('a trial settings change shows both values', () => {
+    const html = render(
+      entry({
+        action: 'SETTINGS_TRIAL',
+        entity: 'platform_settings',
+        details: {
+          from: { trialDays: 15, trialSmsDailyCap: 30 },
+          to: { trialDays: 21, trialSmsDailyCap: 0 },
+        },
+      }),
+    );
+    expect(html).toContain('platform.action_SETTINGS_TRIAL');
+    expect(html).toContain('platform.auditTrialSettings → platform.auditTrialSettings');
   });
 
   it('an admin’s and the CLI’s entries are as before, with no cause label', () => {

@@ -27,6 +27,7 @@ import {
   platformStatusChangeSchema,
   todayAt,
   todayIn,
+  type ExitKind,
   type IsoDate,
   type PlatformInstituteDetail,
   type PlatformInstituteExit,
@@ -87,6 +88,9 @@ interface ListRow {
   overdue_count: bigint;
   overdue_paisa: bigint;
   total: bigint;
+  origin: PlatformInstituteListItem['origin'];
+  exit_kind: ExitKind | null;
+  exit_delete_after: Date | null;
 }
 
 /**
@@ -123,7 +127,7 @@ export class PlatformInstitutesService {
       SELECT * FROM platform_list_institutes(${q.search || null}, ${q.type || null},
         ${q.status ?? null}, ${q.plan || null}, ${q.trialEnded ?? null}::boolean,
         ${q.overdue ?? null}::boolean,
-        ${offset}::int, ${limit}::int)`;
+        ${offset}::int, ${limit}::int, ${q.selfServe ?? null})`;
     const rows = await query((q.page - 1) * q.pageSize, q.pageSize);
     // Past the last page: still report the total.
     const total = rows[0]?.total ?? (q.page > 1 ? ((await query(0, 1))[0]?.total ?? 0n) : 0n);
@@ -154,6 +158,11 @@ export class PlatformInstitutesService {
           smsThisMonth: Number(r.sms_this_month),
           overdueCount: Number(r.overdue_count),
           overduePaisa: Number(r.overdue_paisa),
+          origin: r.origin,
+          openExit:
+            r.exit_kind && r.exit_delete_after
+              ? { kind: r.exit_kind, deleteAfter: isoDate(r.exit_delete_after) }
+              : null,
         };
       }),
       total: Number(total),

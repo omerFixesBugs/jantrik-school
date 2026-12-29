@@ -3112,6 +3112,55 @@ monthly invoice run. No table.
   `schema-safety.test.ts` (`SYSTEM_PLATFORM`, the helper, and its only two callers, found by
   their body's text or, for a SQL-standard body, by their dependency on the helper).
 
+### The trial lapse (self-serve step 4a)
+
+[plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 3 as built: the trial lapse (4a)"
+(SS-4a), Tier C; [platform.md](platform.md) → "Self-serve trials: the lapse". No new table.
+
+- `20261228222051_trial_lapse_columns`:
+  - `tenant_origin` (`PLATFORM`, `SELF_SERVE`) and `tenants.origin`, NOT NULL, `PLATFORM` by
+    default. A restrictive policy, `app_insert_platform_origin` (INSERT, `jantrik_app`,
+    `WITH CHECK (origin = 'PLATFORM')`), keeps the app's role from making a self-serve
+    institute; no role has UPDATE on the column. (A column grant without `origin` does not work:
+    the client names every column with a default in its INSERT.) Step 6's register function will
+    set it.
+  - `exit_kind` (`ADMIN`, `TRIAL_LAPSED`, `UNPAID`) and `tenant_exits.kind` (`ADMIN` by default);
+    `requested_by` may be NULL, and the CHECK `tenant_exits_requester` holds
+    `(kind = 'ADMIN') = (requested_by IS NOT NULL)`. `jantrik_auth` may read `kind` (the owners'
+    notice).
+  - `platform_settings.trial_days` (15; CHECK 7 to 60) and `trial_sms_daily_cap` (30; CHECK 0 to
+    100).
+- `20261228222100_platform_system_lapse`:
+  - `platform_system_lapse()`, no parameters and no session: every self-serve TRIAL institute
+    whose `trial_ends_on` is before its own today, with no open exit, gets a `TRIAL_LAPSED` exit
+    (access today, export and delete 30 days after), a SYSTEM `INSTITUTE_EXIT_RECORDED` row with
+    cause `TRIAL_LAPSED` and the institute's `tenant_exit` CREATE entry (`via: system`). A quick
+    look, then each institute locked `FOR NO KEY UPDATE` and read again in a separate statement
+    (READ COMMITTED only: `PLATFORM_READ_COMMITTED` otherwise). Returns the lapsed institutes
+    (`lapsed`: `tenantId`, `accessEndsOn`) and, for the job's move to read-only, every open
+    `TRIAL_LAPSED` exit not yet read-only, those among them (`pending`, the same fields; a plain
+    read with no lock, as `auth_archive_due_exit` decides the move), so a move lost after an
+    earlier run's commit is made by the next. A definer owned by `jantrik_platform`, EXECUTE for
+    `jantrik_platform_app` only, `search_path` pinned; on `SYSTEM_PLATFORM` in
+    `schema-safety.test.ts`.
+  - `platform_set_trial_settings(days, sms_cap, ip)` (an admin's, `SETTINGS_TRIAL`;
+    `PLATFORM_BAD_TRIAL_SETTINGS` out of range). `platform_get_settings` gains the two fields,
+    `platform_get_institute` `origin`, `platform_institute_exits` `kind` (and a NULL requester as
+    the system).
+  - `platform_list_institutes` gains `p_self_serve text DEFAULT NULL` (`ALL`, `TRIAL`, `LAPSED`,
+    `PAST_DELETE`) and returns `origin`, `exit_kind` and `exit_delete_after`: the old
+    eight-argument function is dropped and the new one, with the default, answers the previous
+    release's call. `auth_my_institute_exit()` returns `kind` too (dropped and made again: its
+    result type changes; the API names the columns it reads).
+  - The previous release keeps working through `migrate`: it inserts `PLATFORM` institutes, which
+    the policy allows; no system exit exists until the new job runs.
+- Tests: `trial-lapse.test.ts` (the marker's policy and grants; the settings, their ranges and
+  audit; the kind CHECK; who lapses and who is skipped, a missed day, idempotency, the audit; the
+  unmoved lapses returned for the move (not a read-only, cancelled or admin's exit); the lock and
+  the read again against a plan save; no session, the platform login only, READ
+  COMMITTED only; every eligible run rolled back), `exits.test.ts` (the owners' notice's `kind`),
+  `schema-safety.test.ts` (`SYSTEM_PLATFORM`).
+
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
 One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and

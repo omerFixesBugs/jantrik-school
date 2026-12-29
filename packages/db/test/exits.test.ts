@@ -85,6 +85,7 @@ describe('tenant_exits and the platform exit functions', () => {
             export_until: Date;
             delete_after: Date;
             archived_at: Date | null;
+            kind: string;
           }[]
         >`SELECT * FROM auth_my_institute_exit()`,
     );
@@ -408,11 +409,15 @@ describe('tenant_exits and the platform exit functions', () => {
     expect(day(mine!.export_until)).toBe(plus(TODAY, 37));
     expect(day(mine!.delete_after)).toBe(plus(TODAY, 37));
     expect(mine!.archived_at).toBeNull();
+    // Self-serve step 4a (SS-4a.3): and the exit's kind, for the owners' wording; never the
+    // reason or who recorded it.
+    expect(mine!.kind).toBe('ADMIN');
     expect(Object.keys(mine!).sort()).toEqual([
       'access_ends_on',
       'archived_at',
       'delete_after',
       'export_until',
+      'kind',
     ]);
     expect(await myExit(b.id)).toEqual([]);
     // No institute, or only a person: nothing.

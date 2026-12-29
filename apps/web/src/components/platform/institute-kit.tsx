@@ -4,6 +4,7 @@ import type {
   InstituteStatus,
   PlatformInstituteDetail,
   PlatformOwnerStatus,
+  TenantOrigin,
 } from '@jantrik/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
@@ -36,6 +37,33 @@ export function InstituteStatusBadge({
         {t(`status_${status}`)}
       </Badge>
       {trialEnded && <Badge variant="warning">{t('trialEnded')}</Badge>}
+    </span>
+  );
+}
+
+/**
+ * Self-serve step 4a (SS-4a.8): an institute that signed itself up, and whether its free trial
+ * lapsed (its open exit is the system's TRIAL_LAPSED). Nothing for a platform-made institute.
+ */
+export function SelfServeBadge({
+  origin,
+  lapsed = false,
+}: {
+  origin: TenantOrigin;
+  lapsed?: boolean;
+}) {
+  const t = useTranslations('platformInstitutes');
+  if (origin !== 'SELF_SERVE') return null;
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      <Badge variant="info" data-testid="self-serve-badge">
+        {t('selfServe')}
+      </Badge>
+      {lapsed && (
+        <Badge variant="warning" data-testid="trial-lapsed-badge">
+          {t('exitKind_TRIAL_LAPSED')}
+        </Badge>
+      )}
     </span>
   );
 }

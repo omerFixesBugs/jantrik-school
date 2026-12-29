@@ -138,15 +138,18 @@ enforced only by code).
     entries as `actor = SYSTEM` with no admin, no ip and its cause in `details.cause`. The API runs
     them through `PlatformSystemService` (`src/platform/platform-system.ts`), each in its own
     transaction on the platform login with no session set, READ COMMITTED and read back (any
-    other level is refused before the function runs, MD-31); it logs counts only. Today there is
-    one:
+    other level is refused before the function runs, MD-31); it logs counts only. Today there are
+    two:
     - `platform_system_generate_invoices()`: this month's invoices, as the admin's button (below,
       "Subscriptions and billing"). One difference: a voided invoice holds an institute off it
       until an admin's button bills that institute again. Its cause is `MONTHLY_INVOICES`. Step
       5's monthly job calls it; until then nothing does (no route, no job).
+    - `platform_system_lapse()` (self-serve step 4a): every self-serve trial that has ended gets a
+      `TRIAL_LAPSED` exit, read-only from today. Its cause is `TRIAL_LAPSED`. The daily trial job
+      calls it (below, "Self-serve trials: the lapse").
 
-    The others come with the steps that define their rules (SS-3.7): `platform_system_lapse` and
-    `platform_system_lift` (step 4), `platform_system_register_institute` (step 6),
+    The others come with the steps that define their rules (SS-3.7): `platform_system_lift` (step
+    5: lifting a lapsed trial needs a payment), `platform_system_register_institute` (step 6),
     `platform_system_record_online_payment` (step 7). **Each new one joins `SYSTEM_PLATFORM` in
     `schema-safety.test.ts`**, with its parameters, and its cause joins `PLATFORM_SYSTEM_CAUSES`
     (`@jantrik/shared`) and the audit page's labels.
@@ -169,7 +172,8 @@ enforced only by code).
       `platform_set_limits(...)`
     - Prices (self-serve step 2b, "Subscriptions and billing" below): `platform_set_plan(...)`
       (the plan, every module's price and the minimum), `platform_set_module_prices(prices, ip)`
-      and `platform_set_monthly_minimum(paisa, ip)` (the list), `platform_get_settings()`
+      and `platform_set_monthly_minimum(paisa, ip)` (the list), `platform_get_settings()`,
+      `platform_set_trial_settings(days, sms_cap, ip)` (a self-serve trial, step 4a)
     - Packages (self-serve step 2c, "Subscriptions and billing" below): `platform_list_packages()`,
       `platform_create_package(...)`, `platform_update_package(..., seen_updated_at, ip)`,
       `platform_move_package(id, direction, ip)`, `platform_set_billing_models(models, ip)`,
@@ -229,7 +233,7 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   - The system functions are exactly `SYSTEM_PLATFORM`: every `platform_system_*` function is on
     it, and each is a definer owned by `jantrik_platform`, pinned, run by `jantrik_platform_app`
     only, never asks for a session, and takes exactly the parameters listed (none for
-    `platform_system_generate_invoices`). The billing helper they share with the button
+    `platform_system_generate_invoices` and `platform_system_lapse`). The billing helper they share with the button
     (`generate_invoices`) runs as its caller, and only `jantrik_platform` may run it. Only
     `platform_generate_invoices` and `platform_system_generate_invoices` call it. A third
     function whose body calls `generate_invoices(` fails the test, and so does one with a
@@ -241,7 +245,11 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
 
 - **List** (`GET /platform/institutes`): search by name or link name (wildcards are literal),
   filters for type, status, plan and "trial ended", 25 a page. Name, type, status, plan, trial
-  end, owner (name, phone, invitation state), active students, SMS this month.
+  end, owner (name, phone, invitation state), active students, SMS this month. Self-serve step 4a
+  adds the marker (`origin`: a "Self-serve" badge; "Trial lapsed" while its open exit is the
+  system's) and one filter, `selfServe`: `ALL` (every self-serve institute), `TRIAL` (still in
+  trial), `LAPSED` (its open exit is `TRIAL_LAPSED`) and `PAST_DELETE` (lapsed, and past that
+  exit's delete date: the purge may run, by its command). The institute page shows the badge too.
 - **Detail** (`GET /platform/institutes/:id`): metadata, modules, plan and limits, owners, and
   counts (active students and staff, SMS and segments this month, imports, last activity).
 - **Create** (`POST /platform/institutes`), in two steps:
@@ -581,6 +589,57 @@ platform code, no money, no SMS. Tables: [database.md](database.md) → Self-ser
   the plan with the request button), and the owner's "Show on the dashboard" switch for the
   checklist.
 
+## Self-serve trials: the lapse (self-serve step 4a)
+
+Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 3 as built: the
+trial lapse (4a)" (SS-4a.1 to SS-4a.9). Tier C. Reminders and `trial_set_modules` are 4b; sign-up
+is step 6; subscribing, paying and lifting are step 5.
+
+- **The marker** (`tenants.origin`: `PLATFORM`, the default, or `SELF_SERVE`; SS-4a.1): only a
+  self-serve institute's trial lapses. No login role can set `SELF_SERVE` today: the app's role
+  inserts only `PLATFORM` (a restrictive policy, `app_insert_platform_origin`) and no role may
+  update the column. Step 6's sign-up function sets it. The list and the institute page show it
+  ("Institutes" above).
+- **The trial settings** (`PUT /platform/settings/trial {trialDays, trialSmsDailyCap}`, on
+  `/platform/settings`; SS-4a.2): a self-serve trial's length, 7 to 60 days (15 to start), and its
+  SMS a day, 0 to 100 (30 to start), saved together by `platform_set_trial_settings` and audited
+  as `SETTINGS_TRIAL`. Table CHECKs hold the same ranges. Nothing reads them before step 6.
+- **The daily trial job** (`src/platform/platform-trials.ts`, queue `platform-trials`, 09:00
+  Asia/Dhaka, three attempts a minute and then two apart; SS-4a.5): `PlatformTrialsService.run`
+  calls `platform_system_lapse()` through `PlatformSystemService` (no session, READ COMMITTED),
+  then sends every institute with an open `TRIAL_LAPSED` exit not yet read-only (the function's
+  `pending`: those it lapsed now and any an earlier run left) the way an admin's exit goes
+  ([exit.md](exit.md) → Read-only): listed for the 00:05 sweep and moved to read-only at once
+  (`InstituteExitService.archiveIfDue`), each step tried on its own. A listing or move that
+  fails fails the job once every institute has been tried, so BullMQ's retry makes it a minute
+  later; a move that never runs because the worker stopped after the lapse committed is made
+  when BullMQ runs the stalled job again. Failing those, the next run makes it, and before that
+  the sweep (once listed) or the next sign-in, refresh or switch of a member, as for an admin's
+  exit. Step 4b's reminders join this job, so they must be sent at most once a day: a retry runs
+  the whole job again. The job's own log lines carry counts only (lapsed,
+  re-driven, read-only, failures); the shared move logs the institute's id, as it does for an
+  admin's exit.
+- **`platform_system_lapse()`** (SS-4a.4): an institute lapses when it is self-serve, in TRIAL,
+  its trial ended before today in its own time zone, and it has no open exit. A quick look finds
+  them; each is then locked (`FOR NO KEY UPDATE`) and read again in a separate statement, so a
+  plan save or exit that commits meanwhile is seen. Each gets a `TRIAL_LAPSED` exit with no
+  admin: access ends on the run's day, which is the day after the trial's end, or later after a
+  missed run (never in the past); export until 30 days after, delete after the same day, the
+  reason "The free trial ended on <date>.". It writes a SYSTEM `INSTITUTE_EXIT_RECORDED` entry
+  (cause `TRIAL_LAPSED`) and the institute's own entry. It returns the institutes it lapsed
+  (`lapsed`) and every open `TRIAL_LAPSED` exit not yet read-only, those among them (`pending`,
+  read as the move decides: not cancelled or purged, `archived_at` not set, the institute in
+  TRIAL, ACTIVE or SUSPENDED, its access ended), each with its access day. A second run lapses
+  nothing new. A platform-made institute past its trial end stays in trial, as before
+  (decision 6).
+- **On the platform:** the exit card says "Recorded by the system" with the kind ("Trial
+  lapsed"); its history does too. Cancelling a lapsed trial's exit works as for any exit, but the
+  next run lapses it again while `trial_ends_on` is past, so the cancel dialog says to move the
+  trial end on the plan first (SS-4a.6). There is no lift yet (step 5).
+- **For the owner:** the read-only strip and the dashboard's notice say the free trial ended
+  (`/me/context` gives `readOnlyKind`, `/me/exit-notice` the exit's `kind`). Everything else is
+  read-only as for any exit: the owner reads and exports, staff and guardians are signed out.
+
 ## Support tickets (phase 2 item 7b)
 
 Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7b.8), and the
@@ -712,6 +771,7 @@ the institute's screenshots (below).
 | `LOGIN` (with the method: ENROL, TOTP, BACKUP), `LOGIN_FAILED` (with the reason), `LOGOUT` | the login functions                                |
 | `ADMIN_CREATE`, `ADMIN_PASSWORD`, `ADMIN_DISABLE`, `ADMIN_ENABLE`, `ADMIN_RESET_2FA`       | the CLI (`actor = CLI`, with the OS user and host) |
 | `INVOICE_ISSUE`, `INVOICES_GENERATE` (cause `MONTHLY_INVOICES`)                            | a system function (`actor = SYSTEM`)               |
+| `INSTITUTE_EXIT_RECORDED` (cause `TRIAL_LAPSED`, self-serve step 4a)                       | a system function (`actor = SYSTEM`)               |
 
 A SYSTEM entry (self-serve step 3, SS-3.1) has no admin and no ip, and says why in
 `details.cause` (a CHECK, `platform_audit_logs_system_actor`, holds every SYSTEM row to that). The
@@ -719,6 +779,10 @@ audit page shows it as "System" with the cause as a label ("Monthly invoices"), 
 CLI's as the server command. A system run's `INVOICES_GENERATE` entry also lists, in
 `details.voidedTenants`, the ids of the institutes it skipped because a void holds them (SS-3.3);
 the page shows the entry as before. An admin's entries are as before.
+
+A lapsed trial's `INSTITUTE_EXIT_RECORDED` (self-serve step 4a) names the institute, and its
+details carry the exit's kind, reason and dates; a run that lapses nothing writes nothing. The
+trial settings' change is `SETTINGS_TRIAL` (an admin's, `from` and `to`).
 
 Platform actions on institutes (part 2 onwards): a change made by a platform function (status,
 modules, limits, an exit: `INSTITUTE_EXIT_RECORDED`, `INSTITUTE_EXIT_CANCELLED`; support:

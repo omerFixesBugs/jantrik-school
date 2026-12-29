@@ -446,9 +446,10 @@ function UserMenu({
 
 /**
  * A read-only institute (its exit's access has ended, docs/exit.md): its owners may read and
- * download the full data export, nothing else. On every page; the dashboard shows the dates.
+ * download the full data export, nothing else. On every page; the dashboard shows the dates. A
+ * lapsed self-serve trial (self-serve step 4a) says the free trial ended.
  */
-function ReadOnlyStrip() {
+function ReadOnlyStrip({ kind }: { kind: MeContext['readOnlyKind'] }) {
   const t = useTranslations('shell');
   return (
     <div
@@ -458,7 +459,7 @@ function ReadOnlyStrip() {
     >
       <LockIcon aria-hidden className="text-warning mt-0.5 size-4 shrink-0" />
       <span>
-        {t('readOnly')}{' '}
+        {kind === 'TRIAL_LAPSED' ? t('readOnlyTrial') : t('readOnly')}{' '}
         <Link href="/setup/export" className="text-link underline-offset-4 hover:underline">
           {t('readOnlyExport')}
         </Link>
@@ -687,7 +688,7 @@ function Shell({ context, children }: { context: MeContext; children: ReactNode 
           tabIndex={-1}
           className="flex w-full max-w-[1760px] flex-1 flex-col gap-(--section-gap) px-4 py-(--section-gap) outline-none sm:px-6"
         >
-          {context.readOnly && <ReadOnlyStrip />}
+          {context.readOnly && <ReadOnlyStrip kind={context.readOnlyKind} />}
           {children}
         </main>
       </div>

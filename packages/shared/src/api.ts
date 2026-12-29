@@ -1,6 +1,7 @@
 import type { Role } from './auth.js';
 import type { ThemePreset } from './themes.js';
 import type { CalendarSettings } from './hijri.js';
+import type { ExitKind } from './exits.js';
 
 /** Header the web app sends with the tenant a page was loaded for. */
 export const TENANT_HEADER = 'X-Jantrik-Tenant';
@@ -65,6 +66,11 @@ export interface MeContext {
    * may read and export, nothing else.
    */
   readOnly: boolean;
+  /**
+   * While read-only: the exit's kind (self-serve step 4a, SS-4a.3), for the strip's wording
+   * (TRIAL_LAPSED: the free trial ended). Null when not read-only.
+   */
+  readOnlyKind: ExitKind | null;
 }
 
 /** An institute's theme: the preset in force and the owner's accent, if any. */
