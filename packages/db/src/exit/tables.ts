@@ -703,6 +703,9 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   },
   // Self-serve step 2c (SS-2c.4): the institute's copy of its package's bands, part of its plan.
   tenant_package_bands: accounts,
+  // Self-serve step 5a (SS-5a.14): the history of its priced setting, what a catch-up line on an
+  // invoice is priced from (charging by days). Exported with the invoices; kept as they are.
+  tenant_billing_settings: accounts,
   platform_invoices: accounts,
   platform_invoice_lines: {
     class: 'JANTRIK_ACCOUNTS',

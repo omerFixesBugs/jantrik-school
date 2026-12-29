@@ -24,9 +24,15 @@
 --   * platform_void_held() (SS-5a.9, SS-3.7): the institutes the latest monthly run held off.
 --   * platform_list_invoices: its month filter finds a first invoice (which starts mid-month)
 --     under its month.
---   * Billed since the last run (SS-5a.14, the review of #215, round 1): two columns the owner's
---     choice sets and the run that writes the institute's invoice clears, and when the owner last
---     chose (subscribed_at, SF5), below.
+--   * Charging by days (SS-5a.14, the owner's decision of 29 Dec 2026): tenant_billing_settings,
+--     the history of a self-serve institute's priced setting (billing_record_setting, called by
+--     every definer that changes a plan, a module or the status: billing_apply_subscription,
+--     platform_set_plan, platform_set_module, platform_set_institute_status); each invoice's paid
+--     setting and the invoice that billed its catch-up (platform_invoices.setting, caught_up_by);
+--     the CATCH_UP lines (platform_invoice_lines.catch_up_*); the pricing of a setting
+--     (billing_setting, billing_setting_lines, billing_setting_month), which the run's own lines
+--     and the catch-up share; billing_catch_up; and platform_get_invoice with the catch-up lines.
+--     And when the owner last chose (subscribed_at; the review of #215, round 1, SF5).
 -- Every definer pins search_path with pg_temp last, names its tables with `public.`, and is
 -- granted before OWNER TO (docs/database.md → definer rules).
 --
@@ -55,35 +61,96 @@
 -- invoice's period_start and cycle; the audit rows' periodStart (v_start) and a first invoice's
 -- periodEnd and days; and the run's row written for the first invoices only when one was issued.
 -- So the admin's button and the monthly run (for a self-serve institute) bill exactly as before.
--- Since the review of #215 (round 1), generate_invoices also works out each setting the owner had
--- since the last run (SS-5a.14) and bills the dearest, takes p_tenant (SF7), skips `yearly` and a
--- lapsed trial its owner did not choose for (SF5) among the first invoices, and lets an owner's
--- own choice past a void (SF4), so those diffs show these too. set_plan's diff also shows the
--- bookkeeping columns left out of its audit snapshots.
+-- Since the review of #215 (round 1) and the owner's decisions of 29 Dec 2026, generate_invoices
+-- also prices the institute's setting through billing_setting_lines (the same lines, moved out so
+-- that a catch-up prices a past setting with the same SQL), adds a past month's catch-up and marks
+-- it billed (SS-5a.14), stores the paid setting, takes p_tenant (SF7), skips a lapsed trial its
+-- owner did not choose for (SF5) among the first invoices, gives a yearly plan's first month by
+-- days (SS-5a.7) and lets an owner's own choice past a void (SF4), so those diffs show these too.
+-- set_plan's diff also shows subscribed_at left out of its audit snapshots.
 
--- ─────────────────────────── Billed since the last run (SS-5a.14) ───────────────────────────
--- A run bills the highest setting in force since the last run, so an owner cannot switch a module
--- or a dearer package off just before a run and on again just after it (the review of #215, round
--- 1). Written only by the definers (billing_apply_subscription sets them, generate_invoices clears
--- them): jantrik_app has no UPDATE on either table (tested), jantrik_auth only its three module
--- columns (4b), and jantrik_platform's table grants (20261022000000) cover the new columns.
---   * tenant_modules.bill_next_run: made billable on its own by an owner's choice since the last run
---     (on, not the package's own, every module it needs on): switched on, kept beside another
---     package or building one's own, or made usable. The next run bills the module even if it is
---     off again by then.
---   * tenant_subscriptions.bill_next_packages: each package the owner left since the last run, as
---     the institute's copy (id, names, modules, bands), in the order left; the next run bills the
---     dearest of them and the plan as it stands. A JSON array (CHECK); '[]': none.
--- And when the owner last chose (the same review, SF5): tenant_subscriptions.subscribed_at, set by
--- billing_apply_subscription only. A lapsed trial is billed (its first invoice) only when its
--- owner chose after the lapse: a billing start a platform admin set on it issues nothing.
-ALTER TABLE "tenant_modules" ADD COLUMN "bill_next_run" BOOLEAN NOT NULL DEFAULT false;
+-- ─────────────────────────── Charging by days (SS-5a.14) ───────────────────────────
+-- The owner's decision of 29 Dec 2026: each setting is billed for the days it was in effect. A
+-- month's invoice (in advance) bills the setting in force when it was written, its paid setting; a
+-- dearer setting in force on some of the month's days adds a line by days, its catch-up, on the
+-- next invoice written once the month is over. A removal is never refunded (the owner, 29 Dec
+-- 2026).
+--   * tenant_billing_settings: a self-serve institute's priced setting each time it changed (the
+--     moment, under the institute's lock, and the setting as billing_setting() gives it). The
+--     first row, a first subscription's and an admin's activation's `starts` billing: a day is
+--     priced only from the latest such row before its end, so no trial day (nor a read-only
+--     lapsed trial's earlier choice) is ever charged. A tenant table: forced RLS, tenant_isolation;
+--     jantrik_app reads its own (the export, as the invoices); jantrik_platform reads and inserts
+--     (platform_read, platform_insert): only billing_record_setting writes it, inside the
+--     definers. Append-only: no UPDATE, no DELETE for anyone.
+--   * platform_invoices.setting: the paid setting (self-serve only; NULL: platform-made, or
+--     written before this migration: no catch-up); caught_up_by: the invoice that billed this
+--     month's catch-up, set once whether or not it made a line (FK in the institute, CHECK not
+--     itself). jantrik_platform inserts both (its INSERT grant, 20261023000000) and may UPDATE
+--     caught_up_by (added to the columns its functions change, 20261023010000), not `setting`.
+--   * platform_invoice_lines.catch_up_from, catch_up_to (the days, in one month) and
+--     catch_up_setting (the dearer setting), set exactly on a CATCH_UP line (CHECK).
+-- And when the owner last chose (the review of #215, round 1, SF5): tenant_subscriptions.
+-- subscribed_at, set by billing_apply_subscription only. A lapsed trial is billed (its first
+-- invoice) only when its owner chose after the lapse: a billing start a platform admin set on it
+-- issues nothing.
+ALTER TABLE "tenant_subscriptions" ADD COLUMN "subscribed_at" TIMESTAMPTZ(3);
 
-ALTER TABLE "tenant_subscriptions"
-  ADD COLUMN "bill_next_packages" JSONB NOT NULL DEFAULT '[]',
-  ADD COLUMN "subscribed_at" TIMESTAMPTZ(3),
-  ADD CONSTRAINT tenant_subscriptions_bill_next_packages
-    CHECK (jsonb_typeof(bill_next_packages) = 'array');
+CREATE TABLE "tenant_billing_settings" (
+    "id" UUID NOT NULL,
+    "tenant_id" UUID NOT NULL,
+    "effective_at" TIMESTAMPTZ(6) NOT NULL,
+    "setting" JSONB NOT NULL,
+    "starts" BOOLEAN NOT NULL DEFAULT false,
+    "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "tenant_billing_settings_pkey" PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "tenant_billing_settings_tenant_id_id_key" ON "tenant_billing_settings"("tenant_id", "id");
+
+CREATE UNIQUE INDEX "tenant_billing_settings_tenant_id_effective_at_key" ON "tenant_billing_settings"("tenant_id", "effective_at");
+
+ALTER TABLE "tenant_billing_settings" ADD CONSTRAINT "tenant_billing_settings_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+ALTER TABLE "platform_invoices" ADD COLUMN "caught_up_by" UUID,
+ADD COLUMN "setting" JSONB;
+
+ALTER TABLE "platform_invoices" ADD CONSTRAINT "platform_invoices_tenant_id_caught_up_by_fkey" FOREIGN KEY ("tenant_id", "caught_up_by") REFERENCES "platform_invoices"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+ALTER TABLE "platform_invoice_lines" ADD COLUMN "catch_up_from" DATE,
+ADD COLUMN "catch_up_setting" JSONB,
+ADD COLUMN "catch_up_to" DATE;
+
+ALTER TABLE tenant_billing_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenant_billing_settings FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON tenant_billing_settings
+  USING (tenant_id = (SELECT app_current_tenant_id()))
+  WITH CHECK (tenant_id = (SELECT app_current_tenant_id()));
+GRANT SELECT ON tenant_billing_settings TO jantrik_app;
+GRANT SELECT, INSERT ON tenant_billing_settings TO jantrik_platform;
+CREATE POLICY platform_read ON tenant_billing_settings FOR SELECT TO jantrik_platform
+  USING (true);
+CREATE POLICY platform_insert ON tenant_billing_settings FOR INSERT TO jantrik_platform
+  WITH CHECK (true);
+
+ALTER TABLE tenant_billing_settings
+  ADD CONSTRAINT tenant_billing_settings_setting
+    CHECK (jsonb_typeof(setting) = 'object'
+           AND setting ->> 'pricing' IN ('PER_STUDENT', 'PACKAGE', 'FLAT'));
+GRANT UPDATE (caught_up_by) ON platform_invoices TO jantrik_platform;
+ALTER TABLE platform_invoices
+  ADD CONSTRAINT platform_invoices_setting
+    CHECK (setting IS NULL OR jsonb_typeof(setting) = 'object'),
+  ADD CONSTRAINT platform_invoices_caught_up CHECK (caught_up_by <> id);
+ALTER TABLE platform_invoice_lines
+  ADD CONSTRAINT platform_invoice_lines_catch_up
+    CHECK ((kind = 'CATCH_UP') = (catch_up_from IS NOT NULL)
+       AND (kind = 'CATCH_UP') = (catch_up_to IS NOT NULL)
+       AND (kind = 'CATCH_UP') = (catch_up_setting IS NOT NULL)
+       AND (catch_up_from IS NULL
+            OR (catch_up_to >= catch_up_from
+                AND date_trunc('month', catch_up_from) = date_trunc('month', catch_up_to))));
 
 -- ─────────────────────────── The plan SQL (SS-5a.2) ───────────────────────────
 -- An institute's plan: its name, pricing (every module's price and the minimum, a flat price, or a
@@ -164,11 +231,11 @@ BEGIN
                      WHERE t.id = p_tenant_id AND t.origin = 'SELF_SERVE') THEN
     RAISE EXCEPTION 'PLATFORM_BAD_BILLING_START';
   END IF;
-  -- The plan as audited: not the billing's own bookkeeping (SS-5a.14, SF5), which no plan save
+  -- The plan as audited: not when the owner last chose (subscribed_at, SF5), which no plan save
   -- sets.
   SELECT to_jsonb(s) - 'id' - 'tenant_id' - 'created_at' - 'updated_at' - 'student_limit'
          - 'sms_daily_cap' - 'core_paisa' - 'attendance_paisa' - 'fees_paisa' - 'exams_paisa'
-         - 'bill_next_packages' - 'subscribed_at',
+         - 'subscribed_at',
          s.package_id, s.package_id, s.package_name_bn, s.package_name_en, s.package_modules
   INTO v_old, v_current, v_pkg_id, v_pkg_name_bn, v_pkg_name_en, v_pkg_modules
   FROM public.tenant_subscriptions s WHERE s.tenant_id = p_tenant_id
@@ -232,7 +299,7 @@ BEGIN
   END IF;
   SELECT (to_jsonb(s) - 'id' - 'tenant_id' - 'created_at' - 'updated_at' - 'student_limit'
           - 'sms_daily_cap' - 'core_paisa' - 'attendance_paisa' - 'fees_paisa' - 'exams_paisa'
-          - 'bill_next_packages' - 'subscribed_at')
+          - 'subscribed_at')
          || jsonb_build_object('module_prices',
                                (SELECT jsonb_object_agg(p.module_key, p.unit_paisa)
                                 FROM public.tenant_module_prices p
@@ -268,9 +335,290 @@ GRANT EXECUTE ON FUNCTION set_plan(uuid, text, text, jsonb, integer, integer, uu
                                    text, uuid)
   TO jantrik_platform;
 
+-- ─────────────────────────── A priced setting (SS-5a.14) ───────────────────────────
+-- What an institute's invoice bills, as a value: billing_setting() reads it from the plan, and
+-- billing_setting_lines() prices it for a count of active students. The run prices its own month
+-- through them, and a catch-up prices a past setting through them, so the two cannot drift. Each
+-- is an invoker owned by the migration's role, search_path pinned, EXECUTE for jantrik_platform
+-- only (its definers run them; jantrik_platform reads every table they read).
+
+-- The institute's priced setting now: NULL without a plan. One of
+--   {"pricing": "PER_STUDENT", "minimumPaisa": …, "modules": {module: paisa, …}},
+--   {"pricing": "PACKAGE", "package": {"id", "nameBn", "nameEn", "modules": […],
+--                                      "bands": [{"up_to_students", "price_paisa"}, …]},
+--    "modules": {…}},
+--   {"pricing": "FLAT", "flatPaisa": …}.
+-- `modules`: the modules billable on their own, at the institute's own price: priced above 0, on
+-- (CORE always), every module it needs on (SS-2b.10), and beside a package not CORE nor one of
+-- the package's own. The bands in order, the open one last. So two settings that bill alike are
+-- equal, and a change that bills nothing differently (a module at ৳0, a minimum under a package)
+-- is no change.
+CREATE FUNCTION billing_setting(p_tenant uuid) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
+  WITH s AS (
+    SELECT s.* FROM public.tenant_subscriptions s
+    WHERE s.tenant_id = p_tenant AND s.plan_name IS NOT NULL
+  ), billable AS (
+    SELECT p.module_key, p.unit_paisa
+    FROM s
+    JOIN public.tenant_module_prices p ON p.tenant_id = p_tenant
+    WHERE p.unit_paisa > 0
+      AND (s.pricing <> 'PACKAGE'
+           OR (p.module_key <> 'CORE' AND p.module_key <> ALL (s.package_modules)))
+      AND (p.module_key = 'CORE'
+           OR EXISTS (SELECT 1 FROM public.tenant_modules tm
+                      WHERE tm.tenant_id = p_tenant AND tm.module_key = p.module_key
+                        AND tm.enabled))
+      AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
+                      WHERE n.module_key = p.module_key
+                        AND NOT EXISTS (SELECT 1 FROM public.tenant_modules tm
+                                        WHERE tm.tenant_id = p_tenant
+                                          AND tm.module_key = n.needs AND tm.enabled))
+  )
+  SELECT CASE s.pricing
+    WHEN 'FLAT' THEN jsonb_build_object('pricing', 'FLAT', 'flatPaisa', s.flat_paisa)
+    WHEN 'PACKAGE' THEN jsonb_build_object(
+      'pricing', 'PACKAGE',
+      'package', jsonb_build_object(
+        'id', s.package_id, 'nameBn', s.package_name_bn, 'nameEn', s.package_name_en,
+        'modules', to_jsonb(s.package_modules),
+        'bands', (SELECT coalesce(jsonb_agg(jsonb_build_object('up_to_students', b.up_to_students,
+                                                               'price_paisa', b.price_paisa)
+                                            ORDER BY b.up_to_students NULLS LAST), '[]'::jsonb)
+                  FROM public.tenant_package_bands b WHERE b.tenant_id = p_tenant)),
+      'modules', (SELECT coalesce(jsonb_object_agg(m.module_key, m.unit_paisa), '{}'::jsonb)
+                  FROM billable m))
+    ELSE jsonb_build_object(
+      'pricing', 'PER_STUDENT', 'minimumPaisa', s.minimum_paisa,
+      'modules', (SELECT coalesce(jsonb_object_agg(m.module_key, m.unit_paisa), '{}'::jsonb)
+                  FROM billable m))
+  END
+  FROM s
+$$;
+
+REVOKE ALL ON FUNCTION billing_setting(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION billing_setting(uuid) TO jantrik_platform;
+
+-- A setting's month for `p_active` active students: the lines a month's invoice writes, in their
+-- order (the shape generate_invoices inserts), or NULL for a package without a band for that
+-- count (`noPackage`: not possible through the plan's functions).
+--   * FLAT: one FLAT line, the flat price; no minimum.
+--   * PACKAGE: one PACKAGE line, the price of the band the count falls in (the first whose upper
+--     count reaches it, else the open band; ৳0 is written too: it names the plan; `students` is
+--     the count that picked it, from the band below's upper count + 1), then a MODULE line per
+--     module beside it; no minimum.
+--   * PER_STUDENT: a MODULE line per module (CORE first, then module_key's order), then, below
+--     the minimum, a MINIMUM line (sort 900) with the difference.
+CREATE FUNCTION billing_setting_lines(p_setting jsonb, p_active bigint) RETURNS jsonb
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v_lines jsonb;
+  v_month bigint;
+  v_band_to int;
+  v_band_price int;
+  v_band_from int;
+BEGIN
+  IF p_setting IS NULL OR p_active IS NULL THEN
+    RETURN NULL;
+  END IF;
+  IF p_setting ->> 'pricing' = 'FLAT' THEN
+    RETURN jsonb_build_array(jsonb_build_object(
+      'kind', 'FLAT', 'active', NULL, 'unit', (p_setting ->> 'flatPaisa')::int, 'sort', 0));
+  END IF;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('kind', 'MODULE', 'module', m.key,
+                                               'active', p_active, 'unit', m.value::int,
+                                               'sort', m.n - 1)
+                            ORDER BY m.n), '[]'::jsonb)
+  INTO v_lines
+  FROM (SELECT e.key, e.value,
+               array_position(enum_range(NULL::public.module_key), e.key::public.module_key) AS n
+        FROM jsonb_each_text(coalesce(p_setting -> 'modules', '{}'::jsonb)) e) m;
+  IF p_setting ->> 'pricing' = 'PACKAGE' THEN
+    SELECT b.up_to_students, b.price_paisa INTO v_band_to, v_band_price
+    FROM jsonb_to_recordset(coalesce(p_setting -> 'package' -> 'bands', '[]'::jsonb))
+           AS b (up_to_students int, price_paisa int)
+    WHERE b.up_to_students IS NULL OR b.up_to_students >= p_active
+    ORDER BY b.up_to_students NULLS LAST
+    LIMIT 1;
+    IF NOT FOUND THEN
+      RETURN NULL;
+    END IF;
+    SELECT coalesce(max(b.up_to_students) + 1, 0) INTO v_band_from
+    FROM jsonb_to_recordset(p_setting -> 'package' -> 'bands')
+           AS b (up_to_students int, price_paisa int)
+    WHERE b.up_to_students < coalesce(v_band_to, 2147483647);
+    RETURN jsonb_build_array(jsonb_build_object(
+             'kind', 'PACKAGE', 'active', NULL, 'students', p_active, 'unit', v_band_price,
+             'sort', 0, 'nameBn', p_setting -> 'package' ->> 'nameBn',
+             'nameEn', p_setting -> 'package' ->> 'nameEn', 'from', v_band_from,
+             'to', v_band_to))
+           || v_lines;
+  END IF;
+  SELECT coalesce(sum((l ->> 'unit')::bigint * p_active), 0) INTO v_month
+  FROM jsonb_array_elements(v_lines) l;
+  IF v_month < (p_setting ->> 'minimumPaisa')::bigint THEN
+    v_lines := v_lines || jsonb_build_array(jsonb_build_object(
+      'kind', 'MINIMUM', 'active', NULL,
+      'unit', (p_setting ->> 'minimumPaisa')::bigint - v_month, 'sort', 900));
+  END IF;
+  RETURN v_lines;
+END $$;
+
+REVOKE ALL ON FUNCTION billing_setting_lines(jsonb, bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION billing_setting_lines(jsonb, bigint) TO jantrik_platform;
+
+-- A setting's monthly total for `p_active` students: its lines' sum (NULL: no band for them).
+CREATE FUNCTION billing_setting_month(p_setting jsonb, p_active bigint) RETURNS bigint
+LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT (SELECT coalesce(sum((x ->> 'unit')::bigint * coalesce((x ->> 'active')::bigint, 1)), 0)
+          FROM jsonb_array_elements(l.v) x)
+  FROM (SELECT public.billing_setting_lines(p_setting, p_active) AS v) l
+  WHERE l.v IS NOT NULL
+$$;
+
+REVOKE ALL ON FUNCTION billing_setting_month(jsonb, bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION billing_setting_month(jsonb, bigint) TO jantrik_platform;
+
+-- Records a self-serve institute's priced setting after a change (tenant_billing_settings): a new
+-- row when the setting differs from the latest row's (a save that changes nothing writes none),
+-- at the moment it is written (clock_timestamp(), after the institute's lock, so rows and invoices
+-- follow the order the lock gives them; at least a microsecond after the latest row). `p_starts`
+-- (a first subscription, an admin's activation) writes a row even when nothing changed, and marks
+-- it: billing starts there (the first row always does). Nothing for a platform-made institute or
+-- one without a plan. Called once, at its end, by each definer that changes a self-serve
+-- institute's plan, modules or status (billing_apply_subscription, platform_set_plan,
+-- platform_set_module, platform_set_institute_status; pinned in schema-safety.test.ts), never by
+-- set_plan, so a choice that saves the plan and then switches modules records the result, never
+-- the step between. trial_set_module does not call it: it acts only in a self-serve TRIAL with no
+-- open exit, whose days are never billed, and every way out of that state into billing (a
+-- subscription, an activation, a lapsed trial's choice) writes a starting row. An invoker,
+-- search_path pinned, EXECUTE for jantrik_platform only.
+CREATE FUNCTION billing_record_setting(p_tenant uuid, p_starts boolean) RETURNS void
+LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v_setting jsonb;
+  v_last jsonb;
+  v_last_at timestamptz;
+BEGIN
+  PERFORM 1 FROM public.tenants t WHERE t.id = p_tenant FOR NO KEY UPDATE;
+  IF NOT EXISTS (SELECT 1 FROM public.tenants t
+                 WHERE t.id = p_tenant AND t.origin = 'SELF_SERVE') THEN
+    RETURN;
+  END IF;
+  v_setting := public.billing_setting(p_tenant);
+  IF v_setting IS NULL THEN
+    RETURN;
+  END IF;
+  SELECT s.setting, s.effective_at INTO v_last, v_last_at
+  FROM public.tenant_billing_settings s
+  WHERE s.tenant_id = p_tenant
+  ORDER BY s.effective_at DESC
+  LIMIT 1;
+  IF NOT coalesce(p_starts, false) AND v_last = v_setting THEN
+    RETURN;
+  END IF;
+  INSERT INTO public.tenant_billing_settings (id, tenant_id, effective_at, setting, starts)
+  VALUES (gen_random_uuid(), p_tenant,
+          greatest(clock_timestamp(), v_last_at + interval '1 microsecond'), v_setting,
+          coalesce(p_starts, false) OR v_last IS NULL);
+END $$;
+
+REVOKE ALL ON FUNCTION billing_record_setting(uuid, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION billing_record_setting(uuid, boolean) TO jantrik_platform;
+
+-- A past month's catch-up (SS-5a.14): the CATCH_UP lines for the days `p_from` to `p_to` (one
+-- month's, as its invoice covered them) whose paid setting was `p_paid`. For each Asia/Dhaka day,
+-- H is the monthly total of the dearest setting in force at any moment of it (several changes in
+-- a day: charged once, at the dearest), among the rows since the latest starting row before the
+-- day's end (none: nothing in force yet); P is the paid setting's. Both priced alike, by
+-- billing_setting_month with the same `p_active` students (the writing run's count) and each
+-- setting's own prices, so an unchanged setting or more students never make a line. A day above
+-- P adds (H − P) ÷ the month's days; one line per run of days with the same dearest setting:
+-- (H − P) × days ÷ the month's days, rounded to the paisa half up (round() of a positive numeric,
+-- as SS-13); a line of ৳0 is left out. A lower setting never makes a line: no refund (the owner,
+-- 29 Dec 2026). `students` is the count both were priced at; `sort` is the caller's. An invoker,
+-- search_path pinned, EXECUTE for jantrik_platform only (generate_invoices).
+CREATE FUNCTION billing_catch_up(p_tenant uuid, p_paid jsonb, p_from date, p_to date,
+                                 p_active bigint)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v_paid bigint := public.billing_setting_month(p_paid, p_active);
+  v_month_days int;
+  v_lines jsonb := '[]'::jsonb;
+  d record;
+  -- The run of days being gathered: its setting, its month and its days.
+  v_set jsonb;
+  v_set_month bigint;
+  v_from date;
+  v_to date;
+BEGIN
+  IF v_paid IS NULL OR p_from IS NULL OR p_to IS NULL OR p_to < p_from
+     OR date_trunc('month', p_from) <> date_trunc('month', p_to) THEN
+    RETURN v_lines;
+  END IF;
+  v_month_days := extract(day FROM date_trunc('month', p_from) + interval '1 month - 1 day')::int;
+  FOR d IN
+    WITH h AS (
+      SELECT s.setting, s.effective_at, s.starts,
+             lead(s.effective_at) OVER (ORDER BY s.effective_at) AS until
+      FROM public.tenant_billing_settings s
+      WHERE s.tenant_id = p_tenant
+    )
+    SELECT g.day, best.setting, best.month
+    FROM (SELECT x::date AS day FROM generate_series(p_from, p_to, interval '1 day') x) g
+    LEFT JOIN LATERAL (
+      SELECT h.setting, public.billing_setting_month(h.setting, p_active) AS month,
+             h.effective_at
+      FROM h
+      WHERE h.effective_at < (g.day + 1)::timestamp AT TIME ZONE 'Asia/Dhaka'
+        AND (h.until IS NULL OR h.until > g.day::timestamp AT TIME ZONE 'Asia/Dhaka')
+        AND h.effective_at >= (SELECT max(b.effective_at) FROM h b
+                               WHERE b.starts
+                                 AND b.effective_at < (g.day + 1)::timestamp AT TIME ZONE 'Asia/Dhaka')
+      ORDER BY 2 DESC NULLS LAST, 3 DESC
+      LIMIT 1
+    ) best ON true
+    ORDER BY g.day
+  LOOP
+    IF d.month > v_paid AND v_set IS NOT NULL AND v_set = d.setting AND v_to = d.day - 1 THEN
+      v_to := d.day;
+      CONTINUE;
+    END IF;
+    IF v_set IS NOT NULL THEN
+      v_lines := v_lines || jsonb_build_array(jsonb_build_object(
+        'kind', 'CATCH_UP', 'students', p_active, 'unit', v_set_month - v_paid,
+        'amount', round((v_set_month - v_paid)::numeric * (v_to - v_from + 1)
+                        / v_month_days)::bigint,
+        'catchUpFrom', v_from, 'catchUpTo', v_to, 'catchUpSetting', v_set));
+      v_set := NULL;
+    END IF;
+    IF d.month > v_paid THEN
+      v_set := d.setting;
+      v_set_month := d.month;
+      v_from := d.day;
+      v_to := d.day;
+    END IF;
+  END LOOP;
+  IF v_set IS NOT NULL THEN
+    v_lines := v_lines || jsonb_build_array(jsonb_build_object(
+      'kind', 'CATCH_UP', 'students', p_active, 'unit', v_set_month - v_paid,
+      'amount', round((v_set_month - v_paid)::numeric * (v_to - v_from + 1)
+                      / v_month_days)::bigint,
+      'catchUpFrom', v_from, 'catchUpTo', v_to, 'catchUpSetting', v_set));
+  END IF;
+  RETURN (SELECT coalesce(jsonb_agg(l.v ORDER BY l.n), '[]'::jsonb)
+          FROM jsonb_array_elements(v_lines) WITH ORDINALITY AS l (v, n)
+          WHERE (l.v ->> 'amount')::bigint > 0);
+END $$;
+
+REVOKE ALL ON FUNCTION billing_catch_up(uuid, jsonb, date, date, bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION billing_catch_up(uuid, jsonb, date, date, bigint) TO jantrik_platform;
+
 -- ─────────────────────────── The platform's plan form ───────────────────────────
 -- Replaced in place by its owner: the signature, grants and settings are kept. The session check
--- is the same call as before (it raises without a live session); the plan is the helper's.
+-- is the same call as before (it raises without a live session); the plan is the helper's. A
+-- self-serve institute's setting is recorded after it (SS-5a.14).
 SET ROLE jantrik_platform;
 
 CREATE OR REPLACE FUNCTION platform_set_plan(
@@ -287,30 +635,47 @@ BEGIN
                           p_flat_paisa, p_package_id, p_package_seen_at, p_cycle,
                           p_yearly_discount_percent, p_due_days, p_trial_ends_on,
                           p_billing_starts_on, p_ip, v_admin, 'ADMIN', NULL, NULL);
+  PERFORM public.billing_record_setting(p_tenant_id, false);
 END $$;
 
 RESET ROLE;
 
 -- ─────────────────────────── The billing SQL, with the first invoices ───────────────────────────
--- As 20261228164400's (its comment holds for a month's run), and two changes:
+-- As 20261228164400's (its comment holds for a month's run), and these changes:
 --   * SYSTEM only (SS-5a.8): a run by the system bills self-serve institutes only; a platform-made
 --     one is skipped as `platformMade` (unlocked), and a platform admin bills it with the button
 --     (SS-15). The button (ADMIN) bills every institute, as before.
+--   * The month's lines come from billing_setting_lines(billing_setting(the institute), the
+--     active students): the same lines as before, from SQL a catch-up shares (SS-5a.14).
 --   * `p_first` (SS-5a.6, SS-5a.7; SYSTEM only, with no month and no issue date): the first
---     invoices. A self-serve subscriber with a MONTHLY plan (else `yearly`: billed in whole years
---     by the month's run, from a 1st) whose billing_starts_on is not after its own today and not
---     before the 1st of the month before it (else `notStarted`, `old`): an ACTIVE one, or a lapsed
---     trial that subscribed (an open TRIAL_LAPSED exit; ARCHIVED, or TRIAL until the move; its
---     owner chose after the lapse: subscribed_at, SF5), gets one invoice from its billing start to
---     the end of that month, issued today: cycle MONTHLY, one month on each line, and each line
---     (the MINIMUM line too) × the days ÷ the month's days, rounded to the paisa (round() of a
---     positive numeric: half up); the total is the sum. The lines are worked out as a month's run works them out (the active students counted
---     now). `exists` (a live invoice over those days; looked for before the lock too) and `voided`
+--     invoices. A self-serve subscriber with a plan whose billing_starts_on is not after its own
+--     today and not before the 1st of the month before it (else `notStarted`, `old`): an ACTIVE
+--     one, or a lapsed trial that subscribed (an open TRIAL_LAPSED exit; ARCHIVED, or TRIAL until
+--     the move; its owner chose after the lapse: subscribed_at, SF5), gets one invoice from its
+--     billing start to the end of that month, issued today: cycle MONTHLY, one month on each line,
+--     and each line (the MINIMUM line too) × the days ÷ the month's days, rounded to the paisa
+--     (round() of a positive numeric: half up); the total is the sum. A yearly plan too, at the
+--     monthly rate with no discount (the owner, 29 Dec 2026: no free part month); its year then
+--     starts on the next 1st (the month's run). A yearly plan starting on a 1st gets its year at
+--     once instead, as the month's run bills it (whichever comes first; the other finds it). The
+--     lines are worked out as a month's run works them out (the active students counted now).
+--     `exists` (a live invoice over those days; looked for before the lock too) and `voided`
 --     (SS-3.3, word for word) hold as for a month's run; so does `free`: no ৳0 invoice. The run's
 --     audit row (cause FIRST_INVOICE) is written only when it issued one (it runs daily).
 --   * `p_tenant` (the review of #215, round 1, SF7; first invoices only): one institute's first
 --     invoice, by the same SQL, in the owner's own choice (billing_apply_subscription); NULL:
 --     every institute (the daily sweep). A void does not hold it (SF4): the choice came after it.
+--   * Charging by days (SS-5a.14, the owner's decision of 29 Dec 2026), self-serve only: the
+--     invoice keeps its paid setting (`setting`, billing_setting() when written). And it carries
+--     the catch-up of every past month of the institute not caught up yet: a live MONTHLY invoice
+--     with a paid setting, no `caught_up_by`, whose days are over (by Asia/Dhaka's today), locked
+--     FOR UPDATE after the institute (a void or a payment waits, or is seen). billing_catch_up
+--     prices its days with the active students counted now; its lines (CATCH_UP, sort 910 on, by
+--     month) come after the invoice's own and are not discounted (the yearly discount is the
+--     year's). Once the invoice is written (never when it is skipped: `exists`, `voided`,
+--     `suspended`, `free`… keep the months waiting for the next invoice written), each such month
+--     gets `caught_up_by` = this invoice, lines or not: billed once, whatever reruns, retries or
+--     buttons follow. A ৳0 month with a catch-up above ৳0 is a real invoice.
 -- Run only inside platform_generate_invoices, platform_system_generate_invoices,
 -- platform_system_first_invoices and billing_apply_subscription (pinned in
 -- schema-safety.test.ts).
@@ -326,19 +691,22 @@ DECLARE
   v_period date := date_trunc('month', p_month)::date;
   r record;
   c record;
+  m record;
   v_months int;
   -- The invoice's first day: the run's month (v_period), or a first invoice's billing start.
   v_start date;
   v_end date;
-  -- A first invoice (SS-5a.6): the days it covers, of the days in its month.
+  -- A first invoice by days (SS-5a.6): the days it covers, of the days in its month.
+  v_by_days boolean;
   v_days int;
   v_month_days int;
   v_active bigint;
+  -- The setting billed (SS-5a.14), its lines, and the past months' catch-up lines and invoices.
+  v_setting jsonb;
   v_lines jsonb;
-  v_month_paisa bigint;
-  v_band_to int;
-  v_band_price int;
-  v_band_from int;
+  v_catch jsonb;
+  v_settled uuid[];
+  v_own bigint;
   v_subtotal bigint;
   v_discount bigint;
   v_total bigint;
@@ -349,18 +717,6 @@ DECLARE
   v_skipped jsonb := '{}'::jsonb;
   -- The institutes a SYSTEM run skipped as `voided` (SS-3.3), in the run's order.
   v_voided jsonb := '[]'::jsonb;
-  -- The settings since the last run (SS-5a.14): each worked out in full; the dearest is billed.
-  v_set record;
-  v_pricing public.plan_pricing;
-  v_bands jsonb;
-  v_pkg_name_bn text;
-  v_pkg_name_en text;
-  v_pkg_modules public.module_key[];
-  v_set_lines jsonb;
-  v_set_subtotal bigint;
-  v_set_discount bigint;
-  -- The held package billed (a copy from bill_next_packages), or NULL: the plan as it stands.
-  v_held jsonb;
 BEGIN
   -- The actor fits (SS-3.2): ADMIN for an admin, with no cause; SYSTEM for no admin and no ip,
   -- with a cause. Checked before anything is read or written.
@@ -419,25 +775,26 @@ BEGIN
       -- A first invoice (SS-5a.7): a subscriber with a plan whose billing has started by its own
       -- today, at most since the 1st of the month before (nothing older is billed by itself): a
       -- lapsed trial that subscribed (read-only), or an ACTIVE one, from its billing start to the
-      -- end of that month (a start on the 1st: the whole month, the month's run's unless it ran
-      -- before the subscription; whichever comes second finds the first's invoice).
+      -- end of that month (a start on the 1st: the whole month, or a yearly plan's year, the
+      -- month's run's unless it ran before the subscription; whichever comes second finds the
+      -- first's invoice).
       WHEN p_first THEN CASE
         WHEN r.plan_name IS NULL THEN 'noPlan'
-        -- A yearly plan (a platform admin's deal: the owner chooses MONTHLY only) is billed in
-        -- whole years from a 1st by the month's run or the button, never by a month's first
-        -- invoice (the review of #215, round 1): else the order of the runs on the 1st decides.
-        WHEN r.cycle <> 'MONTHLY' THEN 'yearly'
         WHEN r.billing_starts_on IS NULL OR r.billing_starts_on > r.today THEN 'notStarted'
         WHEN r.billing_starts_on < (date_trunc('month', r.today) - interval '1 month')::date
           THEN 'old'
         WHEN r.lapsed AND r.status IN ('TRIAL', 'ARCHIVED') THEN NULL
         WHEN r.status = 'TRIAL' THEN 'trial'
         WHEN r.status <> 'ACTIVE' THEN 'suspended'
-        -- Billed already (any live invoice over its part month): never locked again.
+        -- Billed already (any live invoice over its days): never locked again.
         WHEN EXISTS (SELECT 1 FROM public.platform_invoices i
                      WHERE i.tenant_id = r.id AND i.status <> 'VOID'
-                       AND i.period_start <= (date_trunc('month', r.billing_starts_on)
-                                              + interval '1 month - 1 day')::date
+                       AND i.period_start <= CASE
+                             WHEN r.cycle = 'YEARLY'
+                                  AND r.billing_starts_on = date_trunc('month', r.billing_starts_on)::date
+                               THEN (r.billing_starts_on + interval '12 months - 1 day')::date
+                             ELSE (date_trunc('month', r.billing_starts_on)
+                                   + interval '1 month - 1 day')::date END
                        AND i.period_end >= r.billing_starts_on) THEN 'exists'
       END
       WHEN r.status = 'TRIAL' THEN 'trial'
@@ -454,7 +811,6 @@ BEGIN
       PERFORM 1 FROM public.tenants t WHERE t.id = r.id FOR NO KEY UPDATE;
       SELECT t.id, t.status, t.timezone, s.plan_name, s.pricing, s.minimum_paisa, s.flat_paisa,
              s.cycle, s.yearly_discount_percent, s.due_days, s.billing_starts_on,
-             s.package_name_bn, s.package_name_en, s.package_modules, s.bill_next_packages,
              t.origin, (now() AT TIME ZONE t.timezone)::date AS today,
              p_first AND EXISTS (SELECT 1 FROM public.tenant_exits e
                                  WHERE e.institute_id = t.id AND e.cancelled_at IS NULL
@@ -464,13 +820,23 @@ BEGIN
       FROM public.tenants t
       LEFT JOIN public.tenant_subscriptions s ON s.tenant_id = t.id
       WHERE t.id = r.id;
-      IF p_first THEN
-        -- The rest of the month billing starts in, one month on each line (SS-5a.6).
+      IF p_first AND c.cycle = 'YEARLY'
+         AND c.billing_starts_on = date_trunc('month', c.billing_starts_on)::date THEN
+        -- A yearly plan from a 1st: its year at once, as the month's run bills it (no part month).
+        v_months := 12;
+        v_by_days := false;
+        v_start := c.billing_starts_on;
+        v_end := (v_start + interval '12 months - 1 day')::date;
+      ELSIF p_first THEN
+        -- The rest of the month billing starts in, one month on each line, by days (SS-5a.6); a
+        -- yearly plan's too, at the monthly rate (SS-5a.7, the owner, 29 Dec 2026).
         v_months := 1;
+        v_by_days := true;
         v_start := c.billing_starts_on;
         v_end := (date_trunc('month', v_start) + interval '1 month - 1 day')::date;
       ELSE
         v_months := CASE WHEN c.cycle = 'YEARLY' THEN 12 ELSE 1 END;
+        v_by_days := false;
         v_start := v_period;
         v_end := (v_period + make_interval(months => v_months) - interval '1 day')::date;
       END IF;
@@ -478,7 +844,6 @@ BEGIN
         WHEN p_actor = 'SYSTEM' AND c.origin IS DISTINCT FROM 'SELF_SERVE' THEN 'platformMade'
         WHEN p_first THEN CASE
           WHEN c.plan_name IS NULL THEN 'noPlan'
-          WHEN c.cycle <> 'MONTHLY' THEN 'yearly'
           WHEN c.billing_starts_on IS NULL OR c.billing_starts_on > c.today THEN 'notStarted'
           WHEN c.billing_starts_on < (date_trunc('month', c.today) - interval '1 month')::date
             THEN 'old'
@@ -526,139 +891,15 @@ BEGIN
     IF v_reason IS NULL THEN
       SELECT count(*) INTO v_active FROM public.students st
       WHERE st.tenant_id = c.id AND st.status = 'ACTIVE' AND st.deleted_at IS NULL;
-      -- The settings to bill by (SS-5a.14): the plan as it stands (0), then each package the owner
-      -- left since the last run, in the order left (bill_next_packages). Each is worked out in
-      -- full, with the same students, the institute's own prices and minimum, and by days for a
-      -- first invoice; the dearest total is billed, the plan on a tie. In every one, a module is
-      -- billed when it was usable since the last run: flagged (bill_next_run: made billable on its
-      -- own by an owner's choice since then), or on now with every module it needs on or flagged
-      -- (SS-2b.10). A flagged module that needs another is not
-      -- checked again: its flag says it was usable. Without flags or held packages (a
-      -- platform-made institute always), the plan alone, as before.
-      v_total := NULL;
-      v_held := NULL;
-      FOR v_set IN
-        SELECT 0::bigint AS n, NULL::jsonb AS pkg
-        UNION ALL
-        SELECT h.n, h.pkg
-        FROM jsonb_array_elements(coalesce(c.bill_next_packages, '[]'::jsonb))
-               WITH ORDINALITY AS h (pkg, n)
-        ORDER BY 1
-      LOOP
-        v_pricing := CASE WHEN v_set.pkg IS NULL THEN c.pricing ELSE 'PACKAGE' END;
-        IF v_pricing = 'FLAT' THEN
-          v_set_lines := jsonb_build_array(
-            jsonb_build_object('kind', 'FLAT', 'active', NULL, 'unit', c.flat_paisa, 'sort', 0));
-        ELSIF v_pricing = 'PACKAGE' THEN
-          -- The institute's copy (its bands are tenant_package_bands), or a held copy (its own).
-          IF v_set.pkg IS NULL THEN
-            SELECT coalesce(jsonb_agg(jsonb_build_object('up_to_students', b.up_to_students,
-                                                         'price_paisa', b.price_paisa)),
-                            '[]'::jsonb)
-            INTO v_bands
-            FROM public.tenant_package_bands b WHERE b.tenant_id = c.id;
-            v_pkg_name_bn := c.package_name_bn;
-            v_pkg_name_en := c.package_name_en;
-            v_pkg_modules := c.package_modules;
-          ELSE
-            v_bands := coalesce(v_set.pkg -> 'bands', '[]'::jsonb);
-            v_pkg_name_bn := v_set.pkg ->> 'nameBn';
-            v_pkg_name_en := v_set.pkg ->> 'nameEn';
-            v_pkg_modules := ARRAY(SELECT jsonb_array_elements_text(v_set.pkg -> 'modules'))
-                               ::public.module_key[];
-          END IF;
-          -- The band of the active students counted now (as the MODULE lines'): the first whose
-          -- upper count reaches them, else the open band (NULL, the last).
-          SELECT b.up_to_students, b.price_paisa INTO v_band_to, v_band_price
-          FROM jsonb_to_recordset(v_bands) AS b (up_to_students int, price_paisa int)
-          WHERE b.up_to_students IS NULL OR b.up_to_students >= v_active
-          ORDER BY b.up_to_students NULLS LAST
-          LIMIT 1;
-          IF NOT FOUND THEN
-            -- Not possible through the plan's functions. The plan: nothing to bill it by; a held
-            -- copy: no setting to bill by.
-            IF v_set.pkg IS NULL THEN
-              v_reason := 'noPackage';
-              EXIT;
-            END IF;
-            CONTINUE;
-          END IF;
-          -- Its lowest count: the band below's upper count + 1, or 0 for the first band.
-          SELECT coalesce(max(b.up_to_students) + 1, 0) INTO v_band_from
-          FROM jsonb_to_recordset(v_bands) AS b (up_to_students int, price_paisa int)
-          WHERE b.up_to_students < coalesce(v_band_to, 2147483647);
-          -- One PACKAGE line, the band's price a month (৳0 is written too: it names the plan).
-          -- `active` stays NULL (the amount is the price, not per student); `students` is the
-          -- count that picked the band. Sort 0: CORE, always included, is never a line beside it.
-          v_set_lines := jsonb_build_array(jsonb_build_object(
-            'kind', 'PACKAGE', 'active', NULL, 'students', v_active, 'unit', v_band_price,
-            'sort', 0, 'nameBn', v_pkg_name_bn, 'nameEn', v_pkg_name_en,
-            'from', v_band_from, 'to', v_band_to));
-          -- The modules on outside the package, per student as in 2b (CORE never: it is always
-          -- included), billed as above when usable since the last run. A required module inside
-          -- the package counts as on only if it is on (or flagged) in tenant_modules.
-          SELECT v_set_lines || coalesce(jsonb_agg(jsonb_build_object(
-                                           'kind', 'MODULE', 'module', p.module_key,
-                                           'active', v_active, 'unit', p.unit_paisa,
-                                           'sort', array_position(
-                                                     enum_range(NULL::public.module_key),
-                                                     p.module_key) - 1)
-                                         ORDER BY p.module_key), '[]'::jsonb)
-          INTO v_set_lines
-          FROM public.tenant_module_prices p
-          WHERE p.tenant_id = c.id AND p.unit_paisa > 0 AND p.module_key <> 'CORE'
-            AND p.module_key <> ALL (v_pkg_modules)
-            AND EXISTS (SELECT 1 FROM public.tenant_modules tm
-                        WHERE tm.tenant_id = c.id AND tm.module_key = p.module_key
-                          AND (tm.bill_next_run
-                               OR (tm.enabled
-                                   AND NOT EXISTS (
-                                     SELECT 1 FROM public.module_needs() n
-                                     WHERE n.module_key = p.module_key
-                                       AND NOT EXISTS (
-                                         SELECT 1 FROM public.tenant_modules m
-                                         WHERE m.tenant_id = c.id AND m.module_key = n.needs
-                                           AND (m.enabled OR m.bill_next_run))))));
-        ELSE
-          -- CORE always; the other modules when usable since the last run, as above. A price of
-          -- 0 (or no row) is free: no line. A module on while its required module is off does
-          -- nothing and is not billed (the owner, 28 Dec 2026, SS-2b.10), so the minimum below is
-          -- compared without it. In module_key's order (CORE first, then PLATFORM_MODULES'),
-          -- sorted by the key's place.
-          SELECT coalesce(jsonb_agg(jsonb_build_object(
-                            'kind', 'MODULE', 'module', p.module_key, 'active', v_active,
-                            'unit', p.unit_paisa,
-                            'sort', array_position(enum_range(NULL::public.module_key),
-                                                   p.module_key) - 1)
-                          ORDER BY p.module_key), '[]'::jsonb)
-          INTO v_set_lines
-          FROM public.tenant_module_prices p
-          WHERE p.tenant_id = c.id AND p.unit_paisa > 0
-            AND (p.module_key = 'CORE'
-                 OR EXISTS (SELECT 1 FROM public.tenant_modules tm
-                            WHERE tm.tenant_id = c.id AND tm.module_key = p.module_key
-                              AND (tm.bill_next_run
-                                   OR (tm.enabled
-                                       AND NOT EXISTS (
-                                         SELECT 1 FROM public.module_needs() n
-                                         WHERE n.module_key = p.module_key
-                                           AND NOT EXISTS (
-                                             SELECT 1 FROM public.tenant_modules m
-                                             WHERE m.tenant_id = c.id AND m.module_key = n.needs
-                                               AND (m.enabled OR m.bill_next_run)))))));
-          -- Below the monthly minimum, a MINIMUM line adds the difference (for each month).
-          SELECT coalesce(sum((l->>'unit')::bigint * (l->>'active')::bigint), 0)
-          INTO v_month_paisa FROM jsonb_array_elements(v_set_lines) l;
-          IF v_month_paisa < c.minimum_paisa THEN
-            v_set_lines := v_set_lines || jsonb_build_array(jsonb_build_object(
-              'kind', 'MINIMUM', 'active', NULL, 'unit', c.minimum_paisa - v_month_paisa,
-              'sort', 900));
-          END IF;
-        END IF;
+      -- The month's lines of the setting in force now (SS-5a.14: its paid setting).
+      v_setting := public.billing_setting(c.id);
+      v_lines := public.billing_setting_lines(v_setting, v_active);
+      IF v_lines IS NULL THEN
+        v_reason := 'noPackage'; -- not possible through the plan's functions
+      ELSE
         -- A first invoice (SS-5a.6): each line × its days ÷ the month's days, rounded to the
-        -- paisa, half up (round() of a positive numeric), the MINIMUM line too; the total is their
-        -- sum.
-        IF p_first THEN
+        -- paisa, half up (round() of a positive numeric), the MINIMUM line too.
+        IF v_by_days THEN
           v_days := v_end - v_start + 1;
           v_month_days := extract(day FROM v_end)::int;
           SELECT coalesce(jsonb_agg(l.v || jsonb_build_object(
@@ -666,31 +907,48 @@ BEGIN
                                             * coalesce((l.v->>'active')::numeric, 1)
                                             * v_days / v_month_days)::bigint)
                           ORDER BY l.n), '[]'::jsonb)
-          INTO v_set_lines FROM jsonb_array_elements(v_set_lines) WITH ORDINALITY AS l (v, n);
+          INTO v_lines FROM jsonb_array_elements(v_lines) WITH ORDINALITY AS l (v, n);
         END IF;
         -- A line's amount: its own (a first invoice's), else unit × students × months.
         SELECT coalesce(sum(coalesce((l->>'amount')::bigint,
                                      (l->>'unit')::bigint * coalesce((l->>'active')::bigint, 1)
                                        * v_months)), 0)
-        INTO v_set_subtotal FROM jsonb_array_elements(v_set_lines) l;
-        v_set_discount := CASE WHEN v_months = 12
-                               THEN round(v_set_subtotal * c.yearly_discount_percent / 100.0)::bigint
-                               ELSE 0 END;
-        -- The dearest so far (the plan, first, wins a tie).
-        IF v_total IS NULL OR v_set_subtotal - v_set_discount > v_total THEN
-          v_lines := v_set_lines;
-          v_subtotal := v_set_subtotal;
-          v_discount := v_set_discount;
-          v_total := v_set_subtotal - v_set_discount;
-          v_held := v_set.pkg;
+        INTO v_own FROM jsonb_array_elements(v_lines) l;
+        v_discount := CASE WHEN v_months = 12
+                           THEN round(v_own * c.yearly_discount_percent / 100.0)::bigint
+                           ELSE 0 END;
+        -- The past months' catch-up (SS-5a.14): each over, live, with a paid setting and not
+        -- caught up, locked after the institute (as above), oldest first.
+        v_catch := '[]'::jsonb;
+        v_settled := '{}'::uuid[];
+        IF c.origin = 'SELF_SERVE' THEN
+          FOR m IN
+            SELECT i.id, i.period_start, i.period_end, i.setting
+            FROM public.platform_invoices i
+            WHERE i.tenant_id = c.id AND i.status <> 'VOID' AND i.cycle = 'MONTHLY'
+              AND i.setting IS NOT NULL AND i.caught_up_by IS NULL
+              AND i.period_end < (now() AT TIME ZONE 'Asia/Dhaka')::date
+            ORDER BY i.period_start, i.id
+            FOR UPDATE
+          LOOP
+            v_catch := v_catch || public.billing_catch_up(c.id, m.setting, m.period_start,
+                                                          m.period_end, v_active);
+            v_settled := v_settled || m.id;
+          END LOOP;
+          SELECT coalesce(jsonb_agg(l.v || jsonb_build_object('sort', 909 + l.n) ORDER BY l.n),
+                          '[]'::jsonb)
+          INTO v_catch FROM jsonb_array_elements(v_catch) WITH ORDINALITY AS l (v, n);
         END IF;
-      END LOOP;
-      IF v_reason IS NOT NULL THEN
-        NULL; -- noPackage (2c): nothing to bill it by
-      ELSIF v_total <= 0 THEN
-        v_reason := 'free';
-      ELSIF v_subtotal > 2147483647 THEN
-        v_reason := 'tooLarge'; -- a mistyped price: skip it, the others still get theirs
+        v_subtotal := v_own + (SELECT coalesce(sum((l->>'amount')::bigint), 0)
+                               FROM jsonb_array_elements(v_catch) l);
+        v_total := v_subtotal - v_discount;
+        IF v_total <= 0 THEN
+          v_reason := 'free';
+        ELSIF v_subtotal > 2147483647
+              OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_catch) l
+                         WHERE (l->>'unit')::bigint > 2147483647) THEN
+          v_reason := 'tooLarge'; -- a mistyped price: skip it, the others still get theirs
+        END IF;
       END IF;
     END IF;
     IF v_reason IS NOT NULL THEN
@@ -705,10 +963,11 @@ BEGIN
     v_issued := coalesce(p_issued_on, (now() AT TIME ZONE c.timezone)::date);
     v_invoice := NULL;
     INSERT INTO public.platform_invoices (id, tenant_id, period_start, period_end, cycle,
-                                          issued_on, due_on, total_paisa)
+                                          issued_on, due_on, total_paisa, setting)
     VALUES (gen_random_uuid(), c.id, v_start,
-            v_end, CASE WHEN p_first THEN 'MONTHLY'::public.billing_cycle ELSE c.cycle END,
-            v_issued, v_issued + c.due_days, v_total)
+            v_end, CASE WHEN v_months = 12 THEN 'YEARLY' ELSE 'MONTHLY' END::public.billing_cycle,
+            v_issued, v_issued + c.due_days, v_total,
+            CASE WHEN c.origin = 'SELF_SERVE' THEN v_setting END)
     ON CONFLICT (tenant_id, period_start) WHERE status <> 'VOID' DO NOTHING
     RETURNING id INTO v_invoice;
     IF v_invoice IS NULL THEN -- issued meanwhile by another admin
@@ -734,20 +993,35 @@ BEGIN
                                                  unit_paisa, months, amount_paisa, sort_order)
       VALUES (gen_random_uuid(), c.id, v_invoice, 'DISCOUNT', NULL, 0, 12, -v_discount, 901);
     END IF;
+    -- The catch-up (SS-5a.14): one month each, the students both settings were priced at.
+    INSERT INTO public.platform_invoice_lines (id, tenant_id, invoice_id, kind, active_students,
+                                               unit_paisa, months, amount_paisa, sort_order,
+                                               catch_up_from, catch_up_to, catch_up_setting)
+    SELECT gen_random_uuid(), c.id, v_invoice, 'CATCH_UP', (l->>'students')::int,
+           (l->>'unit')::int, 1, (l->>'amount')::int, (l->>'sort')::int,
+           (l->>'catchUpFrom')::date, (l->>'catchUpTo')::date, l->'catchUpSetting'
+    FROM jsonb_array_elements(v_catch) l;
+    -- Every past month gathered is caught up now, lines or not: never again (SS-5a.14). Under the
+    -- institute's lock and the months' own locks, taken above.
+    UPDATE public.platform_invoices SET caught_up_by = v_invoice, updated_at = now()
+    WHERE tenant_id = c.id AND id = ANY (v_settled);
     INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,
                                             entity_id, details, ip)
     VALUES (gen_random_uuid(), v_admin, p_actor, 'INVOICE_ISSUE', c.id, 'platform_invoice',
             v_invoice::text,
             jsonb_build_object('periodStart', v_start, 'totalPaisa', v_total,
                                'issuedOn', v_issued, 'activeStudents', v_active) || v_cause
-              -- A first invoice (SS-5a.6): its last day and the days it covers.
-              || CASE WHEN p_first
+              -- A first invoice by days (SS-5a.6): its last day and the days it covers.
+              || CASE WHEN v_by_days
                       THEN jsonb_build_object('periodEnd', v_end, 'days', v_days,
                                               'monthDays', v_month_days)
                       ELSE '{}'::jsonb END
-              -- A package held since the last run billed instead of the plan (SS-5a.14).
-              || CASE WHEN v_held IS NOT NULL
-                      THEN jsonb_build_object('heldPackageId', v_held ->> 'id')
+              -- The past months it caught up (SS-5a.14), and what their lines came to.
+              || CASE WHEN cardinality(v_settled) > 0
+                      THEN jsonb_build_object(
+                             'caughtUp', to_jsonb(v_settled),
+                             'catchUpPaisa', (SELECT coalesce(sum((l->>'amount')::bigint), 0)
+                                              FROM jsonb_array_elements(v_catch) l))
                       ELSE '{}'::jsonb END,
             p_ip);
     INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, entity, entity_id, action,
@@ -755,19 +1029,10 @@ BEGIN
     VALUES (gen_random_uuid(), c.id, NULL, 'platform_invoice', v_invoice, 'CREATE',
             jsonb_build_object('periodStart', v_start, 'totalPaisa', v_total,
                                'issuedOn', v_issued)
-              || CASE WHEN p_first THEN jsonb_build_object('periodEnd', v_end, 'days', v_days)
+              || CASE WHEN v_by_days THEN jsonb_build_object('periodEnd', v_end, 'days', v_days)
                       ELSE '{}'::jsonb END
               || CASE WHEN p_actor = 'SYSTEM' THEN jsonb_build_object('via', 'system')
                       ELSE jsonb_build_object('via', 'platform', 'platformAdminId', v_admin) END);
-    -- Everything since the last run is billed now (SS-5a.14): the held packages and the modules'
-    -- flags are cleared, for this institute only and only now that its invoice is written (one
-    -- skipped keeps them for the next run). Under the institute's lock, taken above, which every
-    -- choice takes first; in a choice's order (the plan row, then the modules). updated_at stays:
-    -- it marks a real switch (module_off_since, P2-1.7).
-    UPDATE public.tenant_subscriptions SET bill_next_packages = '[]'::jsonb
-    WHERE tenant_id = c.id AND bill_next_packages <> '[]'::jsonb;
-    UPDATE public.tenant_modules SET bill_next_run = false
-    WHERE tenant_id = c.id AND bill_next_run;
     v_created := v_created + 1;
   END LOOP;
   -- The run's row; the first invoices' (daily) only when they issued one.
@@ -945,9 +1210,10 @@ GRANT EXECUTE ON FUNCTION billing_version() TO jantrik_app, jantrik_platform;
 -- ends (today if that has passed); an ACTIVE institute where it started (today without one). The
 -- modules: CORE, the package's and the ones chosen on, every other off; each switch audited on
 -- both sides (the owner as the institute row's actor, the platform's row SYSTEM). A TRIAL (not
--- lapsed) becomes ACTIVE (INSTITUTE_ACTIVATE, both sides). What it switches on and the package it
--- leaves are kept for the next run (SS-5a.14). A first subscription whose billing has started
--- gets its first invoice here, by generate_invoices for this institute alone (SF7). Returns
+-- lapsed) becomes ACTIVE (INSTITUTE_ACTIVATE, both sides). The resulting setting is recorded
+-- (billing_record_setting, SS-5a.14; a first subscription's row starts billing). A first
+-- subscription whose billing has started gets its first invoice here, by generate_invoices for
+-- this institute alone (SF7). Returns
 -- {"status", "billingStartsOn", "modulesChanged", "firstInvoiceIssued"}. A definer owned by
 -- jantrik_platform, EXECUTE for jantrik_auth only (billing_subscribe is its only caller, pinned in
 -- schema-safety.test.ts), granted before OWNER TO, pinned.
@@ -979,11 +1245,6 @@ DECLARE
   v_want boolean;
   v_was boolean;
   v_changed int := 0;
-  -- The packages held for the next run (SS-5a.14), and the copy of the one this choice leaves.
-  v_holds jsonb;
-  v_copy jsonb;
-  -- The modules billable on their own before the choice (SS-5a.14).
-  v_before public.module_key[];
   -- The first invoice issued with the choice (SF7): the sweep's answer for this institute.
   v_run jsonb;
 BEGIN
@@ -1012,7 +1273,6 @@ BEGIN
   SELECT t.origin, t.status, t.timezone, s.plan_name, s.pricing, s.cycle, s.minimum_paisa,
          s.flat_paisa, s.yearly_discount_percent, s.due_days, s.trial_ends_on,
          s.billing_starts_on, s.package_id, s.package_name_en, s.package_modules,
-         s.bill_next_packages,
          EXISTS (SELECT 1 FROM public.tenant_exits e
                  WHERE e.institute_id = t.id AND e.cancelled_at IS NULL
                    AND e.kind = 'TRIAL_LAPSED') AS lapsed,
@@ -1092,30 +1352,6 @@ BEGIN
     WHEN c.status = 'TRIAL' THEN greatest(coalesce(c.trial_ends_on + 1, v_today), v_today)
     ELSE coalesce(c.billing_starts_on, v_today)
   END;
-  -- Billed since the last run (SS-5a.14): the package this choice leaves (an ACTIVE subscriber's,
-  -- for build your own or another package) is held, as the institute's copy (names, modules,
-  -- bands), until the next run that writes the institute's invoice; that run bills the dearest of
-  -- the plan and every package held, then clears them. So a package in force at any time since
-  -- the last run is billed at the next, as a module switched on is. Read before set_plan
-  -- replaces the copy. The current package kept as it is leaves nothing. A lapsed trial's choice
-  -- replaces its earlier ones (read-only: none of them was ever in force).
-  v_holds := CASE WHEN c.lapsed THEN '[]'::jsonb
-                  ELSE coalesce(c.bill_next_packages, '[]'::jsonb) END;
-  IF NOT v_first AND c.pricing = 'PACKAGE' AND c.package_id IS NOT NULL AND NOT v_keep THEN
-    SELECT jsonb_build_object(
-             'id', s.package_id, 'nameBn', s.package_name_bn, 'nameEn', s.package_name_en,
-             'modules', to_jsonb(s.package_modules),
-             'bands', (SELECT coalesce(jsonb_agg(jsonb_build_object(
-                                         'up_to_students', b.up_to_students,
-                                         'price_paisa', b.price_paisa)
-                                       ORDER BY b.up_to_students NULLS LAST), '[]'::jsonb)
-                       FROM public.tenant_package_bands b WHERE b.tenant_id = v_tenant))
-    INTO v_copy
-    FROM public.tenant_subscriptions s WHERE s.tenant_id = v_tenant;
-    IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_holds) h WHERE h.value = v_copy) THEN
-      v_holds := v_holds || jsonb_build_array(v_copy);
-    END IF;
-  END IF;
   PERFORM public.set_plan(
     v_tenant, v_name, CASE WHEN v_package IS NULL THEN 'PER_STUDENT' ELSE 'PACKAGE' END,
     v_prices, v_minimum, CASE WHEN v_first THEN 0 ELSE c.flat_paisa END,
@@ -1123,27 +1359,8 @@ BEGIN
     CASE WHEN v_first THEN 10 ELSE c.due_days END, c.trial_ends_on, v_start,
     NULL, NULL, 'SYSTEM', 'BILLING_SUBSCRIBE', v_user);
   -- When the owner chose (SF5): what makes a lapsed trial's plan a subscription for the billing.
-  UPDATE public.tenant_subscriptions SET bill_next_packages = v_holds, subscribed_at = now()
-  WHERE tenant_id = v_tenant;
-  IF c.lapsed THEN
-    UPDATE public.tenant_modules SET bill_next_run = false
-    WHERE tenant_id = v_tenant AND bill_next_run;
-  END IF;
-  -- Billed since the last run (SS-5a.14): the modules billable on their own before the choice
-  -- (on, not the current package's own, every module they need on), to compare with after it.
-  v_before := ARRAY(
-    SELECT m.module_key FROM public.tenant_modules m
-    WHERE m.tenant_id = v_tenant AND m.enabled
-      AND NOT (m.module_key = ANY (CASE WHEN c.pricing = 'PACKAGE'
-                                        THEN coalesce(c.package_modules, '{}')
-                                        ELSE '{}'::public.module_key[] END))
-      AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
-                      WHERE n.module_key = m.module_key
-                        AND NOT EXISTS (SELECT 1 FROM public.tenant_modules x
-                                        WHERE x.tenant_id = v_tenant AND x.module_key = n.needs
-                                          AND x.enabled)));
-  -- The modules: CORE (never switched here), the package's, and the ones chosen. A module
-  -- switched off keeps its flag (billable since the last run, it is billed at the next).
+  UPDATE public.tenant_subscriptions SET subscribed_at = now() WHERE tenant_id = v_tenant;
+  -- The modules: CORE (never switched here), the package's, and the ones chosen.
   v_on := ARRAY(SELECT DISTINCT k FROM unnest(v_pkg_modules || p_modules::public.module_key[]) AS k);
   FOR v_key IN SELECT k.key FROM unnest(enum_range(NULL::public.module_key)) AS k (key)
                WHERE k.key <> 'CORE' ORDER BY k.key
@@ -1175,24 +1392,6 @@ BEGIN
             jsonb_build_object('module', v_key, 'cause', 'BILLING_SUBSCRIBE', 'userId', v_user));
     v_changed := v_changed + 1;
   END LOOP;
-  -- One rule flags them all (the review of #215, round 1, MF1 and its two addenda): every module
-  -- billable on its own after the choice that was not before it is flagged, so the next run
-  -- bills it even if it is off again by then. Billable on its own: on, not one of the new
-  -- package's own (they go with the package, held when it is left), and every module it needs
-  -- on (SS-2b.10). That is a module switched on; a package's module kept beside another package,
-  -- or kept building one's own; and a module whose needed module was just switched on (usable
-  -- now). The needed module is flagged only when it became billable itself: on at the last run,
-  -- that run billed it in advance. A module switched on while one it needs stays off is not
-  -- flagged; a plan saved unchanged flags nothing.
-  UPDATE public.tenant_modules d SET bill_next_run = true
-  WHERE d.tenant_id = v_tenant AND d.enabled AND NOT d.bill_next_run AND d.module_key <> 'CORE'
-    AND NOT (d.module_key = ANY (v_pkg_modules))
-    AND NOT (d.module_key = ANY (v_before))
-    AND NOT EXISTS (SELECT 1 FROM public.module_needs() n
-                    WHERE n.module_key = d.module_key
-                      AND NOT EXISTS (SELECT 1 FROM public.tenant_modules m
-                                      WHERE m.tenant_id = v_tenant AND m.module_key = n.needs
-                                        AND m.enabled));
   -- A trial (not lapsed) becomes ACTIVE: the lapse and the reminders stop.
   IF NOT c.lapsed AND c.status = 'TRIAL' THEN
     UPDATE public.tenants SET status = 'ACTIVE', updated_at = now() WHERE id = v_tenant;
@@ -1208,6 +1407,11 @@ BEGIN
             jsonb_build_object('status', 'ACTIVE', 'billingStartsOn', v_start, 'via', 'system',
                                'cause', 'BILLING_SUBSCRIBE'));
   END IF;
+  -- The setting the choice leaves in force (SS-5a.14): recorded once, after the plan, the modules
+  -- and the status, so no step between is ever in force. A first subscription's row starts
+  -- billing: no day before it is priced (a trial's, or a read-only lapsed trial's earlier choice).
+  -- Before the first invoice below, which bills it.
+  PERFORM public.billing_record_setting(v_tenant, v_first);
   -- A first subscription whose billing has started (a lapsed trial, a trial past its end, an
   -- ACTIVE institute without a plan) gets its first invoice now, in this transaction (the review
   -- of #215, round 1, SF7): the sweep's own SQL for this institute alone, SYSTEM with cause
@@ -1316,5 +1520,168 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_te
   OFFSET greatest(coalesce(p_offset, 0), 0)
   LIMIT least(greatest(coalesce(p_limit, 25), 1), 100)
 $$;
+
+RESET ROLE;
+
+-- ─────────────────────────── Recording the setting, and the catch-up lines (SS-5a.14) ───────────────────────────
+-- Replaced in place by their owner (the signatures, grants and settings are kept):
+--   * platform_set_module: word for word 20261228053631's, and a self-serve institute's setting
+--     is recorded after a switch (billing_record_setting; nothing when nothing changed);
+--   * platform_set_institute_status: word for word 20261023010000's, and ACTIVATE records a
+--     self-serve institute's setting as starting billing;
+--   * platform_get_invoice: word for word 20261228135700's, and a CATCH_UP line's `catchUp` (its
+--     days, and the dearer setting's pricing and package names).
+-- The platform's plan form records it too (platform_set_plan, above). The trial's own module
+-- switch (trial_set_module) does not: see billing_record_setting.
+SET ROLE jantrik_platform;
+
+CREATE OR REPLACE FUNCTION platform_set_module(p_tenant_id uuid, p_module text, p_enabled boolean, p_ip text)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v_admin uuid := public.app_current_platform_admin_id();
+  v_old boolean;
+BEGIN
+  IF p_module = 'CORE' THEN RAISE EXCEPTION 'PLATFORM_CORE_REQUIRED'; END IF;
+  IF p_module IS NULL OR p_enabled IS NULL
+     OR p_module NOT IN ('ATTENDANCE', 'FEES', 'EXAMS', 'HIFZ', 'DONATIONS', 'BOARDING',
+                         'LESSON_EVAL', 'ACCOUNTS', 'PAYROLL', 'DIARY',
+                         'ADMISSION_CRM', 'LIBRARY', 'TRANSPORT', 'ASSETS',
+                         'ADMISSION', 'NOTICES', 'DOCUMENTS', 'ONLINE_PAYMENTS')
+     OR NOT (p_module = ANY (enum_range(NULL::public.module_key)::text[])) THEN
+    RAISE EXCEPTION 'PLATFORM_BAD_MODULE';
+  END IF;
+  -- The institute's row first: one platform change at a time per institute.
+  PERFORM 1 FROM public.tenants WHERE id = p_tenant_id FOR NO KEY UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
+  SELECT enabled INTO v_old FROM public.tenant_modules
+  WHERE tenant_id = p_tenant_id AND module_key = p_module::public.module_key FOR UPDATE;
+  IF coalesce(v_old, false) = p_enabled THEN RETURN false; END IF;
+  INSERT INTO public.tenant_modules (id, tenant_id, module_key, enabled, enabled_at)
+  VALUES (gen_random_uuid(), p_tenant_id, p_module::public.module_key, p_enabled,
+          CASE WHEN p_enabled THEN now() END)
+  ON CONFLICT (tenant_id, module_key) DO UPDATE
+    SET enabled = excluded.enabled, enabled_at = excluded.enabled_at, updated_at = now();
+  INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,
+                                          entity_id, details, ip)
+  VALUES (gen_random_uuid(), v_admin, 'ADMIN',
+          CASE WHEN p_enabled THEN 'INSTITUTE_MODULE_ON' ELSE 'INSTITUTE_MODULE_OFF' END,
+          p_tenant_id, 'tenant_module', p_module, jsonb_build_object('module', p_module), p_ip);
+  INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, entity, entity_id, action,
+                                 old_values, new_values)
+  VALUES (gen_random_uuid(), p_tenant_id, NULL, 'tenant_module', p_tenant_id, 'UPDATE',
+          jsonb_build_object('module', p_module, 'enabled', coalesce(v_old, false)),
+          jsonb_build_object('module', p_module, 'enabled', p_enabled, 'via', 'platform',
+                             'platformAdminId', v_admin));
+  -- A self-serve institute's priced setting after the switch (SS-5a.14).
+  PERFORM public.billing_record_setting(p_tenant_id, false);
+  RETURN true;
+END $$;
+
+CREATE OR REPLACE FUNCTION platform_set_institute_status(p_tenant_id uuid, p_action text, p_reason text,
+                                              p_ip text)
+RETURNS text
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v_admin uuid := public.app_current_platform_admin_id();
+  v_old public.tenant_status;
+  v_from public.tenant_status;
+  v_new public.tenant_status;
+  v_tz text;
+  v_billing date;
+BEGIN
+  IF p_reason IS NULL OR char_length(btrim(p_reason)) < 3 OR char_length(p_reason) > 500 THEN
+    RAISE EXCEPTION 'PLATFORM_REASON_REQUIRED';
+  END IF;
+  SELECT status, suspended_from, timezone INTO v_old, v_from, v_tz
+  FROM public.tenants WHERE id = p_tenant_id FOR NO KEY UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
+  IF p_action = 'SUSPEND' THEN
+    IF v_old NOT IN ('TRIAL', 'ACTIVE') THEN RAISE EXCEPTION 'PLATFORM_BAD_STATUS'; END IF;
+    v_new := 'SUSPENDED';
+    UPDATE public.tenants
+    SET status = v_new, suspended_from = v_old, suspended_at = now(), updated_at = now()
+    WHERE id = p_tenant_id;
+  ELSIF p_action = 'REACTIVATE' THEN
+    IF v_old <> 'SUSPENDED' THEN RAISE EXCEPTION 'PLATFORM_BAD_STATUS'; END IF;
+    v_new := coalesce(v_from, 'ACTIVE');
+    UPDATE public.tenants
+    SET status = v_new, suspended_from = NULL, suspended_at = NULL, updated_at = now()
+    WHERE id = p_tenant_id;
+  ELSIF p_action = 'ACTIVATE' THEN
+    -- The trial is over: invoices start with the next month (unless the plan says otherwise).
+    IF v_old <> 'TRIAL' THEN RAISE EXCEPTION 'PLATFORM_BAD_STATUS'; END IF;
+    v_new := 'ACTIVE';
+    UPDATE public.tenants SET status = v_new, updated_at = now() WHERE id = p_tenant_id;
+    v_billing := (date_trunc('month', now() AT TIME ZONE v_tz) + interval '1 month')::date;
+    UPDATE public.tenant_subscriptions
+    SET billing_starts_on = v_billing, updated_at = now()
+    WHERE tenant_id = p_tenant_id AND billing_starts_on IS NULL;
+    -- For the audit entries: the month billing starts (NULL without a plan row).
+    SELECT billing_starts_on INTO v_billing FROM public.tenant_subscriptions
+    WHERE tenant_id = p_tenant_id;
+    -- A self-serve institute's billing starts from here (SS-5a.14): its setting is recorded as a
+    -- starting row (no day before it is priced, its trial's included).
+    PERFORM public.billing_record_setting(p_tenant_id, true);
+  ELSE
+    RAISE EXCEPTION 'PLATFORM_BAD_ACTION';
+  END IF;
+  INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,
+                                          entity_id, details, ip)
+  VALUES (gen_random_uuid(), v_admin, 'ADMIN', 'INSTITUTE_' || p_action, p_tenant_id, 'tenant',
+          p_tenant_id::text,
+          jsonb_strip_nulls(jsonb_build_object('from', v_old, 'to', v_new, 'reason', p_reason,
+                                               'billingStartsOn', v_billing)), p_ip);
+  INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, entity, entity_id, action,
+                                 old_values, new_values)
+  VALUES (gen_random_uuid(), p_tenant_id, NULL, 'tenant', p_tenant_id, 'UPDATE',
+          jsonb_build_object('status', v_old),
+          jsonb_build_object('status', v_new, 'reason', p_reason, 'billingStartsOn', v_billing,
+                             'via', 'platform',
+                             'platformAdminId', v_admin));
+  RETURN v_new::text;
+END $$;
+
+CREATE OR REPLACE FUNCTION platform_get_invoice(p_invoice_id uuid) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v jsonb;
+  v_admin uuid := public.app_current_platform_admin_id();
+BEGIN
+  SELECT jsonb_build_object(
+    'id', i.id, 'tenant', jsonb_build_object('id', t.id, 'name', t.name, 'slug', t.slug),
+    'periodStart', i.period_start, 'periodEnd', i.period_end, 'cycle', i.cycle,
+    'issuedOn', i.issued_on, 'dueOn', i.due_on, 'status', i.status,
+    'totalPaisa', i.total_paisa, 'paidPaisa', i.paid_paisa,
+    'overdue', (i.status = 'ISSUED' AND i.due_on < (now() AT TIME ZONE t.timezone)::date),
+    'voidReason', i.void_reason, 'voidedAt', i.voided_at,
+    'lines', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                'kind', l.kind, 'module', l.module_key, 'activeStudents', l.active_students,
+                'unitPaisa', l.unit_paisa, 'months', l.months, 'amountPaisa', l.amount_paisa,
+                'package', CASE WHEN l.kind = 'PACKAGE' THEN jsonb_build_object(
+                             'nameBn', l.package_name_bn, 'nameEn', l.package_name_en,
+                             'fromStudents', l.band_from_students,
+                             'toStudents', l.band_to_students) END,
+                'catchUp', CASE WHEN l.kind = 'CATCH_UP' THEN jsonb_build_object(
+                             'from', l.catch_up_from, 'to', l.catch_up_to,
+                             'pricing', l.catch_up_setting ->> 'pricing',
+                             'packageNameBn', l.catch_up_setting -> 'package' ->> 'nameBn',
+                             'packageNameEn', l.catch_up_setting -> 'package' ->> 'nameEn') END)
+                ORDER BY l.sort_order), '[]'::jsonb)
+              FROM public.platform_invoice_lines l WHERE l.invoice_id = i.id),
+    'payments', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                   'id', p.id, 'amountPaisa', p.amount_paisa, 'method', p.method,
+                   'reference', p.reference, 'paidOn', p.paid_on, 'recordedBy', a.name,
+                   'createdAt', p.created_at) ORDER BY p.created_at), '[]'::jsonb)
+                 FROM public.platform_payments p
+                 LEFT JOIN public.platform_admins a ON a.id = p.recorded_by_id
+                 WHERE p.invoice_id = i.id))
+  INTO v
+  FROM public.platform_invoices i
+  JOIN public.tenants t ON t.id = i.tenant_id
+  WHERE i.id = p_invoice_id AND v_admin IS NOT NULL;
+  IF v IS NULL THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
+  RETURN v;
+END $$;
 
 RESET ROLE;

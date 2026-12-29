@@ -6,6 +6,10 @@
 --     institute, so nothing changes for those.
 --   * platform_invoices_period: a period that starts on the 1st, as before, or a part month: one
 --     that starts later in its month and ends on that month's last day (a first invoice).
+--   * invoice_line_kind + CATCH_UP (SS-5a.14, the owner's decision of 29 Dec 2026: charging by
+--     days): a past month's days on which a dearer setting was in force, on the next invoice. Here,
+--     apart: a new enum value cannot be used in the transaction that adds it (20261229120100
+--     does).
 ALTER TABLE "tenant_subscriptions" DROP CONSTRAINT tenant_subscriptions_billing_start_month;
 
 ALTER TABLE "platform_invoices"
@@ -14,3 +18,5 @@ ALTER TABLE "platform_invoices"
     period_end >= period_start
     AND (period_start = date_trunc('month', period_start)::date
          OR period_end = (date_trunc('month', period_start) + interval '1 month - 1 day')::date));
+
+ALTER TYPE "invoice_line_kind" ADD VALUE 'CATCH_UP';

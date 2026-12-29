@@ -954,6 +954,7 @@ model Tenant {
   subscription        TenantSubscription?
   modulePrices        TenantModulePrice[]
   packageBands        TenantPackageBand[]
+  billingSettings     TenantBillingSetting[]
   onboarding          OnboardingProgress?
   invoices            PlatformInvoice[]
   invoiceLines        PlatformInvoiceLine[]
@@ -1202,18 +1203,13 @@ model Tenant {
 }
 
 model TenantModule {
-  id          String    @id @default(uuid(7)) @db.Uuid
-  tenantId    String    @map("tenant_id") @db.Uuid
-  moduleKey   ModuleKey @map("module_key")
-  enabled     Boolean   @default(true)
-  enabledAt   DateTime? @map("enabled_at") @db.Timestamptz(3)
-  /// Switched on by a self-serve owner since the last invoice run (not as a package's own), or,
-  /// for a module that needs another, made usable since then: the next run bills it even if it is
-  /// off again by then, and clears this (self-serve step 5a, SS-5a.14). Only the billing's
-  /// definer functions write it.
-  billNextRun Boolean   @default(false) @map("bill_next_run")
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id        String    @id @default(uuid(7)) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  moduleKey ModuleKey @map("module_key")
+  enabled   Boolean   @default(true)
+  enabledAt DateTime? @map("enabled_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
@@ -3336,11 +3332,6 @@ model TenantSubscription {
   packageNameBn         String?      @map("package_name_bn")
   packageNameEn         String?      @map("package_name_en")
   packageModules        ModuleKey[]  @default([]) @map("package_modules")
-  /// Each package a self-serve owner left since the last invoice run, as the institute's copy (id,
-  /// names, modules, bands), in the order left: the next run bills the dearest of them and the
-  /// plan, then clears this (self-serve step 5a, SS-5a.14). A JSON array (CHECK); only the
-  /// billing's definer functions write it.
-  billNextPackages      Json         @default("[]") @map("bill_next_packages")
   /// When the owner last chose the plan on /billing (self-serve step 5a); only
   /// billing_apply_subscription writes it. A lapsed trial is billed only for a choice after its
   /// lapse, never for a plan a platform admin set on it.
@@ -3394,6 +3385,30 @@ model TenantPackageBand {
   /// One open band per institute (NULLs are distinct in the unique key above).
   @@unique([tenantId], map: "tenant_package_bands_one_open", where: raw("up_to_students IS NULL"))
   @@map("tenant_package_bands")
+}
+
+/// A self-serve institute's priced setting, each time it changed (self-serve step 5a, SS-5a.14;
+/// the owner's decision of 29 Dec 2026: charging by days). From `effective_at` until the next
+/// row's, `setting` was in force: the pricing (PER_STUDENT, PACKAGE or FLAT), the package with the
+/// institute's own copy of its bands, the modules billable on their own with the institute's own
+/// prices, and the minimum. The next invoice bills, by days, a past month's days on which a dearer
+/// setting than the one its invoice billed was in force. A `starts` row begins billing (a first
+/// subscription, an admin's activation, or the first row): days are priced only from the latest
+/// one before them. Append-only; written only by billing_record_setting(), in the definers that
+/// change a plan, a module or the status.
+model TenantBillingSetting {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  effectiveAt DateTime @map("effective_at") @db.Timestamptz(6)
+  setting     Json
+  starts      Boolean  @default(false)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, effectiveAt])
+  @@map("tenant_billing_settings")
 }
 
 /// The new owner's setup wizard (step 8, part 5): one row per institute the platform creates.
@@ -3493,6 +3508,9 @@ enum InvoiceLineKind {
   /// A package's band price for the month (self-serve step 2c, SS-2c.6): the line names the
   /// package and the band.
   PACKAGE
+  /// Self-serve step 5a (SS-5a.14): a past month's days on which a dearer setting than the one
+  /// its invoice billed was in force, by days.
+  CATCH_UP
 
   @@map("invoice_line_kind")
 }
@@ -3523,12 +3541,21 @@ model PlatformInvoice {
   paidPaisa   Int           @default(0) @map("paid_paisa")
   voidReason  String?       @map("void_reason")
   voidedAt    DateTime?     @map("voided_at") @db.Timestamptz(3)
+  /// A self-serve institute's priced setting when the invoice was written (its paid setting, as
+  /// `tenant_billing_settings.setting`); NULL for a platform-made one (self-serve step 5a,
+  /// SS-5a.14).
+  setting     Json?
+  /// The invoice that billed this month's catch-up (the days a dearer setting was in force), once:
+  /// set when that invoice is written, lines or not (SS-5a.14). NULL: not yet.
+  caughtUpBy  String?       @map("caught_up_by") @db.Uuid
   createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant   Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  lines    PlatformInvoiceLine[]
-  payments PlatformPayment[]
+  tenant            Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  caughtUpByInvoice PlatformInvoice?      @relation("InvoiceCatchUp", fields: [tenantId, caughtUpBy], references: [tenantId, id], onDelete: Restrict)
+  caughtUp          PlatformInvoice[]     @relation("InvoiceCatchUp")
+  lines             PlatformInvoiceLine[]
+  payments          PlatformPayment[]
 
   @@unique([tenantId, id])
   /// One live invoice per institute and period (a voided one can be issued again).
@@ -3557,6 +3584,12 @@ model PlatformInvoiceLine {
   months           Int             @db.SmallInt
   amountPaisa      Int             @map("amount_paisa")
   sortOrder        Int             @default(0) @map("sort_order") @db.SmallInt
+  /// CATCH_UP lines only (self-serve step 5a, SS-5a.14): the days of a past month billed by days
+  /// (one month's), and the dearer setting in force on them (as `tenant_billing_settings.setting`);
+  /// `unit_paisa` is its month less the month's paid setting, priced alike.
+  catchUpFrom      DateTime?       @map("catch_up_from") @db.Date
+  catchUpTo        DateTime?       @map("catch_up_to") @db.Date
+  catchUpSetting   Json?           @map("catch_up_setting")
 
   tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   invoice PlatformInvoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
