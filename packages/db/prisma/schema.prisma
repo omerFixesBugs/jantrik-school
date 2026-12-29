@@ -3398,12 +3398,16 @@ model TenantPackageBand {
 /// one before them. Append-only; written only by billing_record_setting(), in the definers that
 /// change a plan, a module or the status.
 model TenantBillingSetting {
-  id          String   @id @default(uuid(7)) @db.Uuid
-  tenantId    String   @map("tenant_id") @db.Uuid
-  effectiveAt DateTime @map("effective_at") @db.Timestamptz(6)
+  id          String              @id @default(uuid(7)) @db.Uuid
+  tenantId    String              @map("tenant_id") @db.Uuid
+  effectiveAt DateTime            @map("effective_at") @db.Timestamptz(6)
   setting     Json
-  starts      Boolean  @default(false)
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  starts      Boolean             @default(false)
+  /// Who made the change (the review of #215, round 2, S1): OWNER (the owner's choice on
+  /// /billing), ADMIN (a platform admin's form) or SYSTEM. The package this month paid for is
+  /// restored within the month only while every row since the month was settled is OWNER's.
+  actor       BillingSettingActor
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
@@ -3462,6 +3466,15 @@ enum FreePeriodReason {
   NO_STUDENTS
 
   @@map("free_period_reason")
+}
+
+/// Who changed a self-serve institute's priced setting (TenantBillingSetting.actor).
+enum BillingSettingActor {
+  OWNER
+  ADMIN
+  SYSTEM
+
+  @@map("billing_setting_actor")
 }
 
 /// The new owner's setup wizard (step 8, part 5): one row per institute the platform creates.

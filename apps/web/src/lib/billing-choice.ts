@@ -148,11 +148,15 @@ export const modulesRemoved = (view: BillingView, choice: BillingChoice): Lockab
  * - `byDays`: priced modules switched on after it (paid by days, only for the days they are on);
  * - `packageLeft`: the package it paid for, left for a cheaper month (no refund; back within the
  *   month costs nothing extra). Its own modules are not named again.
+ * - `backFree`: whether "back within the month costs nothing extra" holds (BillingPaid.backFree):
+ *   false after a platform admin's change since the month was settled, when the page says only
+ *   that nothing is refunded (the review of #215, round 2, S1).
  */
 export interface RemovalNotices {
   noRefund: LockableModule[];
   byDays: LockableModule[];
   packageLeft: BillingPackageOption | null;
+  backFree: boolean;
 }
 export function removalNotices(view: BillingView, choice: BillingChoice): RemovalNotices | null {
   const paid = view.paid;
@@ -171,6 +175,7 @@ export function removalNotices(view: BillingView, choice: BillingChoice): Remova
     noRefund: removed.filter((m) => paid.modules.includes(m)),
     byDays: removed.filter((m) => !paid.modules.includes(m) && (prices[m] ?? 0) > 0),
     packageLeft,
+    backFree: paid.backFree,
   };
   return notices.noRefund.length > 0 || notices.byDays.length > 0 || notices.packageLeft
     ? notices

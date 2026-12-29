@@ -84,7 +84,11 @@
 --     lapsed trial's earlier choice) is ever charged. A tenant table: forced RLS, tenant_isolation;
 --     jantrik_app reads its own (the export, as the invoices); jantrik_platform reads and inserts
 --     (platform_read, platform_insert): only billing_record_setting writes it, inside the
---     definers. Append-only: no UPDATE, no DELETE for anyone.
+--     definers. Append-only: no UPDATE, no DELETE for anyone. Each row says who made the change
+--     (`actor`, the review of #215, round 2, S1): OWNER (billing_apply_subscription, the owner's
+--     choice), ADMIN (the platform's forms); SYSTEM is kept for a system change (none records
+--     one yet). The package this month paid for is restored only while every row since the month
+--     was settled is OWNER's (billing_apply_subscription), so a restore never undoes an admin's.
 --   * tenant_billing_periods (the security review of #215, scans 3 to 5): the billing ledger,
 --     the one record of what each monthly period of a self-serve institute was billed at and
 --     whether its catch-up was billed. One row per MONTHLY period settled (a month, or a first
@@ -113,12 +117,15 @@
 -- issues nothing.
 ALTER TABLE "tenant_subscriptions" ADD COLUMN "subscribed_at" TIMESTAMPTZ(3);
 
+CREATE TYPE "billing_setting_actor" AS ENUM ('OWNER', 'ADMIN', 'SYSTEM');
+
 CREATE TABLE "tenant_billing_settings" (
     "id" UUID NOT NULL,
     "tenant_id" UUID NOT NULL,
     "effective_at" TIMESTAMPTZ(6) NOT NULL,
     "setting" JSONB NOT NULL,
     "starts" BOOLEAN NOT NULL DEFAULT false,
+    "actor" "billing_setting_actor" NOT NULL,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "tenant_billing_settings_pkey" PRIMARY KEY ("id")
@@ -584,15 +591,22 @@ GRANT EXECUTE ON FUNCTION billing_setting_month(jsonb, bigint) TO jantrik_platfo
 -- set_plan, so a choice that saves the plan and then switches modules records the result, never
 -- the step between. trial_set_module does not call it: it acts only in a self-serve TRIAL with no
 -- open exit, whose days are never billed, and every way out of that state into billing (a
--- subscription, an activation, a lapsed trial's choice) writes a starting row. An invoker,
--- search_path pinned, EXECUTE for jantrik_platform only.
-CREATE FUNCTION billing_record_setting(p_tenant uuid, p_starts boolean) RETURNS void
+-- subscription, an activation, a lapsed trial's choice) writes a starting row. `p_actor` says who
+-- made the change (the review of #215, round 2, S1): OWNER from billing_apply_subscription only,
+-- ADMIN from the platform's forms (pinned in schema-safety.test.ts); none is BILLING_BAD_ACTOR. An
+-- invoker, search_path pinned, EXECUTE for jantrik_platform only.
+CREATE FUNCTION billing_record_setting(p_tenant uuid, p_starts boolean,
+                                       p_actor public.billing_setting_actor)
+RETURNS void
 LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   v_setting jsonb;
   v_last jsonb;
   v_last_at timestamptz;
 BEGIN
+  IF p_actor IS NULL THEN
+    RAISE EXCEPTION 'BILLING_BAD_ACTOR';
+  END IF;
   PERFORM 1 FROM public.tenants t WHERE t.id = p_tenant FOR NO KEY UPDATE;
   IF NOT EXISTS (SELECT 1 FROM public.tenants t
                  WHERE t.id = p_tenant AND t.origin = 'SELF_SERVE') THEN
@@ -610,14 +624,16 @@ BEGIN
   IF NOT coalesce(p_starts, false) AND v_last = v_setting THEN
     RETURN;
   END IF;
-  INSERT INTO public.tenant_billing_settings (id, tenant_id, effective_at, setting, starts)
+  INSERT INTO public.tenant_billing_settings (id, tenant_id, effective_at, setting, starts,
+                                              actor)
   VALUES (gen_random_uuid(), p_tenant,
           greatest(clock_timestamp(), v_last_at + interval '1 microsecond'), v_setting,
-          coalesce(p_starts, false) OR v_last IS NULL);
+          coalesce(p_starts, false) OR v_last IS NULL, p_actor);
 END $$;
 
-REVOKE ALL ON FUNCTION billing_record_setting(uuid, boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION billing_record_setting(uuid, boolean) TO jantrik_platform;
+REVOKE ALL ON FUNCTION billing_record_setting(uuid, boolean, billing_setting_actor) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION billing_record_setting(uuid, boolean, billing_setting_actor)
+  TO jantrik_platform;
 
 -- A past month's catch-up (SS-5a.14): the CATCH_UP lines for the days `p_from` to `p_to` (one
 -- month's, as its invoice covered them) whose paid setting was `p_paid`. For each Asia/Dhaka day,
@@ -729,7 +745,7 @@ BEGIN
                           p_flat_paisa, p_package_id, p_package_seen_at, p_cycle,
                           p_yearly_discount_percent, p_due_days, p_trial_ends_on,
                           p_billing_starts_on, p_ip, v_admin, 'ADMIN', NULL, NULL, NULL);
-  PERFORM public.billing_record_setting(p_tenant_id, false);
+  PERFORM public.billing_record_setting(p_tenant_id, false, 'ADMIN');
 END $$;
 
 RESET ROLE;
@@ -1424,7 +1440,8 @@ GRANT EXECUTE ON FUNCTION billing_version() TO jantrik_app, jantrik_platform;
 --   * BILLING_BAD_CHOICE: a module list that is NULL, holds a NULL, CORE, an unknown key or a
 --     duplicate; a package id that is not a uuid, not in the list, or off sale (but the
 --     institute's own current one, kept as it is, and the one this month's invoice paid for,
---     restored as it was paid); a model the billing models do not allow;
+--     restored as it was paid while no admin changed the setting since); a model the billing
+--     models do not allow;
 --   * BILLING_CLOSED: not self-serve; an open exit but TRIAL_LAPSED; a status other than TRIAL or
 --     ACTIVE (ARCHIVED or TRIAL with the lapse's exit); a lapsed trial whose first invoice is
 --     issued (it waits for the payment; 5b lifts it); an ACTIVE plan that is FLAT or YEARLY (a
@@ -1442,7 +1459,9 @@ GRANT EXECUTE ON FUNCTION billing_version() TO jantrik_app, jantrik_platform;
 -- row over today, its invoice live or at ৳0), chosen again within the month by an ACTIVE
 -- subscriber that left it, is restored as it was paid (its names, modules and bands, on sale or
 -- not; the review of #215, round 2, S1): the notice's "Switching back to it within this month
--- costs nothing extra" holds. Billing starts: a lapsed trial today; a trial the day after it
+-- costs nothing extra" holds. Only while every change since the month was settled is the
+-- owner's own (the history's actor): after a platform admin's change it goes the list's way (on
+-- sale, the list's bands), and the page promises nothing. Billing starts: a lapsed trial today; a trial the day after it
 -- ends (today if that has passed); an ACTIVE institute where it started (today without one). The
 -- modules: CORE, the package's and the ones chosen on, every other off; each switch audited on
 -- both sides (the owner as the institute row's actor, the platform's row SYSTEM). A TRIAL (not
@@ -1469,8 +1488,9 @@ DECLARE
   v_pkg record;
   -- The list package chosen is in the list and on sale.
   v_listed boolean := false;
-  -- This month's paid setting (the ledger's row over today), and whether the package chosen is
-  -- its package, restored as it was paid (S1).
+  -- This month's paid setting (the ledger's row over today, while only the owner changed the
+  -- setting since it was settled), and whether the package chosen is its package, restored as it
+  -- was paid (S1).
   v_paid jsonb;
   v_restore boolean := false;
   v_pkg_modules public.module_key[] := '{}';
@@ -1548,13 +1568,25 @@ BEGIN
   IF v_package IS NOT NULL THEN
     v_keep := NOT v_first AND c.pricing = 'PACKAGE' AND v_package = c.package_id;
     IF NOT v_keep AND NOT v_first THEN
+      -- Only while every change to the priced setting since the month was settled is the
+      -- owner's own (the addendum to S1): a platform admin's change since (its history row,
+      -- ADMIN) is never undone; the package then goes the list's way. Since the settlement: from
+      -- a millisecond before the ledger row was written (its created_at, the settling
+      -- transaction's start rounded to the millisecond, is never more than half of one after
+      -- it), so no change after the paid setting was read is missed; one counted from just
+      -- before is already in the paid setting, and only refuses a restore. GET /billing asks
+      -- the same (BillingPaid.backFree).
       SELECT b.setting INTO v_paid
       FROM public.tenant_billing_periods b
       WHERE b.tenant_id = v_tenant AND b.period_start <= v_today AND b.period_end >= v_today
         AND (b.invoice_id IS NULL
              OR EXISTS (SELECT 1 FROM public.platform_invoices i
                         WHERE i.tenant_id = v_tenant AND i.id = b.invoice_id
-                          AND i.status <> 'VOID'));
+                          AND i.status <> 'VOID'))
+        AND NOT EXISTS (SELECT 1 FROM public.tenant_billing_settings s
+                        WHERE s.tenant_id = v_tenant
+                          AND s.effective_at >= b.created_at - interval '1 millisecond'
+                          AND s.actor <> 'OWNER');
       v_restore := coalesce(v_paid ->> 'pricing' = 'PACKAGE'
                             AND v_paid -> 'package' ->> 'id' = v_package::text, false);
     END IF;
@@ -1670,7 +1702,7 @@ BEGIN
   -- and the status, so no step between is ever in force. A first subscription's row starts
   -- billing: no day before it is priced (a trial's, or a read-only lapsed trial's earlier choice).
   -- Before the first invoice below, which bills it.
-  PERFORM public.billing_record_setting(v_tenant, v_first);
+  PERFORM public.billing_record_setting(v_tenant, v_first, 'OWNER');
   -- A first subscription whose billing has started (a lapsed trial, a trial past its end, an
   -- ACTIVE institute without a plan) gets its first invoice now, in this transaction (the review
   -- of #215, round 1, SF7): the sweep's own SQL for this institute alone, SYSTEM with cause
@@ -1833,7 +1865,7 @@ BEGIN
           jsonb_build_object('module', p_module, 'enabled', p_enabled, 'via', 'platform',
                              'platformAdminId', v_admin));
   -- A self-serve institute's priced setting after the switch (SS-5a.14).
-  PERFORM public.billing_record_setting(p_tenant_id, false);
+  PERFORM public.billing_record_setting(p_tenant_id, false, 'ADMIN');
   RETURN true;
 END $$;
 
@@ -1881,7 +1913,7 @@ BEGIN
     WHERE tenant_id = p_tenant_id;
     -- A self-serve institute's billing starts from here (SS-5a.14): its setting is recorded as a
     -- starting row (no day before it is priced, its trial's included).
-    PERFORM public.billing_record_setting(p_tenant_id, true);
+    PERFORM public.billing_record_setting(p_tenant_id, true, 'ADMIN');
   ELSE
     RAISE EXCEPTION 'PLATFORM_BAD_ACTION';
   END IF;

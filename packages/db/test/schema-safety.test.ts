@@ -1225,6 +1225,7 @@ describe('schema safety net', () => {
                    ('tenant_billing_periods', 'free_reason'),
                    ('tenant_billing_periods', 'caught_up_by'),
                    ('tenant_billing_periods', 'created_at'),
+                   ('tenant_billing_settings', 'actor'),
                    ('tenant_billing_settings', 'effective_at'),
                    ('tenant_billing_settings', 'setting'),
                    ('tenant_billing_settings', 'starts')) AS c (tbl, col)
@@ -1241,6 +1242,7 @@ describe('schema safety net', () => {
       { col: 'tenant_billing_periods.period_start', updaters: platformOnly },
       { col: 'tenant_billing_periods.setting', updaters: platformOnly },
       { col: 'tenant_billing_periods.tenant_id', updaters: [] },
+      { col: 'tenant_billing_settings.actor', updaters: [] },
       { col: 'tenant_billing_settings.effective_at', updaters: [] },
       { col: 'tenant_billing_settings.setting', updaters: [] },
       { col: 'tenant_billing_settings.starts', updaters: [] },
@@ -1281,7 +1283,11 @@ describe('schema safety net', () => {
     const billingHelper =
       'function generate_invoices(date,date,text,uuid,platform_actor,text,boolean,uuid)';
     expect(
-      await callersOf(app, 'billing_record_setting(uuid, boolean)', 'billing_record_setting'),
+      await callersOf(
+        app,
+        'billing_record_setting(uuid, boolean, billing_setting_actor)',
+        'billing_record_setting',
+      ),
     ).toEqual([
       'function billing_apply_subscription(text,text[],text,text)',
       'function platform_set_institute_status(uuid,text,text,text)',
@@ -1292,7 +1298,7 @@ describe('schema safety net', () => {
       await callersOf(app, 'billing_catch_up(uuid, jsonb, date, date, bigint)', 'billing_catch_up'),
     ).toEqual([billingHelper]);
     expect(await callersOf(app, 'billing_setting(uuid)', 'billing_setting')).toEqual([
-      'function billing_record_setting(uuid,boolean)',
+      'function billing_record_setting(uuid,boolean,billing_setting_actor)',
       billingHelper,
     ]);
     expect(
@@ -1303,7 +1309,24 @@ describe('schema safety net', () => {
     ).toEqual(['function billing_catch_up(uuid,jsonb,date,date,bigint)', billingHelper]);
     expect(await writersOf('tenant_billing_periods')).toEqual([billingHelper]);
     expect(await writersOf('tenant_billing_settings')).toEqual([
-      'function billing_record_setting(uuid,boolean)',
+      'function billing_record_setting(uuid,boolean,billing_setting_actor)',
+    ]);
+    // Who made each change (the review of #215, round 2, S1): an owner's choice restores the
+    // package this month paid for only while every row since the month was settled is OWNER's, so
+    // only the owner's own choice records as OWNER; every other caller names its actor.
+    const recordsAs = await app.$queryRaw<{ fn: string; actor: string }[]>`
+      SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn, m[1] AS actor
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      CROSS JOIN LATERAL regexp_matches(
+        p.prosrc, 'billing_record_setting\\(\\s*[^;]*\\x27(\\w+)\\x27\\s*\\)', 'g') AS m
+      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+      ORDER BY 1, 2`;
+    expect(recordsAs).toEqual([
+      { fn: 'function billing_apply_subscription(text,text[],text,text)', actor: 'OWNER' },
+      { fn: 'function platform_set_institute_status(uuid,text,text,text)', actor: 'ADMIN' },
+      { fn: 'function platform_set_module(uuid,text,boolean,text)', actor: 'ADMIN' },
+      { fn: planForm, actor: 'ADMIN' },
     ]);
   });
 

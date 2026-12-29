@@ -123,11 +123,18 @@ export interface BillingPaid {
   /**
    * That package as this month paid for it (its names, modules and bands). An ACTIVE subscriber
    * that left it may choose it again within the month at these bands, on sale or not: the
-   * database restores it as it was paid (the review of #215, round 2, S1).
+   * database restores it as it was paid (the review of #215, round 2, S1). Null when `backFree`
+   * is false: the database would not restore it then.
    */
   package: BillingPackageOffer | null;
   /** The modules it paid for: its package's and those billed beside it or on their own. */
   modules: LockableModule[];
+  /**
+   * Switching back within the month to what it paid for costs nothing extra: every change to the
+   * priced setting since the month was settled was the owner's own (none by a platform admin).
+   * False after an admin's change: the page promises nothing, and offers no paid copy (S1).
+   */
+  backFree: boolean;
 }
 
 /** A paid setting's package as /billing offers it again: its bands as the list writes them. */
@@ -161,10 +168,11 @@ function paidPackage(p: {
 
 /**
  * A month's paid setting (tenant_billing_periods.setting, as billing_setting() wrote it) as
- * /billing reads it: its package (as it was paid) and the modules it paid for; null for none (a
- * platform-made institute, or a month not settled in the ledger).
+ * /billing reads it: its package (as it was paid, while `backFree`) and the modules it paid for;
+ * null for none (a platform-made institute, or a month not settled in the ledger). `backFree`:
+ * every change since the month was settled was the owner's own (BillingPaid.backFree).
  */
-export function billingPaid(setting: unknown): BillingPaid | null {
+export function billingPaid(setting: unknown, backFree: boolean): BillingPaid | null {
   if (setting === null || typeof setting !== 'object' || Array.isArray(setting)) return null;
   const s = setting as {
     pricing?: unknown;
@@ -184,8 +192,9 @@ export function billingPaid(setting: unknown): BillingPaid | null {
   const paid = new Set<unknown>([...billed, ...inPackage]);
   return {
     packageId: onPackage ? (s.package!.id as string) : null,
-    package: onPackage ? paidPackage(s.package!) : null,
+    package: onPackage && backFree ? paidPackage(s.package!) : null,
     modules: LOCKABLE_MODULES.filter((m) => paid.has(m)),
+    backFree,
   };
 }
 

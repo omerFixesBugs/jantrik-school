@@ -1475,7 +1475,9 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     (an owner's choice, an admin's plan form, module switch or activation). Append-only. A
     `starts` row (the first, a first subscription's, an admin's activation) begins billing: a day
     is priced only from the latest one before its end, so no trial day is charged. An admin's
-    change of plan or prices counts as a change like an owner's (default, owner to confirm).
+    change of plan or prices counts as a change like an owner's (default, owner to confirm). Each
+    row says who made the change (`actor`: OWNER for the owner's choice on `/billing`, ADMIN for
+    the platform's forms, SYSTEM kept for a system change; round 2's S1, below).
   - **The billing ledger** (`tenant_billing_periods`; the security review of #215, scans 3 to 5):
     one row per MONTHLY period of a self-serve institute settled (a month, or a first part month
     by days), with an invoice or at ৳0, keyed by the institute and the period's last day. It
@@ -1543,6 +1545,17 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
       no longer allow packages, as keeping the current package is (SS-5a.1). `/billing` offers it
       again as it was paid ("Your package"). A raised list price adds no catch-up line, and the
       months after are billed at the restored copy (tested).
+      **Only while every change since the month was settled is the owner's own** (the
+      coordinator's addendum to S1): if the history holds a row by a platform admin (or the
+      system) since the ledger row was written, the package goes the list's way instead (on sale,
+      at the list's bands), so a restore never undoes an admin's change (a package re-copied at
+      new bands, a price, a module switched: anything; tested). An admin's change before the
+      settlement is in the paid setting itself and does not stop it. `GET /billing` asks the same
+      (`paid.backFree`): it then offers no paid copy, and the removal notices make no promise,
+      for a package or a module (an admin's raised price would make switching back cost extra):
+      "{names}: No refund for this month." ("{names}: এই মাসের টাকা ফেরত হবে না।"), the first
+      sentence of the owner's notice (default, owner to confirm; the alternative: a variant that
+      says switching back is charged by days at today's prices).
   - **Who writes them:** the history, `billing_record_setting` alone; the ledger,
     `generate_invoices` alone, under the institute's lock (pinned in `schema-safety.test.ts`).
     Both are tenant tables (forced RLS): the institute reads its own; `jantrik_platform` inserts,

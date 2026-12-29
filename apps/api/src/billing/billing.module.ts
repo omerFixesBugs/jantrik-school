@@ -198,9 +198,22 @@ export class BillingService {
             periodEnd: { gte: dateToDb(head.today) },
             OR: [{ invoiceId: null }, { invoice: { is: { status: { not: 'VOID' } } } }],
           },
-          select: { setting: true },
+          select: { setting: true, createdAt: true },
         })
       : null;
+    // Whether switching back to what it paid for is free (the review of #215, round 2, S1): only
+    // while every change to the priced setting since the month was settled is the owner's own, as
+    // billing_apply_subscription decides its restore (from a millisecond before the ledger row:
+    // its created_at is rounded to the millisecond). After a platform admin's change the page
+    // offers no paid copy and promises nothing.
+    const backFree =
+      thisMonth !== null &&
+      (await tx.tenantBillingSetting.count({
+        where: {
+          effectiveAt: { gte: new Date(thisMonth.createdAt.getTime() - 1) },
+          actor: { not: 'OWNER' },
+        },
+      })) === 0;
     return {
       selfServe,
       state,
@@ -226,7 +239,7 @@ export class BillingService {
             where: { periodEnd: { gte: dateToDb(billingStartsOn) } },
           })) > 0,
       }),
-      paid: billingPaid(thisMonth?.setting ?? null),
+      paid: billingPaid(thisMonth?.setting ?? null, backFree),
       invoices: invoices.map((i): BillingInvoice => ({
         id: i.id,
         periodStart: dateFromDb(i.periodStart),

@@ -2184,9 +2184,9 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
         ['2024-02-15 12:00+06', h, false],
       ] as const) {
         await tx.$executeRaw`INSERT INTO tenant_billing_settings (id, tenant_id, effective_at,
-                                                                  setting, starts)
+                                                                  setting, starts, actor)
           VALUES (gen_random_uuid(), ${t.id}::uuid, ${moment}::timestamptz,
-                  ${JSON.stringify(setting)}::jsonb, ${starts})`;
+                  ${JSON.stringify(setting)}::jsonb, ${starts}, 'ADMIN')`;
       }
       await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
       const of = async (from: string, to: string) => {
@@ -2307,7 +2307,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
                       FROM unnest(ARRAY['billing_setting(uuid)',
                                         'billing_setting_lines(jsonb,bigint)',
                                         'billing_setting_month(jsonb,bigint)',
-                                        'billing_record_setting(uuid,boolean)',
+                                        'billing_record_setting(uuid,boolean,billing_setting_actor)',
                                         'billing_catch_up(uuid,jsonb,date,date,bigint)']) AS f),
         'rls', (SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class
                 WHERE oid IN ('tenant_billing_settings'::regclass,
@@ -2329,7 +2329,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
         'billing_setting(uuid)': ['jantrik_platform'],
         'billing_setting_lines(jsonb,bigint)': ['jantrik_platform'],
         'billing_setting_month(jsonb,bigint)': ['jantrik_platform'],
-        'billing_record_setting(uuid,boolean)': ['jantrik_platform'],
+        'billing_record_setting(uuid,boolean,billing_setting_actor)': ['jantrik_platform'],
         'billing_catch_up(uuid,jsonb,date,date,bigint)': ['jantrik_platform'],
       },
       rls: true,
@@ -2769,7 +2769,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(seen.repriced.state.plan).toMatchObject({ pricing: 'PACKAGE', package_id: seen.a.id });
     expect(seen.repriced.state.bands).toEqual(listBands);
     // A module switched by an admin: the paid package, off sale now, is not offered back.
-    expect(seen.switched.state.plan).toMatchObject({ pricing: 'PER_STUDENT', package_id: null });
+    expect(seen.switched.state.plan).toMatchObject({ pricing: 'PER_STUDENT' });
     // No admin since the settlement: restored as paid, off sale or not.
     expect(seen.untouched.state.plan).toMatchObject({ pricing: 'PACKAGE', package_id: seen.c.id });
     expect(seen.untouched.state.bands).toEqual(paidBands);

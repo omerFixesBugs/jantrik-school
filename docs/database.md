@@ -3272,14 +3272,18 @@ columns and a line kind (below); no new role, and no Docker or deploy change.
     for the days it was in effect; a dearer one between invoices adds a `CATCH_UP` line by days
     on the next invoice.
     - **`tenant_billing_settings`** (id, `tenant_id`, `effective_at` timestamptz(6), `setting`
-      jsonb, `starts`, `created_at`; unique `(tenant_id, effective_at)`): a self-serve
+      jsonb, `starts`, `actor`, `created_at`; unique `(tenant_id, effective_at)`): a self-serve
       institute's priced setting (`billing_setting()`: pricing, the modules on with their prices,
       the package with its bands, the minimum, the flat price) each time it changes, written by
-      `billing_record_setting(tenant, starts)` under the institute's lock (only when it differs
-      from the latest; `effective_at` after the latest), called by `billing_apply_subscription`,
-      `platform_set_plan`, `platform_set_module` and `platform_set_institute_status` (its callers
-      pinned). A `starts` row (the first, a first subscription's, an admin's activation) begins
-      billing: a day is priced only from the latest one before its end. Append-only.
+      `billing_record_setting(tenant, starts, actor)` under the institute's lock (only when it
+      differs from the latest; `effective_at` after the latest), called by
+      `billing_apply_subscription` (as OWNER), `platform_set_plan`, `platform_set_module` and
+      `platform_set_institute_status` (as ADMIN; the callers and each one's actor pinned). A
+      `starts` row (the first, a first subscription's, an admin's activation) begins billing: a
+      day is priced only from the latest one before its end. Append-only. `actor`
+      (`billing_setting_actor`: OWNER, ADMIN, SYSTEM; the review of #215, round 2, S1): who made
+      the change; the paid package is restored only while every row since the month was settled
+      is OWNER's.
     - **`tenant_billing_periods`**, the billing ledger (id, `tenant_id`, `period_start`,
       `period_end`, `setting`, `active_students`, `invoice_id`, `free_reason`, `caught_up_by`,
       `created_at`, `updated_at`; unique `(tenant_id, period_end)`: a period ends with its month,
@@ -3378,7 +3382,9 @@ p_offer_version text)`** (SS-5a.1 to SS-5a.5): the choice's writes, re-checked f
     the list's prices; an ACTIVE subscriber keeps its own; MONTHLY, due in 10 days on a first;
     the package this month's invoice paid for, chosen again within the month, is restored from
     the ledger's paid setting, on sale or not, and passes the models check as keeping one's own
-    does: the review of #215, round 2, S1),
+    does: the review of #215, round 2, S1; only while no history row since the ledger row was
+    written, from a millisecond before its `created_at`, is by anyone but the owner: after a
+    platform admin's change it goes the list's way),
     every module but CORE as chosen (each switch audited on both sides), the setting history's
     row (SS-5a.14), `subscribed_at`, and TRIAL → ACTIVE (not for
     a lapsed trial). A first subscription whose billing has started (a lapsed trial, a trial past

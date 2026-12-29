@@ -576,6 +576,7 @@
     "noticeNoRefund": "{modules}: No refund for this month. Switching {count, plural, one {it} other {them}} back on within this month costs nothing extra.",
     "noticeByDays": "{modules}: You pay by days only for the days {count, plural, one {it is} other {they are}} on.",
     "noticePackageNoRefund": "{name}: No refund for this month. Switching back to it within this month costs nothing extra.",
+    "noticeNoRefundOnly": "{names}: No refund for this month.",
     "packagesLegend": "Choose a package or build your own",
     "subscribe": "Subscribe",
     "saveChanges": "Save changes",
