@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  billingMonthly,
-  billingSubscriptionPayload,
-  billingSubscriptionSchema,
-} from './billing.js';
-import { zeroModulePrices } from './platform.js';
+import { BILLED_MODULES, billingMonthly, billingSubscriptionPayload } from './billing.js';
+import { billingSubscriptionSchema } from './billing-schema.js';
+import { PRICED_MODULES, zeroModulePrices } from './platform.js';
 
 // Self-serve step 5a (SS-5a.12): the live total on /billing works a month out as the monthly
 // invoice does (generate_invoices; platform-billing.test.ts pins the database's own amounts).
@@ -136,4 +133,10 @@ describe('the subscription payload', () => {
       expect(billingSubscriptionSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }
   });
+});
+
+// billing.ts is zod-free (the browser loads it): it orders the lines by its own list, which must
+// be PRICED_MODULES' order (the database's `module_key`).
+it('bills the modules in PRICED_MODULES’ order', () => {
+  expect([...BILLED_MODULES]).toEqual([...PRICED_MODULES]);
 });

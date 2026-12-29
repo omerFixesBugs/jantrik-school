@@ -1,39 +1,28 @@
-import { z } from 'zod';
+import type { BillingSubscriptionInput } from './billing-schema.js';
 import type { IsoDate } from './dates.js';
-import {
-  PRICED_MODULES,
-  packageBandFor,
-  type BillingModels,
-  type InstituteStatus,
-  type InvoiceStatus,
-  type ModulePrices,
-  type PlanPricing,
-  type PlatformPackageBand,
-  type PricedModule,
+import type {
+  BillingModels,
+  InstituteStatus,
+  InvoiceStatus,
+  ModulePrices,
+  PlanPricing,
+  PlatformPackageBand,
+  PricedModule,
 } from './platform.js';
 import { LOCKABLE_MODULES, modulesNotBilled, type LockableModule } from './self-serve.js';
 
 // ─────────────────────────── The owner's /billing (self-serve step 5a) ───────────────────────────
 // docs/plans/self-serve-saas.md → "Part 4 as built: subscribing and the monthly invoices (5a)".
 // No price is written here: every price comes from the platform's list or the institute's plan.
-
-const md5 = z.string().regex(/^[0-9a-f]{32}$/, 'A version');
+// Zod-free, for the browser (docs/design.md → Performance budget): the request's schema is
+// billing-schema.ts, and the types of platform.ts are imported as types only.
 
 /**
- * PUT /billing/subscription (SS-5a.1): a package on sale (or the institute's own current one) or
- * build your own (`packageId` null); every module to be on besides CORE (a package's own may be
- * listed or not: they are on anyway); and the two versions the page showed (SS-5a.4).
+ * Every priced module in the order an invoice's MODULE lines follow: CORE, then the rest in
+ * `module_key`'s order. PRICED_MODULES' order (platform.ts, which carries zod), from
+ * LOCKABLE_MODULES, which a test keeps equal to PLATFORM_MODULES (billing.test.ts checks this).
  */
-export const billingSubscriptionSchema = z.strictObject({
-  packageId: z.uuid().nullable(),
-  modules: z
-    .array(z.enum(LOCKABLE_MODULES))
-    .max(LOCKABLE_MODULES.length)
-    .refine((m) => new Set(m).size === m.length, 'Each module once'),
-  version: md5,
-  offerVersion: md5,
-});
-export type BillingSubscriptionInput = z.input<typeof billingSubscriptionSchema>;
+export const BILLED_MODULES: readonly PricedModule[] = ['CORE', ...LOCKABLE_MODULES];
 
 /** A package on sale, as the owner may choose it. */
 export interface BillingPackageOffer {
@@ -167,7 +156,9 @@ export function billingMonthly(input: {
   const idle = new Set(modulesNotBilled([...on]).map((m) => m.module as string));
   const lines: BillingEstimateLine[] = [];
   if (pkg) {
-    const band = packageBandFor(pkg.bands, n);
+    // The band the active students fall in (packageBandFor's rule): up to and including its top,
+    // above every top the open band.
+    const band = pkg.bands.find((b) => b.upToStudents === null || n <= b.upToStudents);
     if (band) {
       lines.push({
         kind: 'PACKAGE',
@@ -178,7 +169,7 @@ export function billingMonthly(input: {
       });
     }
   }
-  for (const module of PRICED_MODULES) {
+  for (const module of BILLED_MODULES) {
     const unit = modulePrices[module] ?? 0;
     if (unit <= 0 || !on.has(module) || idle.has(module)) continue;
     if (pkg && (module === 'CORE' || pkg.modules.includes(module))) continue;
