@@ -40,9 +40,12 @@ export interface TrialRunResult {
   reminded: number;
   /** Reminder SMS queued, one per owner's phone. */
   smsQueued: number;
+  /** First invoices issued (self-serve step 5a, SS-5a.7). */
+  firstInvoices: number;
   /**
    * What failed, each counted once: the lapse's transaction, an institute's listing for the sweep
-   * or move, the reminders' claim, a reminder SMS that could not be queued (SS-4b.4).
+   * or move, the reminders' claim, a reminder SMS that could not be queued (SS-4b.4), the first
+   * invoices' transaction (SS-5a.7).
    */
   failures: number;
 }
@@ -74,6 +77,12 @@ export interface TrialRunResult {
  * per owner's phone (`SmsService`, purpose TRIAL_REMINDER, one attempt). A failed lapse no longer
  * stops the reminders, and no institute's failure stops another's; each is counted, and any
  * failure fails the job for its retry.
+ *
+ * Last, the first invoices (self-serve step 5a, "Part 4 as built: subscribing and the monthly
+ * invoices (5a)", SS-5a.7): `platform_system_first_invoices` issues each subscriber's first
+ * invoice by days once its billing has started. After the lapse, the moves and the reminders, so
+ * nothing before it waits on its locks; a failure counts one (it is idempotent: the retry issues
+ * what this one did not).
  */
 @Injectable()
 export class PlatformTrialsService {
@@ -89,13 +98,31 @@ export class PlatformTrialsService {
   async run(): Promise<TrialRunResult> {
     const lapse = await this.lapse();
     const reminders = await this.remind();
-    const result = { ...lapse, ...reminders, failures: lapse.failures + reminders.failures };
+    const first = await this.firstInvoices();
+    const result = {
+      ...lapse,
+      ...reminders,
+      ...first,
+      failures: lapse.failures + reminders.failures + first.failures,
+    };
     this.logger.log(
       `Trial job: ${result.lapsed} lapsed, ${result.redriven} re-driven, ` +
         `${result.readOnly} read-only, ${result.reminded} reminded, ` +
-        `${result.smsQueued} SMS queued, ${result.failures} failures`,
+        `${result.smsQueued} SMS queued, ${result.firstInvoices} first invoices, ` +
+        `${result.failures} failures`,
     );
     return result;
+  }
+
+  /** The first invoices (SS-5a.7); a failed run counts one failure. */
+  private async firstInvoices(): Promise<Pick<TrialRunResult, 'firstInvoices' | 'failures'>> {
+    try {
+      return { firstInvoices: (await this.system.firstInvoices()).created, failures: 0 };
+    } catch (error) {
+      // Not the message: database errors can contain row values.
+      this.logger.error(`First invoices: the run failed: ${(error as Error).name}`);
+      return { firstInvoices: 0, failures: 1 };
+    }
   }
 
   /** The lapse and the moves (SS-4a.4, SS-4a.5); a failed lapse counts one failure. */
@@ -149,7 +176,8 @@ export class PlatformTrialsService {
       return { reminded: 0, smsQueued: 0, failures: 1 };
     }
     const web = this.config.get('WEB_PUBLIC_URL', { infer: true });
-    const link = web ? `${web.replace(/\/$/, '')}/plan` : null;
+    // /billing, where the owner chooses a plan (self-serve step 5a, SS-5a.11).
+    const link = web ? `${web.replace(/\/$/, '')}/billing` : null;
     let smsQueued = 0;
     let failures = 0;
     for (const reminder of reminders) {

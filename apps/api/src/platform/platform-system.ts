@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { TenantTx } from '@jantrik/db';
-import type { IsoDate, PlatformGenerateResult } from '@jantrik/shared';
+import type { BillingOffer, IsoDate, PlatformGenerateResult } from '@jantrik/shared';
 import { PlatformPrismaService } from './platform-prisma.service.js';
 
 /** As the admin's button (`POST /platform/invoices/generate`): every institute in one transaction. */
@@ -9,6 +9,10 @@ const GENERATE_TX_TIMEOUT_MS = 60_000;
 const LAPSE_TX_TIMEOUT_MS = 60_000;
 /** The trial reminders' claim: one insert of the day's claims, no institute locked. */
 const REMINDERS_TX_TIMEOUT_MS = 30_000;
+/** The first invoices: every subscriber whose first invoice is due, locked one by one, as the month's. */
+const FIRST_INVOICES_TX_TIMEOUT_MS = 60_000;
+/** The offer: a read of the list. */
+const OFFER_TX_TIMEOUT_MS = 10_000;
 
 /** A self-serve institute with an open TRIAL_LAPSED exit, and the day its access ends. */
 export interface LapsedTrial {
@@ -50,11 +54,12 @@ export interface TrialReminder {
  * take nothing from the caller, and do one fixed thing. The transaction runs READ COMMITTED and
  * checks it (MD-31), as withPlatformSession's do.
  *
- * The trial lapse (step 4a, SS-4a.4) and the trial reminders' claim (step 4b, SS-4b.3) are run by
- * the daily trial job (platform-trials.ts). No route
- * and no job for the invoices here: step 5 adds the monthly invoice job (plans/self-serve-saas.md
- * → 4c), which calls `generateInvoices()`. The other system functions (the lift, the self-serve
- * sign-up, online payments) come with steps 5, 6 and 7 (SS-3.7).
+ * The trial lapse (step 4a, SS-4a.4), the trial reminders' claim (step 4b, SS-4b.3) and the first
+ * invoices (step 5a, SS-5a.7) are run by the daily trial job (platform-trials.ts); the month's
+ * invoices by the monthly job (platform-invoices-job.ts, SS-5a.8). The owner's /billing (src/billing)
+ * reads the offer here and, after a subscription whose billing has started, runs the first
+ * invoices. The other system functions (the lift, the self-serve sign-up, online payments) come
+ * with steps 5b, 6 and 7 (SS-3.7).
  */
 @Injectable()
 export class PlatformSystemService {
@@ -80,6 +85,39 @@ export class PlatformSystemService {
       `Monthly invoices: ${result.created} created; skipped: ${skipped === '' ? 'none' : skipped}`,
     );
     return result;
+  }
+
+  /**
+   * The first invoices (self-serve step 5a, SS-5a.7): for every self-serve subscriber whose billing
+   * has started (by its own today, at most since last month) and has no live invoice over its
+   * part month, one invoice from its billing start to its month's end, by days. Idempotent (a
+   * second run, or one at the same time, issues nothing more). Logs the counts only.
+   */
+  async firstInvoices(): Promise<PlatformGenerateResult> {
+    const result = await this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: PlatformGenerateResult }[]>`
+        SELECT public.platform_system_first_invoices() AS v`;
+      return row!.v;
+    }, FIRST_INVOICES_TX_TIMEOUT_MS);
+    // Only skips worth reading: every institute not subscribed is skipped too.
+    this.logger.log(
+      `First invoices: ${result.created} created; ${result.skipped.voided ?? 0} held by a void, ` +
+        `${result.skipped.free ?? 0} free, ${result.skipped.tooLarge ?? 0} too large`,
+    );
+    return result;
+  }
+
+  /**
+   * What a self-serve owner may choose on /billing (SS-5a.5): the platform's list, with its
+   * version (SS-5a.4). A read on the platform login (the institute's request cannot read the
+   * list); it names no institute.
+   */
+  async billingOffer(): Promise<BillingOffer> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: BillingOffer }[]>`
+        SELECT public.platform_system_billing_offer() AS v`;
+      return row!.v;
+    }, OFFER_TX_TIMEOUT_MS);
   }
 
   /**

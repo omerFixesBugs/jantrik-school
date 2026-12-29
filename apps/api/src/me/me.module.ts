@@ -144,6 +144,7 @@ export class MeService {
       calendar: calendarOf(tenant.instituteType, calendar, yearCalendar),
       readOnly,
       readOnlyKind,
+      selfServe: tenant.origin === 'SELF_SERVE',
     };
   }
 
