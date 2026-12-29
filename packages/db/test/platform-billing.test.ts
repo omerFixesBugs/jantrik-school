@@ -1988,10 +1988,8 @@ describe('platform billing', () => {
     expect((seen.after[0]!['lines'] as { kind: string }[]).map((l) => l.kind)).toEqual(['MODULE']);
   });
 
-  // The security review of #215: a self-serve month at ৳0 is billed all the same (a row in the
-  // ledger, tenant_billing_periods, with no invoice). One at ৳0 only because no student was active
-  // (NO_STUDENTS) may still be billed by the button, onto the same row, which keeps its catch-up
-  // mark through voids and reissues; one at ৳0 by its setting (SETTING_FREE) may not.
+  // The security review of #215 (scans 3 to 5): the billing ledger, tenant_billing_periods, one
+  // row per monthly period settled, with an invoice or at ৳0; its baseline set once.
   /**
    * The ledger: [start, why ৳0, the month of the invoice that caught it up, its invoice's month,
    * its invoice's status].
@@ -2047,275 +2045,206 @@ describe('platform billing', () => {
         ? tx.$executeRaw`UPDATE students SET status = 'ACTIVE' WHERE tenant_id = ${tenantId}::uuid`
         : tx.$executeRaw`UPDATE students SET status = 'INACTIVE' WHERE tenant_id = ${tenantId}::uuid`,
     );
-  it('charging by days: a month free for want of students may still be billed by the button, onto its row; its catch-up is billed once, through a void and a second button; one free by its setting may not be billed', async () => {
-    const [m0, m1, m2] = [month(-2), month(-1), month(0)];
-    const day = (k: number) => `${m0.slice(0, 8)}${String(k).padStart(2, '0')} 12:00:00+06`;
-    // none: both its students inactive at m0's run; zero: CORE at ৳0 (free by its setting).
+  /** Moves the institute's setting row just recorded to `moment` (the clock cannot move). */
+  const movedIn = (tx: TenantTx, tenantId: string, moment: string) =>
+    ownRows(
+      tx,
+      tenantId,
+      () => tx.$executeRaw`
+        UPDATE tenant_billing_settings SET effective_at = ${moment}::timestamptz
+        WHERE tenant_id = ${tenantId}::uuid
+          AND effective_at = (SELECT max(effective_at) FROM tenant_billing_settings
+                              WHERE tenant_id = ${tenantId}::uuid)`,
+    );
+  /** The admin's session in the caller's transaction, as jantrik_platform. */
+  const asAdminIn = async (tx: TenantTx) => {
+    await asPlatformRole(tx);
+    await sessionIn(tx);
+  };
+  /** FEES switched by the admin, as if at `moment`. */
+  const feesIn = async (tx: TenantTx, tenantId: string, on: boolean, moment: string) => {
+    await asAdminIn(tx);
+    await tx.$queryRaw`SELECT platform_set_module(${tenantId}::uuid, 'FEES', ${on}, NULL)`;
+    await movedIn(tx, tenantId, moment);
+  };
+  /** Voids an institute's invoice of month `m`. */
+  const voidIn = async (tx: TenantTx, tenantId: string, m: string) => {
+    await asAdminIn(tx);
+    const [{ id }] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM platform_list_invoices(${tenantId}::uuid, NULL, NULL, ${m}::date, 0, 10)`;
+    await tx.$executeRaw`SELECT platform_void_invoice(${id}::uuid, 'issued by mistake', NULL)`;
+  };
+  /** What a test reads of an institute: its ledger and its live invoices. */
+  const billedOf = async (tx: TenantTx, tenantId: string) => {
+    await asAdminIn(tx);
+    const invoices = await liveIn(tx, tenantId);
+    return { ledger: await ledgerIn(tx, tenantId), invoices };
+  };
+  /** FEES for 2 students, by `days` of month `m`, half up. */
+  const feesByDays = (m: string, days: number) => {
+    const n = new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).getUTCDate();
+    return Math.floor((2 * 2 * 5000 * days + n) / (2 * n));
+  };
+  const dayOf = (m: string, k: number) =>
+    `${m.slice(0, 8)}${String(k).padStart(2, '0')} 12:00:00+06`;
+
+  it('charging by days: a month at ৳0 is final, for want of students or by its setting: neither the button nor the daily sweep bills it again; its catch-up goes on the next invoice, once', async () => {
+    const [m0, m1] = [month(-2), month(-1)];
+    const startsOn = `${m1.slice(0, 8)}16`;
+    // none: no student active at m0's run; zero: CORE at ৳0; part: its first part month (m1, from
+    // the 16th) with no student active.
     const none = await subscriber({ students: 2 });
     const zero = await subscriber({ students: 2 });
+    const part = await subscriber({ students: 2 });
     const seen = await rolledBack(owner, async (tx) => {
-      /** Moves the institute's setting row just recorded to `moment` (the clock cannot move). */
-      const movedTo = (tenantId: string, moment: string) =>
-        ownRows(
-          tx,
-          tenantId,
-          () => tx.$executeRaw`
-            UPDATE tenant_billing_settings SET effective_at = ${moment}::timestamptz
-            WHERE tenant_id = ${tenantId}::uuid
-              AND effective_at = (SELECT max(effective_at) FROM tenant_billing_settings
-                                  WHERE tenant_id = ${tenantId}::uuid)`,
-        );
-      const asAdmin = async () => {
-        await asPlatformRole(tx);
-        await sessionIn(tx);
-      };
-      const fees = async (tenantId: string, on: boolean, k: number) => {
-        await asAdmin();
-        await tx.$queryRaw`SELECT platform_set_module(${tenantId}::uuid, 'FEES', ${on}, NULL)`;
-        await movedTo(tenantId, day(k));
-      };
       for (const [t, core] of [
         [none, 1000],
         [zero, 0],
       ] as const) {
-        await asAdmin();
+        await asAdminIn(tx);
         await planIn(tx, t.id, { billingStartsOn: m0, core, attendance: 0, fees: 5000 });
-        await movedTo(t.id, `${m0.slice(0, 8)}01 05:00:00+06`);
+        await movedIn(tx, t.id, `${m0.slice(0, 8)}01 05:00:00+06`);
       }
-      await studentsIn(tx, none.id, false);
-      await systemRunIn(tx, m0); // both free: none for want of students, zero by its setting
+      await asAdminIn(tx);
+      await planIn(tx, part.id, { billingStartsOn: startsOn, attendance: 0 });
+      for (const t of [none, part]) await studentsIn(tx, t.id, false);
+      await systemRunIn(tx, m0); // none and zero at ৳0
+      await systemRunIn(tx, null); // part at ৳0
       for (const t of [none, zero]) {
-        await fees(t.id, true, 10);
-        await fees(t.id, false, 20);
+        await feesIn(tx, t.id, true, dayOf(m0, 10));
+        await feesIn(tx, t.id, false, dayOf(m0, 20));
       }
-      await studentsIn(tx, none.id, true);
-      await systemRunIn(tx, m1); // m0's catch-up, on m1's invoice
-      const rerun = await systemRunIn(tx, m0); // the system never bills a free month again
-      await asAdmin();
-      const button = await buttonIn(tx, m0); // none: billed after all; zero: still free
-      const again = await buttonIn(tx, m0);
-      // none's m0 invoice voided, and billed again by the button: the same row, the same mark.
-      const [{ id }] = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM platform_list_invoices(${none.id}::uuid, NULL, NULL, ${m0}::date, 0, 10)`;
-      await tx.$executeRaw`SELECT platform_void_invoice(${id}::uuid, 'issued by mistake', NULL)`;
-      const reissued = await buttonIn(tx, m0);
-      await systemRunIn(tx, m2);
-      const out: Record<string, unknown> = {};
-      for (const [name, t] of Object.entries({ none, zero })) {
-        await asAdmin();
-        const invoices = await liveIn(tx, t.id);
-        out[name] = { ledger: await ledgerIn(tx, t.id), invoices };
-      }
-      return { rerun, button, again, reissued, ...out } as {
-        rerun: { skipped: Record<string, number> };
-        button: { skipped: Record<string, number> };
-        again: { skipped: Record<string, number> };
-        reissued: { created: number; skipped: Record<string, number> };
-        none: { ledger: unknown[]; invoices: [string, number, string[]][] };
-        zero: { ledger: unknown[]; invoices: [string, number, string[]][] };
+      for (const t of [none, part]) await studentsIn(tx, t.id, true);
+      await asAdminIn(tx);
+      const button = await buttonIn(tx, m0); // none and zero: final
+      const sweep = await systemRunIn(tx, null); // part: final
+      const monthRun = await systemRunIn(tx, m0);
+      await asAdminIn(tx);
+      await buttonIn(tx, m1); // none and zero: m1, with m0's catch-up; part: not started
+      const again = await buttonIn(tx, m1);
+      return {
+        button,
+        sweep,
+        monthRun,
+        again,
+        none: await billedOf(tx, none.id),
+        zero: await billedOf(tx, zero.id),
+        part: await billedOf(tx, part.id),
       };
     });
-    expect(seen.rerun.skipped['exists']).toBeGreaterThanOrEqual(2);
-    expect(seen.button.skipped['exists']).toBeGreaterThanOrEqual(1); // zero
+    expect(seen.button.skipped['exists']).toBeGreaterThanOrEqual(2);
+    expect(seen.sweep.skipped['exists']).toBeGreaterThanOrEqual(1);
+    expect(seen.monthRun.skipped['exists']).toBeGreaterThanOrEqual(2);
     expect(seen.again.skipped['exists']).toBeGreaterThanOrEqual(2);
-    expect(seen.reissued.created).toBeGreaterThanOrEqual(1);
-    // none: m0 free for want of students, its catch-up billed on m1; then billed by the button
-    // (voided, and billed again) onto the same row, which keeps its mark: no second catch-up.
-    // m1's (empty) catch-up went with the first m0 invoice, voided (default, owner to confirm).
+    // m0's FEES days (11) on m1's invoice, priced at 2 students (the larger count), once.
+    const catchUp = feesByDays(m0, 11);
     expect(seen.none.ledger).toEqual([
-      [m0, null, m1, m0, 'ISSUED'],
-      [m1, null, m0, m1, 'ISSUED'],
-      [m2, null, null, m2, 'ISSUED'],
+      [m0, 'NO_STUDENTS', m1, null, null],
+      [m1, null, null, m1, 'ISSUED'],
     ]);
-    expect(seen.none.invoices.map(([m, , kinds]) => [m, kinds])).toEqual([
-      [m0, ['MODULE']],
-      [m1, ['MODULE', 'CATCH_UP']],
-      [m2, ['MODULE']],
-    ]);
-    // zero: m0 free by its setting: the button cannot bill it; its catch-up on m1 alone; m2 free
-    // again, m1's (empty) catch-up waiting for the next invoice written.
+    expect(seen.none.invoices).toEqual([[m1, 2000 + catchUp, ['MODULE', 'CATCH_UP']]]);
     expect(seen.zero.ledger).toEqual([
       [m0, 'SETTING_FREE', m1, null, null],
       [m1, null, null, m1, 'ISSUED'],
-      [m2, 'SETTING_FREE', null, null, null],
     ]);
-    expect(seen.zero.invoices.map(([m, , kinds]) => [m, kinds])).toEqual([[m1, ['CATCH_UP']]]);
+    expect(seen.zero.invoices).toEqual([[m1, catchUp, ['CATCH_UP']]]);
+    expect(seen.part.ledger).toEqual([[startsOn, 'NO_STUDENTS', null, null, null]]);
+    expect(seen.part.invoices).toEqual([]);
   });
 
-  // The security review of #215, scan 3: a first part month at ৳0 for want of students stays
-  // billable: by the daily sweep (within its reach) or by the button, by its days, once.
-  it('charging by days: a part month at ৳0 for want of students is billed by its days once its students are back, by the daily sweep or by the button, once', async () => {
-    const previous = month(-1);
-    const startsOn = `${previous.slice(0, 8)}16`;
-    const n = new Date(
-      Date.UTC(Number(previous.slice(0, 4)), Number(previous.slice(5, 7)), 0),
-    ).getUTCDate();
-    const sweepy = await subscriber({ students: 2 });
-    const buttony = await subscriber({ students: 2 });
+  it('charging by days: a voided month billed again by the button keeps its baseline and its catch-up is billed once; a voided month not billed again gets none', async () => {
+    const [m0, m1] = [month(-2), month(-1)];
+    const reissued = await subscriber({ students: 2 });
+    const dropped = await subscriber({ students: 2 });
     const seen = await rolledBack(owner, async (tx) => {
-      const asAdmin = async () => {
-        await asPlatformRole(tx);
-        await sessionIn(tx);
-      };
-      for (const t of [sweepy, buttony]) {
-        await asAdmin();
-        await planIn(tx, t.id, { billingStartsOn: startsOn, attendance: 0 }); // CORE ৳10
-        await studentsIn(tx, t.id, false);
+      for (const t of [reissued, dropped]) {
+        await asAdminIn(tx);
+        await planIn(tx, t.id, { billingStartsOn: m0, attendance: 0, fees: 5000 }); // CORE
+        await movedIn(tx, t.id, `${m0.slice(0, 8)}01 05:00:00+06`);
       }
-      const first = await systemRunIn(tx, null); // both at ৳0 for want of students
-      const atZero = [await ledgerIn(tx, sweepy.id), await ledgerIn(tx, buttony.id)];
-      await studentsIn(tx, buttony.id, true);
-      await asAdmin();
-      await buttonIn(tx, previous); // buttony by its days; sweepy still at ৳0
-      const afterButton = [await ledgerIn(tx, sweepy.id), await ledgerIn(tx, buttony.id)];
-      await studentsIn(tx, sweepy.id, true);
-      const swept = await systemRunIn(tx, null); // sweepy by its days; buttony billed already
-      const sweptAgain = await systemRunIn(tx, null);
-      await asAdmin();
-      const buttonAgain = await buttonIn(tx, previous);
-      const monthRun = await systemRunIn(tx, previous);
-      const out: Record<string, unknown> = {};
-      for (const [name, t] of Object.entries({ sweepy, buttony })) {
-        await asAdmin();
-        const invoices = await liveIn(tx, t.id);
-        out[name] = { ledger: await ledgerIn(tx, t.id), invoices };
+      await systemRunIn(tx, m0);
+      for (const t of [reissued, dropped]) {
+        await feesIn(tx, t.id, true, dayOf(m0, 10));
+        await feesIn(tx, t.id, false, dayOf(m0, 20));
       }
+      // reissued: voided, FEES on again from m1, then billed again by the button: at its
+      // baseline (CORE), not the setting now.
+      await voidIn(tx, reissued.id, m0);
+      await feesIn(tx, reissued.id, true, `${m1.slice(0, 8)}01 05:00:00+06`);
+      await asAdminIn(tx);
+      await buttonIn(tx, m0);
+      await voidIn(tx, dropped.id, m0); // dropped: voided after the button, never billed again
+      await systemRunIn(tx, m1);
+      const rerun = await systemRunIn(tx, m1);
       return {
-        first,
-        atZero,
-        afterButton,
-        swept,
-        sweptAgain,
-        buttonAgain,
-        monthRun,
-        ...out,
-      } as {
-        first: { skipped: Record<string, number> };
-        atZero: unknown[];
-        afterButton: unknown[];
-        swept: { created: number };
-        sweptAgain: { skipped: Record<string, number> };
-        buttonAgain: { skipped: Record<string, number> };
-        monthRun: { skipped: Record<string, number> };
-        sweepy: { ledger: unknown[]; invoices: unknown[] };
-        buttony: { ledger: unknown[]; invoices: unknown[] };
+        rerun,
+        reissued: await billedOf(tx, reissued.id),
+        dropped: await billedOf(tx, dropped.id),
       };
     });
-    expect(seen.first.skipped['free']).toBeGreaterThanOrEqual(2);
-    expect(seen.atZero).toEqual([
-      [[startsOn, 'NO_STUDENTS', null, null, null]],
-      [[startsOn, 'NO_STUDENTS', null, null, null]],
+    expect(seen.rerun.skipped['exists']).toBeGreaterThanOrEqual(2);
+    const catchUp = feesByDays(m0, 11);
+    expect(seen.reissued.ledger).toEqual([
+      [m0, null, m1, m0, 'ISSUED'],
+      [m1, null, null, m1, 'ISSUED'],
     ]);
-    expect(seen.afterButton).toEqual([
-      [[startsOn, 'NO_STUDENTS', null, null, null]],
-      [[startsOn, null, null, startsOn, 'ISSUED']],
+    expect(seen.reissued.invoices).toEqual([
+      [m0, 2000, ['MODULE']],
+      [m1, 2000 + 10_000 + catchUp, ['MODULE', 'MODULE', 'CATCH_UP']],
     ]);
-    expect(seen.swept.created).toBeGreaterThanOrEqual(1);
-    expect(seen.sweptAgain.skipped['exists']).toBeGreaterThanOrEqual(2);
-    expect(seen.buttonAgain.skipped['exists']).toBeGreaterThanOrEqual(2);
-    expect(seen.monthRun.skipped['exists']).toBeGreaterThanOrEqual(2);
-    // Each: its part month, the 16th to the month's end, CORE for 2 students by its days.
-    const days = n - 15;
-    const total = Math.floor((2 * 2000 * days + n) / (2 * n));
-    for (const name of ['sweepy', 'buttony'] as const) {
-      expect(seen[name].ledger, name).toEqual([[startsOn, null, null, startsOn, 'ISSUED']]);
-      expect(seen[name].invoices, name).toEqual([[startsOn, total, ['MODULE']]]);
-    }
+    expect(seen.dropped.ledger).toEqual([
+      [m0, null, null, m0, 'VOID'],
+      [m1, null, null, m1, 'ISSUED'],
+    ]);
+    expect(seen.dropped.invoices).toEqual([[m1, 2000, ['MODULE']]]);
   });
 
-  // The security review of #215, scan 4: a year's invoice settles the ledger's months inside it
-  // (no catch-up of their own: the month is billed once, by the year); a month whose catch-up was
-  // billed on a live invoice, against its own baseline, cannot be billed by a year.
-  it('charging by days: a month free for want of students, later billed by a year, is billed once; a month caught up on a live invoice is not billed by a year', async () => {
-    const [mA, m0] = [month(-2), month(-1)];
-    const day = (k: number) => `${m0.slice(0, 8)}${String(k).padStart(2, '0')} 12:00:00+06`;
-    // linked: m0 at ৳0, then billed by a year; caught: m0 at ৳0, its catch-up on a live invoice.
-    const linked = await subscriber({ students: 2 });
-    const caught = await subscriber({ students: 2 });
+  it('charging by days: a yearly invoice never covers a month the ledger holds (voided or at ৳0); a year after it carries the ended months’ catch-up', async () => {
+    const [m0, m1] = [month(-2), month(-1)];
+    // voided: m0's invoice voided; free: m0 at ৳0, no student active.
+    const voided = await subscriber({ students: 2 });
+    const free = await subscriber({ students: 2 });
     const seen = await rolledBack(owner, async (tx) => {
-      const movedTo = (tenantId: string, moment: string) =>
-        ownRows(
-          tx,
-          tenantId,
-          () => tx.$executeRaw`
-            UPDATE tenant_billing_settings SET effective_at = ${moment}::timestamptz
-            WHERE tenant_id = ${tenantId}::uuid
-              AND effective_at = (SELECT max(effective_at) FROM tenant_billing_settings
-                                  WHERE tenant_id = ${tenantId}::uuid)`,
-        );
-      const asAdmin = async () => {
-        await asPlatformRole(tx);
-        await sessionIn(tx);
-      };
       const plan = async (tenantId: string, cycle: 'MONTHLY' | 'YEARLY') => {
-        await asAdmin();
-        await planIn(tx, tenantId, { billingStartsOn: mA, attendance: 0, fees: 5000, cycle });
+        await asAdminIn(tx);
+        await planIn(tx, tenantId, { billingStartsOn: m0, attendance: 0, fees: 5000, cycle });
       };
-      const voidOf = async (tenantId: string, m: string) => {
-        await asAdmin();
-        const [{ id }] = await tx.$queryRaw<{ id: string }[]>`
-          SELECT id FROM platform_list_invoices(${tenantId}::uuid, NULL, NULL, ${m}::date, 0, 10)`;
-        await tx.$executeRaw`SELECT platform_void_invoice(${id}::uuid, 'issued by mistake', NULL)`;
-      };
-      for (const t of [linked, caught]) {
+      for (const t of [voided, free]) {
         await plan(t.id, 'MONTHLY');
-        await movedTo(t.id, `${mA.slice(0, 8)}01 05:00:00+06`);
+        await movedIn(tx, t.id, `${m0.slice(0, 8)}01 05:00:00+06`);
       }
-      await systemRunIn(tx, mA); // both: mA's invoice, CORE
-      for (const t of [linked, caught]) await studentsIn(tx, t.id, false);
-      await systemRunIn(tx, m0); // both: m0 at ৳0, for want of students
-      for (const t of [linked, caught]) {
-        await asAdmin();
-        await tx.$queryRaw`SELECT platform_set_module(${t.id}::uuid, 'FEES', true, NULL)`;
-        await movedTo(t.id, day(10));
-        await asAdmin();
-        await tx.$queryRaw`SELECT platform_set_module(${t.id}::uuid, 'FEES', false, NULL)`;
-        await movedTo(t.id, day(20));
-        await studentsIn(tx, t.id, true);
+      await studentsIn(tx, free.id, false);
+      await systemRunIn(tx, m0);
+      await studentsIn(tx, free.id, true);
+      await voidIn(tx, voided.id, m0);
+      for (const t of [voided, free]) {
+        await feesIn(tx, t.id, true, dayOf(m0, 10));
+        await feesIn(tx, t.id, false, dayOf(m0, 20));
+        await plan(t.id, 'YEARLY');
       }
-      // caught: its mA invoice voided and billed again, carrying m0's catch-up (FEES, 11 days).
-      await voidOf(caught.id, mA);
-      await asAdmin();
-      await buttonIn(tx, mA);
-      for (const t of [linked, caught]) await plan(t.id, 'YEARLY');
-      await asAdmin();
-      const year = await buttonIn(tx, m0); // linked: the year from m0; caught: `exists`
-      // linked: its mA invoice voided and billed again, monthly: m0 is not caught up again.
-      await voidOf(linked.id, mA);
-      await plan(linked.id, 'MONTHLY');
-      await asAdmin();
-      await buttonIn(tx, mA);
-      const out: Record<string, unknown> = {};
-      for (const [name, t] of Object.entries({ linked, caught })) {
-        await asAdmin();
-        const invoices = await liveIn(tx, t.id);
-        out[name] = { ledger: await ledgerIn(tx, t.id), invoices };
-      }
-      return { year, ...out } as {
-        year: { skipped: Record<string, number> };
-        linked: { ledger: unknown[]; invoices: unknown[] };
-        caught: { ledger: unknown[]; invoices: unknown[] };
+      await asAdminIn(tx);
+      const over = await buttonIn(tx, m0); // both: `exists`
+      const afterOver = [await billedOf(tx, voided.id), await billedOf(tx, free.id)];
+      await asAdminIn(tx);
+      await buttonIn(tx, m1); // the year from m1
+      return {
+        over,
+        afterOver,
+        voided: await billedOf(tx, voided.id),
+        free: await billedOf(tx, free.id),
       };
     });
-    const n = new Date(Date.UTC(Number(m0.slice(0, 4)), Number(m0.slice(5, 7)), 0)).getUTCDate();
-    const catchUp = Math.floor((2 * 2 * 5000 * 11 + n) / (2 * n)); // FEES for 2, 11 days
-    expect(seen.year.skipped['exists']).toBeGreaterThanOrEqual(1); // caught
-    // linked: m0 billed by the year (CORE for 2, twelve months), its own invoice and mark; mA's
-    // invoice billed again with no catch-up of m0's FEES days: billed once, by the year.
-    expect(seen.linked.ledger).toEqual([
-      [mA, null, m0, mA, 'ISSUED'],
-      [m0, null, m0, m0, 'ISSUED'],
+    expect(seen.over.skipped['exists']).toBeGreaterThanOrEqual(2);
+    expect(seen.afterOver).toEqual([
+      { ledger: [[m0, null, null, m0, 'VOID']], invoices: [] },
+      { ledger: [[m0, 'NO_STUDENTS', null, null, null]], invoices: [] },
     ]);
-    expect(seen.linked.invoices).toEqual([
-      [mA, 2000, ['MODULE']],
-      [m0, 24_000, ['MODULE']],
-    ]);
-    // caught: m0's FEES days on mA's second invoice; m0 itself still at ৳0, the year refused.
-    expect(seen.caught.ledger).toEqual([
-      [mA, null, null, mA, 'ISSUED'],
-      [m0, 'NO_STUDENTS', mA, null, null],
-    ]);
-    expect(seen.caught.invoices).toEqual([[mA, 2000 + catchUp, ['MODULE', 'CATCH_UP']]]);
+    // The year from m1 (CORE for 2, twelve months): no row of its own; free's m0 caught up on
+    // it (FEES, 11 days, not discounted); voided's m0 gets none.
+    expect(seen.voided.ledger).toEqual([[m0, null, null, m0, 'VOID']]);
+    expect(seen.voided.invoices).toEqual([[m1, 24_000, ['MODULE']]]);
+    expect(seen.free.ledger).toEqual([[m0, 'NO_STUDENTS', m1, null, null]]);
+    expect(seen.free.invoices).toEqual([[m1, 24_000 + feesByDays(m0, 11), ['MODULE', 'CATCH_UP']]]);
   });
 
   // SS-3.2, review round 2 of #212: the billing locks each institute, then reads it, which sees a
