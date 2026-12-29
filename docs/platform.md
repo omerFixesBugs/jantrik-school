@@ -597,7 +597,7 @@ platform code, no money, no SMS. Tables: [database.md](database.md) → Self-ser
 ## Self-serve trials: the lapse (self-serve step 4a)
 
 Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 3 as built: the
-trial lapse (4a)" (SS-4a.1 to SS-4a.9). Tier C. Reminders and `trial_set_modules` are 4b (the
+trial lapse (4a)" (SS-4a.1 to SS-4a.9). Tier C. Reminders and `trial_set_module` are 4b (the
 next section); sign-up is step 6; subscribing, paying and lifting are step 5.
 
 - **The marker** (`tenants.origin`: `PLATFORM`, the default, or `SELF_SERVE`; SS-4a.1): only a
@@ -647,7 +647,7 @@ next section); sign-up is step 6; subscribing, paying and lifting are step 5.
 ## Self-serve trials: reminders and switching modules (self-serve step 4b)
 
 Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 3 as built:
-reminders and switching modules (4b)" (SS-4b.1 to SS-4b.11). Tier C. Tables and functions:
+reminders and switching modules (4b)" (SS-4b.1 to SS-4b.12). Tier C. Tables and functions:
 [database.md](database.md) → "Trial reminders and switching modules (self-serve step 4b)". Only
 self-serve institutes (`tenants.origin = SELF_SERVE`): platform-created ones keep their banner
 and "Request a trial".
@@ -672,18 +672,24 @@ and "Request a trial".
 - **The owners' card** (SS-4b.5): the trial banner on the dashboard, for a self-serve institute
   shown to its owners only: "Free trial: N days left" with "Choose your plan" (to `/plan` until
   step 5 builds `/billing`).
-- **Switching modules** (`PUT /plan/modules {modules}`, OWNER; SS-4b.6 to SS-4b.10): the full
-  list of modules to be on (known keys, no repeats, never CORE: 400 otherwise); answers
-  `{on, off}`, the modules switched. `trial_set_modules` checks the person and the trial, writes
-  only real switches and audits each on both sides (the platform's row: actor System, cause
-  "Owner's trial switch", `TRIAL_MODULES`). After the commit the institute's modules cache is
-  dropped, so a module switched off is refused at once. 403 for staff and `TRIAL_NOT_OWNER`;
-  409 `TRIAL_MODULES_CLOSED` for a platform-made institute or once the trial has ended; 403
-  `INSTITUTE_READ_ONLY` first for a read-only one. A module on without the module it needs is
-  allowed, with `/plan`'s warning (SS-4b.7).
+- **Switching modules** (`PUT /plan/modules {module, enabled}`, OWNER; SS-4b.6 to SS-4b.10,
+  SS-4b.12): one module (a known key, never CORE) and its new state (400 otherwise); answers
+  `{module, enabled, changed}`. One module per call, so two owners, or an owner and a platform
+  admin's switch on the institute page, never undo each other's switch of another module.
+  `trial_set_module` checks the person and the trial, writes only a real switch and audits it on
+  both sides. The platform's row (actor System, cause "Owner's trial switch", `TRIAL_MODULES`)
+  is written by `trial_module_platform_audit`, the one `jantrik_platform` function the auth role
+  may run, from the signed context; the auth role has no right on `platform_audit_logs`. After a
+  commit that switched it, the institute's modules cache is dropped, so a module switched off is
+  refused at once. 403 for staff and `TRIAL_NOT_OWNER`; 409 `TRIAL_MODULES_CLOSED` for a
+  platform-made institute, once the trial has ended, or while an exit is open (SS-4b.12, owner
+  to confirm); 403 `INSTITUTE_READ_ONLY` first for a read-only one. A module on without the
+  module it needs is allowed, with `/plan`'s warning (SS-4b.7).
 - **On `/plan`** (SS-4b.9): while a self-serve trial runs (not read-only), the owner sees a switch
   per module (CORE shown on and locked; `components/plan/module-switch.tsx`, loaded only then).
-  Switching one on saves at once; switching one off asks first and says its data stays. An admin
+  Switching one on saves at once; switching one off asks first and says its data stays. Each
+  saves only its own module, and the page then reads the institute's modules again. A switch's
+  accessible name is the module's name alone. An admin
   sees each module on or off and "Only the owner can switch modules". After the trial a
   self-serve institute shows the states and no request button.
 
