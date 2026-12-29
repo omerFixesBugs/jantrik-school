@@ -200,7 +200,18 @@ export class BillingService {
       pricesFrom: state === 'active' && plan ? 'own' : 'list',
       offer,
       version: head.version,
-      nextInvoiceOn: nextInvoiceOn(state, billingStartsOn, head.today),
+      nextInvoiceOn: nextInvoiceOn({
+        state,
+        billingStartsOn,
+        today: head.today,
+        // Only asked on the billing start's own day: is its first invoice (live or VOID) there?
+        firstInvoiced:
+          state === 'active' &&
+          billingStartsOn === head.today &&
+          (await tx.platformInvoice.count({
+            where: { periodEnd: { gte: dateToDb(billingStartsOn) } },
+          })) > 0,
+      }),
       invoices: invoices.map((i): BillingInvoice => ({
         id: i.id,
         periodStart: dateFromDb(i.periodStart),
@@ -255,17 +266,24 @@ function refusal(error: unknown) {
 }
 
 /**
- * When the next invoice is issued: a subscriber's first, on its billing start (the sweep, or the
- * monthly run when it starts on the 1st), then the 1st of each month. None while nothing is
- * chosen, while a lapsed trial's first invoice waits for its payment, or on a custom plan.
+ * When the next invoice is issued: a subscriber's first on its billing start (the day's sweep, or
+ * the monthly run when it starts on the 1st; with the choice itself when it starts that day), so
+ * on that day, until it is issued (or voided), the next invoice is today's, not the next 1st.
+ * Then the 1st of each month. None while nothing is chosen, while a lapsed trial's first invoice
+ * waits for its payment, or on a custom plan.
  */
-function nextInvoiceOn(
-  state: BillingState,
-  billingStartsOn: IsoDate | null,
-  today: IsoDate,
-): IsoDate | null {
+export function nextInvoiceOn(input: {
+  state: BillingState;
+  billingStartsOn: IsoDate | null;
+  today: IsoDate;
+  /** An invoice, live or VOID, ends on or after the billing start. */
+  firstInvoiced: boolean;
+}): IsoDate | null {
+  const { state, billingStartsOn, today } = input;
   if (state !== 'active' || billingStartsOn === null) return null;
-  return billingStartsOn > today ? billingStartsOn : firstOfNextMonth(today);
+  if (billingStartsOn > today) return billingStartsOn;
+  if (billingStartsOn === today && !input.firstInvoiced) return today;
+  return firstOfNextMonth(today);
 }
 
 /** OWNER only (SS-5a.11); the page is for a self-serve institute's owners (the view says so). */
