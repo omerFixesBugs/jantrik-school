@@ -737,6 +737,39 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(seen).toEqual({ moved: [], notMoved: [] });
   });
 
+  it('a lapsed trial whose first invoice an admin voided: the sweep holds it; its owner’s new choice issues it again (the review of #215, round 1, SF4)', async () => {
+    const t = await school({ students: 1 });
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await listIn(tx, { prices: { CORE: 2000, FEES: 500 } });
+      await selfServeIn(tx, t.id, plus(today, -3));
+      await exitIn(tx, t.id, 'TRIAL_LAPSED', { archived: true });
+      const first = await subscribeIn(tx, t, { modules: ['FEES'] });
+      const [issued] = await invoicesIn(tx, t.id);
+      await asPlatform(tx);
+      await tx.$executeRaw`SELECT platform_void_invoice(${issued!.id}::uuid,
+        'wrong modules', NULL)`;
+      // The daily sweep honours the void (SS-3.3): nothing issued again by itself.
+      await firstInvoicesIn(tx);
+      const afterSweep = (await invoicesIn(tx, t.id)).map((i) => i.status);
+      // Its owner, still read-only, chooses again: made after the void, the choice issues it.
+      const again = await subscribeIn(tx, t, { modules: [] });
+      const invoices = await invoicesIn(tx, t.id);
+      // Then the sweep finds it.
+      const swept = await firstInvoicesIn(tx);
+      return { today, first, afterSweep, again, invoices, swept };
+    });
+    expect(seen.first.firstInvoiceIssued).toBe(true);
+    expect(seen.afterSweep).toEqual(['VOID']);
+    expect(seen.again.firstInvoiceIssued).toBe(true);
+    const days = Number(monthEnd(seen.today).slice(8)) - Number(seen.today.slice(8)) + 1;
+    expect(seen.invoices.map((i) => [i.status, i.total_paisa])).toEqual([
+      ['VOID', expect.any(Number)],
+      ['ISSUED', Math.round((2000 * days) / daysOf(seen.today))],
+    ]);
+    expect(seen.swept.created).toBe(0);
+  });
+
   it('an ACTIVE subscriber’s change keeps its own prices and billing start; FLAT or YEARLY is refused', async () => {
     const t = await school({ status: 'ACTIVE', modules: ['FEES'] });
     const custom = await school({ status: 'ACTIVE' });
