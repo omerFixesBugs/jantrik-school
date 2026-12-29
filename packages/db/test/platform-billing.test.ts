@@ -1596,7 +1596,7 @@ describe('platform billing', () => {
         { v: { created: number; skipped: Record<string, number> } }[]
       >`
         SELECT generate_invoices(${voidedMonth}::date, NULL, NULL, NULL, 'SYSTEM',
-          'MONTHLY_INVOICES', false) AS v`;
+          'MONTHLY_INVOICES', false, NULL) AS v`;
       const afterSystem = await xLive(voidedMonth);
       const row = (await runRowsIn(tx)).find(
         (r) => r.actor === 'SYSTEM' && r.details['month'] === voidedMonth,
@@ -1681,7 +1681,7 @@ describe('platform billing', () => {
         { v: { created: number; skipped: Record<string, number> } }[]
       >`
         SELECT generate_invoices(${voidedMonth}::date, NULL, NULL, NULL, 'SYSTEM',
-          'MONTHLY_INVOICES', false) AS v`;
+          'MONTHLY_INVOICES', false, NULL) AS v`;
       const live = await tx.platformInvoice.findMany({
         where: { tenantId: x.id, status: { not: 'VOID' }, periodStart: new Date(voidedMonth) },
       });
@@ -1824,7 +1824,7 @@ describe('platform billing', () => {
     await expect(app.$queryRaw`SELECT platform_system_generate_invoices()`).rejects.toThrow(DENIED);
     const helper = (client: PrismaClient) =>
       client.$queryRaw`SELECT generate_invoices(${month(0)}::date, NULL, NULL, NULL, 'SYSTEM',
-        'MONTHLY_INVOICES', false)`;
+        'MONTHLY_INVOICES', false, NULL)`;
     await expect(helper(app)).rejects.toThrow(DENIED);
     await expect(helper(platform)).rejects.toThrow(DENIED);
     // The button refuses without a session, this month too.
@@ -1839,7 +1839,7 @@ describe('platform billing', () => {
                                               'jantrik_platform_app', 'jantrik_login_app',
                                               'jantrik_ingest_app']) AS r
                    WHERE has_function_privilege(r,
-                     'generate_invoices(date, date, text, uuid, platform_actor, text, boolean)',
+                     'generate_invoices(date, date, text, uuid, platform_actor, text, boolean, uuid)',
                      'EXECUTE')
                    ORDER BY 1) AS who`;
     expect(grants!.who).toEqual(['jantrik_platform']);
@@ -1858,27 +1858,32 @@ describe('platform billing', () => {
           owner,
           (tx) =>
             tx.$queryRaw`SELECT generate_invoices(${month(0)}::date, NULL, ${ip}, ${adminId}::uuid,
-            ${actor}::platform_actor, ${cause}, false)`,
+            ${actor}::platform_actor, ${cause}, false, NULL)`,
         ),
         `${actor} ${adminId ? 'admin' : '-'} ${ip ?? '-'} ${cause ?? '-'}`,
       ).rejects.toThrow(/PLATFORM_BAD_ACTOR/);
     }
     // Self-serve step 5a (SS-5a.7): the first invoices are the system's alone, with no month and
     // no issue date; and `p_first` must be said.
-    for (const [m, issuedOn, adminId, ip, actor, cause, first] of [
-      [null, null, admin, '127.0.0.1', 'ADMIN', null, true], // the button's actor
-      [month(0), null, null, null, 'SYSTEM', 'FIRST_INVOICE', true], // a month
-      [null, todayIn('Asia/Dhaka'), null, null, 'SYSTEM', 'FIRST_INVOICE', true], // a date
-      [month(0), null, null, null, 'SYSTEM', 'MONTHLY_INVOICES', null], // not said
+    // One institute (the review of #215, round 1, SF7): its first invoice only.
+    const one = randomUUID();
+    for (const [m, issuedOn, adminId, ip, actor, cause, first, tenant] of [
+      [null, null, admin, '127.0.0.1', 'ADMIN', null, true, null], // the button's actor
+      [month(0), null, null, null, 'SYSTEM', 'FIRST_INVOICE', true, null], // a month
+      [null, todayIn('Asia/Dhaka'), null, null, 'SYSTEM', 'FIRST_INVOICE', true, null], // a date
+      [month(0), null, null, null, 'SYSTEM', 'MONTHLY_INVOICES', null, null], // not said
+      [month(0), null, null, null, 'SYSTEM', 'MONTHLY_INVOICES', false, one], // a month's run
+      [month(0), null, admin, '127.0.0.1', 'ADMIN', null, false, one], // the button
     ] as const) {
       await expect(
         rolledBack(
           owner,
           (tx) =>
             tx.$queryRaw`SELECT generate_invoices(${m}::date, ${issuedOn}::date, ${ip},
-            ${adminId}::uuid, ${actor}::platform_actor, ${cause}, ${first}::boolean)`,
+            ${adminId}::uuid, ${actor}::platform_actor, ${cause}, ${first}::boolean,
+            ${tenant}::uuid)`,
         ),
-        `${actor} ${m ?? '-'} ${issuedOn ?? '-'} ${String(first)}`,
+        `${actor} ${m ?? '-'} ${issuedOn ?? '-'} ${String(first)} ${tenant ?? '-'}`,
       ).rejects.toThrow(/PLATFORM_BAD_ACTOR/);
     }
   });

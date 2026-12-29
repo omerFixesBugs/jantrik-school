@@ -865,7 +865,9 @@ describe('schema safety net', () => {
   // pg_get_function_arguments prints them. A later step adds its own (SS-3.7).
   // The billing SQL the system runs and the button share (SS-3.2), with the first invoices since
   // self-serve step 5a (SS-5a.7).
-  const BILLING_HELPER = 'generate_invoices(date, date, text, uuid, platform_actor, text, boolean)';
+  // The review of #215, round 1 (SF7): and one institute's first invoice, in an owner's choice.
+  const BILLING_HELPER =
+    'generate_invoices(date, date, text, uuid, platform_actor, text, boolean, uuid)';
   const SYSTEM_PLATFORM: Record<string, string> = {
     platform_system_generate_invoices: '',
     // Self-serve step 4a (SS-4a.4): the trial lapse, for the daily trial job.
@@ -989,13 +991,16 @@ describe('schema safety net', () => {
     ).map((r) => r.caller);
   const helperCallers = (client: PrismaClient) =>
     callersOf(client, BILLING_HELPER, 'generate_invoices');
-  // Self-serve step 5a (SS-5a.7): and the first invoices.
+  // Self-serve step 5a (SS-5a.7): and the first invoices; since the review of #215 (round 1,
+  // SF7), an owner's choice issues its own first invoice (billing_apply_subscription, whose only
+  // caller is billing_subscribe, pinned below).
   const BILLING_CALLERS = [
+    'function billing_apply_subscription(text,text[],text,text)',
     'function platform_generate_invoices(date,date,text)',
     'function platform_system_first_invoices()',
     'function platform_system_generate_invoices()',
   ];
-  it('only the button, the monthly run and the first invoices call the billing helper', async () => {
+  it('only the button, the monthly run, the first invoices and an owner’s choice call the billing helper', async () => {
     expect(await helperCallers(app)).toEqual(BILLING_CALLERS);
   });
 
@@ -1012,16 +1017,16 @@ describe('schema safety net', () => {
       await owner.$transaction(async (tx) => {
         for (const sql of [
           `CREATE FUNCTION ss3_probe_plpgsql() RETURNS jsonb LANGUAGE plpgsql AS $$
-             BEGIN RETURN public."generate_invoices" (now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false); END $$`,
+             BEGIN RETURN public."generate_invoices" (now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false, NULL); END $$`,
           `CREATE FUNCTION ss3_probe_return() RETURNS jsonb LANGUAGE sql
-             RETURN generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false)`,
+             RETURN generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false, NULL)`,
           `CREATE FUNCTION ss3_probe_atomic() RETURNS jsonb LANGUAGE sql
-             BEGIN ATOMIC SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false); END`,
+             BEGIN ATOMIC SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false, NULL); END`,
           `CREATE FUNCTION ss3_probe_button() RETURNS jsonb LANGUAGE sql
              BEGIN ATOMIC SELECT platform_generate_invoices(now()::date, NULL, NULL); END`,
           `CREATE TABLE ss3_probe_t (x int)`,
           `CREATE POLICY ss3_probe_policy ON ss3_probe_t FOR SELECT TO jantrik_platform
-             USING ((SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false))
+             USING ((SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false, NULL))
                     IS NOT NULL)`,
         ]) {
           await tx.$executeRawUnsafe(sql);

@@ -114,8 +114,11 @@ export interface BillingSubscribeResult {
   status: InstituteStatus;
   billingStartsOn: IsoDate;
   modulesChanged: boolean;
-  /** Its first invoice was due at once (and was issued, unless that failed: the next run issues it). */
-  firstInvoiceDue: boolean;
+  /**
+   * Its first invoice was issued with the choice, in the same transaction (billing starts today,
+   * and it came to more than ৳0).
+   */
+  firstInvoiceIssued: boolean;
 }
 
 // ─────────────────────────── The month's estimate ───────────────────────────

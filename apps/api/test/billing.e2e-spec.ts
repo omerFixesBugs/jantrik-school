@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { Logger } from '@nestjs/common';
 import { withTenant } from '@jantrik/db';
 import {
   addDays,
@@ -11,7 +10,6 @@ import {
   type MeContext,
   type PlatformPackage,
 } from '@jantrik/shared';
-import { PlatformSystemService } from '../src/platform/platform-system.js';
 import { PlatformTrialsService } from '../src/platform/platform-trials.js';
 import {
   addMember,
@@ -27,8 +25,8 @@ import { ownerClient, platform, platformAdminCookie } from './support/platform.j
 // Self-serve step 5a (docs/plans/self-serve-saas.md → "Part 4 as built: subscribing and the
 // monthly invoices (5a)"): the owner's /billing through the Nest app. GET /billing (SS-5a.11), PUT
 // /billing/subscription from a trial (SS-5a.3) and from a lapsed trial's read-only, the one write
-// it allows (SS-5a.11), and the first invoice by days, issued after the commit or by the 09:00
-// job (SS-5a.6, SS-5a.7). The database's own tests (billing-subscribe.test.ts) hold every rule;
+// it allows (SS-5a.11), and the first invoice by days, issued with the choice itself (SS-5a.6,
+// SS-5a.7; the 09:00 job then finds it). The database's own tests (billing-subscribe.test.ts) hold every rule;
 // these hold the routes, the refusals' answers, the read-only exemption and the jobs' wiring.
 //
 // The real clock: the database counts the institute's day (read from it, never Node's). Only this
@@ -46,7 +44,6 @@ describe('self-serve step 5a: /billing', () => {
   let h: Harness;
   let cookie: string;
   let trials: PlatformTrialsService;
-  let system: PlatformSystemService;
   let pkg: PlatformPackage;
   const p = () => platform(h, cookie);
 
@@ -147,7 +144,6 @@ describe('self-serve step 5a: /billing', () => {
     h = await createHarness();
     cookie = await platformAdminCookie(h);
     trials = h.app.get(PlatformTrialsService);
-    system = h.app.get(PlatformSystemService);
     pkg = (
       await p()
         .post('/platform/packages')
@@ -290,7 +286,7 @@ describe('self-serve step 5a: /billing', () => {
         status: 'ACTIVE',
         billingStartsOn: addDays(trial.endsOn, 1),
         modulesChanged: true,
-        firstInvoiceDue: false,
+        firstInvoiceIssued: false,
       });
       // The modules cache dropped at once: Attendance off, Fees on.
       expect(await modulesOf(trial.owner)).toEqual(['CORE', 'FEES']);
@@ -366,11 +362,7 @@ describe('self-serve step 5a: /billing', () => {
         .expect((r) => expect([401, 403]).toContain(r.status));
     });
 
-    it('subscribes: billed from today; the first invoice issued by the 09:00 run when the one after the commit failed', async () => {
-      const error = vi.spyOn(Logger.prototype, 'error');
-      const failed = vi
-        .spyOn(system, 'firstInvoices')
-        .mockRejectedValueOnce(new Error('deadlock 0190'));
+    it('subscribes: billed from today; the first invoice issued with the choice, by days', async () => {
       await awayFromMidnight();
       const today = await dbToday();
       const res = await choose(lapsed.owner, { packageId: pkg.id, modules: [] });
@@ -379,21 +371,23 @@ describe('self-serve step 5a: /billing', () => {
         status: 'ARCHIVED',
         billingStartsOn: today,
         modulesChanged: false,
-        firstInvoiceDue: true,
+        firstInvoiceIssued: true,
       });
-      expect(failed).toHaveBeenCalledTimes(1);
-      expect(error).toHaveBeenCalledWith('First invoices after a subscription failed: Error');
-      for (const [line] of error.mock.calls) expect(String(line)).not.toMatch(/0190|deadlock/);
-      failed.mockRestore();
-      error.mockRestore();
-      // Not issued yet: it may choose again (the same choice here).
-      expect((await view(lapsed.owner)).state).toBe('lapsed');
+      // Issued in the choice's own transaction, as the sweep issues it.
+      const issued = await platformLogs(lapsed.id, 'INVOICE_ISSUE');
+      expect(issued.map((r) => [r.actor, (r.details as { cause?: string }).cause])).toEqual([
+        ['SYSTEM', 'FIRST_INVOICE'],
+      ]);
 
-      // The 09:00 run issues it: from today to the month's end, by days.
+      // The page after it shows it at once: from today to the month's end, by days.
+      const { end, days, monthDays } = restOfMonth(today);
+      const shown = (await view(lapsed.owner)).invoices;
+      // The 09:00 run finds it there and issues nothing more.
       expect((await trials.run()).failures).toBe(0);
       expect(await dbToday()).toBe(today);
-      const { end, days, monthDays } = restOfMonth(today);
+      expect((await platformLogs(lapsed.id, 'INVOICE_ISSUE')).length).toBe(1);
       const v = await view(lapsed.owner);
+      expect(v.invoices).toEqual(shown);
       expect(v).toMatchObject({
         state: 'waiting',
         status: 'ARCHIVED',

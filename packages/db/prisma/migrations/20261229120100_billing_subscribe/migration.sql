@@ -295,10 +295,15 @@ RESET ROLE;
 --     now). `exists` (a live invoice over those days; looked for before the lock too) and `voided`
 --     (SS-3.3, word for word) hold as for a month's run; so does `free`: no ৳0 invoice. The run's
 --     audit row (cause FIRST_INVOICE) is written only when it issued one (it runs daily).
--- Run only inside platform_generate_invoices, platform_system_generate_invoices and
--- platform_system_first_invoices (pinned in schema-safety.test.ts).
+--   * `p_tenant` (the review of #215, round 1, SF7; first invoices only): one institute's first
+--     invoice, by the same SQL, in the owner's own choice (billing_apply_subscription); NULL:
+--     every institute (the daily sweep).
+-- Run only inside platform_generate_invoices, platform_system_generate_invoices,
+-- platform_system_first_invoices and billing_apply_subscription (pinned in
+-- schema-safety.test.ts).
 CREATE FUNCTION generate_invoices(p_month date, p_issued_on date, p_ip text, p_admin uuid,
-                                  p_actor public.platform_actor, p_cause text, p_first boolean)
+                                  p_actor public.platform_actor, p_cause text, p_first boolean,
+                                  p_tenant uuid)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
@@ -352,11 +357,12 @@ BEGIN
     RAISE EXCEPTION 'PLATFORM_BAD_ACTOR';
   END IF;
   -- The first invoices (SS-5a.7) are the system's alone, with no month and no issue date (each is
-  -- issued today, from its own billing start); a month's run says which month. Before anything
-  -- is read.
+  -- issued today, from its own billing start); a month's run says which month, and bills every
+  -- institute (one institute: first invoices only, SF7). Before anything is read.
   IF p_first IS NULL
      OR (p_first AND (p_actor IS DISTINCT FROM 'SYSTEM' OR p_month IS NOT NULL
-                      OR p_issued_on IS NOT NULL)) THEN
+                      OR p_issued_on IS NOT NULL))
+     OR (NOT p_first AND p_tenant IS NOT NULL) THEN
     RAISE EXCEPTION 'PLATFORM_BAD_ACTOR';
   END IF;
   -- READ COMMITTED only (SS-3.2, review round 2): each institute is locked, then read, which sees
@@ -386,6 +392,7 @@ BEGIN
                                  AND e.kind = 'TRIAL_LAPSED') AS lapsed
     FROM public.tenants t
     LEFT JOIN public.tenant_subscriptions s ON s.tenant_id = t.id
+    WHERE p_tenant IS NULL OR t.id = p_tenant
     ORDER BY t.created_at, t.id
   LOOP
     -- A quick look first (no lock): trial, suspended or without a plan is skipped at once.
@@ -753,20 +760,22 @@ BEGIN
   RETURN jsonb_build_object('created', v_created, 'skipped', v_skipped);
 END $$;
 
-REVOKE ALL ON FUNCTION generate_invoices(date, date, text, uuid, platform_actor, text, boolean)
+REVOKE ALL ON FUNCTION generate_invoices(date, date, text, uuid, platform_actor, text, boolean,
+                                         uuid)
   FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION generate_invoices(date, date, text, uuid, platform_actor, text, boolean)
+GRANT EXECUTE ON FUNCTION generate_invoices(date, date, text, uuid, platform_actor, text, boolean,
+                                            uuid)
   TO jantrik_platform;
 
 -- Its two callers, made again by their owner (signatures, grants and settings kept) with
--- `p_first` false: they bill as before.
+-- `p_first` false and no institute: they bill as before.
 SET ROLE jantrik_platform;
 
 CREATE OR REPLACE FUNCTION platform_system_generate_invoices() RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   RETURN public.generate_invoices(date_trunc('month', now() AT TIME ZONE 'Asia/Dhaka')::date,
-                                  NULL, NULL, NULL, 'SYSTEM', 'MONTHLY_INVOICES', false);
+                                  NULL, NULL, NULL, 'SYSTEM', 'MONTHLY_INVOICES', false, NULL);
 END $$;
 
 CREATE OR REPLACE FUNCTION platform_generate_invoices(p_month date, p_issued_on date, p_ip text)
@@ -775,7 +784,8 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public,
 DECLARE
   v_admin uuid := public.app_current_platform_admin_id();
 BEGIN
-  RETURN public.generate_invoices(p_month, p_issued_on, p_ip, v_admin, 'ADMIN', NULL, false);
+  RETURN public.generate_invoices(p_month, p_issued_on, p_ip, v_admin, 'ADMIN', NULL, false,
+                                  NULL);
 END $$;
 
 RESET ROLE;
@@ -786,12 +796,13 @@ DROP FUNCTION generate_invoices(date, date, text, uuid, platform_actor, text);
 -- ─────────────────────────── The first invoices (SS-5a.7) ───────────────────────────
 -- No parameters and no session: every first invoice due today, as SYSTEM with cause
 -- FIRST_INVOICE. It takes nothing from its caller. Idempotent (a second run, or one at the same
--- time, issues nothing more), so the daily job and the API after a subscription may both run it.
+-- time, issues nothing more). The daily job's safety net: an owner's choice issues its own first
+-- invoice in its transaction (billing_apply_subscription, SF7).
 -- A definer owned by jantrik_platform, EXECUTE for jantrik_platform_app only (PlatformSystemService).
 CREATE FUNCTION platform_system_first_invoices() RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
-  RETURN public.generate_invoices(NULL, NULL, NULL, NULL, 'SYSTEM', 'FIRST_INVOICE', true);
+  RETURN public.generate_invoices(NULL, NULL, NULL, NULL, 'SYSTEM', 'FIRST_INVOICE', true, NULL);
 END $$;
 
 REVOKE ALL ON FUNCTION platform_system_first_invoices() FROM PUBLIC;
@@ -909,11 +920,12 @@ GRANT EXECUTE ON FUNCTION billing_version() TO jantrik_app, jantrik_platform;
 -- ends (today if that has passed); an ACTIVE institute where it started (today without one). The
 -- modules: CORE, the package's and the ones chosen on, every other off; each switch audited on
 -- both sides (the owner as the institute row's actor, the platform's row SYSTEM). A TRIAL (not
--- lapsed) becomes ACTIVE (INSTITUTE_ACTIVATE, both sides). Returns {"status", "billingStartsOn",
--- "modulesChanged", "firstInvoiceDue"}: the last says the first invoice may be issued now (a first
--- subscription whose billing has started), so the API runs platform_system_first_invoices after
--- the commit. A definer owned by jantrik_platform, EXECUTE for jantrik_auth only (billing_subscribe
--- is its only caller, pinned in schema-safety.test.ts), granted before OWNER TO, pinned.
+-- lapsed) becomes ACTIVE (INSTITUTE_ACTIVATE, both sides). What it switches on and the package it
+-- copies are kept for the next run (SS-5a.14). A first subscription whose billing has started
+-- gets its first invoice here, by generate_invoices for this institute alone (SF7). Returns
+-- {"status", "billingStartsOn", "modulesChanged", "firstInvoiceIssued"}. A definer owned by
+-- jantrik_platform, EXECUTE for jantrik_auth only (billing_subscribe is its only caller, pinned in
+-- schema-safety.test.ts), granted before OWNER TO, pinned.
 CREATE FUNCTION billing_apply_subscription(p_package text, p_modules text[], p_version text,
                                            p_offer_version text)
 RETURNS jsonb
@@ -947,6 +959,8 @@ DECLARE
   v_copy jsonb;
   -- The modules this choice switches on (SS-5a.14).
   v_switched public.module_key[] := '{}';
+  -- The first invoice issued with the choice (SF7): the sweep's answer for this institute.
+  v_run jsonb;
 BEGIN
   IF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'BILLING_READ_COMMITTED: a plan is chosen under READ COMMITTED only';
@@ -1161,10 +1175,19 @@ BEGIN
             jsonb_build_object('status', 'ACTIVE', 'billingStartsOn', v_start, 'via', 'system',
                                'cause', 'BILLING_SUBSCRIBE'));
   END IF;
+  -- A first subscription whose billing has started (a lapsed trial, a trial past its end, an
+  -- ACTIVE institute without a plan) gets its first invoice now, in this transaction (the review
+  -- of #215, round 1, SF7): the sweep's own SQL for this institute alone, SYSTEM with cause
+  -- FIRST_INVOICE, with every check and hold the sweep has (`exists`, `voided`, `free`…); the
+  -- 09:00 sweep stays the safety net. Under the institute's lock taken above.
+  IF v_first AND v_start <= v_today THEN
+    v_run := public.generate_invoices(NULL, NULL, NULL, NULL, 'SYSTEM', 'FIRST_INVOICE', true,
+                                      v_tenant);
+  END IF;
   RETURN jsonb_build_object(
     'status', CASE WHEN NOT c.lapsed AND c.status = 'TRIAL' THEN 'ACTIVE' ELSE c.status::text END,
     'billingStartsOn', v_start, 'modulesChanged', v_changed > 0,
-    'firstInvoiceDue', v_first AND v_start <= v_today);
+    'firstInvoiceIssued', coalesce((v_run ->> 'created')::int, 0) > 0);
 END $$;
 
 REVOKE ALL ON FUNCTION billing_apply_subscription(text, text[], text, text) FROM PUBLIC;

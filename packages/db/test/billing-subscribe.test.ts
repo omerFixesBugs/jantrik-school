@@ -67,7 +67,7 @@ interface Subscribed {
   status: string;
   billingStartsOn: string;
   modulesChanged: boolean;
-  firstInvoiceDue: boolean;
+  firstInvoiceIssued: boolean;
 }
 interface Run {
   created: number;
@@ -500,7 +500,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       status: 'ACTIVE',
       billingStartsOn: startsOn,
       modulesChanged: true,
-      firstInvoiceDue: false,
+      firstInvoiceIssued: false,
     });
     expect(seen.state.status).toBe('ACTIVE');
     expect(seen.state.plan).toMatchObject({
@@ -588,22 +588,34 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(seen.state.prices).toMatchObject({ CORE: 1000, LIBRARY: 300 });
   });
 
-  it('a trial past its end, not lapsed yet: billing starts today and its first invoice is due at once', async () => {
+  it('a trial past its end, not lapsed yet: billing starts today and its first invoice is issued with the choice', async () => {
     const t = await school({ students: 2 });
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
       await selfServeIn(tx, t.id, plus(today, -1));
       await listIn(tx, { prices: { CORE: 3000 } });
       const result = await subscribeIn(tx, t, { modules: [] });
-      await firstInvoicesIn(tx);
-      return { today, result, invoices: await invoicesIn(tx, t.id) };
+      // Written by the choice itself, in its own transaction (the review of #215, round 1, SF7):
+      // no sweep has run.
+      const invoices = await invoicesIn(tx, t.id);
+      const rows = await platformAuditIn(tx, t.id);
+      const swept = await firstInvoicesIn(tx);
+      return { today, result, invoices, rows, swept, after: await invoicesIn(tx, t.id) };
     });
     expect(seen.result).toEqual({
       status: 'ACTIVE',
       billingStartsOn: seen.today,
       modulesChanged: false,
-      firstInvoiceDue: true,
+      firstInvoiceIssued: true,
     });
+    // As the sweep issues it: SYSTEM, cause FIRST_INVOICE; the sweep then finds it.
+    expect(
+      seen.rows
+        .filter((r) => r.action === 'INVOICE_ISSUE')
+        .map((r) => [r.actor, r.details['cause']]),
+    ).toEqual([['SYSTEM', 'FIRST_INVOICE']]);
+    expect(seen.swept.skipped['exists']).toBeGreaterThanOrEqual(1);
+    expect(seen.after).toEqual(seen.invoices);
     const days = Number(monthEnd(seen.today).slice(8)) - Number(seen.today.slice(8)) + 1;
     expect(seen.invoices).toHaveLength(1);
     expect(seen.invoices[0]).toMatchObject({
@@ -617,7 +629,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     });
   });
 
-  it('a lapsed trial (read-only or not moved yet): billing today, its status kept, the first invoice at once; then it waits for the payment', async () => {
+  it('a lapsed trial (read-only or not moved yet): billing today, its status kept, the first invoice with the choice; then it waits for the payment', async () => {
     const moved = await school({ students: 1 });
     const notMoved = await school({ students: 1 });
     const seen = await rolledBack(async (tx) => {
@@ -630,14 +642,12 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       ] as const) {
         await selfServeIn(tx, t.id, plus(today, -3));
         await exitIn(tx, t.id, 'TRIAL_LAPSED', { archived });
-        // Before its first invoice is issued it may choose again (the last choice counts).
-        await subscribeIn(tx, t, { modules: [] });
         const result = await subscribeIn(tx, t, { modules: ['FEES'] });
         const state = await stateIn(tx, t.id);
+        const invoices = await invoicesIn(tx, t.id); // issued with the choice (SF7)
         await firstInvoicesIn(tx);
-        const invoices = await invoicesIn(tx, t.id);
         const again = await attempt(tx, () => subscribeIn(tx, t, { modules: [] }));
-        out[name] = { result, state, invoices, again };
+        out[name] = { result, state, invoices, again, after: await invoicesIn(tx, t.id) };
       }
       return out as {
         today: string;
@@ -656,13 +666,15 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
         state: { status: string; modules: string[]; plan: Record<string, unknown> };
         invoices: { period_start: string; period_end: string; total_paisa: number }[];
         again: string | null;
+        after: unknown[];
       };
       expect(s.result, name).toEqual({
         status,
         billingStartsOn: today,
-        modulesChanged: true, // FEES on (the first choice had none)
-        firstInvoiceDue: true,
+        modulesChanged: true, // FEES on
+        firstInvoiceIssued: true,
       });
+      expect(s.after, name).toEqual(s.invoices);
       expect(s.state.status, name).toBe(status);
       expect(s.state.modules, name).toEqual(['CORE', 'FEES']);
       expect(s.state.plan['billing_starts_on'], name).toBe(today);
@@ -675,6 +687,28 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       });
       expect(s.again, name).toMatch(/BILLING_CLOSED/);
     }
+  });
+
+  it('a lapsed trial whose choice came to ৳0 got no invoice and may choose again', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await listIn(tx, { prices: { CORE: 2000 } });
+      await selfServeIn(tx, t.id, plus(today, -3));
+      await exitIn(tx, t.id, 'TRIAL_LAPSED', { archived: true });
+      // No active student and no minimum: ৳0, no invoice (SS-5a.5).
+      const free = await subscribeIn(tx, t, { modules: [] });
+      // The list gains a minimum; the owner chooses again (the last choice counts).
+      await listIn(tx, { prices: { CORE: 2000 }, minimum: 31_000 });
+      const priced = await subscribeIn(tx, t, { modules: ['FEES'] });
+      return { today, free, priced, invoices: await invoicesIn(tx, t.id) };
+    });
+    expect(seen.free.firstInvoiceIssued).toBe(false);
+    expect(seen.priced.firstInvoiceIssued).toBe(true);
+    const days = Number(monthEnd(seen.today).slice(8)) - Number(seen.today.slice(8)) + 1;
+    expect(seen.invoices.map((i) => [i.period_start, i.total_paisa])).toEqual([
+      [seen.today, Math.round((31_000 * days) / daysOf(seen.today))],
+    ]);
   });
 
   it('an ACTIVE subscriber’s change keeps its own prices and billing start; FLAT or YEARLY is refused', async () => {
@@ -717,7 +751,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       status: 'ACTIVE',
       billingStartsOn: seen.startsOn,
       modulesChanged: true,
-      firstInvoiceDue: false,
+      firstInvoiceIssued: false,
     });
     expect(seen.afterChange.prices).toMatchObject({ CORE: 777, FEES: 55, DIARY: 0 });
     expect(seen.afterChange.plan).toMatchObject({

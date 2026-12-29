@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Injectable, Logger, Module, Put } from '@nestjs/common';
+import { Body, Controller, Get, Injectable, Module, Put } from '@nestjs/common';
 import {
   billingSubscriptionSchema,
   dateFromDb,
@@ -75,8 +75,6 @@ export function billingState(input: {
  */
 @Injectable()
 export class BillingService {
-  private readonly logger = new Logger(BillingService.name);
-
   constructor(
     private readonly db: Db,
     private readonly context: RequestContext,
@@ -219,9 +217,9 @@ export class BillingService {
   /**
    * The owner's choice (SS-5a.1 to SS-5a.4). Refusals: 403 BILLING_NOT_OWNER, 409
    * BILLING_CHANGED (either version moved: the page reloads), 409 BILLING_CLOSED, 400
-   * BILLING_BAD_CHOICE. After the commit: the modules cache drops when a module was switched, and
-   * a first invoice due at once is issued (the system's sweep; a failure is logged by its name and
-   * the 09:00 run issues it).
+   * BILLING_BAD_CHOICE. A first invoice due at once is issued by the database in the same
+   * transaction (billing_apply_subscription), so the answer and the page after it show it. After
+   * the commit the modules cache drops when a module was switched.
    */
   async subscribe(input: BillingSubscriptionInput): Promise<BillingSubscribeResult> {
     const tenantId = this.context.requireTenantId();
@@ -235,17 +233,7 @@ export class BillingService {
       throw refusal(error) ?? error;
     }
     if (result.modulesChanged) await this.access.invalidateModulesAfterCommit(tenantId);
-    if (result.firstInvoiceDue) await this.context.afterCommit(() => this.firstInvoices());
     return result;
-  }
-
-  private async firstInvoices(): Promise<void> {
-    try {
-      await this.system.firstInvoices();
-    } catch (error) {
-      // Not the message: database errors can contain row values.
-      this.logger.error(`First invoices after a subscription failed: ${(error as Error).name}`);
-    }
   }
 }
 
