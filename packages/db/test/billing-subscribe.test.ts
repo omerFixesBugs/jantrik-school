@@ -3074,6 +3074,81 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(seen.after).toEqual(seen.before);
   }, 60_000);
 
+  // The review of #215, round 3 (SF2; the owner's decision of 30 Dec 2026: "the 'costs nothing
+  // extra' promise shows only where it is true"). The page promises it for a paid module switched
+  // off only while the choice keeps what billed it (billing-choice.ts, removalNotices): the paid
+  // package kept, or still building one's own. Why: the database charges by days what a day's
+  // setting adds to what the month paid for, so a paid module switched on again beside another
+  // package adds its price to a different setting.
+  it('a paid module switched on again costs nothing extra only beside what billed it: the paid package kept costs nothing; moved to a dearer package, its module and one billed beside it are charged by days (the review of #215, round 3, SF2)', async () => {
+    // kept: paid on P with ATTENDANCE beside it; ATTENDANCE off, then on again, P kept.
+    const kept = await school({ status: 'ACTIVE', students: S });
+    // inPackage (r3probe/pkg-module.sql): paid on P (FEES in it); moved to the dearer Q (without
+    // FEES); FEES on again beside Q.
+    const inPackage = await school({ status: 'ACTIVE', students: S });
+    // beside: paid on P with ATTENDANCE beside it; moved to Q, ATTENDANCE off; on again beside Q.
+    const beside = await school({ status: 'ACTIVE', students: S });
+    const ts = { kept, inPackage, beside };
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const thisMonth = monthStart(today);
+      await listIn(tx, { prices: { CORE: 1000 } });
+      const p = await packageIn(tx, { modules: ['FEES'], bands: PAID_BANDS });
+      const q = await packageIn(tx, {
+        modules: [],
+        bands: [{ upToStudents: null, pricePaisa: 50_000 }],
+      });
+      const prices = { CORE: 1000, FEES: 500, ATTENDANCE: 500 };
+      for (const [t, modules] of [
+        [kept, ['ATTENDANCE']],
+        [inPackage, []],
+        [beside, ['ATTENDANCE']],
+      ] as const) {
+        await billedFromIn(tx, t, thisMonth, prices);
+        await subscribeIn(tx, t, { packageId: p.id, modules: [...modules] });
+      }
+      await runFor(tx, thisMonth); // this month paid: P (৳300), and ATTENDANCE beside it
+      const catchUps = async () => ({
+        kept: await pendingCatchUpIn(tx, kept.id, today),
+        inPackage: await pendingCatchUpIn(tx, inPackage.id, today),
+        beside: await pendingCatchUpIn(tx, beside.id, today),
+      });
+      await subscribeIn(tx, kept, { packageId: p.id, modules: [] });
+      await subscribeIn(tx, inPackage, { packageId: q.id, modules: [] });
+      await subscribeIn(tx, beside, { packageId: q.id, modules: [] });
+      const paid = {
+        kept: await paidIn(tx, kept.id),
+        inPackage: await paidIn(tx, inPackage.id),
+        beside: await paidIn(tx, beside.id),
+      };
+      const off = await catchUps();
+      await subscribeIn(tx, kept, { packageId: p.id, modules: ['ATTENDANCE'] });
+      await subscribeIn(tx, inPackage, { packageId: q.id, modules: ['FEES'] });
+      await subscribeIn(tx, beside, { packageId: q.id, modules: ['ATTENDANCE'] });
+      return { today, paid, off, on: await catchUps() };
+    });
+    const days = Number(monthEnd(seen.today).slice(8)) - Number(seen.today.slice(8)) + 1;
+    const line = (unit: number) => [
+      [seen.today, monthEnd(seen.today), unit, byDaysOf(unit, days, daysOf(seen.today))],
+    ];
+    // What billing_paid() says (GET /billing and the restore alike): the month settled, no admin
+    // change, so backFree; the page then decides by the choice's package.
+    for (const name of Object.keys(ts) as (keyof typeof ts)[]) {
+      expect(seen.paid[name].own, name).toEqual(seen.paid[name].restore);
+      expect(seen.paid[name].own, name).toMatchObject({ backFree: true });
+    }
+    // The paid package kept: ATTENDANCE off and on again costs nothing (the promise is true).
+    expect(seen.off.kept).toEqual([]);
+    expect(seen.on.kept).toEqual([]);
+    // Moved to Q (৳500 against the ৳300 paid): the move by days; FEES, paid inside P, on again
+    // beside Q adds its own price by days (no promise: "No refund for this month." only).
+    expect(seen.off.inPackage).toEqual(line(20_000));
+    expect(seen.on.inPackage).toEqual(line(20_000 + S * 500));
+    // ATTENDANCE, paid beside P, off with the move and on again beside Q: its price by days too.
+    expect(seen.off.beside).toEqual(line(20_000 - S * 500));
+    expect(seen.on.beside).toEqual(line(20_000));
+  }, 60_000);
+
   // The review of #215, round 2 (S3): voided months are billed again by the admin's button alone
   // (SS-3.3), so the button must be able to bill a voided first part month: by its own days, from
   // the billing start, at the ledger row's fixed baseline, once. The daily sweep and the month's

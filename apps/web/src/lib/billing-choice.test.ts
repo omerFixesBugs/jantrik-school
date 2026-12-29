@@ -242,14 +242,17 @@ describe('the choice on /billing', () => {
     // EXAMS off: paid for, no refund; FEES off: on since the invoice, paid by days.
     expect(removalNotices(paidView, { packageId: PKG, modules: [] })).toEqual({
       noRefund: ['EXAMS'],
+      noRefundOnly: [],
       byDays: ['FEES'],
       packageLeft: null,
       backFree: true,
     });
-    // The package left for a cheaper month: named once, its own module not again.
+    // The package left for a cheaper month: named once, its own module not again; EXAMS, billed
+    // beside the package, no longer beside it: no promise (the review of #215, round 3, SF2).
     const left = removalNotices(paidView, { packageId: null, modules: [] });
     expect(left?.packageLeft?.id).toBe(PKG);
-    expect(left?.noRefund).toEqual(['EXAMS']);
+    expect(left?.noRefund).toEqual([]);
+    expect(left?.noRefundOnly).toEqual(['EXAMS']);
     // A module at ৳0 on since the invoice costs nothing: no notice; nothing off, none.
     expect(
       removalNotices(active({ modulesOn: ['ATTENDANCE', 'LIBRARY'], paid: paidView.paid }), {
@@ -262,13 +265,73 @@ describe('the choice on /billing', () => {
     // S1): the same notices, but nothing promised free to switch back.
     const changed = active({ ...paidView, paid: { ...paidView.paid!, backFree: false } });
     expect(removalNotices(changed, { packageId: null, modules: [] })).toMatchObject({
-      noRefund: ['EXAMS'],
+      noRefund: [],
+      noRefundOnly: ['EXAMS'],
       packageLeft: { id: PKG },
       backFree: false,
+    });
+    expect(removalNotices(changed, { packageId: PKG, modules: [] })).toMatchObject({
+      noRefund: [],
+      noRefundOnly: ['EXAMS'],
+      byDays: ['FEES'],
     });
     // No invoice this month (a trial, billing not started): no notice.
     expect(removalNotices(view(), { packageId: null, modules: [] })).toBeNull();
     expect(removalNotices(active(), { packageId: PKG, modules: [] })).toBeNull();
+  });
+
+  // The review of #215, round 3 (SF2; the owner's decision of 30 Dec 2026: the promise shows only
+  // where it is true). Switching a paid module back on costs nothing extra only while the choice
+  // keeps what billed it: the paid package for a module in it, and for a module billed on its
+  // own, the paid setting's base (its package, or building one's own). Otherwise the database
+  // charges it by days (billing-subscribe.test.ts checks the same cases), and the page says only
+  // "No refund for this month."
+  it('promises a free way back only while the choice keeps what billed the module this month (the review of #215, round 3, SF2)', () => {
+    // A dearer package than the own copy's ৳800 for 7 students: ৳1,200, with no module.
+    const dearer = {
+      id: OTHER,
+      nameBn: 'বড়',
+      nameEn: 'Large',
+      modules: [],
+      bands: [{ upToStudents: null, pricePaisa: 120_000 }],
+    };
+    const withDearer = offer({ packages: [...offer().packages, dearer] });
+    // Paid: the package (ATTENDANCE in it) and EXAMS beside it.
+    const onPackage = active({
+      offer: withDearer,
+      paid: { packageId: PKG, package: null, modules: ['ATTENDANCE', 'EXAMS'], backFree: true },
+    });
+    // 1. Billed on its own, the package kept: back on beside it costs nothing extra.
+    expect(removalNotices(onPackage, { packageId: PKG, modules: [] })).toMatchObject({
+      noRefund: ['EXAMS'],
+      noRefundOnly: [],
+    });
+    // 2. In the paid package, moved to a dearer package without it (r3probe/pkg-module.sql): back
+    // on beside the new package is billed by days. So is EXAMS, no longer beside the paid package.
+    expect(removalNotices(onPackage, { packageId: OTHER, modules: [] })).toEqual({
+      noRefund: [],
+      noRefundOnly: ['ATTENDANCE', 'EXAMS'],
+      byDays: [],
+      packageLeft: null,
+      backFree: true,
+    });
+    // A module in the paid package is never switched off while that package is kept.
+    expect(modulesRemoved(onPackage, { packageId: PKG, modules: ['EXAMS'] })).toEqual([]);
+    // 3. Building one's own: billed on its own, kept building one's own, the promise holds; moved
+    // to a package without it, it does not.
+    const own = active({
+      offer: withDearer,
+      plan: { ...ownPlan, name: 'Build your own', pricing: 'PER_STUDENT', package: null },
+      paid: { packageId: null, package: null, modules: ['ATTENDANCE', 'EXAMS'], backFree: true },
+    });
+    expect(removalNotices(own, { packageId: null, modules: ['EXAMS'] })).toMatchObject({
+      noRefund: ['ATTENDANCE'],
+      noRefundOnly: [],
+    });
+    expect(removalNotices(own, { packageId: OTHER, modules: ['EXAMS'] })).toMatchObject({
+      noRefund: [],
+      noRefundOnly: ['ATTENDANCE'],
+    });
   });
 
   it('only a trial, a lapsed trial or a subscriber chooses, while plans are on sale', () => {

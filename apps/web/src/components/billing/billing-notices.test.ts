@@ -133,6 +133,41 @@ describe('the notice of a change that switches a module off', () => {
     expect(texts('bn', onPackage(false), left)).toEqual(['Standard: এই মাসের টাকা ফেরত হবে না।']);
   });
 
+  // The review of #215, round 3 (SF2; the owner's decision of 30 Dec 2026): the promise shows only
+  // where it is true. A module in the paid package, gone with a move to a dearer package without
+  // it, would be billed by days if switched on again beside the new one: no refund, no promise.
+  it('a module in the paid package, left by a move to a dearer package without it: no refund, and no promise (the review of #215, round 3, SF2)', () => {
+    const bands = [{ upToStudents: null, pricePaisa: 30_000 }];
+    const pkg = { id: 'p1', nameBn: 'ছোট', nameEn: 'Small', modules: ['FEES' as const] };
+    const dearer = {
+      id: 'q1',
+      nameBn: 'বড়',
+      nameEn: 'Large',
+      modules: [],
+      bands: [{ upToStudents: null, pricePaisa: 50_000 }],
+    };
+    const onPackage = view({
+      modulesOn: ['EXAMS', 'FEES'],
+      plan: {
+        ...view().plan!,
+        name: 'Small',
+        pricing: 'PACKAGE',
+        package: { ...pkg, bands, onSale: true },
+      },
+      offer: { ...view().offer!, packages: [{ ...pkg, bands }, dearer] },
+      paid: { packageId: 'p1', package: { ...pkg, bands }, modules: ['EXAMS', 'FEES'], backFree: true },
+    });
+    // EXAMS stays on beside the new package; FEES goes with the old one.
+    const moved = { packageId: 'q1', modules: ['EXAMS'] } as BillingChoice;
+    expect(texts('en', onPackage, moved)).toEqual(['FEES: No refund for this month.']);
+    expect(texts('bn', onPackage, moved)).toEqual(['FEES: এই মাসের টাকা ফেরত হবে না।']);
+    // Kept on the paid package, EXAMS off: the promise holds, beside the plain notice of none.
+    const kept = { packageId: 'p1', modules: [] } as BillingChoice;
+    expect(texts('en', onPackage, kept)).toEqual([
+      'EXAMS: No refund for this month. Switching it back on within this month costs nothing extra.',
+    ]);
+  });
+
   it('nothing in a trial, before billing starts', () => {
     const trial = view({
       state: 'trial',
