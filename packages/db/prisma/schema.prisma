@@ -955,7 +955,7 @@ model Tenant {
   modulePrices        TenantModulePrice[]
   packageBands        TenantPackageBand[]
   billingSettings     TenantBillingSetting[]
-  freePeriods         TenantFreePeriod[]
+  billingPeriods      TenantBillingPeriod[]
   onboarding          OnboardingProgress?
   invoices            PlatformInvoice[]
   invoiceLines        PlatformInvoiceLine[]
@@ -3412,38 +3412,49 @@ model TenantBillingSetting {
   @@map("tenant_billing_settings")
 }
 
-/// A self-serve institute's month (or first part month) billed at ৳0 (self-serve step 5a,
-/// SS-5a.14; the security review of #215): no invoice is issued for ৳0 (SS-5a.5), yet the period is
-/// billed, at its paid setting and active students, so a dearer setting in force on its days is
-/// caught up on the next invoice written, as an invoice's month is. A period here counts as billed:
-/// no later run bills it again. Written only by generate_invoices (an ACTIVE institute, monthly).
-model TenantFreePeriod {
-  id             String           @id @default(uuid(7)) @db.Uuid
-  tenantId       String           @map("tenant_id") @db.Uuid
-  periodStart    DateTime         @map("period_start") @db.Date
-  periodEnd      DateTime         @map("period_end") @db.Date
-  /// The setting in force when the run billed it at ৳0 (as `platform_invoices.setting`).
+/// The billing ledger of a self-serve institute (self-serve step 5a, SS-5a.14; the security review
+/// of #215): one row per monthly period billed (a month, or a first part month by days), whether
+/// an invoice was issued or it came to ৳0, keyed by the institute and the period's last day (a
+/// period always ends with its month, so one row per month). It holds what the period was billed
+/// at: the paid setting and the active students counted. And whether its catch-up (the days a
+/// dearer setting was in force, billed on the next invoice written once the period is over) has
+/// been billed: `caught_up_by`, set once and never cleared, so a void, a reissue or a rerun never
+/// bills it twice. Written only by generate_invoices.
+model TenantBillingPeriod {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  tenantId       String            @map("tenant_id") @db.Uuid
+  /// Its first day: the 1st, or a first part month's billing start.
+  periodStart    DateTime          @map("period_start") @db.Date
+  /// The last day of its month.
+  periodEnd      DateTime          @map("period_end") @db.Date
+  /// The setting the period was billed at (its paid setting, as
+  /// `tenant_billing_settings.setting`).
   setting        Json
-  /// The active students the run counted (as `platform_invoices.active_students`).
-  activeStudents Int              @map("active_students")
-  /// Why it came to ৳0: SETTING_FREE (counts as billed for every run) or NO_STUDENTS (for the
-  /// system's runs only: the admin's button may still bill the month, superseding it).
-  reason         FreePeriodReason
-  /// The invoice that billed its catch-up, once (as `platform_invoices.caught_up_by`).
-  caughtUpBy     String?          @map("caught_up_by") @db.Uuid
-  /// The invoice the admin's button wrote for a NO_STUDENTS period: it replaces the period.
-  supersededBy   String?          @map("superseded_by") @db.Uuid
-  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// The active students counted when it was billed: its catch-up prices both settings at this
+  /// count and at the count of the run that bills it, and the larger is billed.
+  activeStudents Int               @map("active_students")
+  /// The invoice that billed it (the latest written: a voided one leaves its period unbilled, and
+  /// its catch-up is not billed). NULL: it came to ৳0, and `freeReason` says why.
+  invoiceId      String?           @map("invoice_id") @db.Uuid
+  /// Why it came to ৳0: SETTING_FREE (billed: no run bills it again) or NO_STUDENTS (no student
+  /// was active: the admin's button, and the daily sweep for a first part month, may still bill
+  /// it; the monthly run does not).
+  freeReason     FreePeriodReason? @map("free_reason")
+  /// The invoice that billed its catch-up, once, lines or not. NULL: not yet.
+  caughtUpBy     String?           @map("caught_up_by") @db.Uuid
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant              Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  caughtUpByInvoice   PlatformInvoice? @relation("FreePeriodCatchUp", fields: [tenantId, caughtUpBy], references: [tenantId, id], onDelete: Restrict)
-  supersededByInvoice PlatformInvoice? @relation("FreePeriodSuperseded", fields: [tenantId, supersededBy], references: [tenantId, id], onDelete: Restrict)
+  tenant            Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  invoice           PlatformInvoice? @relation("BillingPeriodInvoice", fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  caughtUpByInvoice PlatformInvoice? @relation("BillingPeriodCatchUp", fields: [tenantId, caughtUpBy], references: [tenantId, id], onDelete: Restrict)
 
-  @@unique([tenantId, periodStart])
-  @@map("tenant_free_periods")
+  @@unique([tenantId, periodEnd])
+  @@map("tenant_billing_periods")
 }
 
-/// Why a self-serve period came to ৳0 (tenant_free_periods.reason; the security review of #215).
+/// Why a self-serve period came to ৳0 (tenant_billing_periods.free_reason; the security review of
+/// #215).
 enum FreePeriodReason {
   SETTING_FREE
   NO_STUDENTS
@@ -3567,40 +3578,29 @@ enum PaymentMethod {
 /// The institute may read its own; only the platform functions write. Overdue = ISSUED and past
 /// due_on (computed, not stored). History: no DELETE for anyone.
 model PlatformInvoice {
-  id             String        @id @default(uuid(7)) @db.Uuid
-  tenantId       String        @map("tenant_id") @db.Uuid
+  id          String        @id @default(uuid(7)) @db.Uuid
+  tenantId    String        @map("tenant_id") @db.Uuid
   /// The 1st of the month billed, or a self-serve subscriber's billing start for its first
   /// invoice, which ends with that month (self-serve step 5a, SS-5a.6).
-  periodStart    DateTime      @map("period_start") @db.Date
-  periodEnd      DateTime      @map("period_end") @db.Date
-  cycle          BillingCycle
-  issuedOn       DateTime      @map("issued_on") @db.Date
-  dueOn          DateTime      @map("due_on") @db.Date
-  status         InvoiceStatus @default(ISSUED)
-  totalPaisa     Int           @map("total_paisa")
-  paidPaisa      Int           @default(0) @map("paid_paisa")
-  voidReason     String?       @map("void_reason")
-  voidedAt       DateTime?     @map("voided_at") @db.Timestamptz(3)
-  /// A self-serve institute's priced setting when the invoice was written (its paid setting, as
-  /// `tenant_billing_settings.setting`); NULL for a platform-made one (self-serve step 5a,
-  /// SS-5a.14).
-  setting        Json?
-  /// The active students the run counted for it, with the paid setting (self-serve only): a
-  /// catch-up of this month prices both settings at no fewer (SS-5a.14; the security review).
-  activeStudents Int?          @map("active_students")
-  /// The invoice that billed this month's catch-up (the days a dearer setting was in force), once:
-  /// set when that invoice is written, lines or not (SS-5a.14). NULL: not yet.
-  caughtUpBy     String?       @map("caught_up_by") @db.Uuid
-  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  periodStart DateTime      @map("period_start") @db.Date
+  periodEnd   DateTime      @map("period_end") @db.Date
+  cycle       BillingCycle
+  issuedOn    DateTime      @map("issued_on") @db.Date
+  dueOn       DateTime      @map("due_on") @db.Date
+  status      InvoiceStatus @default(ISSUED)
+  totalPaisa  Int           @map("total_paisa")
+  paidPaisa   Int           @default(0) @map("paid_paisa")
+  voidReason  String?       @map("void_reason")
+  voidedAt    DateTime?     @map("voided_at") @db.Timestamptz(3)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant            Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  caughtUpByInvoice PlatformInvoice?      @relation("InvoiceCatchUp", fields: [tenantId, caughtUpBy], references: [tenantId, id], onDelete: Restrict)
-  caughtUp          PlatformInvoice[]     @relation("InvoiceCatchUp")
-  caughtUpFree      TenantFreePeriod[]    @relation("FreePeriodCatchUp")
-  supersededFree    TenantFreePeriod[]    @relation("FreePeriodSuperseded")
-  lines             PlatformInvoiceLine[]
-  payments          PlatformPayment[]
+  tenant        Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  /// Self-serve step 5a (SS-5a.14): the period it billed, and the periods whose catch-up it billed.
+  billedPeriods TenantBillingPeriod[] @relation("BillingPeriodInvoice")
+  caughtUp      TenantBillingPeriod[] @relation("BillingPeriodCatchUp")
+  lines         PlatformInvoiceLine[]
+  payments      PlatformPayment[]
 
   @@unique([tenantId, id])
   /// One live invoice per institute and period (a voided one can be issued again).

@@ -706,8 +706,9 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // Self-serve step 5a (SS-5a.14): the history of its priced setting, what a catch-up line on an
   // invoice is priced from (charging by days). Exported with the invoices; kept as they are.
   tenant_billing_settings: accounts,
-  // Its periods billed at ৳0 (no invoice is issued for ৳0), kept for their catch-up: the same.
-  tenant_free_periods: accounts,
+  // Its billing ledger: each monthly period billed (by an invoice, or at ৳0), its paid setting and
+  // count, and the invoice that billed its catch-up. Kept with the invoices: the same.
+  tenant_billing_periods: accounts,
   platform_invoices: accounts,
   platform_invoice_lines: {
     class: 'JANTRIK_ACCOUNTS',
