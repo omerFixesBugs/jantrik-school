@@ -484,17 +484,22 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     The monthly job (the 1st at 06:00 Dhaka, self-serve step 5a) calls it; the button keeps
     working. Since 5a a system run bills self-serve institutes only (`platformMade`).
 
-    Since 5a every run (the button too) bills the highest setting in force since the run that
-    last wrote the institute's invoice (SS-5a.14): a module a self-serve owner switched on since
-    then is billed even if it is off again, and a package the owner left since then is held and
-    the dearest of it and the plan is billed; writing the invoice clears both. A platform-made
-    institute has neither (only the owner's choice sets them), so it is billed as before.
+    Since 5a a self-serve institute is charged by days (SS-5a.14, the owner's decision of 29 Dec
+    2026): every run (the button too) bills the setting in force, and a dearer setting held
+    between invoices adds a `CATCH_UP` line by days on the next invoice (`catchUp` on the line:
+    its days, the dearer setting's pricing and package). The database keeps each setting
+    (`tenant_billing_settings`) and a ledger of each monthly period settled
+    (`tenant_billing_periods`): its paid setting and count, set once; a ৳0 month is final; a
+    voided month billed again by the button keeps them; a year never covers a ledger month and
+    carries the ended months' catch-up. A platform-made institute has neither, so it is billed as
+    before.
 
   - **A first invoice** (self-serve step 5a, SS-5a.6): a self-serve subscriber's billing may start
     on any day; its first invoice covers that day to the month's end (`period_start` the billing
     start, `period_end` the month's last day), each line × days ÷ the month's days, rounded half
     up, the total their sum. The platform's invoice list files it under its month. A yearly plan
-    (an admin's deal) gets none: the month's run bills it in whole years from a 1st (`yearly`).
+    starting after the 1st gets its part month by days at the monthly rate, with no yearly
+    discount (the owner, 29 Dec 2026), and the month's run bills its years from the next 1st.
     Voiding a lapsed trial's first invoice lets its owner choose again, and that choice issues
     it anew; the daily sweep alone never re-issues a voided one.
 - **Payments** (`POST /platform/invoices/:id/payments`): cash, bKash or bank, with an optional
@@ -758,11 +763,14 @@ hand), no price in code.
   (`firstInvoiceIssued`); a lapsed trial is billed only for its owner's own choice, never for a
   plan a platform admin set on it. After the commit the modules cache drops when a module was
   switched.
-- **Billed since the last run** (SS-5a.14): a module an owner's choice makes billable on its own
-  (switched on, a package's module kept beside another package or when building one's own, or a
-  module that needs another made usable) is billed on the next invoice even if it is off before
-  then, and a package left is billed at the next run when it is the dearest; `/billing` says so
-  in one sentence.
+- **Charged by days** (SS-5a.14, the owner's decisions of 29 Dec 2026): each setting is billed
+  for the days it was in effect; a dearer one held between invoices (a module switched on, a
+  dearer package, a module kept beside a package) adds a pro-rated line on the next invoice, at
+  the larger of the period's student count and the run's. Nothing is refunded or credited for a
+  removal, and switching back on within a paid month costs nothing extra. `/billing` says "A
+  change that adds to your plan is charged by days on the next invoice." `GET /billing`'s `paid`
+  is this month's paid setting (the ledger row's, while its invoice is live or it was ৳0), which
+  the removal notices compare against.
 - **Read-only:** the request transaction's check lets a read-only owner through on a route marked
   `@AllowedWhenTrialLapsed()`, and only while the open exit is `TRIAL_LAPSED`. Only
   `PUT /billing/subscription` has it ([exit.md](exit.md) → Read-only).
@@ -777,8 +785,11 @@ hand), no price in code.
   locked), the month's total as the invoice works it out (`billingMonthly` in
   `@jantrik/shared`), then "Subscribe" or "Save changes" with a confirm that says when billing
   starts, the first invoice's own amount by days when it is issued at once (`billingFirstInvoice`
-  in `@jantrik/shared`, held equal to the SQL by a db test), and that removing a module gives no
-  refund; then the plan, the next invoice's date (today on the billing start's day until its
+  in `@jantrik/shared`, held equal to the SQL by a db test), and, beside the form and in the
+  confirm, a notice for each module or package switched off: "No refund for this month.
+  Switching it back on within this month costs nothing extra." when this month's invoice paid
+  for it, "You pay by days only for the days it is on" when it was added after that invoice, none
+  in a trial (`removalNotices`); then the plan, the next invoice's date (today on the billing start's day until its
   first invoice is there) and the invoices. The form
   loads only there. The trial banner's, `/plan`'s and the read-only strip's "Choose your plan"
   open it. The platform's audit page labels the causes "Owner chose the plan" and "First

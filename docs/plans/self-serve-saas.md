@@ -1275,14 +1275,15 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     transaction (the review of #215, round 1, SF7). Before one is issued (the choice came to ৳0),
     or once a platform admin voided it, the owner may choose again, and that choice issues it
     (SF4, SS-5a.7).
-  - Default, owner to confirm: **a lapsed trial is billed only for its owner's own choice** (the
-    review of #215, round 1, SF5). `tenant_subscriptions.subscribed_at` records when the owner
+  - **A lapsed trial is billed only for its owner's own choice** (the review of #215, round 1,
+    SF5; the owner, 29 Dec 2026: confirmed as built). `tenant_subscriptions.subscribed_at` records when the owner
     last chose (only `billing_apply_subscription` writes it); the first invoices treat an open
     `TRIAL_LAPSED` exit as a subscription only when that choice came after the lapse. A billing
     start a platform admin set on a lapsed trial issues nothing (`trial` or `suspended`).
-  - **An ACTIVE self-serve subscriber** (SS-14): adding a module takes effect at once and is billed
-    from the next invoice; removing one takes effect at once, with no refund, its data kept;
-    switching between a package and build your own the same. `billing_starts_on` stays.
+  - **An ACTIVE self-serve subscriber** (SS-14): adding a module takes effect at once and is
+    charged by days on the next invoice (SS-5a.14, the owner, 29 Dec 2026); removing one takes
+    effect at once, with no refund or credit (the owner, 29 Dec 2026), its data kept; switching
+    between a package and build your own the same. `billing_starts_on` stays.
     Default, owner to confirm: **refused while the plan is FLAT or YEARLY** (a platform admin's
     custom deal: only a platform admin changes it).
   - **Refused** (409 `BILLING_CLOSED`): a platform-made institute, SUSPENDED, DELETED, any open
@@ -1306,7 +1307,8 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     invoice that month. A lapsed trial whose first invoice would be ৳0 gets none (`free`) and
     stays read-only (nothing lifts it), and may choose again; `/billing` keeps its Subscribe off
     at ৳0 and says why. (The database does not refuse it: the month's total depends on the active
-    students counted when the invoice is issued.)
+    students counted when the invoice is issued.) Since SS-5a.14 a self-serve ACTIVE institute's
+    month at ৳0 is still billed, at ৳0, in the billing ledger (no invoice), for its catch-up.
 - **SS-5a.6 The first invoice, by days (SS-13).** Default:
   - **Covers** `billing_starts_on` to the end of that month: the invoice's `period_start` is the
     billing start, `period_end` the month's last day, cycle MONTHLY, one month on each line. Each
@@ -1338,27 +1340,27 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
   in `SYSTEM_PLATFORM`; actor SYSTEM, cause `FIRST_INVOICE`. It runs `generate_invoices` with a new
   last argument, `p_first` (the old six-argument helper is dropped; its two callers are made again
   with `false`), so there is one billing path and one lock order:
-  - It issues every due first invoice: a self-serve subscriber with a MONTHLY plan whose
+  - It issues every due first invoice: a self-serve subscriber with a plan whose
     `billing_starts_on` is not after its own today, ACTIVE (a start on the 1st too: SS-5a.6,
     whichever of it and the monthly run comes first), or a lapsed trial whose owner chose after
     the lapse (an open `TRIAL_LAPSED` exit, TRIAL or ARCHIVED; SS-5a.3). Skipped:
-    `platformMade`, `noPlan`, `yearly` (below), `notStarted`, `trial`, `suspended`, `old`
+    `platformMade`, `noPlan`, `notStarted`, `trial`, `suspended`, `old`
     (below), `exists`, `voided`, `free` (and, as the monthly run, `tooLarge` and `noPackage`).
-  - Default, owner to confirm: **a yearly plan gets no first invoice** (`yearly`; the review of
-    #215, round 1). A yearly plan is a platform admin's deal (an owner chooses MONTHLY only), and
-    a first invoice is always MONTHLY: started on the 1st, the order of the runs that day would
-    decide between a monthly invoice for the month and the year from it. The month's run (or the
-    button) bills it in whole years from a 1st; a yearly plan an admin starts after the 1st is
-    billed from the next 1st, its part month not billed.
+  - **A yearly plan starting after the 1st** (the owner, 29 Dec 2026; it replaces round 1's
+    default, which left the part month unbilled): its first invoice bills the part month by days
+    at the monthly rate, the same rule as the first invoice (SS-13, 28 Dec), with no yearly
+    discount (the owner, 29 Dec 2026); its year then starts on the next 1st (the month's run). A
+    yearly plan starting on a 1st gets its year at once, as the month's run bills it (whichever
+    comes first; the other finds it).
   - Default, owner to confirm: **it reaches back one month at most** (a billing start in the
     institute's current or previous month), so a run missed at a month's end is caught the next day
     and nothing older is ever billed by itself.
   - **Idempotent:** a live invoice overlapping the part month is `exists` (checked before the lock
     too, so a subscriber already billed is never locked again), and the live-invoice unique index
     `(tenant_id, period_start)` refuses a second.
-  - **Voided:** SS-3.3's clause word for word: a void over the part month holds the daily sweep
-    off it until an admin bills the institute again. Default, owner to confirm (the review of
-    #215, round 1, SF4): **an owner's new choice issues it again.** Voiding a lapsed trial's first
+  - **Voided** (the owner, 29 Dec 2026: confirmed as built): SS-3.3's clause word for word: a
+    void over the part month holds the daily sweep off it until an admin bills the institute
+    again. **An owner's new choice issues it again** (the review of #215, round 1, SF4). Voiding a lapsed trial's first
     invoice reopens its choice (`BILLING_CLOSED` looks at live invoices only), and the invoice
     issued with that choice is not held by the void: the choice came after it and asks for the
     invoice. Otherwise the institute would stay read-only with nothing to pay, since the button
@@ -1434,74 +1436,107 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
   your own" with each module's switch and price per student (CORE on and locked), the live total
   ("N active students × ৳… = ৳… a month", the minimum line when it applies; a shared function that
   bills as the monthly run does), pre-filled with the modules on now; "Subscribe" or "Save changes"
-  with a confirm that says when billing starts, the first invoice's own amount by days when it is
-  issued at once (`billingFirstInvoice`, shared, held equal to the SQL by a db test), and that
-  removing a module gives no refund; then the plan, the next invoice's date and the invoices.
-  One sentence under the choice (SS-5a.14): "A package or module you switch on is billed on the
-  next invoice, even if you switch it off before then." No payment UI (5b). The banner's and
+  with a confirm that says when billing starts and the first invoice's own amount by days when it
+  is issued at once (`billingFirstInvoice`, shared, held equal to the SQL by a db test); then the
+  plan, the next invoice's date and the invoices. One sentence under the choice once billing has
+  started (SS-5a.14): "A change that adds to your plan is charged by days on the next invoice."
+  ("প্ল্যানে কিছু যোগ করলে তার দাম দিনের হিসাবে পরের বিলে ধরা হবে।"), and the removal notices
+  (SS-5a.14) under the choice and in the confirm. The confirm gives no estimate of the catch-up
+  ("about ৳X on the next invoice"): not built, as it would price the paid setting on the page.
+  No payment UI (5b). The banner's and
   `/plan`'s "Choose your plan" open `/billing`. The form loads only on `/billing`, lazily.
 - **SS-5a.13 Deploy.** Default: `migrate` does not need the API stopped. The previous release
   calls `platform_set_plan` and `platform_generate_invoices` with the same arguments (made again
   in the same migration, after the helper's new signature), saves and bills as before, and never
-  calls the new functions or the system run. The widened CHECKs only allow more. The three new
-  columns (SS-5a.14, SS-5a.3) have defaults, and the previous release never reads them. No
-  deploy.md paragraph.
-- **SS-5a.14 Billed since the last run** (the review of #215, round 1, MF1). Default, owner to
-  confirm: **each run bills the highest setting in force since the run that last wrote the
-  institute's invoice**, so an owner cannot switch a module or a dearer package off just before a
-  run and on again just after it, and pay less for ever. It keeps "no refund on removal", "the
-  first invoice is the only proration" (SS-13) and "additions billed from the next invoice"
-  (SS-14). `/billing` says: "A package or module you switch on is billed on the next invoice,
-  even if you switch it off before then."
-  - **Modules, one rule** (the review's two addenda): after each choice, every module **billable on
-    its own** after it that was not before it is flagged (`tenant_modules.bill_next_run`), and the
-    next run bills it even if it is off again by then. Billable on its own: on, not one of the
-    (new) package's own modules, and every module it needs on (SS-2b.10). That covers a module
-    switched on (beside a package, or building one's own); a package's module kept beside
-    another package, or kept when building one's own (on all along, never switched on); and a
-    module that needs another, made usable (ONLINE_PAYMENTS needs FEES, ADMISSION_CRM needs
-    ADMISSION: it, or a module it needs, switched on, in either order). Not flagged: a module on
-    at the last run and still billable (that run billed it in advance; switched off since, it is
-    not billed again); a package's own modules (they go with the package, below, so a package
-    tried and left is never billed as its modules per student); a module switched on while one
-    it needs stays off (not usable); the module it needs, for it (billed at the last run in
-    advance: flagging it would bill it twice). A plan saved unchanged flags nothing. A run bills
-    a module when it is flagged, or on with every module it needs on or flagged.
-  - **Packages:** the package an ACTIVE subscriber leaves (for build your own or another package)
-    is held as the institute's copy (names, modules, bands) in
-    `tenant_subscriptions.bill_next_packages`, every one left since the last run, in the order
-    left. The next run works out the plan as it stands and each held package, each in full, and
-    bills the dearest (the plan on a tie). **Dearer means the computed invoice total:** the same
-    active students, the institute's own module prices (a module outside the package per student,
-    flagged or on as above), the minimum for build your own, and by days for a first invoice. So
-    a dear package in force at the last run is billed at the next run after a move to a cheaper
-    one, and the run after bills the cheaper. A move to a dearer package needs no hold (the
-    dearer one is the plan); the package left is held anyway, and the run bills whichever is
-    dearer then. **Never both:** one setting is billed, whole. A package's modules kept when
-    building one's own and dropped before the run are flagged and billed per student in the
-    plan's setting; the held package covers them in its own (no line for them there). Whichever
-    total is dearer wins: building one's own with them was in force, so when it costs more than
-    the package it is what is billed, and the package is not billed beside it.
-  - **Clearing:** writing the institute's invoice (a month's run, the button, or a first invoice)
-    clears all its flags and holds, in the same transaction, under the institute's lock taken
-    before the read. All of them, not only those that made a line: a flagged module that made
-    none (priced 0, inside the package billed, or in a setting that lost) was settled by that
-    invoice just the same, and kept it would bill the next month again. A skipped institute
-    (`voided`, `suspended`, `free`, `exists`…) keeps them for the run that bills it.
-  - **The first invoice** treats flags and holds as a month's run does, and clears them: what an
-    owner switched on or left between subscribing and the billing start (a trial's free days) is
-    on that first invoice, as the page says, and nothing is billed twice across it and the next
-    monthly run. A lapsed trial's choice clears both (read-only: none was ever in force).
-  - **A platform-made institute** has neither (only the owner's choice sets them), so the button
-    bills it as before.
-  - **The fairer alternative** the owner may prefer: bill a module or package switched on since
-    the last run for the days it was on, as a catch-up line by days on the next invoice (a new
-    proration, beside the first invoice's), instead of a whole month. Not built.
-  - **A milder package rule** the owner may prefer: hold the packages chosen since the last run
-    instead of the one left. An honest downgrade is then billed the cheaper package from the next
-    run (not one more month of the dear one), at the cost of one month's gap for an owner who
-    leaves the package in force just before a run and returns just after it (as for a module:
-    "additions billed from the next invoice"). The review asked for the package left; built so.
+  calls the new functions or the system run. The widened CHECKs only allow more. The new columns
+  (`subscribed_at`, the `CATCH_UP` line's three) are NULL by default and the new tables
+  (`tenant_billing_settings`, `tenant_billing_periods`) start empty; the previous release never
+  reads them. The setting history starts at the migration: a self-serve institute's first row is
+  written by its next change, and until then no catch-up is priced (no day before a `starts`
+  row). No deploy.md paragraph.
+- **SS-5a.14 Charging by days** (the owner, 29 Dec 2026; it replaces round 1's "billed since the
+  last run", MF1, which billed the dearest setting since the last run for the whole month). The
+  owner's words: "Each setting is billed for the days it was in effect; a higher setting held
+  between invoices adds a pro-rated line on the next invoice. No 'dearest setting for the whole
+  month'." It closes the dodge (a module or a dear package off before each run and on again after
+  it) and never charges an honest owner twice or for days they did not have it. As built:
+  - **The setting history** (`tenant_billing_settings`): a self-serve institute's priced setting
+    (pricing, the modules on with their prices, the package with its bands, the minimum, the flat
+    price) each time it changes, with the moment, under the institute's lock:
+    `billing_record_setting`, called by every definer that changes a plan, a module or the status
+    (an owner's choice, an admin's plan form, module switch or activation). Append-only. A
+    `starts` row (the first, a first subscription's, an admin's activation) begins billing: a day
+    is priced only from the latest one before its end, so no trial day is charged. An admin's
+    change of plan or prices counts as a change like an owner's (default, owner to confirm).
+  - **The billing ledger** (`tenant_billing_periods`; the security review of #215, scans 3 to 5):
+    one row per MONTHLY period of a self-serve institute settled (a month, or a first part month
+    by days), with an invoice or at ৳0, keyed by the institute and the period's last day. It
+    keeps the period's baseline (the paid setting and the active students counted), the invoice
+    that billed it (or why ৳0, as information), and the invoice that billed its catch-up
+    (`caught_up_by`). The rules, in a few lines:
+    - **A row's baseline is set once, at first settlement; later writes only attach.** The one
+      later change: a voided month billed again by the admin's button takes the new invoice, at
+      the same baseline (the row's stored setting, count and days), its catch-up mark untouched.
+      One exception, the owner-confirmed SF4 (SS-5a.7): a lapsed trial whose first invoice was
+      voided, choosing again, is billed at its new choice and its row settled anew; only while the
+      row's catch-up was never billed, so nothing was priced against the old baseline (a lapsed
+      trial gets no other invoice).
+    - **A ৳0 month is final**, whatever the reason (the setting prices to ৳0, or no student was
+      active): neither the monthly run, the button nor the daily sweep bills it again. No ৳0
+      invoice is issued (SS-5a.5); the month is billed in the ledger for its catch-up.
+    - **`exists`, for any invoice:** a live invoice over its days, or a ledger row over them with
+      a live invoice or at ৳0; for a year, any ledger row over them (a year never covers a month
+      the ledger holds, voided ones too).
+    - **A yearly plan's year** has no ledger row and no catch-up inside it (an owner cannot change
+      a yearly plan on `/billing`, SS-5a.3; an admin's changes during a year are the admin's to
+      bill). A year's invoice carries the pending catch-up of the ended monthly periods, as any
+      next invoice.
+  - **The catch-up:** once a period is over, the next invoice written (whatever its cycle, the
+    button's too) carries it, for every ledger row ended, not caught up, and billed (its invoice
+    live, or at ৳0); a month voided and never billed again gets none (SS-3.3). For each day of
+    the period (Asia/Dhaka), the dearest setting in force at any moment of that day against the
+    paid setting, both priced alike; the days a dearer one was in force, grouped by setting, make
+    one `CATCH_UP` line each (the month's difference × days ÷ the month's days, rounded half up;
+    the invoice's dialog names the days and the setting). Not discounted. A ৳0 month with a
+    catch-up above ৳0 is a real invoice. Both settings are priced at the period's own count and
+    at the writing run's count, and the larger catch-up is billed (default, owner to confirm), so
+    changing the count before the run cannot shrink it.
+  - **Once:** writing the invoice sets `caught_up_by` on every period it priced, lines or not, in
+    the same transaction, and nothing clears it: a rerun, the button, a void or a reissue never
+    bills a period's catch-up twice. Nothing marks a period caught up without pricing it. A
+    skipped run (`voided`, `suspended`, `free`, `exists`…) leaves it waiting. Defaults, owner to
+    confirm: a catch-up only once the period is over; **a voided invoice's catch-up lines are not
+    billed again** (the void does not reset the mark); **a month whose own invoice was voided and
+    never billed again gets no catch-up**; **a voided month billed again by the button is billed
+    at its first settlement's setting and count**, so an admin cannot correct a month's prices by
+    a void and the button.
+  - **Removals (the owner, 29 Dec 2026): no refund or credit.** A removal takes effect at once.
+    `/billing` says so, in Bangla and English, for a change that switches off a module, or leaves
+    a package, that this month's invoice paid for (the ledger's row over today): "No refund for
+    this month. Switching it back on within this month costs nothing extra." ("এই মাসের টাকা
+    ফেরত হবে না। এই মাসের মধ্যে আবার চালু করলে বাড়তি কিছু লাগবে না।"). For a module added after
+    this month's invoice (the owner, 29 Dec 2026): "You pay by days only for the days it is on"
+    ("যত দিন চালু থাকে, শুধু তত দিনের টাকা দিনের হিসাবে দেবেন।"). No notice in a trial, before
+    billing starts. Switching a paid module off and on again within its paid month (the same day
+    too) adds no catch-up line (tested).
+  - **Who writes them:** the history, `billing_record_setting` alone; the ledger,
+    `generate_invoices` alone, under the institute's lock (pinned in `schema-safety.test.ts`).
+    Both are tenant tables (forced RLS): the institute reads its own; `jantrik_platform` inserts,
+    and updates only the ledger's billing columns; nobody deletes. Exit class
+    `JANTRIK_ACCOUNTS`, kept with the invoices.
+  - **Open, not built: the student count. Must be decided before step 6** (sign-up), since no
+    institute can be self-serve until then. The monthly invoice counts the students active when
+    its run writes it, and the run is automatic at a known time (06:00 Dhaka on the 1st). So
+    deactivating every student at 05:59 and reactivating them at 06:01 makes a per-student month
+    ৳0, final (and lowers any month's count the same way); a catch-up cannot shrink, but the
+    month's own invoice can. The candidate rule: **count the students active at any moment since
+    the last run**, which needs each student's status-change times. Students have no such
+    column: `status` alone, `left_on` (a date the school enters when a student leaves) and
+    `updated_at` (moved by any edit). The institute's audit log (`audit_logs`) records a status
+    change made on the student screens (old and new status, with the time), but it is written by
+    the application, not the database, status also changes through promotion and its undo and
+    the recycle bin, and students arrive through imports and admissions; it is not a billing
+    record. Not built.
 - **Open for 5b** (the review of #215, round 1, SF3; not built in 5a):
   - **A lapsed trial that pays after the 1st: that month is never billed.** The monthly run skips
     it while it is ARCHIVED (`suspended`), the first-invoice sweep then finds its first invoice
@@ -1534,8 +1569,10 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     month was free. It needed no proration code, but it could add up to about 30 free days to a 15-day
     trial.
 - **Later changes (SS-14):**
-  - Adding a module takes effect at once and is billed from the next invoice.
-  - Removing one takes effect at once, with no refund. The module's data stays.
+  - Adding a module takes effect at once and is charged by days on the next invoice (SS-5a.14,
+    the owner, 29 Dec 2026).
+  - Removing one takes effect at once, with no refund or credit (the owner, 29 Dec 2026). The
+    module's data stays.
 
 ### 4c. Invoices and reminders
 
@@ -1603,31 +1640,36 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
 
 **Sizes:** 4a M; 4b+4c+4d M together; 4e L.
 
-## Decisions (settled 13 Dec 2026, updated 28 Dec 2026)
+## Decisions (settled 13 Dec 2026, updated 29 Dec 2026)
 
 "Owner" marks the owner's own answer; "default" marks a default the owner accepted. "Open" marks a
 default proposed on 28 Dec 2026 that waits for the owner's answer; the owner accepted all four
 the same day.
 
-| #     | Decision                        | Settled                                                                                                                                                                                                                                                                    | By            |
-| ----- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| SS-1  | Demo server                     | Its own 4 GB server, running the released version                                                                                                                                                                                                                          | default       |
-| SS-2  | Demo access                     | Open, with no password: nightly reset and the demo locks                                                                                                                                                                                                                   | default       |
-| SS-3  | Guardians on the demo           | The demo inbox, for the seeded phones only                                                                                                                                                                                                                                 | default       |
-| SS-4  | The platform area on the demo   | Off (the team uses staging for it)                                                                                                                                                                                                                                         | default       |
-| SS-5  | Sign-up at launch               | `OPEN` with caps (3 per address a day, 30 a day in total, the rest to approval)                                                                                                                                                                                            | default       |
-| SS-6  | Trials per phone                | One, ever (a platform admin can grant another)                                                                                                                                                                                                                             | default       |
-| SS-7  | Trial length                    | 15 days (a setting from 7 to 60)                                                                                                                                                                                                                                           | owner, 28 Dec |
-| SS-8  | SMS during the trial            | 30 a day (the existing ceiling)                                                                                                                                                                                                                                            | default       |
-| SS-9  | Read-only after a lapse         | Automatic, by the system actor (`TRIAL_LAPSED`, `UNPAID` exits); never deleted automatically; paying lifts it at once                                                                                                                                                      | owner         |
-| SS-10 | The export window after a lapse | 30 days after a trial, 60 for a paying customer; deletion stays manual (X-F)                                                                                                                                                                                               | default       |
-| SS-11 | The pricing model               | Both: per-student-per-module rates with a monthly minimum, and packages (bundles of modules) priced by student-count band; real prices set later                                                                                                                           | owner         |
-| SS-12 | Where prices are stored         | Rows (list prices copied to the institute when it subscribes)                                                                                                                                                                                                              | owner         |
-| SS-13 | The first invoice               | The rest of the month the trial ends in, by days, then the 1st of each month                                                                                                                                                                                               | owner, 28 Dec |
-| SS-14 | Changing modules                | Add now (billed from the next invoice); remove now, with no refund                                                                                                                                                                                                         | default       |
-| SS-15 | Institutes the platform created | Keep today's rules (decision 6; no automatic read-only)                                                                                                                                                                                                                    | default       |
-| SS-16 | Grace after the due date        | 15 days with reminders, then read-only (a bKash claim waiting adds 3 days)                                                                                                                                                                                                 | owner         |
-| SS-17 | Modules at sign-up              | Picked by the person signing up. CORE always on; the type ticks a starting set, a platform setting (default: Attendance, Fees, Exams, Notices and Documents for every type, plus Hifz, Donations and Boarding for a Qawmi madrasa; Admission and Online payments unticked) | owner, 28 Dec |
-| SS-18 | Modules during the trial        | Only the picked ones are on; the owner switches any module on or off on `/plan`, free, until the trial ends                                                                                                                                                                | owner, 28 Dec |
-| SS-19 | Billing cycle for self-serve    | Monthly only; yearly stays for plans a platform admin sets                                                                                                                                                                                                                 | owner, 28 Dec |
-| SS-20 | Where sign-up starts            | A "Start free trial" button on Jantrik's website opens `/start` on the app host; the link can carry the type (`/start?type=…`)                                                                                                                                             | owner, 28 Dec |
+| #        | Decision                        | Settled                                                                                                                                                                                                                                                                    | By            |
+| -------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| SS-1     | Demo server                     | Its own 4 GB server, running the released version                                                                                                                                                                                                                          | default       |
+| SS-2     | Demo access                     | Open, with no password: nightly reset and the demo locks                                                                                                                                                                                                                   | default       |
+| SS-3     | Guardians on the demo           | The demo inbox, for the seeded phones only                                                                                                                                                                                                                                 | default       |
+| SS-4     | The platform area on the demo   | Off (the team uses staging for it)                                                                                                                                                                                                                                         | default       |
+| SS-5     | Sign-up at launch               | `OPEN` with caps (3 per address a day, 30 a day in total, the rest to approval)                                                                                                                                                                                            | default       |
+| SS-6     | Trials per phone                | One, ever (a platform admin can grant another)                                                                                                                                                                                                                             | default       |
+| SS-7     | Trial length                    | 15 days (a setting from 7 to 60)                                                                                                                                                                                                                                           | owner, 28 Dec |
+| SS-8     | SMS during the trial            | 30 a day (the existing ceiling)                                                                                                                                                                                                                                            | default       |
+| SS-9     | Read-only after a lapse         | Automatic, by the system actor (`TRIAL_LAPSED`, `UNPAID` exits); never deleted automatically; paying lifts it at once                                                                                                                                                      | owner         |
+| SS-10    | The export window after a lapse | 30 days after a trial, 60 for a paying customer; deletion stays manual (X-F)                                                                                                                                                                                               | default       |
+| SS-11    | The pricing model               | Both: per-student-per-module rates with a monthly minimum, and packages (bundles of modules) priced by student-count band; real prices set later                                                                                                                           | owner         |
+| SS-12    | Where prices are stored         | Rows (list prices copied to the institute when it subscribes)                                                                                                                                                                                                              | owner         |
+| SS-13    | The first invoice               | The rest of the month the trial ends in, by days, then the 1st of each month                                                                                                                                                                                               | owner, 28 Dec |
+| SS-14    | Changing modules                | Add now, charged by days on the next invoice (SS-5a.14); remove now, with no refund or credit, and a notice on `/billing`                                                                                                                                                  | owner, 29 Dec |
+| SS-15    | Institutes the platform created | Keep today's rules (decision 6; no automatic read-only)                                                                                                                                                                                                                    | default       |
+| SS-16    | Grace after the due date        | 15 days with reminders, then read-only (a bKash claim waiting adds 3 days)                                                                                                                                                                                                 | owner         |
+| SS-17    | Modules at sign-up              | Picked by the person signing up. CORE always on; the type ticks a starting set, a platform setting (default: Attendance, Fees, Exams, Notices and Documents for every type, plus Hifz, Donations and Boarding for a Qawmi madrasa; Admission and Online payments unticked) | owner, 28 Dec |
+| SS-18    | Modules during the trial        | Only the picked ones are on; the owner switches any module on or off on `/plan`, free, until the trial ends                                                                                                                                                                | owner, 28 Dec |
+| SS-19    | Billing cycle for self-serve    | Monthly only; yearly stays for plans a platform admin sets                                                                                                                                                                                                                 | owner, 28 Dec |
+| SS-20    | Where sign-up starts            | A "Start free trial" button on Jantrik's website opens `/start` on the app host; the link can carry the type (`/start?type=…`)                                                                                                                                             | owner, 28 Dec |
+| SS-5a.14 | Charging by days                | Each setting billed for the days it was in effect; a dearer setting between invoices adds a line by days on the next invoice; no "dearest setting for the whole month"                                                                                                     | owner, 29 Dec |
+| SS-5a.14 | The removal notice              | "No refund for this month. Switching it back on within this month costs nothing extra." For a module added after this month's invoice: "You pay by days only for the days it is on". None in a trial                                                                       | owner, 29 Dec |
+| SS-5a.3  | A lapsed trial's billing        | Billed only for its owner's own choice after the lapse (SF5), as built                                                                                                                                                                                                     | owner, 29 Dec |
+| SS-5a.7  | Voids and the first invoice     | A void holds the daily sweep; an owner's new choice issues it again (SF4), as built                                                                                                                                                                                        | owner, 29 Dec |
+| SS-5a.7  | A yearly plan after the 1st     | The part month by days at the monthly rate, no yearly discount; the year from the next 1st                                                                                                                                                                                 | owner, 29 Dec |
