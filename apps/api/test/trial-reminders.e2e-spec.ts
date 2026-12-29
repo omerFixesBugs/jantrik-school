@@ -214,7 +214,7 @@ describe('self-serve step 4b: trial reminders and switching modules', () => {
   });
 
   describe('the owner’s switches (PUT /plan/modules)', () => {
-    let trial: { id: string; owner: string; admin: string; teacher: string };
+    let trial: { id: string; slug: string; owner: string; admin: string; teacher: string };
     let made: { owner: string };
     const switchAs = (token: string, module: string, enabled: unknown) =>
       http(h).put('/plan/modules').set(bearer(token)).send({ module, enabled });
@@ -233,6 +233,7 @@ describe('self-serve step 4b: trial reminders and switching modules', () => {
       await markSelfServe(t.id);
       trial = {
         id: t.id,
+        slug: t.slug,
         owner: await login(owner.phone),
         admin: await login(admin.phone),
         teacher: await login(teacher.phone),
@@ -304,6 +305,37 @@ describe('self-serve step 4b: trial reminders and switching modules', () => {
         .send({ modules: ['FEES'] })
         .expect(400);
       expect(await modulesOf(trial.owner)).toEqual(['CORE', 'EXAMS']);
+    });
+
+    // The review of #214, round 2 (N4): an admin's exit in its notice period leaves the institute
+    // in TRIAL, and the switch is refused while it is open. The exit is then cancelled, so the
+    // lapse below finds the trial as before. The institute stays parked throughout (its trial 5
+    // days off), and the lapse and the reminders skip an open exit anyway.
+    it('refused while an admin’s exit is open; allowed again once it is cancelled', async () => {
+      await p()
+        .post(`/platform/institutes/${trial.id}/exits`)
+        .send({
+          confirmSlug: trial.slug,
+          reason: 'The owner asked to leave',
+          accessEndsOn: addDays(await dbToday(), 3),
+        })
+        .expect(201);
+      try {
+        const open = await switchAs(trial.owner, 'FEES', true).expect(409);
+        expect(open.body).toMatchObject({ code: 'TRIAL_MODULES_CLOSED' });
+      } finally {
+        await p()
+          .post(`/platform/institutes/${trial.id}/exits/cancel`)
+          .send({ reason: 'The owner stays' })
+          .expect(200);
+      }
+      expect(await modulesOf(trial.owner)).toEqual(['CORE', 'EXAMS']);
+      // Cancelled: let in again (Exams is on already, so nothing is switched).
+      expect((await switchAs(trial.owner, 'EXAMS', true).expect(200)).body).toEqual({
+        module: 'EXAMS',
+        enabled: true,
+        changed: false,
+      });
     });
 
     it('refused for a platform-made institute, a trial past its end, and a lapsed one', async () => {
