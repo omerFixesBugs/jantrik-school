@@ -109,10 +109,10 @@ describe('the trial’s module switches', () => {
   // sends switchPayload's object, exactly its own module and state: never another module, never
   // the page's list.
   it('a switch’s save sends exactly its own module and state', () => {
-    for (const module of ['FEES', 'EXAMS'] as const) {
+    for (const key of ['FEES', 'EXAMS'] as const) {
       for (const enabled of [true, false]) {
-        const payload = switchPayload(module, enabled);
-        expect(payload).toStrictEqual({ module, enabled });
+        const payload = switchPayload(key, enabled);
+        expect(payload).toStrictEqual({ module: key, enabled });
         expect(Object.keys(payload).sort()).toEqual(['enabled', 'module']);
         // What the API takes (a strict object: any other key is refused).
         expect(trialModuleSchema.parse(payload)).toStrictEqual(payload);
