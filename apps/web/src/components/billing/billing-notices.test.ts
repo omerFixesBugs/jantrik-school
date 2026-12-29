@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { zeroModulePrices, type BillingView } from '@jantrik/shared';
 import { NextIntlClientProvider } from 'next-intl';
-import { createElement } from 'react';
+import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { removalNotices, type BillingChoice } from '@/lib/billing-choice';
@@ -56,7 +56,12 @@ const rendered = (locale: 'bn' | 'en', v: BillingView, choice: BillingChoice) =>
   renderToStaticMarkup(
     createElement(
       NextIntlClientProvider,
-      { locale, messages: messages(locale), timeZone: 'Asia/Dhaka' },
+      // The children go as createElement's third argument (react/no-children-prop).
+      {
+        locale,
+        messages: messages(locale),
+        timeZone: 'Asia/Dhaka',
+      } as ComponentProps<typeof NextIntlClientProvider>,
       createElement(BillingNotices, {
         notices: removalNotices(v, choice),
         moduleName: (m) => m,
