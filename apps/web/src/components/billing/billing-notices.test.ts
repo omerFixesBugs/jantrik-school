@@ -47,7 +47,7 @@ const view = (over: Partial<BillingView> = {}): BillingView => ({
   version: 'b'.repeat(32),
   nextInvoiceOn: '2027-02-01',
   // This month's invoice paid for EXAMS; FEES was switched on after it.
-  paid: { packageId: null, modules: ['EXAMS'] },
+  paid: { packageId: null, package: null, modules: ['EXAMS'] },
   invoices: [],
   ...over,
 });

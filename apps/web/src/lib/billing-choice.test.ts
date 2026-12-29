@@ -123,6 +123,33 @@ describe('the choice on /billing', () => {
     expect(options[0]!.bands).toEqual([{ upToStudents: null, pricePaisa: 80_000 }]);
   });
 
+  it('offers again, within the month, the package this month paid for as it was paid, on sale or not (the review of #215, round 2, S1)', () => {
+    // The institute left the package this month paid for (৳800 a month then) to build its own;
+    // the list now sells it dearer, or not at all.
+    const paidCopy = {
+      id: PKG,
+      nameBn: 'মানক',
+      nameEn: 'Standard',
+      modules: ['ATTENDANCE' as const],
+      bands: [{ upToStudents: null, pricePaisa: 80_000 }],
+    };
+    const left = (packages: BillingOffer['packages']) =>
+      active({
+        plan: { ...ownPlan, pricing: 'PER_STUDENT', package: null, name: 'Build your own' },
+        offer: offer({ packages }),
+        paid: { packageId: PKG, package: paidCopy, modules: ['ATTENDANCE'] },
+      });
+    for (const v of [left(offer().packages), left([])]) {
+      const options = packageOptions(v);
+      expect(options.map((p) => [p.id, p.own])).toEqual([[PKG, true]]);
+      expect(options[0]!.bands).toEqual(paidCopy.bands);
+      expect(choiceEstimate(v, { packageId: PKG, modules: [] }).totalPaisa).toBe(80_000);
+      expect(choiceProblem(v, { packageId: PKG, modules: [] })).toBeNull();
+    }
+    // A first subscription has no paid month: the list's packages only.
+    expect(packageOptions(view({ paid: null })).map((p) => p.own)).toEqual([false]);
+  });
+
   it('bills a first subscription at the list’s prices, an ACTIVE subscriber at its own', () => {
     expect(choicePrices(view())).toEqual({
       modulePrices: offer().modulePrices,
@@ -200,7 +227,7 @@ describe('the choice on /billing', () => {
     // Paid this month: the package (ATTENDANCE in it) and EXAMS beside it; FEES on since (৳6).
     const paidView = active({
       modulesOn: ['ATTENDANCE', 'EXAMS', 'FEES'],
-      paid: { packageId: PKG, modules: ['ATTENDANCE', 'EXAMS'] },
+      paid: { packageId: PKG, package: null, modules: ['ATTENDANCE', 'EXAMS'] },
     });
     // EXAMS off: paid for, no refund; FEES off: on since the invoice, paid by days.
     expect(removalNotices(paidView, { packageId: PKG, modules: [] })).toEqual({

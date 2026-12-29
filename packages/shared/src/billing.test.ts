@@ -161,15 +161,40 @@ describe('billingPaid (SS-5a.14)', () => {
     expect(
       billingPaid({
         pricing: 'PACKAGE',
-        package: { id: 'p1', nameBn: 'ক', nameEn: 'A', modules: ['FEES', 'ATTENDANCE'], bands: [] },
+        package: {
+          id: 'p1',
+          nameBn: 'ক',
+          nameEn: 'A',
+          modules: ['FEES', 'ATTENDANCE'],
+          bands: [
+            { up_to_students: 100, price_paisa: 50_000 },
+            { up_to_students: null, price_paisa: 80_000 },
+          ],
+        },
         modules: { LIBRARY: 300 },
       }),
-    ).toEqual({ packageId: 'p1', modules: ['ATTENDANCE', 'FEES', 'LIBRARY'] });
+    ).toEqual({
+      packageId: 'p1',
+      // The package as it was paid (the review of #215, round 2, S1): /billing offers it again
+      // within the month at these bands.
+      package: {
+        id: 'p1',
+        nameBn: 'ক',
+        nameEn: 'A',
+        modules: ['FEES', 'ATTENDANCE'],
+        bands: [
+          { upToStudents: 100, pricePaisa: 50_000 },
+          { upToStudents: null, pricePaisa: 80_000 },
+        ],
+      },
+      modules: ['ATTENDANCE', 'FEES', 'LIBRARY'],
+    });
     expect(
       billingPaid({ pricing: 'PER_STUDENT', minimumPaisa: 0, modules: { CORE: 1000, EXAMS: 50 } }),
-    ).toEqual({ packageId: null, modules: ['EXAMS'] });
+    ).toEqual({ packageId: null, package: null, modules: ['EXAMS'] });
     expect(billingPaid({ pricing: 'FLAT', flatPaisa: 100 })).toEqual({
       packageId: null,
+      package: null,
       modules: [],
     });
   });
