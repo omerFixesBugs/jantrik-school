@@ -1331,6 +1331,51 @@ describe('schema safety net', () => {
     ]);
   });
 
+  // The review of #215, round 2 (S4): a catch-up prices only what the history recorded, so every
+  // function that writes what billing_setting() reads (the plan row, the institute's prices and
+  // bands, the modules) records the setting after it, or is an exception listed here with its
+  // reason. A new writer fails here until a reviewed migration calls billing_record_setting or
+  // adds it below.
+  it('every function that writes a priced table records the setting history, but the listed exceptions', async () => {
+    const rows = await app.$queryRaw<{ fn: string; records: boolean }[]>`
+      SELECT w.fn, w.records
+      FROM (SELECT DISTINCT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn,
+                   p.prosrc ~ 'billing_record_setting\\(' AS records
+            FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            CROSS JOIN unnest(ARRAY['tenant_modules', 'tenant_module_prices',
+                                    'tenant_package_bands', 'tenant_subscriptions']) AS t (tbl)
+            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+              AND p.prosrc ~* ('(insert\\s+into|update|delete\\s+from)\\s+(public\\.)?"?' || t.tbl
+                               || '\\M')) AS w
+      ORDER BY w.fn COLLATE "C"`;
+    expect(rows).toEqual([
+      // The owner's choice on /billing (as OWNER).
+      { fn: 'function billing_apply_subscription(text,text[],text,text)', records: true },
+      // Exception: registers a platform-made institute, for which nothing is recorded (only a
+      // self-serve institute has a history; step 6's sign-up will mark one, with its own row).
+      {
+        fn: 'function platform_register_institute(uuid,text,text,jsonb,integer,integer,uuid,timestamp with time zone,text,integer,integer,date,integer,integer,jsonb,text)',
+        records: false,
+      },
+      // Its ACTIVATE records a starting row; SUSPEND and REACTIVATE change nothing priced.
+      { fn: 'function platform_set_institute_status(uuid,text,text,text)', records: true },
+      // Exception: the student and staff limits, which no price reads.
+      { fn: 'function platform_set_limits(uuid,integer,integer,text)', records: false },
+      { fn: 'function platform_set_module(uuid,text,boolean,text)', records: true },
+      // Exception: an invoker whose two callers (platform_set_plan, billing_apply_subscription,
+      // pinned above) record once after it, so no step between is ever in force.
+      {
+        fn: 'function set_plan(uuid,text,text,jsonb,integer,integer,uuid,timestamp with time zone,text,integer,integer,date,date,text,uuid,platform_actor,text,uuid,jsonb)',
+        records: false,
+      },
+      // Exception: a self-serve TRIAL's own switch (no open exit): no trial day is billed, and
+      // every way out into billing (a subscription, an activation, a lapsed trial's choice)
+      // writes a starting row.
+      { fn: 'function trial_set_module(text,boolean)', records: false },
+    ]);
+  });
+
   // The same review: any function jantrik_auth owns may run that helper, so its callers are pinned
   // as the billing helper's are (by the body's text, or any object's recorded dependency). A second
   // caller fails until it is added here, in a reviewed migration.

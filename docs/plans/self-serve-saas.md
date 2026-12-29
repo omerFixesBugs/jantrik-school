@@ -1496,10 +1496,17 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
       trial gets no other invoice).
     - **A ৳0 month is final**, whatever the reason (the setting prices to ৳0, or no student was
       active): neither the monthly run, the button nor the daily sweep bills it again. No ৳0
-      invoice is issued (SS-5a.5); the month is billed in the ledger for its catch-up.
+      invoice is issued (SS-5a.5); the month is billed in the ledger for its catch-up. **Default,
+      owner to confirm** (round 2's S2). The alternative: let the admin's button bill a
+      `NO_STUDENTS` month once students are back; dropped because reopening a settled month
+      reopened the catch-up holes the ledger closes (a month billed twice, or its catch-up
+      priced against a baseline that changed).
     - **`exists`, for any invoice:** a live invoice over its days, or a ledger row over them with
       a live invoice or at ৳0; for a year, any ledger row over them (a year never covers a month
-      the ledger holds, voided ones too).
+      the ledger holds, voided ones too). **Default, owner to confirm** (round 2's S2). The
+      alternative: a year may cover a month the ledger holds as voided (re-billing it inside the
+      year), at the cost of a month billed in two ways, by the ledger's baseline and by the
+      year's discount.
     - **A yearly plan's year** has no ledger row and no catch-up inside it (an owner cannot change
       a yearly plan on `/billing`, SS-5a.3; an admin's changes during a year are the admin's to
       bill). A year's invoice carries the pending catch-up of the ended monthly periods, as any
@@ -1560,6 +1567,10 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
       says switching back is charged by days at today's prices).
   - **Who writes them:** the history, `billing_record_setting` alone; the ledger,
     `generate_invoices` alone, under the institute's lock (pinned in `schema-safety.test.ts`).
+    Every function that writes what the setting is read from (the plan row, the institute's
+    prices and bands, the modules) records it, or is a listed exception with its reason
+    (`platform_register_institute`, `platform_set_limits`, `set_plan`, `trial_set_module`;
+    round 2's S4, pinned): a new writer fails the test until it records or is listed.
     Both are tenant tables (forced RLS): the institute reads its own; `jantrik_platform` inserts,
     and updates only the ledger's billing columns; nobody deletes. Exit class
     `JANTRIK_ACCOUNTS`, kept with the invoices.
