@@ -14,6 +14,7 @@ export * from './people.js';
 export * from './phone.js';
 export * from './phone-schema.js';
 export * from './platform.js';
+export * from './billing.js';
 export * from './sms.js';
 export * from './register.js';
 export * from './reports.js';

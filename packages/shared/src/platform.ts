@@ -74,12 +74,17 @@ export type PlatformActor = (typeof PLATFORM_ACTORS)[number];
  * `platform_system_generate_invoices` (step 5's monthly job). TRIAL_LAPSED: `platform_system_lapse`
  * (the daily trial job, self-serve step 4a). TRIAL_MODULES: `trial_set_module` (through
  * `trial_module_platform_audit`), a self-serve owner's switch in the trial (step 4b, SS-4b.6;
- * `details.userId` names the owner). Each later system function adds its own (SS-3.7).
+ * `details.userId` names the owner). BILLING_SUBSCRIBE: `billing_apply_subscription`, an owner's
+ * choice on /billing (step 5a, SS-5a.2; `details.userId` names the owner). FIRST_INVOICE:
+ * `platform_system_first_invoices`, a subscriber's first invoice by days (SS-5a.7). Each later
+ * system function adds its own (SS-3.7).
  */
 export const PLATFORM_SYSTEM_CAUSES = [
   'MONTHLY_INVOICES',
   'TRIAL_LAPSED',
   'TRIAL_MODULES',
+  'BILLING_SUBSCRIBE',
+  'FIRST_INVOICE',
 ] as const;
 export type PlatformSystemCause = (typeof PLATFORM_SYSTEM_CAUSES)[number];
 
@@ -426,7 +431,10 @@ export interface PlatformSubscription {
   trialEndsOn: IsoDate | null;
   studentLimit: number | null;
   smsDailyCap: number | null;
-  /** The first month invoiced (its first day); null until activation. */
+  /**
+   * The first day invoiced; null until activation. The 1st of a month, but for a self-serve
+   * subscriber, whose first invoice covers the rest of its month by days (SS-5a.6).
+   */
   billingStartsOn: IsoDate | null;
 }
 
@@ -470,10 +478,12 @@ export interface PlatformInstituteDetail {
 export const platformSetPlanSchema = planFields
   .extend({
     trialEndsOn: isoDateSchema.nullable(),
-    /** The first day of a month, or null (not billed yet). */
-    billingStartsOn: isoDateSchema
-      .refine((d) => d.endsWith('-01'), 'The first day of a month')
-      .nullable(),
+    /**
+     * The first day of a month, or null (not billed yet). A self-serve subscriber's own start may
+     * be any day (SS-5a.6): the form keeps it as it is, and the database refuses any other day for
+     * a platform-made institute (422 BAD_BILLING_START).
+     */
+    billingStartsOn: isoDateSchema.nullable(),
   })
   .superRefine(packageRule);
 export type PlatformSetPlanInput = z.input<typeof platformSetPlanSchema>;
@@ -500,6 +510,8 @@ export const GENERATE_SKIP_REASONS = [
   'tooLarge',
   'noPackage',
   'voided',
+  'platformMade',
+  'old',
 ] as const;
 export type GenerateSkipReason = (typeof GENERATE_SKIP_REASONS)[number];
 
@@ -509,7 +521,9 @@ export interface PlatformGenerateResult {
    * Why institutes got none: trial, suspended (or archived), noPlan, notStarted, exists (a live
    * invoice already covers those months), free (nothing to pay), tooLarge (check the prices),
    * noPackage (PACKAGE pricing without a band to bill by), voided (the system run only: a month
-   * an admin voided, with no live invoice; only the admin's button bills it again, SS-3.3).
+   * an admin voided, with no live invoice; only the admin's button bills it again, SS-3.3),
+   * platformMade (the system's runs only: a platform-made institute is the button's, SS-5a.8), old
+   * (the first invoices only: a billing start before last month, SS-5a.7).
    */
   skipped: Partial<Record<GenerateSkipReason, number>>;
 }
@@ -616,6 +630,16 @@ export interface PlatformInvoiceDetail extends PlatformInvoiceListItem {
   voidedAt: string | null;
   lines: PlatformInvoiceLine[];
   payments: PlatformPayment[];
+}
+
+/**
+ * GET /platform/invoices/void-held (SS-5a.9, SS-3.7): the latest monthly system run, and the
+ * institutes a VOID invoice held off it (until an admin's button bills them again).
+ */
+export interface PlatformVoidHeld {
+  runAt: string | null;
+  month: IsoDate | null;
+  institutes: { id: string; name: string; slug: string }[];
 }
 
 /** GET /me/billing-notice (OWNER): Jantrik's invoices past their due date, if any. */
