@@ -18,11 +18,13 @@ import {
 } from '../src/index.js';
 import {
   appClient,
+  BILLING_RUN_TIMEOUT,
   createStudent,
   createTenant,
   newPlatformSession,
   ownerClient,
   platformClient,
+  serializeBillingRuns,
   setSignedContext,
 } from './helpers.js';
 
@@ -93,6 +95,20 @@ describe('platform billing', () => {
 
   const asPlatform = <T>(fn: (tx: TenantTx) => Promise<T>) =>
     withPlatformSession(platform, session.tokenHash, fn);
+  /**
+   * A platform transaction that runs a billing run: the db tests' billing lock first
+   * (serializeBillingRuns; the review of #215, round 2, MF2), and time to wait for it.
+   */
+  const asPlatformRun = <T>(fn: (tx: TenantTx) => Promise<T>) =>
+    withPlatformSession(
+      platform,
+      session.tokenHash,
+      async (tx) => {
+        await serializeBillingRuns(tx);
+        return fn(tx);
+      },
+      { timeout: BILLING_RUN_TIMEOUT },
+    );
   /** platform_set_plan in the caller's platform transaction. */
   const planIn = (tx: TenantTx, tenantId: string, p: Plan = {}) =>
     tx.$executeRaw`SELECT platform_set_plan(${tenantId}::uuid,
@@ -109,7 +125,7 @@ describe('platform billing', () => {
         tx.$queryRaw`SELECT platform_set_module(${tenantId}::uuid, ${module}, ${enabled}, NULL)`,
     );
   const generate = (m: string, issuedOn: string | null = null) =>
-    asPlatform(async (tx) => {
+    asPlatformRun(async (tx) => {
       const [row] = await tx.$queryRaw<
         { v: { created: number; skipped: Record<string, number> } }[]
       >`
@@ -1202,14 +1218,21 @@ describe('platform billing', () => {
   const subscriber = (opts: Parameters<typeof school>[0] = {}) =>
     school({ ...opts, selfServe: true });
 
-  /** One transaction, always rolled back; returns what `fn` returned. */
+  /**
+   * One transaction, always rolled back; returns what `fn` returned. Each runs a billing run, so
+   * it first takes the db tests' billing lock (serializeBillingRuns).
+   */
   const rolledBack = async <T>(client: PrismaClient, fn: (tx: TenantTx) => Promise<T>) => {
     let result: { value: T } | undefined;
     await client
-      .$transaction(async (tx) => {
-        result = { value: await fn(tx as unknown as TenantTx) };
-        throw ROLLBACK;
-      })
+      .$transaction(
+        async (tx) => {
+          await serializeBillingRuns(tx as unknown as TenantTx);
+          result = { value: await fn(tx as unknown as TenantTx) };
+          throw ROLLBACK;
+        },
+        { timeout: BILLING_RUN_TIMEOUT },
+      )
       .catch((error: unknown) => {
         if (error !== ROLLBACK) throw error;
       });
@@ -1452,7 +1475,7 @@ describe('platform billing', () => {
    * #212). A run skips a `noPlan` institute without locking it. Returns the voided invoice.
    */
   const voidedYear = (tenantId: string) =>
-    asPlatform(async (tx) => {
+    asPlatformRun(async (tx) => {
       await planIn(tx, tenantId, { cycle: 'YEARLY' });
       await buttonIn(tx, month(-3));
       const [year] = await tx.$queryRaw<{ id: string; period_start: Date; period_end: Date }[]>`
@@ -1562,7 +1585,7 @@ describe('platform billing', () => {
     // One committed platform transaction: X's month(-2) issued by the button and voided, then X
     // parked with no plan, so a run another test file commits meanwhile skips X without locking
     // it (as voidedYear does; review round 3 of #212).
-    await asPlatform(async (tx) => {
+    await asPlatformRun(async (tx) => {
       await planIn(tx, x.id, { billingStartsOn: voidedMonth });
       await buttonIn(tx, voidedMonth);
       const [inv] = await tx.$queryRaw<{ id: string }[]>`
@@ -1630,7 +1653,7 @@ describe('platform billing', () => {
     const x = await subscriber({ modules: ['ATTENDANCE'], students: 1 });
     // 1. One committed platform transaction: X's voided month issued by the button and voided,
     // then X parked with no plan (as voidedYear does).
-    await asPlatform(async (tx) => {
+    await asPlatformRun(async (tx) => {
       await planIn(tx, x.id, { billingStartsOn: voidedMonth });
       await buttonIn(tx, voidedMonth);
       const [inv] = await tx.$queryRaw<{ id: string }[]>`
@@ -2265,10 +2288,11 @@ describe('platform billing', () => {
     ) =>
       platform.$transaction(
         async (tx) => {
+          await serializeBillingRuns(tx as unknown as TenantTx);
           const res = await runs[run](tx as unknown as TenantTx);
           throw Object.assign(new Error('rolled back on purpose'), { res });
         },
-        { isolationLevel: level },
+        { isolationLevel: level, timeout: BILLING_RUN_TIMEOUT },
       );
     for (const level of ['RepeatableRead', 'Serializable'] as const) {
       for (const run of ['system', 'button'] as const) {

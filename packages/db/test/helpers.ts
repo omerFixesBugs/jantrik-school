@@ -94,6 +94,23 @@ export function withTenantAt<T>(
   );
 }
 
+/**
+ * The db tests' billing runs, one transaction at a time (the review of #215, round 2, MF2). A run
+ * locks each candidate institute in one order, but a test transaction may already hold one (from
+ * an earlier run in it, or a plan it set) and then want another, which a second file's run holds
+ * while it waits for the first: 40P01 (billing-subscribe's rolled-back runs and platform-billing's
+ * committed button, run together as CI runs them). So every test transaction that runs a billing
+ * run (the monthly run, the button, the first invoices, or an owner's choice, which may issue one)
+ * takes this transaction-level advisory lock as its first statement, before any institute's lock.
+ * Tests only: the production code is unchanged (one run per transaction, in one order).
+ */
+const BILLING_RUNS_KEY = 2_152_000_215;
+export async function serializeBillingRuns(tx: TenantTx): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${BILLING_RUNS_KEY}::bigint)`;
+}
+/** Such a transaction may wait for another file's (Prisma's default timeout is 5 s). */
+export const BILLING_RUN_TIMEOUT = 120_000;
+
 export const appClient = (): PrismaClient => createPrismaClient(APP_URL);
 
 /**

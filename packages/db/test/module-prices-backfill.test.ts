@@ -5,10 +5,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withTenant, type ModuleKey, type PrismaClient, type TenantTx } from '../src/index.js';
 import {
   appClient,
+  BILLING_RUN_TIMEOUT,
   createStudent,
   createTenant,
   newPlatformSession,
   ownerClient,
+  serializeBillingRuns,
   setSignedContext,
 } from './helpers.js';
 
@@ -42,7 +44,7 @@ describe('module prices: the old columns copied into rows', () => {
           result = { value: await fn(tx) };
           throw ROLLBACK;
         },
-        { timeout: 60_000 },
+        { timeout: BILLING_RUN_TIMEOUT },
       )
       .catch((error: unknown) => {
         if (error !== ROLLBACK) throw error;
@@ -205,6 +207,8 @@ describe('module prices: the old columns copied into rows', () => {
     const b = await billedBefore(free, ['ATTENDANCE', 'FEES'], 2);
     const m = month(-2);
     const [ia, ib] = await rolledBack(async (tx) => {
+      // A billing run: the db tests' billing lock first (serializeBillingRuns).
+      await serializeBillingRuns(tx);
       await runMigration(tx);
       await generateIn(tx, session.tokenHash, m);
       const invoiceOf = async (tenantId: string) => {

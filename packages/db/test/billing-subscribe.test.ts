@@ -16,11 +16,13 @@ import {
 } from '../src/index.js';
 import {
   appClient,
+  BILLING_RUN_TIMEOUT,
   createStudent,
   createTenant,
   newPlatformSession,
   ownerClient,
   randomPhone,
+  serializeBillingRuns,
   setSignedContext,
 } from './helpers.js';
 
@@ -97,16 +99,21 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
   let owner: PrismaClient;
   let session: { adminId: string; tokenHash: string };
 
-  /** One owner transaction, always rolled back; returns what `fn` returned. */
+  /**
+   * One owner transaction, always rolled back; returns what `fn` returned. Most run a billing run
+   * (or an owner's choice, which may issue an invoice), so each first takes the db tests' billing
+   * lock (serializeBillingRuns: no two files' runs interleave).
+   */
   const rolledBack = async <T>(fn: (tx: TenantTx) => Promise<T>) => {
     let result: { value: T } | undefined;
     await owner
       .$transaction(
         async (tx) => {
+          await serializeBillingRuns(tx as unknown as TenantTx);
           result = { value: await fn(tx as unknown as TenantTx) };
           throw ROLLBACK;
         },
-        { timeout: 60_000 },
+        { timeout: BILLING_RUN_TIMEOUT },
       )
       .catch((error: unknown) => {
         if (error !== ROLLBACK) throw error;
@@ -214,28 +221,12 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       }
     }
   };
-  /**
-   * Before a run: every institute a system run may lock (self-serve, with a plan), locked in the
-   * runs' order. A run locks institutes in one order, so two runs never deadlock; but a test
-   * runs two or three in one transaction, and a later one may want an institute another file's
-   * run holds while that run waits for one the test's first run took (CI runs the files at
-   * once). Taken in order, before any run, they are all held already.
-   */
-  const lockRunsIn = async (tx: TenantTx) => {
-    await tx.$executeRaw`SET LOCAL ROLE NONE`;
-    await tx.$queryRaw`
-      SELECT t.id::text FROM tenants t JOIN tenant_subscriptions s ON s.tenant_id = t.id
-      WHERE t.origin = 'SELF_SERVE' AND s.plan_name IS NOT NULL
-      ORDER BY t.created_at, t.id FOR NO KEY UPDATE OF t`;
-  };
   const firstInvoicesIn = async (tx: TenantTx) => {
-    await lockRunsIn(tx);
     await asSystem(tx);
     const [row] = await tx.$queryRaw<{ v: Run }[]>`SELECT platform_system_first_invoices() AS v`;
     return row!.v;
   };
   const monthRunIn = async (tx: TenantTx) => {
-    await lockRunsIn(tx);
     await asSystem(tx);
     const [row] = await tx.$queryRaw<{ v: Run }[]>`SELECT platform_system_generate_invoices() AS v`;
     return row!.v;
@@ -246,7 +237,6 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
    * (the admin's button would lock every institute with a plan).
    */
   const nextRunIn = async (tx: TenantTx, month: string) => {
-    await lockRunsIn(tx);
     await asSystem(tx);
     const [row] = await tx.$queryRaw<{ v: Run }[]>`
       SELECT generate_invoices(${month}::date, NULL, NULL, NULL, 'SYSTEM', 'MONTHLY_INVOICES',
