@@ -819,11 +819,13 @@ RESET ROLE;
 --     once, whatever reruns, voids, reissues or buttons follow. A ৳0 month with a catch-up above
 --     ৳0 is a real invoice.
 --   * A voided first part month (the review of #215, round 2, S3): a month's run whose month holds
---     the first part month a self-serve institute's ledger settled (its row starts on the billing
---     start) is not `notStarted`: with a live invoice it `exists`, a system run holds it
---     (`voided`), and the admin's button bills it again by its own days from the billing start,
+--     the first part month a self-serve institute's ledger settled (v_held: a row in that month,
+--     the billing start still later in it) is not `notStarted`: with a live invoice it `exists`,
+--     a system run holds it (`voided`), and the admin's button bills it again by its row's days,
 --     at the row's baseline (as any voided month billed again), so SS-3.3 ("billed again only by
---     the admin's button") holds for it too.
+--     the admin's button") holds for it too. It is billed as one month, a yearly plan's too (its
+--     year starts on the next 1st), and by the row's days after an admin moved the billing start
+--     within the month (the review of #215, round 3, N-a).
 --   * `exists`, with the ledger (SS-5a.14, the security review of #215): a live invoice over these
 --     days, or a ledger period over them that has a live invoice or is at ৳0; for a year, any
 --     ledger period over them (a year never covers a month the ledger holds). A period at ৳0 is
@@ -846,6 +848,10 @@ DECLARE
   c record;
   m record;
   v_months int;
+  -- A month's run over a self-serve institute's first part month the ledger settled already (its
+  -- billing start later in the run's month): billed again as that month, by its row's days, a
+  -- yearly plan's too (the review of #215, round 3, N-a).
+  v_held boolean;
   -- The invoice's first day: the run's month (v_period), or a first invoice's billing start.
   v_start date;
   v_end date;
@@ -994,6 +1000,7 @@ BEGIN
          AND c.billing_starts_on = date_trunc('month', c.billing_starts_on)::date THEN
         -- A yearly plan from a 1st: its year at once, as the month's run bills it (no part month).
         v_months := 12;
+        v_held := false;
         v_by_days := false;
         v_start := c.billing_starts_on;
         v_end := (v_start + interval '12 months - 1 day')::date;
@@ -1001,11 +1008,25 @@ BEGIN
         -- The rest of the month billing starts in, one month on each line, by days (SS-5a.6); a
         -- yearly plan's too, at the monthly rate (SS-5a.7, the owner, 29 Dec 2026).
         v_months := 1;
+        v_held := false;
         v_by_days := true;
         v_start := c.billing_starts_on;
         v_end := (date_trunc('month', v_start) + interval '1 month - 1 day')::date;
       ELSE
-        v_months := CASE WHEN c.cycle = 'YEARLY' THEN 12 ELSE 1 END;
+        -- The first part month the ledger settled (its row in the run's month, as the row lookup
+        -- below finds it), its billing start still later in that month: one month, whatever the
+        -- cycle (a yearly plan's year starts on the next 1st, SS-5a.7), and its row's days, even
+        -- after an admin moved the billing start within the month (the review of #215, round 3,
+        -- N-a).
+        v_held := coalesce(c.origin = 'SELF_SERVE'
+                           AND c.billing_starts_on > v_period
+                           AND c.billing_starts_on <= (v_period + interval '1 month - 1 day')::date
+                           AND EXISTS (SELECT 1 FROM public.tenant_billing_periods b
+                                       WHERE b.tenant_id = c.id
+                                         AND b.period_start
+                                             <= (v_period + interval '1 month - 1 day')::date
+                                         AND b.period_end >= v_period), false);
+        v_months := CASE WHEN c.cycle = 'YEARLY' AND NOT v_held THEN 12 ELSE 1 END;
         v_by_days := false;
         v_start := v_period;
         v_end := (v_period + make_interval(months => v_months) - interval '1 day')::date;
@@ -1025,15 +1046,12 @@ BEGIN
         WHEN c.status <> 'ACTIVE' THEN 'suspended'
         WHEN c.plan_name IS NULL THEN 'noPlan'
         -- A billing start later in the run's month is not started, unless that first part month
-        -- was settled already (its row in the ledger starts on the billing start): its invoice
-        -- voided, it is billed again by its own days, as the month's, at the row's baseline (the
-        -- review of #215, round 2, S3: voided months are billed again by the button, SS-3.3); a
-        -- system run holds it as `voided` below.
-        WHEN c.billing_starts_on IS NULL
-             OR (c.billing_starts_on > v_period
-                 AND NOT EXISTS (SELECT 1 FROM public.tenant_billing_periods b
-                                 WHERE b.tenant_id = c.id AND b.period_start = c.billing_starts_on
-                                   AND b.period_end = v_end AND v_months = 1))
+        -- was settled already (v_held: the ledger holds that month): its invoice voided, it is
+        -- billed again by its row's days, as the month's, at the row's baseline (the review of
+        -- #215, round 2, S3: voided months are billed again by the button, SS-3.3; round 3, N-a:
+        -- a yearly plan's too, and after a billing start moved within the month); a system run
+        -- holds it as `voided` below.
+        WHEN c.billing_starts_on IS NULL OR (c.billing_starts_on > v_period AND NOT v_held)
           THEN 'notStarted'
       END;
       -- Then the invoices over these days, for every run (v_start: the run's month, or the first
