@@ -17,6 +17,8 @@
 --     choose (the list prices and minimum, the packages on sale, the billing models) with its
 --     version; the second reads it on the platform login for GET /billing.
 --   * billing_version() (SS-5a.4): the institute's own version (status, plan row, modules on).
+--   * billing_paid() (SS-5a.14; the review of #215, round 3, N-c): what this month paid for and
+--     whether going back to it is free, the one source for GET /billing and the restore.
 --   * billing_apply_subscription(…) and billing_subscribe(…) (SS-5a.10): an owner's choice. The
 --     first (jantrik_platform's, EXECUTE for jantrik_auth only) writes it and re-checks everything
 --     from the signed context; the second (jantrik_auth's, EXECUTE for jantrik_app only) checks
@@ -1426,6 +1428,43 @@ REVOKE ALL ON FUNCTION platform_system_billing_offer() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION platform_system_billing_offer() TO jantrik_platform_app;
 ALTER FUNCTION platform_system_billing_offer() OWNER TO jantrik_platform;
 
+-- What this month paid for (SS-5a.14), the one source for GET /billing and the restore (the review
+-- of #215, round 3, N-c): the billing ledger's row over the institute's own today, billed (its
+-- invoice live, or at ৳0), as {"periodEnd", "setting" (its paid setting), "backFree"}; NULL
+-- without one (a trial, billing not started, a yearly plan's year, a platform-made institute, or
+-- this month not billed yet). `backFree`: every change to the priced setting since the month was
+-- settled is the owner's own: no ADMIN or SYSTEM row in the history from a millisecond before the
+-- ledger row was written (its created_at, the settling transaction's start rounded to the
+-- millisecond, is never more than half of one after it), so no change after the paid setting was
+-- read is missed; one counted from just before is already in the paid setting, and only withholds
+-- the promise. While it holds, /billing promises that switching back costs nothing extra and the
+-- owner's choice restores the paid package as it was paid (billing_apply_subscription). The
+-- signed context's institute only. An invoker, read under the caller's RLS (never a definer with
+-- an institute parameter), search_path pinned: jantrik_app runs it in GET /billing (its own rows)
+-- and jantrik_platform inside billing_apply_subscription; owned like generate_invoices.
+CREATE FUNCTION billing_paid() RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT jsonb_build_object(
+           'periodEnd', b.period_end, 'setting', b.setting,
+           'backFree', NOT EXISTS (SELECT 1 FROM public.tenant_billing_settings s
+                                   WHERE s.tenant_id = b.tenant_id
+                                     AND s.effective_at >= b.created_at - interval '1 millisecond'
+                                     AND s.actor <> 'OWNER'))
+  FROM public.tenants t
+  JOIN public.tenant_billing_periods b
+    ON b.tenant_id = t.id
+   AND b.period_start <= (now() AT TIME ZONE t.timezone)::date
+   AND b.period_end >= (now() AT TIME ZONE t.timezone)::date
+  WHERE t.id = (SELECT public.app_current_tenant_id())
+    AND (b.invoice_id IS NULL
+         OR EXISTS (SELECT 1 FROM public.platform_invoices i
+                    WHERE i.tenant_id = b.tenant_id AND i.id = b.invoice_id
+                      AND i.status <> 'VOID'))
+$$;
+
+REVOKE ALL ON FUNCTION billing_paid() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION billing_paid() TO jantrik_app, jantrik_platform;
+
 -- The institute's own version (SS-5a.4): an md5 of its status, its plan row's last write (the
 -- row version's transaction, `xmin`, and updated_at in UTC) and the modules on. Every plan save
 -- (set_plan rewrites the row, even within a millisecond of another), module switch, activation and
@@ -1588,23 +1627,11 @@ BEGIN
     IF NOT v_keep AND NOT v_first THEN
       -- Only while every change to the priced setting since the month was settled is the
       -- owner's own (the addendum to S1): a platform admin's change since (its history row,
-      -- ADMIN) is never undone; the package then goes the list's way. Since the settlement: from
-      -- a millisecond before the ledger row was written (its created_at, the settling
-      -- transaction's start rounded to the millisecond, is never more than half of one after
-      -- it), so no change after the paid setting was read is missed; one counted from just
-      -- before is already in the paid setting, and only refuses a restore. GET /billing asks
-      -- the same (BillingPaid.backFree).
-      SELECT b.setting INTO v_paid
-      FROM public.tenant_billing_periods b
-      WHERE b.tenant_id = v_tenant AND b.period_start <= v_today AND b.period_end >= v_today
-        AND (b.invoice_id IS NULL
-             OR EXISTS (SELECT 1 FROM public.platform_invoices i
-                        WHERE i.tenant_id = v_tenant AND i.id = b.invoice_id
-                          AND i.status <> 'VOID'))
-        AND NOT EXISTS (SELECT 1 FROM public.tenant_billing_settings s
-                        WHERE s.tenant_id = v_tenant
-                          AND s.effective_at >= b.created_at - interval '1 millisecond'
-                          AND s.actor <> 'OWNER');
+      -- ADMIN) is never undone; the package then goes the list's way. billing_paid() decides it,
+      -- the same function GET /billing reads (BillingPaid.backFree; the review of #215, round 3,
+      -- N-c), under the institute's lock taken above.
+      SELECT CASE WHEN (p.v ->> 'backFree')::boolean THEN p.v -> 'setting' END INTO v_paid
+      FROM (SELECT public.billing_paid() AS v) p;
       v_restore := coalesce(v_paid ->> 'pricing' = 'PACKAGE'
                             AND v_paid -> 'package' ->> 'id' = v_package::text, false);
     END IF;

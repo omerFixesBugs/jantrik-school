@@ -94,6 +94,7 @@ export class BillingService {
         version: string;
         exit_kind: string | null;
         active: number;
+        paid: { setting: unknown; backFree: boolean } | null;
       }[]
     >`
       SELECT t.status::text AS status, t.origin::text AS origin,
@@ -101,7 +102,8 @@ export class BillingService {
              public.billing_version() AS version,
              (SELECT x.kind FROM public.auth_my_institute_exit() x LIMIT 1) AS exit_kind,
              (SELECT count(*)::int FROM public.students st
-              WHERE st.status = 'ACTIVE' AND st.deleted_at IS NULL) AS active
+              WHERE st.status = 'ACTIVE' AND st.deleted_at IS NULL) AS active,
+             public.billing_paid() AS paid
       FROM public.tenants t`;
     if (!head) throw apiError(403, 'NO_TENANT', 'Select an institute first');
     const [sub, modules, prices, bands, invoices] = await Promise.all([
@@ -188,32 +190,12 @@ export class BillingService {
             minimumPaisa: sub.minimumPaisa,
           };
     const on = new Set<string>(modules.map((m) => m.moduleKey));
-    // What this month was billed at (SS-5a.14): the billing ledger's period over today, billed
-    // (its invoice live, or at ৳0), its paid setting as the run wrote it (none: a trial, billing
-    // not started, a yearly plan's year, or this month not billed yet).
-    const thisMonth = selfServe
-      ? await tx.tenantBillingPeriod.findFirst({
-          where: {
-            periodStart: { lte: dateToDb(head.today) },
-            periodEnd: { gte: dateToDb(head.today) },
-            OR: [{ invoiceId: null }, { invoice: { is: { status: { not: 'VOID' } } } }],
-          },
-          select: { setting: true, createdAt: true },
-        })
-      : null;
-    // Whether switching back to what it paid for is free (the review of #215, round 2, S1): only
-    // while every change to the priced setting since the month was settled is the owner's own, as
-    // billing_apply_subscription decides its restore (from a millisecond before the ledger row:
-    // its created_at is rounded to the millisecond). After a platform admin's change the page
-    // offers no paid copy and promises nothing.
-    const backFree =
-      thisMonth !== null &&
-      (await tx.tenantBillingSetting.count({
-        where: {
-          effectiveAt: { gte: new Date(thisMonth.createdAt.getTime() - 1) },
-          actor: { not: 'OWNER' },
-        },
-      })) === 0;
+    // What this month was billed at (SS-5a.14), and whether switching back to it is free: the
+    // database's billing_paid(), the one source the restore reads too (the review of #215, round
+    // 3, N-c). None for a platform-made institute (no ledger), a trial, billing not started, a
+    // yearly plan's year, or this month not billed yet. After a platform admin's change since the
+    // month was settled the page offers no paid copy and promises nothing (round 2, S1).
+    const paid = selfServe && head.paid ? billingPaid(head.paid.setting, head.paid.backFree) : null;
     return {
       selfServe,
       state,
@@ -239,7 +221,7 @@ export class BillingService {
             where: { periodEnd: { gte: dateToDb(billingStartsOn) } },
           })) > 0,
       }),
-      paid: billingPaid(thisMonth?.setting ?? null, backFree),
+      paid,
       invoices: invoices.map((i): BillingInvoice => ({
         id: i.id,
         periodStart: dateFromDb(i.periodStart),
