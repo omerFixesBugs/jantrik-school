@@ -610,10 +610,13 @@ is step 6; subscribing, paying and lifting are step 5.
   then sends every institute with an open `TRIAL_LAPSED` exit not yet read-only (the function's
   `pending`: those it lapsed now and any an earlier run left) the way an admin's exit goes
   ([exit.md](exit.md) → Read-only): listed for the 00:05 sweep and moved to read-only at once
-  (`InstituteExitService.archiveIfDue`), each step tried on its own. So a move that fails, or
-  never runs because the worker stopped after the lapse committed, is made by the next run (or a
-  retry of this one), and before that by the sweep (once listed) or the next sign-in, refresh or
-  switch of a member, as for an admin's exit. The job's own log lines carry counts only (lapsed,
+  (`InstituteExitService.archiveIfDue`), each step tried on its own. A listing or move that
+  fails fails the job once every institute has been tried, so BullMQ's retry makes it a minute
+  later; a move that never runs because the worker stopped after the lapse committed is made
+  when BullMQ runs the stalled job again. Failing those, the next run makes it, and before that
+  the sweep (once listed) or the next sign-in, refresh or switch of a member, as for an admin's
+  exit. Step 4b's reminders join this job, so they must be sent at most once a day: a retry runs
+  the whole job again. The job's own log lines carry counts only (lapsed,
   re-driven, read-only, failures); the shared move logs the institute's id, as it does for an
   admin's exit.
 - **`platform_system_lapse()`** (SS-4a.4): an institute lapses when it is self-serve, in TRIAL,

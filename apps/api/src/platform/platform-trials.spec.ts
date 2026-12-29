@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import type { Queue } from 'bullmq';
+import type { Job, Queue } from 'bullmq';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ExitMove, InstituteExitService } from '../exits/institute-exit.service.js';
 import type { LapsedTrial, PlatformSystemService, TrialLapse } from './platform-system.js';
@@ -139,7 +139,7 @@ describe('PlatformTrialsService', () => {
 describe('PlatformTrialsProcessor', () => {
   // One scheduler for all instances at 09:00 Dhaka (SS-4a.5); a failed run is tried twice more,
   // a minute and then two later (the review of #213, N5): the run is idempotent, and a retry also
-  // makes the moves of a lapse that committed before the failure (SF1).
+  // makes the moves still pending (SF1).
   it('upserts the 09:00 Dhaka scheduler with three attempts and exponential backoff', async () => {
     const queue = { upsertJobScheduler: vi.fn(() => Promise.resolve()) };
     const processor = new PlatformTrialsProcessor(
@@ -160,5 +160,44 @@ describe('PlatformTrialsProcessor', () => {
         },
       },
     );
+  });
+
+  // A listing or move that failed fails the job after the run, so BullMQ's retry makes it a
+  // minute later; the other institutes were all handled first (the review of #213, round 2).
+  const processorWith = (result: { failures: number }) => {
+    const trials = {
+      run: vi.fn(() => Promise.resolve({ lapsed: 3, redriven: 0, readOnly: 2, ...result })),
+    };
+    const processor = new PlatformTrialsProcessor(
+      {} as unknown as Queue,
+      trials as unknown as PlatformTrialsService,
+    );
+    return { processor, trials };
+  };
+
+  it('fails the job after the run when a listing or move failed, so BullMQ retries it', async () => {
+    const { processor, trials } = processorWith({ failures: 1 });
+    await expect(processor.process({ name: TRIAL_DAILY_JOB } as Job)).rejects.toThrow(
+      'Trial lapse: 1 listings or moves failed; retrying',
+    );
+    expect(trials.run).toHaveBeenCalledTimes(1);
+  });
+
+  it('completes the job when nothing failed, and runs nothing for another job name', async () => {
+    const { processor, trials } = processorWith({ failures: 0 });
+    await expect(processor.process({ name: TRIAL_DAILY_JOB } as Job)).resolves.toBeUndefined();
+    await expect(processor.process({ name: 'other' } as Job)).resolves.toBeUndefined();
+    expect(trials.run).toHaveBeenCalledTimes(1);
+  });
+
+  it('a real run with a failed move fails the job after moving the rest', async () => {
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const { service, calls } = job(['ARCHIVED', new Error('boom'), 'ARCHIVED']);
+    const processor = new PlatformTrialsProcessor({} as unknown as Queue, service);
+    await expect(processor.process({ name: TRIAL_DAILY_JOB } as Job)).rejects.toThrow(
+      'Trial lapse: 1 listings or moves failed; retrying',
+    );
+    expect(calls.filter((c) => c.startsWith('move'))).toHaveLength(3);
   });
 });

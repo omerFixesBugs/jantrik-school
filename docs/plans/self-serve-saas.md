@@ -543,17 +543,21 @@ institute, and the tests make their own.
     since its access has ended, makes the move at once (`archiveIfDue`: the status, sessions,
     devices, kiosks, gateway, SMS, the dropped queues), as the platform route does for an exit
     ending today. No new archive code. The listing and the move are tried apart, so either
-    failing still tries the other. A move that fails, or never runs because the worker stopped
-    after the commit (a lapse is recorded once: its exit is open), is made by the next run or a
-    retry; before that by the sweep (once listed) or the next sign-in, refresh or switch of any
-    member, as for an admin's exit.
+    failing still tries the other. A listing or move that fails fails the job once every
+    institute has been tried, so BullMQ's retry makes it a minute later (review of #213, round
+    2); one that never runs because the worker stopped after the commit (a lapse is recorded
+    once: its exit is open) is made when BullMQ runs the stalled job again. Failing those, the
+    next run makes it, and before that the sweep (once listed) or the next sign-in, refresh or
+    switch of any member, as for an admin's exit.
 - **SS-4a.5 The daily trial job.** Default: queue `platform-trials` (`KEPT_QUEUES`: its one job
   names no institute), scheduler `trial-daily`, `0 9 * * *` Asia/Dhaka, upserted by id (one for
   all instances), built like the exit sweep, in `src/platform`. It runs `platform_system_lapse()`
   through `PlatformSystemService` (its own transaction on the platform login, no session), then
   the move for each institute in its `pending` (SS-4a.4). A failed run is tried twice more, a
-  minute and then two minutes later (`attempts: 3`, exponential backoff; review of #213): the run
-  is idempotent, and a retry also makes the moves of a lapse that committed before the failure.
+  minute and then two minutes later (`attempts: 3`, exponential backoff; review of #213). A run
+  fails when the lapse's transaction fails or when any listing or move failed (after every
+  institute was tried). The run is idempotent: a retry lapses nothing new and makes the moves
+  still pending. So 4b's reminders, which join this job, must be sent at most once a day.
   The job's own log lines carry counts only (lapsed, re-driven, read-only, failures); the shared
   move logs the institute's id, as it does for an admin's exit. 4b adds the reminders to the same
   job.

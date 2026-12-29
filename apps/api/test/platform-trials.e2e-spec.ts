@@ -33,9 +33,9 @@ import { ownerClient, platform, platformAdminCookie } from './support/platform.j
 // platform-made institute past its trial end is left as it is, and a second run changes nothing.
 //
 // The real clock: the database counts the institute's day, so the trial ends two days before
-// today in Dhaka, and the lapse's dates are compared with the database's day read right after
-// the run (a run across 00:00 in Dhaka would otherwise fail). Only this file's institutes are
-// checked. CI runs the db tests beside these, and
+// today in Dhaka. The lapse's day is the database's Dhaka day read just before or just after the
+// run (the run's own day is one of the two, even across 00:00 in Dhaka), and its other dates
+// follow from it. Only this file's institutes are checked. CI runs the db tests beside these, and
 // their runs lock every institute they find: the self-serve one is parked (its trial in the
 // future, which a run's quick look skips without a lock) until just before this file's run.
 // So is the one whose move is lost after its lapse (the review of #213, SF1).
@@ -180,14 +180,17 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
     // Its trial ended two days ago (an admin's plan save), then at once the day's run.
     trialEnded = addDays(today(), -2);
     await plan(selfServe.id, trialEnded);
+    const before = await dbToday();
     const run = await trials.run();
-    lapsedOn = await dbToday();
+    const after = await dbToday();
     expect(run.lapsed).toBeGreaterThanOrEqual(1);
     expect(run.readOnly).toBeGreaterThanOrEqual(1);
     expect(run.failures).toBe(0);
 
     const [exit, ...more] = await exitsOf(selfServe.id);
     expect(more).toEqual([]);
+    lapsedOn = exit!.accessEndsOn;
+    expect([before, after]).toContain(lapsedOn);
     expect(exit).toMatchObject({
       kind: 'TRIAL_LAPSED',
       requestedBy: null,
@@ -339,8 +342,11 @@ describe('platform: the daily trial job (self-serve step 4a)', () => {
     };
     await plan(stalled.id, addDays(today(), -2));
     // The lapse alone, committed: as when the worker stops before the listing and the move.
+    const before = await dbToday();
     const { lapsed, pending } = await h.app.get(PlatformSystemService).lapseTrials();
-    const on = await dbToday();
+    const after = await dbToday();
+    const on = lapsed.find((l) => l.tenantId === stalled.id)?.accessEndsOn;
+    expect([before, after]).toContain(on);
     const mine = { tenantId: stalled.id, accessEndsOn: on };
     expect(lapsed.filter((l) => l.tenantId === stalled.id)).toEqual([mine]);
     expect(pending.filter((l) => l.tenantId === stalled.id)).toEqual([mine]);

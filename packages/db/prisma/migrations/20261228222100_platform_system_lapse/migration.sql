@@ -40,9 +40,9 @@
 -- among them (the review of #213, SF1): the move is the API's, after this commits, so a worker
 -- that stops after the commit, or a move that fails, would otherwise leave the institute in
 -- TRIAL with its access ended until a member's next sign-in (a later run does not lapse it
--- again: its exit is open). It is read as the move decides (auth_archive_due_exit, InstituteExitService.archiveIfDue): the exit
--- open (not cancelled, not purged) and archived_at not set, the institute in TRIAL, ACTIVE or
--- SUSPENDED, its access ended by its own today. A plain read with no lock: the move locks the
+-- again: its exit is open). It is read as the move decides (auth_archive_due_exit,
+-- InstituteExitService.archiveIfDue): the exit open (not cancelled, not purged) and archived_at
+-- not set, the institute in TRIAL, ACTIVE or SUSPENDED, its access ended by its own today. A plain read with no lock: the move locks the
 -- institute and checks it all again.
 -- Returns {"lapsed": [{"tenantId", "accessEndsOn"}], "pending": [{"tenantId", "accessEndsOn"}]}.
 CREATE FUNCTION platform_system_lapse() RETURNS jsonb

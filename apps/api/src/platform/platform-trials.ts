@@ -11,9 +11,11 @@ import { PlatformSystemService } from './platform-system.js';
 export const PLATFORM_TRIALS_QUEUE = 'platform-trials';
 export const TRIAL_DAILY_JOB = 'trial-daily';
 /**
- * The daily job's options (review of #213, N5): a run that fails (the lapse's transaction) is
- * tried twice more, a minute and then two minutes later. The run is idempotent, and a retry also
- * makes the moves of a lapse that committed before the failure (its `pending`, SF1).
+ * The daily job's options (review of #213, N5): a run that fails is tried twice more, a minute
+ * and then two minutes later. A run fails when the lapse's transaction fails, or when any
+ * institute's listing or move failed (PlatformTrialsProcessor.process throws after the run, so
+ * every other institute was still handled). The run is idempotent: a retry lapses nothing new and
+ * makes again the moves still in its `pending` (SF1).
  */
 export const TRIAL_DAILY_JOB_OPTS = {
   attempts: 3,
@@ -44,13 +46,16 @@ export interface TrialRunResult {
  * ended (`InstituteExitService.archiveIfDue`: the status, sessions, devices, kiosks, gateway, SMS
  * and the dropped queues), as the platform route does after recording an exit that ends today.
  *
- * The move runs after the lapse's commit. One that fails, or never runs (the worker stopped), is
- * made by the next run (the review of #213, SF1), or before it by the sweep (once listed, here or
- * by the platform's exit card) or the next sign-in, refresh or switch of any member
- * (auth_my_pending_exits), as for an admin's exit. The listing and the move are tried apart, so
- * either failing still tries the other. Idempotent: a second run lapses nothing new, and the
- * move is idempotent itself. This job's own log lines carry counts only; the shared move logs the
- * institute's id, as it does for an admin's exit. Step 4b adds the reminders here.
+ * The move runs after the lapse's commit. One that fails fails the job once the run is done, so
+ * BullMQ's retry makes it a minute later (TRIAL_DAILY_JOB_OPTS); one that never runs because the
+ * worker stopped is made when BullMQ runs the stalled job again. Failing those, the next run makes
+ * it (the review of #213, SF1), or before it the sweep (once listed, here or by the platform's
+ * exit card) or the next sign-in, refresh or switch of any member (auth_my_pending_exits), as for
+ * an admin's exit. The listing and the move are tried apart, so either failing still tries the
+ * other. Idempotent: a second run lapses nothing new, and the move is idempotent itself. This
+ * job's own log lines carry counts only; the shared move logs the institute's id, as it does for
+ * an admin's exit. Step 4b adds the reminders here: they must be sent at most once a day, since a
+ * retry or a stalled job's re-run runs the whole job again.
  */
 @Injectable()
 export class PlatformTrialsService {
@@ -111,7 +116,16 @@ export class PlatformTrialsProcessor extends WorkerHost implements OnModuleInit 
     );
   }
 
+  /**
+   * Runs the day's job. A listing or move that failed fails the job after the run (every other
+   * institute was handled), so BullMQ retries it (TRIAL_DAILY_JOB_OPTS); the retry lapses nothing
+   * new and makes the moves still pending (review of #213, round 2). Counts only in the error.
+   */
   async process(job: Job): Promise<void> {
-    if (job.name === TRIAL_DAILY_JOB) await this.trials.run();
+    if (job.name !== TRIAL_DAILY_JOB) return;
+    const result = await this.trials.run();
+    if (result.failures > 0) {
+      throw new Error(`Trial lapse: ${result.failures} listings or moves failed; retrying`);
+    }
   }
 }

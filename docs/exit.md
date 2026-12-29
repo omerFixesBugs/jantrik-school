@@ -438,9 +438,10 @@ before its waiting period ends either.
   records it yet). A CHECK holds `requested_by` to the kind: an admin for `ADMIN`, none for the
   others. A system exit's access ends on the day it is recorded (export 30 days after, delete
   after the same day), so the job moves the institute to read-only at once, by the same path as
-  an admin's exit (below); each later run moves again any `TRIAL_LAPSED` exit still not
-  read-only (a move that failed or never ran after the lapse committed). It is audited as `actor = SYSTEM`, cause `TRIAL_LAPSED`, in the
-  platform's log and in the institute's (no actor, `via: system`). The platform shows "Recorded
+  an admin's exit (below). A move that fails fails the job, and its retry a minute later moves
+  it; each later run also moves any `TRIAL_LAPSED` exit still not read-only (a move that failed
+  or never ran after the lapse committed). It is audited as `actor = SYSTEM`, cause
+  `TRIAL_LAPSED`, in the platform's log and in the institute's (no actor, `via: system`). The platform shows "Recorded
   by the system" and the kind. Cancelling one is as for any exit; while the trial's end date is
   still past, the next run records a new one, so the admin moves `trial_ends_on` first (the
   cancel dialog says so; SS-4a.6).
