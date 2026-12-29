@@ -66,7 +66,9 @@ function Standing({ view }: { view: BillingView }) {
             date: day(view.trialEndsOn),
             start: day(addDays(view.trialEndsOn, 1)),
           })
-        : t('state_trialEnded')
+        : view.trialEndsOn
+          ? t('state_trialEnded')
+          : t('state_trialNoEnd')
       : view.state === 'active'
         ? t('state_active', { name: planName })
         : t(`state_${view.state}`);

@@ -537,6 +537,7 @@
   "billing": {
     "state_trial": "Your free trial ends on {date}. Choose your plan now: billing starts on {start}, the day after the trial.",
     "state_trialEnded": "Your free trial has ended. Choose your plan: billing starts today.",
+    "state_trialNoEnd": "Choose your plan: billing starts today.",
     "state_lapsed": "Your free trial has ended, and your institute is read-only. Choose your plan: the rest of this month is invoiced today, and the institute opens again once that invoice is paid.",
     "state_waiting": "Your first invoice is issued. Your institute opens again once Jantrik records its payment.",
     "state_active": "Your plan is {name}.",
