@@ -2159,13 +2159,16 @@ describe('platform billing', () => {
     expect(seen.sweep.skipped['exists']).toBeGreaterThanOrEqual(1);
     expect(seen.monthRun.skipped['exists']).toBeGreaterThanOrEqual(2);
     expect(seen.again.skipped['exists']).toBeGreaterThanOrEqual(2);
-    // m0's FEES days (11) on m1's invoice, priced at 2 students (the larger count), once.
+    // m0's FEES days (11) on m1's invoice, priced at m0's own count, once (the review of #215,
+    // round 2, MF1): zero's 2 students; none had no student active, so its catch-up (at 0) is
+    // nothing, though marked billed all the same (the count at a run is the open item before
+    // step 6).
     const catchUp = feesByDays(m0, 11);
     expect(seen.none.ledger).toEqual([
       [m0, 'NO_STUDENTS', m1, null, null],
       [m1, null, null, m1, 'ISSUED'],
     ]);
-    expect(seen.none.invoices).toEqual([[m1, 2000 + catchUp, ['MODULE', 'CATCH_UP']]]);
+    expect(seen.none.invoices).toEqual([[m1, 2000, ['MODULE']]]);
     expect(seen.zero.ledger).toEqual([
       [m0, 'SETTING_FREE', m1, null, null],
       [m1, null, null, m1, 'ISSUED'],
@@ -2224,21 +2227,20 @@ describe('platform billing', () => {
 
   it('charging by days: a yearly invoice never covers a month the ledger holds (voided or at ৳0); a year after it carries the ended months’ catch-up', async () => {
     const [m0, m1] = [month(-2), month(-1)];
-    // voided: m0's invoice voided; free: m0 at ৳0, no student active.
+    // voided: m0's invoice voided; free: m0 at ৳0 by its setting (CORE at ৳0 then; a month at ৳0
+    // for want of students has no catch-up to carry: its own count is 0, MF1).
     const voided = await subscriber({ students: 2 });
     const free = await subscriber({ students: 2 });
     const seen = await rolledBack(owner, async (tx) => {
-      const plan = async (tenantId: string, cycle: 'MONTHLY' | 'YEARLY') => {
+      const plan = async (tenantId: string, cycle: 'MONTHLY' | 'YEARLY', core?: number) => {
         await asAdminIn(tx);
-        await planIn(tx, tenantId, { billingStartsOn: m0, attendance: 0, fees: 5000, cycle });
+        await planIn(tx, tenantId, { billingStartsOn: m0, core, attendance: 0, fees: 5000, cycle });
       };
       for (const t of [voided, free]) {
-        await plan(t.id, 'MONTHLY');
+        await plan(t.id, 'MONTHLY', t === free ? 0 : undefined);
         await movedIn(tx, t.id, `${m0.slice(0, 8)}01 05:00:00+06`);
       }
-      await studentsIn(tx, free.id, false);
       await systemRunIn(tx, m0);
-      await studentsIn(tx, free.id, true);
       await voidIn(tx, voided.id, m0);
       for (const t of [voided, free]) {
         await feesIn(tx, t.id, true, dayOf(m0, 10));
@@ -2260,13 +2262,13 @@ describe('platform billing', () => {
     expect(seen.over.skipped['exists']).toBeGreaterThanOrEqual(2);
     expect(seen.afterOver).toEqual([
       { ledger: [[m0, null, null, m0, 'VOID']], invoices: [] },
-      { ledger: [[m0, 'NO_STUDENTS', null, null, null]], invoices: [] },
+      { ledger: [[m0, 'SETTING_FREE', null, null, null]], invoices: [] },
     ]);
     // The year from m1 (CORE for 2, twelve months): no row of its own; free's m0 caught up on
-    // it (FEES, 11 days, not discounted); voided's m0 gets none.
+    // it (FEES, 11 days, at m0's own count, not discounted); voided's m0 gets none.
     expect(seen.voided.ledger).toEqual([[m0, null, null, m0, 'VOID']]);
     expect(seen.voided.invoices).toEqual([[m1, 24_000, ['MODULE']]]);
-    expect(seen.free.ledger).toEqual([[m0, 'NO_STUDENTS', m1, null, null]]);
+    expect(seen.free.ledger).toEqual([[m0, 'SETTING_FREE', m1, null, null]]);
     expect(seen.free.invoices).toEqual([[m1, 24_000 + feesByDays(m0, 11), ['MODULE', 'CATCH_UP']]]);
   });
 
