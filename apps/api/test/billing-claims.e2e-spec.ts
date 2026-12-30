@@ -372,6 +372,15 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
         })
         .expect(409);
       expect(form.body).toMatchObject({ code: 'BKASH_REFERENCE_USED' });
+      // A self-serve institute's bKash payment needs a TrxID as its reference (the security
+      // review of b32a06a1): words around one, a placeholder or none are refused.
+      for (const reference of [`TRX ${first.trxId} PAID`, 'N/A', undefined]) {
+        const shape = await p()
+          .post(`/platform/invoices/${u.invoiceId}/payments`)
+          .send({ amountPaisa: 100, method: 'BKASH', reference, paidOn: inv.issuedOn })
+          .expect(422);
+        expect(shape.body, String(reference)).toMatchObject({ code: 'BKASH_REFERENCE_SHAPE' });
+      }
     });
 
     it('more than is left to pay is refused on approval; two approvals at once make one payment', async () => {

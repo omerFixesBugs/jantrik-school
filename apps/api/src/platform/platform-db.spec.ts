@@ -46,6 +46,8 @@ describe('platformDbError (every platform route)', () => {
     for (const [marker, status, code] of [
       ['PLATFORM_CLAIM_DECIDED', 409, 'CLAIM_DECIDED'],
       ['PLATFORM_BKASH_REFERENCE_USED', 409, 'BKASH_REFERENCE_USED'],
+      // The security review of b32a06a1 (b): a self-serve institute's bKash payment needs a TrxID.
+      ['PLATFORM_BKASH_REFERENCE_SHAPE', 422, 'BKASH_REFERENCE_SHAPE'],
       ['PLATFORM_BAD_BKASH_NUMBER', 422, 'BAD_BKASH_NUMBER'],
     ] as const) {
       expect(answer(caught(platformDbError, dbError('P0001', marker)))).toEqual([

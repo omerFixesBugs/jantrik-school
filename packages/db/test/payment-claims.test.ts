@@ -903,7 +903,7 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
   // The review of #218, round 1 (M1): the rule binds self-serve institutes only, compares the
   // reference's letters and digits (any case, spaces or punctuation), only when they look like a
   // TrxID, and lets one Send Money cover two invoices of the same institute (SS-5b.9).
-  it('a bKash reference of a self-serve institute: refused on the same invoice and in another institute, by either path, whatever its case, spaces or punctuation; split over two of its own invoices; a placeholder never checked; cash not checked', async () => {
+  it('a bKash reference of a self-serve institute: refused on the same invoice and in another institute, by either path, whatever its case, spaces or punctuation; split over two of its own invoices by the form; anything but a TrxID refused; cash not checked', async () => {
     const t = await school();
     const other = await school();
     const seen = await rolledBack(async (tx) => {
@@ -956,21 +956,34 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       out['formAfterClaimOther'] = await attempt(tx, () =>
         payIn(tx, otherInvoice, 1000, { reference: fresh }),
       );
-      // Not a TrxID's shape (8 to 12 letters and digits once the rest is dropped): never checked.
+      // The security review of b32a06a1 (b): a self-serve institute's bKash payment needs a TrxID
+      // (8 to 12 letters and digits once the rest is dropped), or a TrxID with a few words around
+      // it would skip the check. Placeholders and no reference are refused too.
+      const late = trx();
       for (const [name, reference] of [
         ['dash', '-'],
         ['na', 'N/A'],
         ['short', 'AB-12345'],
         ['long', 'ABCDEF-1234567'],
+        ['wordy', `TRX ${late} PAID`],
+        ['blank', '  '],
       ] as const) {
-        await payIn(tx, invoiceId, 100, { reference });
         out[name] = await attempt(tx, () => payIn(tx, invoiceId, 100, { reference }));
       }
+      out['noReference'] = await attempt(tx, () => payIn(tx, invoiceId, 100));
+      // A TrxID with spaces and dashes is one: accepted once, then refused on the same invoice.
+      out['dashedFresh'] = await attempt(tx, () =>
+        payIn(tx, invoiceId, 100, {
+          reference: `${late.slice(0, 3)}-${late.slice(3, 7)} ${late.slice(7)}`,
+        }),
+      );
+      out['wordyAfter'] = await attempt(tx, () =>
+        payIn(tx, invoiceId, 100, { reference: late.toLowerCase() }),
+      );
       // Not bKash: no such rule (a bank's reference may repeat).
       out['cash'] = await attempt(tx, () =>
         payIn(tx, invoiceId, 1000, { method: 'CASH', reference: used }),
       );
-      out['noReference'] = await attempt(tx, () => payIn(tx, invoiceId, 1000));
       out['used'] = used;
       return out;
     });
@@ -985,24 +998,19 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       'claimOther',
       'formAfterClaimSame',
       'formAfterClaimOther',
+      'wordyAfter',
     ]) {
       expect(seen[name], name).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
     }
-    for (const name of [
-      'split',
-      'formAfterClaimSplit',
-      'dash',
-      'na',
-      'short',
-      'long',
-      'cash',
-      'noReference',
-    ]) {
+    for (const name of ['dash', 'na', 'short', 'long', 'wordy', 'blank', 'noReference']) {
+      expect(seen[name], name).toMatch(/PLATFORM_BKASH_REFERENCE_SHAPE/);
+    }
+    for (const name of ['split', 'formAfterClaimSplit', 'dashedFresh', 'cash']) {
       expect(seen[name], name).toBeNull();
     }
   });
 
-  it('a platform-made institute keeps the payment form as before #218: one bKash reference on two invoices or twice on one, placeholders, stored as typed; a self-serve institute may not reuse it', async () => {
+  it('a platform-made institute keeps the payment form as before #218: one bKash reference on two invoices or twice on one, words around it, placeholders or none, stored as typed; a self-serve institute may not reuse it', async () => {
     const made = await school();
     const t = await school();
     const seen = await rolledBack(async (tx) => {
@@ -1018,6 +1026,12 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       );
       await payIn(tx, first, 100, { reference: '-' });
       out['dash'] = await attempt(tx, () => payIn(tx, second, 100, { reference: '-' }));
+      // What a self-serve institute may not use: words around a TrxID, a placeholder, none.
+      out['wordy'] = await attempt(tx, () =>
+        payIn(tx, second, 100, { reference: `TRX ${ref} PAID` }),
+      );
+      out['na'] = await attempt(tx, () => payIn(tx, second, 100, { reference: 'N/A' }));
+      out['none'] = await attempt(tx, () => payIn(tx, second, 100));
       // One transaction: one created_at, so sorted.
       out['stored'] = (await paymentsOf(tx, made.id, first)).map((p) => p.reference).sort();
       // A self-serve institute's payment with the same reference: another institute holds it.
@@ -1026,12 +1040,37 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       out['ref'] = ref;
       return out;
     });
-    expect(seen['twoInvoices']).toBeNull();
-    expect(seen['sameInvoice']).toBeNull();
-    expect(seen['dash']).toBeNull();
+    for (const name of ['twoInvoices', 'sameInvoice', 'dash', 'wordy', 'na', 'none']) {
+      expect(seen[name], name).toBeNull();
+    }
     const ref = seen['ref'] as string;
     expect(seen['stored']).toEqual(['-', ref, ref.toLowerCase()].sort());
     expect(seen['selfServe']).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
+  });
+
+  // The security review of b32a06a1 (a): the claim's guard cannot see payments, so an owner may
+  // claim on invoice 2 a TrxID the form recorded on invoice 1. The approval refuses a TrxID any
+  // bKash payment holds, whatever its institute or invoice: only the form splits one Send Money.
+  it('an approval refuses a TrxID any bKash payment holds, even on another invoice of the same institute; nothing is written', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const first = await openInvoiceIn(tx, t);
+      const second = await invoiceIn(tx, t.id, { start: monthAgo(today, 1) });
+      const x = trx();
+      await payIn(tx, first, 1000, { reference: x });
+      const claim = await claimIn(tx, t, { invoiceId: second, trxId: x, amount: 1000 });
+      return {
+        approve: await attempt(tx, () => approveIn(tx, claim, 1000)),
+        claim: await claimOf(tx, claim),
+        payments: await paymentsOf(tx, t.id, second),
+        invoice: await invoiceOf(tx, t.id, second),
+      };
+    });
+    expect(seen.approve).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
+    expect(seen.claim).toMatchObject({ status: 'PENDING', payment_id: null });
+    expect(seen.payments).toEqual([]);
+    expect(seen.invoice).toEqual({ status: 'ISSUED', paid_paisa: 0 });
   });
 
   it('two approvals of one claim at once: one payment, the other refused', async () => {

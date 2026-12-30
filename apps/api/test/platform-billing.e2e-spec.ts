@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { withTenant } from '@jantrik/db';
 import {
   PRICED_MODULES,
@@ -181,17 +180,16 @@ describe('platform: billing', () => {
     expect((await pay({ amountPaisa: 100, paidOn: future }).expect(422)).body).toMatchObject({
       code: 'BAD_DATE',
     });
-    // A bKash reference is recorded once, in any run (self-serve step 5b, SS-5b.9), and kept
-    // upper-cased.
-    const reference = `trx-${randomUUID().slice(0, 8)}`;
-    const part = (await pay({ amountPaisa: 2000, reference }).expect(200))
+    // A platform-made institute's form is as before self-serve step 5b (SS-5b.9 binds self-serve
+    // institutes only): any reference, stored as typed.
+    const part = (await pay({ amountPaisa: 2000, reference: 'TRX-9' }).expect(200))
       .body as PlatformInvoiceDetail;
     expect(part).toMatchObject({ status: 'ISSUED', paidPaisa: 2000 });
     expect(part.payments).toEqual([
       expect.objectContaining({
         amountPaisa: 2000,
         method: 'BKASH',
-        reference: reference.toUpperCase(),
+        reference: 'TRX-9',
         recordedBy: 'Test Platform Admin',
       }),
     ]);
