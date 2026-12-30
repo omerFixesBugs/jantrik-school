@@ -1651,6 +1651,33 @@ describe('schema safety net', () => {
     expect(rows.map((r) => r.fn)).toEqual(TRIGGER_DEFINERS);
   });
 
+  // Which functions write a table, by the body's text: INSERT INTO, UPDATE (ONLY), DELETE FROM
+  // (ONLY), MERGE INTO (ONLY), the schema and the name quoted or not (the review of #218, round 2,
+  // N2).
+  const tableWritersIn = async (client: PrismaClient, table: string) =>
+    (
+      await client.$queryRaw<{ fn: string }[]>`
+        SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND p.prosrc ~* ('(insert\\s+into|update(\\s+only)?|delete\\s+from(\\s+only)?'
+                           || '|merge\\s+into(\\s+only)?)\\s+("?public"?\\.)?"?' || ${table} || '\\M')
+        ORDER BY 1`
+    ).map((r) => r.fn);
+  // Which functions set an exit's cancel (cancelled_at, cancelled_by), alone or in a SET (…) = (…)
+  // tuple, the column quoted or not; and which may set no admin: cancelled_by = NULL, or a tuple,
+  // whose NULL its text does not tell, so a tuple counts as one.
+  const cancellersIn = (client: PrismaClient) =>
+    client.$queryRaw<{ fn: string; nameless: boolean }[]>`
+      SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn,
+             p.prosrc ~* ('"?cancelled_by"?\\s*=\\s*NULL'
+                          || '|set\\s*\\([^)]*"?cancelled_by"?[^)]*\\)\\s*=') AS nameless
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+        AND p.prosrc ~* ('"?cancelled_(by|at)"?\\s*='
+                         || '|set\\s*\\([^)]*"?cancelled_(by|at)"?[^)]*\\)\\s*=')
+      ORDER BY 1`;
+
   // Self-serve step 5b (SS-5b.2 to SS-5b.11): an owner's bKash claim is inserted by the app login
   // alone (its own columns only; a restrictive policy: PENDING, by the person in the context),
   // checked first by its trigger (an invoker, under the app's row-level security, pinned, run by
@@ -1830,21 +1857,11 @@ describe('schema safety net', () => {
       runners: [],
     });
     // Who writes a claim's decision, a payment, the exits' cancel: by the body's text.
-    const writersOf = async (table: string) =>
-      (
-        await app.$queryRaw<{ fn: string }[]>`
-          SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn
-          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-          WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-            AND p.prosrc ~* ('(insert\\s+into|update|delete\\s+from)\\s+(public\\.)?"?' || ${table}
-                             || '\\M')
-          ORDER BY 1`
-      ).map((r) => r.fn);
-    expect(await writersOf('platform_payment_claims')).toEqual([
+    expect(await tableWritersIn(app, 'platform_payment_claims')).toEqual([
       'function platform_approve_payment_claim(uuid,integer,text)',
       'function platform_reject_payment_claim(uuid,text,text)',
     ]);
-    expect(await writersOf('platform_payments')).toEqual([
+    expect(await tableWritersIn(app, 'platform_payments')).toEqual([
       'function billing_record_payment(uuid,integer,text,text,date,text,uuid)',
     ]);
     expect(
@@ -1863,7 +1880,7 @@ describe('schema safety net', () => {
     ]);
     // The review of #218, round 1 (S3): who writes the exits, who cancels one, and who may cancel
     // one naming no admin (the CHECK above allows it for a system exit; only the lift does it).
-    expect(await writersOf('tenant_exits')).toEqual([
+    expect(await tableWritersIn(app, 'tenant_exits')).toEqual([
       'function auth_archive_due_exit(date)',
       'function billing_lift(uuid)',
       'function generate_invoices(date,date,text,uuid,platform_actor,text,boolean,uuid)',
@@ -1871,14 +1888,7 @@ describe('schema safety net', () => {
       'function platform_record_exit(uuid,text,text,date,date,date,date,text)',
       'function platform_system_lapse()',
     ]);
-    const cancellers = await app.$queryRaw<{ fn: string; nameless: boolean }[]>`
-      SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn,
-             p.prosrc ~* 'cancelled_by\\s*=\\s*NULL' AS nameless
-      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-        AND p.prosrc ~* '(cancelled_by|cancelled_at)\\s*='
-      ORDER BY 1`;
-    expect(cancellers).toEqual([
+    expect(await cancellersIn(app)).toEqual([
       { fn: 'function billing_lift(uuid)', nameless: true },
       { fn: 'function platform_cancel_exit(uuid,text,text)', nameless: false },
     ]);
@@ -1943,6 +1953,64 @@ describe('schema safety net', () => {
         'platform_system_lift()',
       ].map((fn) => ({ fn, owner: 'jantrik_platform', runners: ['jantrik_platform_app'] })),
     );
+  });
+
+  it('the writers and cancellers pins find UPDATE ONLY, DELETE FROM ONLY, MERGE INTO, quoted names and a SET tuple', async () => {
+    const owner = ownerClient();
+    class Rollback extends Error {}
+    let found: { writers: string[]; cancellers: { fn: string; nameless: boolean }[] } | undefined;
+    const fn = (name: string, body: string) =>
+      `CREATE FUNCTION ${name}(p uuid) RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+         SET search_path = pg_catalog, public, pg_temp AS $$ BEGIN ${body}; END $$`;
+    try {
+      await owner.$transaction(async (tx) => {
+        for (const sql of [
+          fn(
+            'p218r2_a_only',
+            `UPDATE ONLY "public"."tenant_exits"
+               SET (cancelled_at, cancelled_by, cancel_reason) = (now(), NULL, 'x x x')
+             WHERE id = p`,
+          ),
+          fn('p218r2_b_delete', 'DELETE FROM ONLY public."tenant_exits" WHERE id = p'),
+          fn(
+            'p218r2_c_merge',
+            `MERGE INTO "tenant_exits" e USING (SELECT p AS id) s ON e.id = s.id
+             WHEN MATCHED THEN DELETE`,
+          ),
+          fn('p218r2_d_quoted', `UPDATE "tenant_exits" SET "cancelled_by" = NULL WHERE id = p`),
+        ]) {
+          await tx.$executeRawUnsafe(sql);
+        }
+        const client = tx as unknown as PrismaClient;
+        found = {
+          writers: await tableWritersIn(client, 'tenant_exits'),
+          cancellers: await cancellersIn(client),
+        };
+        throw new Rollback();
+      });
+    } catch (error) {
+      if (!(error instanceof Rollback)) throw error;
+    } finally {
+      await owner.$disconnect();
+    }
+    expect(found!.writers).toEqual([
+      'function auth_archive_due_exit(date)',
+      'function billing_lift(uuid)',
+      'function generate_invoices(date,date,text,uuid,platform_actor,text,boolean,uuid)',
+      'function p218r2_a_only(uuid)',
+      'function p218r2_b_delete(uuid)',
+      'function p218r2_c_merge(uuid)',
+      'function p218r2_d_quoted(uuid)',
+      'function platform_cancel_exit(uuid,text,text)',
+      'function platform_record_exit(uuid,text,text,date,date,date,date,text)',
+      'function platform_system_lapse()',
+    ]);
+    expect(found!.cancellers).toEqual([
+      { fn: 'function billing_lift(uuid)', nameless: true },
+      { fn: 'function p218r2_a_only(uuid)', nameless: true },
+      { fn: 'function p218r2_d_quoted(uuid)', nameless: true },
+      { fn: 'function platform_cancel_exit(uuid,text,text)', nameless: false },
+    ]);
   });
 
   // The review of #215, round 2 (S4): a catch-up prices only what the history recorded, so every
