@@ -8,6 +8,7 @@ import {
   type BillingView,
   type IsoDate,
   type MeContext,
+  type PlatformInvoiceDetail,
   type PlatformPackage,
 } from '@jantrik/shared';
 import { PlatformTrialsService } from '../src/platform/platform-trials.js';
@@ -36,6 +37,12 @@ import { ownerClient, platform, platformAdminCookie } from './support/platform.j
 // (0, or another file's): the offer is on sale through this file's own package, which is taken off
 // sale at the end. Another file changing the list meanwhile moves the offer's version: a choice
 // is tried again then (the routes' own refusal of a stale version is tested apart).
+
+/** The 1st of the month `k` months after `first`'s (before it when `k` is negative). */
+const addMonthsTo = (first: string, k: number): IsoDate => {
+  const [y, m] = first.split('-').map(Number) as [number, number];
+  return new Date(Date.UTC(y, m - 1 + k, 1)).toISOString().slice(0, 10) as IsoDate;
+};
 
 /** The package's one band: a month, whole paisa (the test's own price; none is in code). */
 const BAND_PAISA = 50_000;
@@ -527,5 +534,113 @@ describe('self-serve step 5a: /billing', () => {
                              interval '1 day') AS d`,
     );
     expect((await view(owner)).activeStudents).toBe(20);
+  });
+
+  // Self-serve step 5a-3 (SS-5a3.1, SS-5a3.3): a yearly plan's ended month whose own average was
+  // above the year's count is topped up, on an invoice of its own when no other goes out; the
+  // line and that invoice reach the platform's invoice API and the owner's GET /billing. The year
+  // from last month's 1st at 5 students (10% off, the test's own price), last month's days at 20;
+  // the run is the first invoices' for this institute alone (as an owner's choice runs it), twice:
+  // the year, then its top-up (another file's run may have issued either first: the same). Left
+  // platform-made with no plan and its invoices void.
+  it('a yearly plan’s month above its count: its top-up line and invoice reach the platform’s invoice and GET /billing (5a-3)', async () => {
+    const t = await createTenant(h, { status: 'ACTIVE', bare: true });
+    const owner = await login((await addMember(h, t.id, { roles: ['OWNER'] })).phone);
+    await awayFromMidnight();
+    const today = await dbToday();
+    const y0 = addMonthsTo(`${today.slice(0, 8)}01`, -1);
+    const end = restOfMonth(y0).end;
+    await asOwnerRole(
+      t.id,
+      (tx) => tx.$executeRaw`
+        INSERT INTO students (id, tenant_id, student_code, name_en)
+        SELECT gen_random_uuid(), ${t.id}::uuid, 'S-' || n, 'Student ' || n
+        FROM generate_series(1, 5) AS n`,
+    );
+    await asOwnerRole(
+      t.id,
+      (tx) => tx.$executeRaw`
+        INSERT INTO tenant_student_days (id, tenant_id, day, kind, active_students)
+        SELECT gen_random_uuid(), ${t.id}::uuid, d::date, 'SAMPLE',
+               CASE WHEN d::date < ${y0}::date THEN 5 ELSE 20 END
+        FROM generate_series(${addMonthsTo(y0, -1)}::date, ${end}::date, interval '1 day') AS d`,
+    );
+    await markSelfServe(t.id);
+    await p()
+      .put(`/platform/institutes/${t.id}/plan`)
+      .send({
+        planName: 'Standard',
+        pricing: 'PER_STUDENT',
+        modulePrices: { ...zeroModulePrices(), CORE: 1000 },
+        minimumPaisa: 0,
+        cycle: 'YEARLY',
+        yearlyDiscountPercent: 10,
+        dueDays: 10,
+        trialEndsOn: null,
+        billingStartsOn: y0,
+      })
+      .expect(200);
+    const run = () =>
+      asOwnerRole(t.id, async (tx) => {
+        await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+        await tx.$executeRaw`SELECT set_config('app.platform_session', '', true)`;
+        await tx.$queryRaw`
+          SELECT generate_invoices(NULL, NULL, NULL, NULL, 'SYSTEM', 'FIRST_INVOICE', true,
+                                   ${t.id}::uuid)::text`;
+      });
+    try {
+      await run();
+      await run();
+      const page = await view(owner);
+      // The year (no top-up on it), then its top-up invoice: 15 students more at ৳9 a month.
+      const [topUp, year] = page.invoices;
+      expect(year).toMatchObject({ periodStart: y0, totalPaisa: 5 * 1000 * 12 - 6000, topUps: [] });
+      expect(topUp).toMatchObject({
+        periodStart: y0,
+        periodEnd: end,
+        totalPaisa: 13_500,
+        topUps: [{ month: y0, students: 20, yearStudents: 5, amountPaisa: 13_500 }],
+      });
+      const detail = (await p().get(`/platform/invoices/${topUp!.id}`).expect(200))
+        .body as PlatformInvoiceDetail;
+      expect(detail).toMatchObject({ topUp: true, cycle: 'MONTHLY', totalPaisa: 13_500 });
+      expect(detail.lines).toEqual([
+        {
+          kind: 'YEAR_TOP_UP',
+          module: null,
+          package: null,
+          catchUp: {
+            from: y0,
+            to: end,
+            pricing: 'PER_STUDENT',
+            packageNameBn: null,
+            packageNameEn: null,
+          },
+          activeStudents: 20,
+          yearStudents: 5,
+          unitPaisa: 13_500,
+          months: 1,
+          amountPaisa: 13_500,
+        },
+      ]);
+      const yearly = (await p().get(`/platform/invoices/${year!.id}`).expect(200))
+        .body as PlatformInvoiceDetail;
+      expect(yearly).toMatchObject({ topUp: false, cycle: 'YEARLY' });
+      expect(yearly.lines.map((l) => [l.kind, l.yearStudents])).toEqual([
+        ['MODULE', null],
+        ['DISCOUNT', null],
+      ]);
+    } finally {
+      // Inert for every other file: its invoices void, no plan, platform-made.
+      const page = await view(owner);
+      for (const i of page.invoices.filter((x) => x.status === 'ISSUED')) {
+        await p().post(`/platform/invoices/${i.id}/void`).send({ reason: 'test over' }).expect(200);
+      }
+      await asOwnerRole(t.id, async (tx) => {
+        await tx.$executeRaw`UPDATE tenant_subscriptions SET plan_name = NULL
+          WHERE tenant_id = ${t.id}::uuid`;
+        await tx.$executeRaw`UPDATE tenants SET origin = 'PLATFORM' WHERE id = ${t.id}::uuid`;
+      });
+    }
   });
 });
