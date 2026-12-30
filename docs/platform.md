@@ -542,7 +542,8 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   shows the amount; the detail and the billing page show it. No automatic suspension.
 - **The owner's notice:** `GET /me/billing-notice` (institute API, OWNER only) reads the
   institute's own invoices under RLS; the dashboard shows "Jantrik's invoice of ৳… was due on …"
-  until it is paid.
+  until it is paid. Since self-serve step 5c the due day is the one the owner's grace counts from
+  (a back-dated invoice's, the day it was written + its days to pay; above, "The unpaid grace").
 - **Tables** (tenant tables; the institute may read its own; only the platform functions write;
   no DELETE): `platform_invoices`, `platform_invoice_lines`, `platform_payments`.
 
@@ -961,7 +962,11 @@ invoice SMS.
   in part) it no longer waits. The due day is the invoice's effective one
   (`billing_invoice_grace`, the review of #220, round 1, S2): its due date, unless it was written
   after its issue date (the button allows one up to 400 days back): then the day written + its
-  days to pay, so its grace and its SMS count from when it reached the owner. Access ends the day after the run (read-only from the 00:05 sweep
+  days to pay, so its grace and its SMS count from when it reached the owner. The owner sees that
+  due day everywhere (`/billing`, the billing notice, the SMS); the platform's invoice list and
+  invoice show the printed due date and, beside it, "Owner's due date" when the two differ
+  (`platform_invoice_grace_due`; the review of #220, round 2, N-b; default, owner to confirm).
+  Access ends the day after the run (read-only from the 00:05 sweep
   of the next day), export 60 days after it, delete after the same day; never deleted by itself.
   The job lists it for the sweep at once, and the next run moves it if the sweep did not
   ([exit.md](exit.md) → Read-only). None while any exit is open (a lapsed trial's first invoice
@@ -975,14 +980,19 @@ invoice SMS.
   void never lifted): the void locks only the invoice, so it does not lift in its own
   transaction. An admin who wants it lifted at once cancels the exit by hand on the exit card
   (the cancel dialog says that the next run lapses it again while an invoice is open past its
-  grace).
+  grace). Not built (N-e): the void taking the institute's lock first, as the payment does, to
+  lift at once; it is a merged function.
 - **Billing while read-only** (SS-5c.7): the monthly run, the daily sweep and the admin's button
   skip an institute with an open `UNPAID` exit (`unpaid` in the button's result: "Read-only for an
   unpaid invoice"). The lift moves the billing start to the lift's day when that day is in a later
   month than the last period billed, so the sweep bills the rest of that month by days; the months
   between were read-only and are never billed (a monthly plan's; a yearly plan's months were paid
   in its year, and their top-ups are decided after the lift: SS-5c.7, default, owner to
-  confirm).
+  confirm). **Not moved while a voided month waits to be billed again** (a month of a `VOID`
+  invoice, not a top-up invoice, on or after the billing start, with no live invoice or ৳0 month
+  over it; the review of #220, round 2, M-A; default, owner to confirm): the lift then keeps the
+  start, as a cancel by hand does, and the admin's button bills the voided month and any month
+  since, the months spent read-only included (the owner's call).
 - **The owner, read-only** (SS-5c.8): reads `/billing` and pays: `POST /billing/claims` is allowed
   under `UNPAID` (`@AllowedWhenBillingLocked`), `PUT /billing/subscription` is not (the owner pays
   first and changes the plan after the lift; the database refuses it anyway), and every other

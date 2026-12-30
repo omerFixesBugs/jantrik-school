@@ -3732,9 +3732,17 @@ changed function keeps its signature (`CREATE OR REPLACE`).
     `created_at` in the institute's time zone); `due_on` the later of its due date and the day
     written + its days to pay (due date − issue date); `lapse_on` that due day + 15, or + 18 while
     a `PENDING` claim on it made before that day (the claim's day) waits; `delayed` whether such a
-    claim moved it. An invoice written on its issue date keeps its own dates. Called by
-    `billing_unpaid_lapse_day`, `billing_unpaid_lapse` and `billing_invoice_reminders` only
-    (pinned).
+    claim moved it. An invoice written on its issue date keeps its own dates. One row always (not
+    a set): for an invoice the caller cannot read, or none, a row of NULLs; every caller joins it
+    to an invoice it read (round 2, N-d). Called by `billing_unpaid_lapse_day`,
+    `billing_unpaid_lapse`, `billing_invoice_reminders` and `platform_invoice_grace_due` only
+    (pinned); the app login reads it for `/billing` and `/me/billing-notice`, which give the owner
+    its `due_on` (round 2, N-b).
+  - **`platform_invoice_grace_due(invoices)`** (round 2, N-b; stable, a definer owned by
+    `jantrik_platform`, search_path pinned, EXECUTE for `jantrik_platform_app` only; an admin's
+    session needed, as every platform read): of the invoices given, those whose grace's `due_on`
+    is not their printed due date, with that day, for the platform's invoice list and invoice
+    ("Owner's due date").
   - **`billing_unpaid_lapse_day(invoice)`** (the same kind of function; EXECUTE for
     `jantrik_platform` only): its `lapse_on`. Called by `billing_unpaid_lapse`, `billing_lift`
     and `platform_system_lift` only (pinned).
@@ -3769,7 +3777,10 @@ changed function keeps its signature (`CREATE OR REPLACE`).
     invoices were paid.", `INVOICE_PAID`; "The unpaid invoice was voided.", `INVOICE_VOIDED`); the
     status back as for `TRIAL_LAPSED`. The billing
     start moves to the lift's day when that day is in a later month than the last period billed
-    (a live invoice that is not a top-up invoice, a ৳0 ledger month, a ৳0 yearly month). The
+    (a live invoice that is not a top-up invoice, a ৳0 ledger month, a ৳0 yearly month), unless a
+    month of a `VOID` invoice (not a top-up invoice), on or after the billing start, has no live
+    invoice (not a top-up invoice), ৳0 ledger month or ৳0 yearly month over it: then it is kept, so
+    the admin's button bills that month again (round 2, M-A; default, owner to confirm). The
     `TRIAL_LAPSED` path is unchanged. **`platform_system_lift()`** (made again by its owner) finds
     `UNPAID` exits too (no `ISSUED` invoice past its lapse day: a void lifts here, at the next
     run).

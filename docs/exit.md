@@ -448,7 +448,10 @@ before its waiting period ends either.
   unpaid invoices were paid.", cause `INVOICE_PAID`); a void at the next 09:00 run's safety net
   ("The unpaid invoice was voided.", cause `INVOICE_VOIDED`; default, owner to confirm: before, a
   void never lifted). A part payment does not lift it (its invoice stays open); an admin who wants
-  it lifted at once after a void still cancels it by hand, as below.
+  it lifted at once after a void still cancels it by hand, as below. A void's lift, like a cancel
+  by hand, keeps the billing start while a voided month has no live invoice over it, so the
+  admin's button bills that month again (the review of #220, round 2, M-A; default, owner to
+  confirm); once every overdue invoice is paid, the lift moves it to its own day (SS-5c.7).
 - **The platform's view** (`GET /platform/institutes/:id/exits`, `platform_institute_exits`): the
   last 10 exits with their kind, dates, state, who and why (`requestedBy` null: the system).
 - **Kinds** (`tenant_exits.kind`, self-serve step 4a, SS-4a.3): `ADMIN`, an admin's exit as

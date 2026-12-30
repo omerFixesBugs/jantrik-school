@@ -11,8 +11,8 @@
 --     later of its due date and the day written + its days to pay), its lapse day (that due day +
 --     15, or + 18 with a PENDING claim on it made before that day: the claim's own day) and whether
 --     a claim moved it. An invoker, read-only (STABLE), pinned; EXECUTE for jantrik_platform (the
---     helpers below) and jantrik_app (the owner's /billing, under its row-level security: its own
---     institute's invoices and claims only).
+--     helpers below, and platform_invoice_grace_due) and jantrik_app (the owner's /billing and
+--     billing notice, under its row-level security: its own institute's invoices and claims only).
 --   * billing_unpaid_lapse_day(invoice) (SS-5c.1): new. Its lapse day, as billing_invoice_grace
 --     counts it, for the lapse and the lift. The same kind of function; EXECUTE for
 --     jantrik_platform only.
