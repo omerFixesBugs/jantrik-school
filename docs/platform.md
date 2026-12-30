@@ -973,7 +973,8 @@ invoice SMS.
   days to pay, so its grace and its SMS count from when it reached the owner. The owner sees that
   due day everywhere (`/billing`, the billing notice, the SMS); the platform's invoice list and
   invoice show the printed due date and, beside it, "Owner's due date" when the two differ
-  (`platform_invoice_grace_due`; the review of #220, round 2, N-b; the owner, 31 Dec 2026). A
+  (`platform_invoice_grace_due`; the review of #220, round 2, N-b; default, owner to confirm: the
+  owner's decision of 31 Dec 2026 covers the grace and the SMS, not the platform's display). A
   platform-made institute's invoices keep their printed days everywhere.
   Access ends the day after the run (read-only from the 00:05 sweep
   of the next day), export 60 days after it, delete after the same day; never deleted by itself.
@@ -1000,7 +1001,8 @@ invoice SMS.
   `billing_year_top_ups`): a month read-only on every one of its days (an exit of any kind whose
   access ended by that day and that was not cancelled, or was cancelled on a later day; the lift's
   own day is not read-only) is checked and marked with no line, so no later invoice adds it; a
-  month read-only on only some days is topped up as before. A suspension is not read-only here.
+  month read-only on only some days is topped up as before. A suspension is not read-only here
+  (default, owner to confirm): a yearly institute suspended for a whole month, with 15 students against the year's 10, is topped up for that month when it is billed again, though it had no access. The alternative, not built: treat a wholly suspended month like a wholly read-only one; that needs a record of past suspensions by day, and only the current status is stored.
   **Not moved while a voided month waits to be billed again** (a month of a `VOID`
   invoice, not a top-up invoice, on or after the billing start, with no live invoice or ৳0 month
   over it; the review of #220, round 2, M-A; the owner, 31 Dec 2026): the lift then keeps the

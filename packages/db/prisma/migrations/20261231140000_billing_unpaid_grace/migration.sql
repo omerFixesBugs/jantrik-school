@@ -818,8 +818,11 @@ RESET ROLE;
 -- before that day (access_ends_on) and was not cancelled, or was cancelled on a later day (its
 -- cancelled_at's day in the institute's time zone). The day of a lift (or of an admin's cancel)
 -- is not read-only: the owner had the institute back that day. Day by day, so two exits back to
--- back count. A suspension is not read-only, and is not counted (the owner said "read-only"). Such
--- a month is returned as any other with its line at ৳0 (`unit` and `amount` 0), so its callers
+-- back count. A suspension is not read-only, and is not counted (the owner said "read-only";
+-- default, owner to confirm): a yearly institute suspended for a whole month, 15 students against
+-- the year's 10, is topped up for that month when it is billed again, though it had no access. The
+-- alternative, not built: treat a wholly suspended month like a wholly read-only one, which needs
+-- a record of past suspensions by day (only the current status is stored). Such a month is returned as any other with its line at ৳0 (`unit` and `amount` 0), so its callers
 -- decide it all the same (marked, none due) and no later invoice tops it up; a month read-only on
 -- some of its days only is topped up as before. The answer for a month cannot change once it is
 -- asked: a top-up is decided only for a month that has ended, a cancel always carries the present

@@ -2406,8 +2406,9 @@ decisions of 31 Dec 2026 marked so):
   invoice's due day on `/billing` and the dashboard's billing notice (`/me/billing-notice`: past
   due after that day, the oldest such day). The platform's invoice list and invoice show the
   printed due date, and beside it "Owner's due date" when the two differ
-  (`platform_invoice_grace_due`, read-only, an admin's session needed). Its "Overdue" badge and
-  filter stay on the printed date. A platform-made institute's invoices keep their printed days
+  (`platform_invoice_grace_due`, read-only, an admin's session needed; default, owner to confirm:
+  the owner's decision of 31 Dec 2026 covers the grace and the SMS, not the platform's display;
+  the review of #220, round 3). Its "Overdue" badge and filter stay on the printed date. A platform-made institute's invoices keep their printed days
   everywhere (5c is for self-serve institutes only, SS-15: the admin back-dates its invoices on
   purpose, and 3a's notice counts from the printed date).
 - **SS-5c.2 A waiting claim** (the owner's "adds 3 days"; the rest default). A `PENDING` bKash
@@ -2490,10 +2491,13 @@ decisions of 31 Dec 2026 marked so):
   read, refuses with `BILLING_CHANGED` when the institute's open `TRIAL_LAPSED` exit was written
   later than the choice's transaction began (`created_at > now()`, at the millisecond both columns
   keep, so an exit written in the choice's own transaction is not later). Nothing is saved; the
-  API answers 409 ("The plan or the prices changed: reload the page"), `/billing` shows "Your plan
-  or the prices changed meanwhile. Check the page and try again.", re-reads the page, and the
-  owner, now `lapsed`, chooses again: that choice counts and issues the first invoice
-  (`billing-subscribe.test.ts`, on two connections). Only this one check and its comment are new
+  API answers 409 ("The plan or the prices changed: reload the page"), `/billing` shows "Your
+  billing changed meanwhile. The page now shows it; choose again." (bn too; general, since in this
+  case neither the plan nor the prices changed: the review of #220, round 3), re-reads the page,
+  and the owner, now `lapsed`, chooses again: that choice counts and issues the first invoice
+  (`billing-subscribe.test.ts`, on two connections). The other order, the lapse's transaction
+  first: the choice begun while it is open waits on the institute's lock, is not refused (its
+  start is after the exit's), and counts (a test, the review of #220, round 3). Only this one check and its comment are new
   in the function: its owner, grants, `search_path` and READ COMMITTED guard are kept.
 - **SS-5c.7 Billing while `UNPAID`** (by SS-5b.12's rule, the owner's "billed by days from the day
   it unlocks"). The month's run, the daily sweep and the admin's button skip an institute with an
@@ -2517,10 +2521,12 @@ decisions of 31 Dec 2026 marked so):
   two exits back to back cover the month together. The month is still checked and marked, so no
   later invoice adds it. A month read-only on only some of its days is topped up as before, at
   the frozen count. A suspension is not read-only here (a `SUSPENDED` institute is blocked
-  outright, not read-only, and is an admin's to handle). The answer for an ended month cannot
+  outright, not read-only, and is an admin's to handle; default, owner to confirm, the review of
+  #220, round 3): a yearly institute suspended for a whole month, with 15 students against the year's 10, is topped up for that month when it is billed again, though it had no access. The alternative, not built: treat a wholly suspended month like a wholly read-only one; that needs a record of past suspensions by day, and only the current status is stored. The answer for an ended month cannot
   change: its exits' days are in the past. It is decided in `billing_year_top_ups`, the one place
   both the run and the top-up invoice read (`unpaid-grace.test.ts`: an `UNPAID` month lifted on
-  the 1st of the next, an admin's exit, two back to back: none; lifted on its last day, or
+  the 1st of the next, also at 00:30 there (still the month's last day in UTC: the institute's
+  day counts, the review of #220, round 3, S1), an admin's exit, two back to back: none; lifted on its last day, or
   read-only from its 2nd: topped up).
 - **SS-5c.8 The read-only exemption.** `@AllowedWhenTrialLapsed()` becomes
   `@AllowedWhenBillingLocked(kinds)`: claiming (`POST /billing/claims`) under `TRIAL_LAPSED` or
@@ -2593,8 +2599,9 @@ period billed" to any voided month on or after the billing start with nothing li
 the older of two invoices voided is billable too; S-A, the `TRIAL_LAPSED` note corrected (the
 first choice does nothing, nothing is stranded; fixed after the owner's decision of 31 Dec 2026); N-a, a claim on a
 back-dated invoice waits by its effective due day (a test); N-b, the owner's due day on
-`/billing` and the billing notice, and the platform shows both days (SS-5c.1; confirmed by the
-owner, 31 Dec 2026); N-c, due today is not past due (a test); N-d, a comment; N-e, the void's other way
+`/billing` and the billing notice, and the platform shows both days (SS-5c.1; the owner's due day
+confirmed by the owner, 31 Dec 2026, with S2; the platform's display a default, owner to
+confirm); N-c, due today is not past due (a test); N-d, a comment; N-e, the void's other way
 (SS-5c.6, docs only).
 
 **Changed by the owner's decisions of 31 Dec 2026** (the migration edited in place, not merged):

@@ -3744,7 +3744,8 @@ changed function keeps its signature (`CREATE OR REPLACE`).
     (pinned); the app login reads it for `/billing` and `/me/billing-notice`, which give a
     self-serve institute's owner its `due_on` (round 2, N-b; a platform-made one's, the printed
     date).
-  - **`platform_invoice_grace_due(invoices)`** (round 2, N-b; stable, a definer owned by
+  - **`platform_invoice_grace_due(invoices)`** (round 2, N-b, a default for the owner to confirm;
+    stable, a definer owned by
     `jantrik_platform`, search_path pinned, EXECUTE for `jantrik_platform_app` only; an admin's
     session needed, as every platform read): of the invoices given, a self-serve institute's whose
     grace's `due_on` is not their printed due date, with that day, for the platform's invoice
@@ -3809,8 +3810,9 @@ changed function keeps its signature (`CREATE OR REPLACE`).
     again and that choice counts. Nothing else in it changed.
 - Tests: `unpaid-grace.test.ts` (with committed races on two connections: two lapses at once; a
   payment and the lapse at once, both orders; a yearly month spent wholly read-only),
-  `billing-subscribe.test.ts` (a choice begun before the trial lapse committed, on two
-  connections), `schema-safety.test.ts` (the helpers' owner, settings, runners and callers, the
+  `billing-subscribe.test.ts` (a choice and the trial lapse on two connections, both orders: begun
+  before the lapse committed, refused; begun while the lapse's transaction was open, waits on the
+  lock and counts), `schema-safety.test.ts` (the helpers' owner, settings, runners and callers, the
   claims table's writer, privileges, RLS and unique), `exit-classification.test.ts`.
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
