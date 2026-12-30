@@ -1018,7 +1018,8 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       );
       await payIn(tx, first, 100, { reference: '-' });
       out['dash'] = await attempt(tx, () => payIn(tx, second, 100, { reference: '-' }));
-      out['stored'] = (await paymentsOf(tx, made.id, first)).map((p) => p.reference);
+      // One transaction: one created_at, so sorted.
+      out['stored'] = (await paymentsOf(tx, made.id, first)).map((p) => p.reference).sort();
       // A self-serve institute's payment with the same reference: another institute holds it.
       const invoiceId = await openInvoiceIn(tx, t);
       out['selfServe'] = await attempt(tx, () => payIn(tx, invoiceId, 1000, { reference: ref }));
@@ -1029,7 +1030,7 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     expect(seen['sameInvoice']).toBeNull();
     expect(seen['dash']).toBeNull();
     const ref = seen['ref'] as string;
-    expect(seen['stored']).toEqual([ref, ref.toLowerCase(), '-']);
+    expect(seen['stored']).toEqual(['-', ref, ref.toLowerCase()].sort());
     expect(seen['selfServe']).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
   });
 

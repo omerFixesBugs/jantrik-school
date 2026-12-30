@@ -18,9 +18,11 @@
 --     platform_payments gains a unique (tenant_id, id) for the claim's composite foreign key.
 --   * billing_record_payment(invoice, amount, method, reference, paid on, ip, admin): the payment
 --     form's SQL (20261023010000's platform_record_payment), now shared with the approval, and
---     (SS-5b.9) a bKash reference stored trimmed and upper-cased, refused when any bKash payment
---     holds it already (under an advisory lock on the reference), and (SS-5b.11) the lift when
---     the invoice becomes PAID. It now locks the institute first, then the invoice (as the
+--     (SS-5b.9) for a self-serve institute only, a bKash reference whose letters and digits look
+--     like a TrxID refused when a bKash payment of another institute, or of the same invoice,
+--     holds them already (under an advisory lock on them; one Send Money may cover two of its
+--     own invoices; a platform-made institute keeps the form as before), and (SS-5b.11) the lift
+--     when the invoice becomes PAID. It now locks the institute first, then the invoice (as the
 --     billing does). An invoker, pinned, EXECUTE for jantrik_platform only; its callers pinned in
 --     schema-safety.test.ts. platform_record_payment (made again by its owner: same signature,
 --     grants and refusals) calls it with the session's admin.
@@ -28,7 +30,8 @@
 --     (SS-5b.7, SS-5b.8, SS-5b.10): session definers of jantrik_platform, audited both sides.
 --   * billing_lift(institute) (SS-5b.11, SS-5b.12): a self-serve institute with an open
 --     TRIAL_LAPSED exit, chosen after the lapse, and a paid invoice issued after it: the exit
---     cancelled by SYSTEM (no admin), the institute ACTIVE, the billing start moved to the lift's
+--     cancelled by SYSTEM (no admin), the institute's access back (the status it had before the
+--     exit, ACTIVE for a TRIAL; an admin's suspension stays), the billing start moved to the lift's
 --     day when that is in a later month than the paid invoice's period; audited SYSTEM with the
 --     cause INVOICE_PAID both sides; idempotent. An invoker, pinned, EXECUTE for jantrik_platform
 --     only; run by billing_record_payment and platform_system_lift() (a SYSTEM definer, no
@@ -216,7 +219,11 @@ GRANT UPDATE (status, reject_reason, decided_by, decided_at, payment_id)
 --   * CLAIM_NOT_FOUND: no such invoice of the institute (the foreign key would refuse it too);
 --   * CLAIM_INVOICE_CLOSED: the invoice is not open (PAID or VOID);
 --   * CLAIM_BAD_AMOUNT: below ৳0.01 or above what is due on it now (SS-5b.2, default).
--- Then the policies and the CHECKs.
+-- Then the policies and the CHECKs. The invoice is read, not locked (the review of #218, round 1,
+-- N5): a claim may be written PENDING on an invoice a payment made PAID meanwhile; the platform's
+-- list shows the invoice paid and offers only Reject. A TrxID already recorded by the payment
+-- form is not looked for here (N6): the app login reads its own institute's payments only, and
+-- no right is added for it; the approval refuses it (PLATFORM_BKASH_REFERENCE_USED).
 CREATE FUNCTION payment_claim_guard() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
@@ -402,12 +409,17 @@ ALTER FUNCTION platform_system_lift() OWNER TO jantrik_platform;
 -- KEY UPDATE first (as the billing and the lift take it), then the invoice FOR UPDATE. The same
 -- refusals: PLATFORM_NOT_FOUND, PLATFORM_INVOICE_CLOSED (not ISSUED), PLATFORM_BAD_AMOUNT (below
 -- 1 paisa or above what is left), PLATFORM_BAD_DATE (after the institute's today or more than
--- 366 days before the issue). A bKash reference (SS-5b.9) is stored trimmed and upper-cased and
--- refused (PLATFORM_BKASH_REFERENCE_USED) when any bKash payment, of any institute, holds it
--- already, checked under a transaction advisory lock on the reference, so two payments with it
--- at once are one and a refusal: a definer check, not a unique index, since older payments may
--- hold a reference twice (default, owner to confirm). Audited PAYMENT_RECORD both sides, as
--- before. Once the invoice is PAID, the lift (billing_lift) in the same transaction. Returns the
+-- 366 days before the issue). The reference is stored as typed, trimmed (as before). A bKash
+-- reference of a self-serve institute (SS-5b.9; the review of #218, round 1, M1; default, owner
+-- to confirm): its key is its letters and digits, upper-cased (`ABC 1234-567` and `abc1234567`
+-- are one); a key of 8 to 12 of them (a TrxID's shape; `-`, `N/A` and the like are never
+-- checked) is refused (PLATFORM_BKASH_REFERENCE_USED) when a bKash payment with the same key is
+-- on another institute's invoice or on this invoice; another invoice of the same institute may
+-- hold it (one Send Money over two invoices). Checked under a transaction advisory lock on the
+-- key, taken last, so two payments with it at once are one and a refusal: a function's check,
+-- not a unique index, since older payments may hold a reference twice. A platform-made
+-- institute's payment is not checked (every rule of this step is for self-serve institutes
+-- only). Audited PAYMENT_RECORD both sides, as before. Once the invoice is PAID, the lift (billing_lift) in the same transaction. Returns the
 -- payment's id. READ COMMITTED only.
 CREATE FUNCTION billing_record_payment(p_invoice_id uuid, p_amount_paisa int, p_method text,
                                        p_reference text, p_paid_on date, p_ip text, p_admin uuid)
@@ -417,7 +429,9 @@ DECLARE
   v_tenant uuid;
   v_inv public.platform_invoices%ROWTYPE;
   v_tz text;
+  v_origin public.tenant_origin;
   v_reference text := nullif(btrim(p_reference), '');
+  v_key text;
   v_payment uuid := gen_random_uuid();
   v_paid int;
 BEGIN
@@ -436,16 +450,19 @@ BEGIN
      OR p_amount_paisa > v_inv.total_paisa - v_inv.paid_paisa THEN
     RAISE EXCEPTION 'PLATFORM_BAD_AMOUNT';
   END IF;
-  SELECT timezone INTO v_tz FROM public.tenants WHERE id = v_inv.tenant_id;
+  SELECT timezone, origin INTO v_tz, v_origin FROM public.tenants WHERE id = v_inv.tenant_id;
   IF p_paid_on IS NULL OR p_paid_on > (now() AT TIME ZONE v_tz)::date
      OR p_paid_on < v_inv.issued_on - 366 THEN
     RAISE EXCEPTION 'PLATFORM_BAD_DATE';
   END IF;
-  IF p_method = 'BKASH' AND v_reference IS NOT NULL THEN
-    v_reference := upper(v_reference);
-    PERFORM pg_advisory_xact_lock(hashtextextended('platform_payments.bkash:' || v_reference, 0));
+  v_key := upper(regexp_replace(coalesce(v_reference, ''), '[^A-Za-z0-9]', '', 'g'));
+  IF p_method = 'BKASH' AND v_origin = 'SELF_SERVE' AND v_key ~ '^[A-Z0-9]{8,12}$' THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('platform_payments.bkash:' || v_key, 0));
     IF EXISTS (SELECT 1 FROM public.platform_payments p
-               WHERE p.method = 'BKASH' AND upper(btrim(p.reference)) = v_reference) THEN
+               WHERE p.method = 'BKASH'
+                 AND upper(regexp_replace(coalesce(p.reference, ''), '[^A-Za-z0-9]', '', 'g'))
+                     = v_key
+                 AND (p.tenant_id <> v_inv.tenant_id OR p.invoice_id = v_inv.id)) THEN
       RAISE EXCEPTION 'PLATFORM_BKASH_REFERENCE_USED';
     END IF;
   END IF;
@@ -594,7 +611,8 @@ ALTER FUNCTION platform_approve_payment_claim(uuid, int, text) OWNER TO jantrik_
 
 -- Reject a claim with a reason of 3 to 500 characters (PLATFORM_REASON_REQUIRED), which the owner
 -- sees. The claim locked, then read: PLATFORM_NOT_FOUND, PLATFORM_CLAIM_DECIDED. The row stays,
--- REJECTED; its TrxID is free again. Audited PAYMENT_CLAIM_REJECT both sides.
+-- REJECTED; its TrxID is free again. Audited PAYMENT_CLAIM_REJECT both sides. READ COMMITTED only
+-- (lock, then read; the review of #218, round 1, N10).
 CREATE FUNCTION platform_reject_payment_claim(p_claim_id uuid, p_reason text, p_ip text)
 RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -603,6 +621,9 @@ DECLARE
   v_claim public.platform_payment_claims%ROWTYPE;
   v_reason text := btrim(p_reason);
 BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: claims are decided under READ COMMITTED only';
+  END IF;
   IF v_reason IS NULL OR char_length(v_reason) < 3 OR char_length(v_reason) > 500 THEN
     RAISE EXCEPTION 'PLATFORM_REASON_REQUIRED';
   END IF;
