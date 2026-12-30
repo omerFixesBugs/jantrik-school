@@ -1073,6 +1073,50 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     ]);
   }, 60_000);
 
+  // SS-5a2.5 (default, owner to confirm): a day before the institute's first row counts the
+  // period's own count (the ledger's baseline), in a catch-up line's average as in the month's
+  // true-up (the review of #217, round 1, N3: the line's average counted only its days with a row).
+  // The deploy month: rows only from the 15th.
+  it('a catch-up line’s days before the first row count the period’s baseline: the deploy month, rows from the 15th only', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const m0 = addMonths(monthStart(today), -2);
+      const m1 = addMonths(m0, 1);
+      await studentsIn(tx, t, 100);
+      await listIn(tx, { CORE: 1000 });
+      await billedFromIn(tx, t, m0, { CORE: 1000, FEES: 5000 });
+      await runFor(tx, m0); // 100 (no row yet: the students active now)
+      await chooseAt(tx, t, at(plus(m0, 4)), ['FEES']); // FEES from the 5th
+      // The job's first rows on the 15th: 200 to the month's end.
+      await daysIn(
+        tx,
+        t,
+        range(plus(m0, 14), monthEnd(m0), () => 200),
+      );
+      await runFor(tx, m1);
+      return {
+        m0,
+        m1,
+        catchUps: await catchUpsIn(tx, t),
+        trueUps: await trueUpsIn(tx, t),
+      };
+    });
+    const { m0, m1 } = seen;
+    const n = daysOf(m0);
+    // The 5th to the 14th: no row, the baseline 100 (10 days); the 15th on: 200.
+    const line = Math.ceil((100 * 10 + 200 * (n - 14)) / (n - 4));
+    expect(line).toBeLessThan(200);
+    expect(seen.catchUps).toEqual([
+      [m1, plus(m0, 4), monthEnd(m0), line, line * 5000, byDaysOf(line * 5000, n - 4, n)],
+    ]);
+    // The month's true-up counts its first 14 days at the baseline the same way.
+    const month = Math.ceil((100 * 14 + 200 * (n - 14)) / n);
+    expect(seen.trueUps).toEqual([
+      [m1, m0, monthEnd(m0), month, (month - 100) * 1000, (month - 100) * 1000],
+    ]);
+  }, 60_000);
+
   // The second security scan of 30 Dec 2026 (default, owner to confirm): an in-advance invoice's
   // count is fixed when it is issued, so students who came after were never billed for that month.
   // Each ended month the ledger holds is trued up once, with its catch-up, on the next invoice
