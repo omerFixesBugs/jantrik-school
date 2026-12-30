@@ -510,15 +510,18 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
     discount (the owner, 29 Dec 2026), and the month's run bills its years from the next 1st.
     Voiding a lapsed trial's first invoice lets its owner choose again, and that choice issues
     it anew; the daily sweep alone never re-issues a voided one.
-- **Payments** (`POST /platform/invoices/:id/payments`): cash, bKash or bank, with an optional
-  reference and the date paid (not in the future). Never more than is left; the invoice is PAID
-  once payments reach its total. Recorded by the signed-in admin, append-only. Since self-serve
-  step 5b the SQL is `billing_record_payment`, shared with an approved bKash claim. For a
-  self-serve institute only, a bKash payment's reference must be its TrxID alone (8 to 12
-  letters and digits, trimmed, any case, stored upper-cased; else 422 `BKASH_REFERENCE_SHAPE`,
-  "Enter the bKash TrxID alone: 8 to 12 letters and digits"), and is refused when another institute's bKash payment, or one on the same invoice, holds it
-  (409 `BKASH_REFERENCE_USED`); another invoice of the same institute may (one Send Money over
-  two invoices). A platform-made institute's form is as before (any reference or none). An invoice that becomes PAID lifts a lapsed trial (below,
+- **Payments** (`POST /platform/invoices/:id/payments`): cash, bKash or bank, with a reference
+  (optional, but for a self-serve institute's bKash payment: below) and the date paid (not in the
+  future). Never more than is left; the invoice is PAID once payments reach its total. Recorded by
+  the signed-in admin, append-only. Since self-serve step 5b the SQL is `billing_record_payment`,
+  shared with an approved bKash claim. For a self-serve institute only, a bKash payment's reference
+  must be its TrxID alone (8 to 12 letters and digits, trimmed, any case, stored upper-cased; else
+  422 `BKASH_REFERENCE_SHAPE`, "Enter the bKash TrxID alone: 8 to 12 letters and digits"), and is
+  refused when another institute's bKash payment, or one on the same invoice, holds it (409
+  `BKASH_REFERENCE_USED`); another invoice of the same institute may (one Send Money over two
+  invoices). A stored reference holds a TrxID by its letters and digits (an older one may hold
+  spaces or dashes) or as a whole word in it (`TrxID: ABC1234567`). A platform-made institute's form
+  is as before (any reference or none). An invoice that becomes PAID lifts a lapsed trial (below,
   "Paying by bKash").
 - **Void** (`POST /platform/invoices/:id/void`, a reason required): only an unpaid invoice with
   no payments. The period can then be invoiced again by the admin's button. The system run

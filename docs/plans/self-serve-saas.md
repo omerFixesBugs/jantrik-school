@@ -2000,8 +2000,8 @@ this step's.)
   due and paid so far), the amount claimed, the TrxID, the sender's number, when and who claimed;
   a decided one its decision, admin, time and reason. A filter by status (waiting by default).
 - **SS-5b.8 Approving.** The admins who record payments today: any active platform admin with
-  a session (the platform has no finer permissions, and none is added). The admin confirms the amount
-  (prefilled with the claim's, editable). `platform_approve_payment_claim(claim, amount, ip)`, one
+  a session (the platform has no finer permissions, and none is added). The admin confirms the
+  amount (prefilled with the claim's, editable). `platform_approve_payment_claim(claim, amount, ip)`, one
   transaction: it locks the institute, the invoice and the claim, in that order, then reads them
   (lock, then read); it refuses a claim that is not `PENDING` (409 `CLAIM_DECIDED`) and an invoice
   that is not open (409 `INVOICE_CLOSED`), and the payment form's own refusals (an amount below
@@ -2023,10 +2023,10 @@ this step's.)
     and digits (the claim's own CHECK), with nothing around or inside it, or the payment is
     refused (422 `BKASH_REFERENCE_SHAPE`, "Enter the bKash TrxID alone: 8 to 12 letters and
     digits"). It is checked before anything is dropped: stripping first let `Tx ABC1234567` pass
-    as `TXABC1234567` and miss an earlier `ABC1234567`. Words around a TrxID (`TRX ABC1234567
-PAID`, `ID: ABC1234567`), a space or dash inside (`ABC 1234567`), a placeholder (`-`, `N/A`)
-    or none are refused: every bKash transfer has a TrxID. It is stored so (`abc1234567` is
-    stored `ABC1234567`), so the stored reference is its own key.
+    as `TXABC1234567` and miss an earlier `ABC1234567`. Words around a TrxID
+    (`TRX ABC1234567 PAID`, `ID: ABC1234567`), a space or dash inside (`ABC 1234567`), a
+    placeholder (`-`, `N/A`) or none are refused: every bKash transfer has a TrxID. It is stored
+    so (`abc1234567` is stored `ABC1234567`), so the stored reference is its own key.
   - **By the payment form** it is refused (409 `BKASH_REFERENCE_USED`) when a bKash payment with
     the same key is on another institute's invoice or on the same invoice. Another invoice of the
     same institute may hold it: one Send Money may cover two of its invoices.
@@ -2034,16 +2034,22 @@ PAID`, `ID: ABC1234567`), a space or dash inside (`ABC 1234567`), a placeholder 
     institute or invoice, the claim's own institute's other invoices included: the claim's guard
     cannot see payments, so without this a TrxID the form recorded on invoice 1 and claimed on
     invoice 2 would be recorded twice. Only the form splits a Send Money.
-  - **Older payments** (recorded before this step) are compared by their reference's letters and
-    digits, upper-cased, since they may hold spaces or dashes.
+  - **What a stored reference holds:** the key, when its letters and digits, upper-cased, are the
+    key (a payment recorded before this step may hold spaces or dashes: `abc-123 4567`), or when
+    the key is a whole word in it, joined to no other letter or digit (`TrxID: ABC1234567`,
+    `Trx abc1234567`, typed on a platform-made institute or before this step; default, owner to
+    confirm, the review of #218, round 2, N1); `ABC12345677` does not hold `ABC1234567`. The form
+    and the approval read a stored reference alike.
   - **The lock:** a transaction advisory lock on the key, taken last (after the institute, the
     invoice and the claim), so two payments with one key at once are one and a refusal; not a
     unique index, because payments recorded before this step may already hold a reference twice
     and an index would fail the deploy. The claims' own `trx_once` still holds a TrxID once over
     all waiting and approved claims.
-  - **What is left:** a prefix typed with no separator (`TXABC1234567`, 12 characters) still has
-    the TrxID's shape and passes as another key; the approve dialog asks the admin to match the
-    TrxID on Jantrik's bKash statement (SS-5b.8), and the form is used by platform admins only.
+  - **What is left:** a prefix typed with no separator (`TXABC1234567`, 12 characters) has the
+    TrxID's shape: typed now, it passes as another key; stored earlier, it does not hold
+    `ABC1234567` (neither its letters and digits nor a whole word are the key). The approve dialog
+    asks the admin to match the TrxID on Jantrik's bKash statement (SS-5b.8), and the form is used
+    by platform admins only.
   - **Platform-made institutes** keep the form exactly as before this step (every rule of 5b is
     for self-serve institutes only, the owner, 29 Dec 2026): any reference or none, repeated
     freely. A self-serve payment is refused when a platform-made institute's bKash payment holds
@@ -2055,17 +2061,18 @@ PAID`, `ID: ABC1234567`), a space or dash inside (`ABC 1234567`), a placeholder 
   COMMITTED only, as the approval, the payment and the lift (the review of #218, round 1, N10).
 - **SS-5b.11 The lift.** When an invoice becomes `PAID`, by either path, in the same transaction
   (`billing_lift`, called by `billing_record_payment`): a self-serve institute with an open
-  `TRIAL_LAPSED` exit, whose owner chose after the lapse, and with a paid invoice issued after
-  the lapse, gets its exit cancelled and its access back: from read-only, the status it had before
-  the exit, but ACTIVE for a `TRIAL` (never back to `TRIAL`, which would lapse again: default,
-  owner to confirm); a `TRIAL` the API had not moved yet, ACTIVE; any other status kept, so an
-  admin's suspension stays (the review of #218, round 1, N10, corrected the wording). As SYSTEM (no admin; the exit's `cancelled_by` stays empty and its reason is
-  "The first invoice was paid."), audited `INSTITUTE_EXIT_CANCELLED` with the cause
-  `INVOICE_PAID` on both sides. Idempotent: a second call finds no open exit. The exit CHECK now
-  lets a system cancel name no admin, for a system exit only (an admin's exit is still cancelled
-  by an admin). **`platform_system_lift()`** runs the same lift for every institute it fits, with
-  no session, after the daily trial job's lapse: a safety net for a payment recorded while the
-  previous release ran (the deploy). Step 5c extends `billing_lift` with the `UNPAID` exit.
+  `TRIAL_LAPSED` exit, whose owner chose after the lapse, and with a paid invoice issued after the
+  lapse, gets its exit cancelled and its access back: from read-only, the status it had before the
+  exit, but ACTIVE for a `TRIAL` (never back to `TRIAL`, which would lapse again: default, owner to
+  confirm); a `TRIAL` the API had not moved yet, ACTIVE; any other status kept, so an admin's
+  suspension stays (the review of #218, round 1, N10, corrected the wording). As SYSTEM (no admin;
+  the exit's `cancelled_by` stays empty and its reason is "The first invoice was paid."), audited
+  `INSTITUTE_EXIT_CANCELLED` with the cause `INVOICE_PAID` on both sides. Idempotent: a second call
+  finds no open exit. The exit CHECK now lets a system cancel name no admin, for a system exit only
+  (an admin's exit is still cancelled by an admin). **`platform_system_lift()`** runs the same lift
+  for every institute it fits, with no session, after the daily trial job's lapse: a safety net for
+  a payment recorded while the previous release ran (the deploy). Step 5c extends `billing_lift`
+  with the `UNPAID` exit.
 - **SS-5b.12 A lapse paid after the 1st** ("Open for 5b", SF3, first item; default, owner to
   confirm). The lift moves `billing_starts_on` to its own day when that day falls in a later month
   than the paid first invoice's period, so the daily sweep bills the rest of that month by days.
@@ -2091,35 +2098,36 @@ PAID`, `ID: ABC1234567`), a space or dash inside (`ABC 1234567`), a placeholder 
   admin sets prices: until then each one needs the admin's way out. The owner decides whether a ৳0
   choice should lift instead.
 - **SS-5b.15 The owner's page** (`/billing`, bn and en, Bangla digits in bn). Under each open
-  invoice: Jantrik's bKash number, the reference to write (the invoice's reference: `J` and the
-  last 8 characters of its id, upper-cased, as the platform's list shows it; the last, since a
-  uuid v7's first 8 are its time: the review of #218, round 1, N7; default, owner to confirm), the amount due, the steps ("Send Money ৳… to …, with the reference …, then enter the
-  TrxID below"), and the form (TrxID, the sender's number, the amount sent, prefilled with what is
-  due). The invoice's claims: waiting ("We check bKash payments by hand, usually within one working
-  day"), approved, rejected with the admin's reason. Errors in plain words: a TrxID already
-  claimed, a claim already waiting, not open yet, the daily limit. Mobile first (390 px), light
-  theme, the form loaded on demand (`next/dynamic`), within the size budget.
+  invoice: Jantrik's bKash number, the reference to write (the invoice's reference: `J` and the last
+  8 characters of its id, upper-cased, as the platform's list shows it; the last, since a uuid v7's
+  first 8 are its time: the review of #218, round 1, N7; default, owner to confirm), the amount due,
+  the steps ("Send Money ৳… to …, with the reference …, then enter the TrxID below"), and the form
+  (TrxID, the sender's number, the amount sent, prefilled with what is due). The invoice's claims:
+  waiting ("We check bKash payments by hand, usually within one working day"), approved, rejected
+  with the admin's reason. Errors in plain words: a TrxID already claimed, a claim already waiting,
+  not open yet, the daily limit. Mobile first (390 px), light theme, the form loaded on demand
+  (`next/dynamic`), within the size budget.
 
-**Tests:** `payment-claims.test.ts` (the setting: its CHECK, its audit, the app's read; the
-claim's CHECKs, both partial uniques across two institutes, the trigger's refusals, row-level
-security both ways and another institute's invoice, no update or delete by the app login; the
-approve definer: paid in full, in part, refused on a void, a paid invoice, a decided claim, a bad
-amount, two at once (one payment; in full and in part), a reference used by either path, the
-form's split over one institute's invoices, the approval refusing any holder, a self-serve
-reference that is not a TrxID, a platform-made institute's form as before, two institutes'
-payments with one reference at once; every decision under READ COMMITTED only; reject's reason;
-the lift:
-self-serve only, `TRIAL_LAPSED` only, idempotent, inside the payment's transaction, SYSTEM's
-audit, the system run; the billing start moved (31 Jan → 5 Feb, the same month, two months on);
-the deletion held and not moved back by a void; a ৳0 choice and the admin's way out),
-`schema-safety.test.ts` (the table, grants and policies, the CHECKs that carry rules by their
-definitions, the definers, their owners and pinned search_path, the helpers' only callers, who
-writes and cancels an exit and who cancels one naming no admin, `jantrik_platform`'s exact rights
-on `tenant_exits`, the exit's class), the API's `billing-claims.e2e-spec.ts` (the owner's claim: happy, a
-read-only institute, platform-made refused, no bKash number, a duplicate, a waiting claim, the
-daily limit, another institute's invoice; the platform's list, approve and reject, an institute
-person and no session refused; the lift end to end), and the web's unit tests (the claim form's
-checks, the claim states, the platform list's actions).
+**Tests:** `payment-claims.test.ts` (the setting: its CHECK, its audit, the app's read; the claim's
+CHECKs, both partial uniques across two institutes, the trigger's refusals, row-level security both
+ways and another institute's invoice, no update or delete by the app login; the approve definer:
+paid in full, in part, refused on a void, a paid invoice, a decided claim, a bad amount, two at once
+(one payment; in full and in part), a reference used by either path, the form's split over one
+institute's invoices, the approval refusing any holder, a self-serve reference that is not a TrxID,
+a stored reference holding a TrxID by its letters and digits (on either path) or as a whole word (on
+either path), a platform-made institute's form as before, two institutes' payments with one
+reference at once; every decision under READ COMMITTED only; reject's reason; the lift: self-serve
+only, `TRIAL_LAPSED` only, idempotent, inside the payment's transaction, SYSTEM's audit, the system
+run; the billing start moved (31 Jan → 5 Feb, the same month, two months on); the deletion held and
+not moved back by a void; a ৳0 choice and the admin's way out), `schema-safety.test.ts` (the table,
+grants and policies, the CHECKs that carry rules by their definitions, the definers, their owners
+and pinned search_path, the helpers' only callers, who writes and cancels an exit and who cancels
+one naming no admin, in any spelling (a probe), `jantrik_platform`'s exact rights on `tenant_exits`,
+the exit's class), the API's `billing-claims.e2e-spec.ts` (the owner's claim: happy, a read-only
+institute, platform-made refused, no bKash number, a duplicate, a waiting claim, the daily limit,
+another institute's invoice; the platform's list, approve and reject, an institute person and no
+session refused; the lift end to end), and the web's unit tests (the claim form's checks, the claim
+states, the platform list's actions).
 
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 
@@ -2222,48 +2230,48 @@ SS-5a2.4, SS-5a2.9 and SS-5a2.10 (30 Dec 2026, 5a-2) wait, with 5a-2's other def
 as built: the student count, a daily average (5a-2)"); so do 5b's (31 Dec 2026, "Part 4 as built:
 paying by bKash, checked by hand (5b)"), the main ones below.
 
-| #         | Decision                        | Settled                                                                                                                                                                                                                                                                    | By            |
-| --------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| SS-1      | Demo server                     | Its own 4 GB server, running the released version                                                                                                                                                                                                                          | default       |
-| SS-2      | Demo access                     | Open, with no password: nightly reset and the demo locks                                                                                                                                                                                                                   | default       |
-| SS-3      | Guardians on the demo           | The demo inbox, for the seeded phones only                                                                                                                                                                                                                                 | default       |
-| SS-4      | The platform area on the demo   | Off (the team uses staging for it)                                                                                                                                                                                                                                         | default       |
-| SS-5      | Sign-up at launch               | `OPEN` with caps (3 per address a day, 30 a day in total, the rest to approval)                                                                                                                                                                                            | default       |
-| SS-6      | Trials per phone                | One, ever (a platform admin can grant another)                                                                                                                                                                                                                             | default       |
-| SS-7      | Trial length                    | 15 days (a setting from 7 to 60)                                                                                                                                                                                                                                           | owner, 28 Dec |
-| SS-8      | SMS during the trial            | 30 a day (the existing ceiling)                                                                                                                                                                                                                                            | default       |
-| SS-9      | Read-only after a lapse         | Automatic, by the system actor (`TRIAL_LAPSED`, `UNPAID` exits); never deleted automatically; paying lifts it at once                                                                                                                                                      | owner         |
-| SS-10     | The export window after a lapse | 30 days after a trial, 60 for a paying customer; deletion stays manual (X-F)                                                                                                                                                                                               | default       |
-| SS-11     | The pricing model               | Both: per-student-per-module rates with a monthly minimum, and packages (bundles of modules) priced by student-count band; real prices set later                                                                                                                           | owner         |
-| SS-12     | Where prices are stored         | Rows (list prices copied to the institute when it subscribes)                                                                                                                                                                                                              | owner         |
-| SS-13     | The first invoice               | The rest of the month the trial ends in, by days, then the 1st of each month                                                                                                                                                                                               | owner, 28 Dec |
-| SS-14     | Changing modules                | Add now, charged by days on the next invoice (SS-5a.14); remove now, with no refund or credit, and a notice on `/billing`                                                                                                                                                  | owner, 29 Dec |
-| SS-15     | Institutes the platform created | Keep today's rules (decision 6; no automatic read-only)                                                                                                                                                                                                                    | default       |
-| SS-16     | Grace after the due date        | 15 days with reminders, then read-only (a bKash claim waiting adds 3 days)                                                                                                                                                                                                 | owner         |
-| SS-17     | Modules at sign-up              | Picked by the person signing up. CORE always on; the type ticks a starting set, a platform setting (default: Attendance, Fees, Exams, Notices and Documents for every type, plus Hifz, Donations and Boarding for a Qawmi madrasa; Admission and Online payments unticked) | owner, 28 Dec |
-| SS-18     | Modules during the trial        | Only the picked ones are on; the owner switches any module on or off on `/plan`, free, until the trial ends                                                                                                                                                                | owner, 28 Dec |
-| SS-19     | Billing cycle for self-serve    | Monthly only; yearly stays for plans a platform admin sets                                                                                                                                                                                                                 | owner, 28 Dec |
-| SS-20     | Where sign-up starts            | A "Start free trial" button on Jantrik's website opens `/start` on the app host; the link can carry the type (`/start?type=…`)                                                                                                                                             | owner, 28 Dec |
-| SS-5a.14  | Charging by days                | Each setting billed for the days it was in effect; a dearer setting between invoices adds a line by days on the next invoice; no "dearest setting for the whole month"                                                                                                     | owner, 29 Dec |
-| SS-5a.14  | The removal notice              | "No refund for this month. Switching it back on within this month costs nothing extra." For a module added after this month's invoice: "You pay by days only for the days it is on". None in a trial                                                                       | owner, 29 Dec |
-| SS-5a.3   | A lapsed trial's billing        | Billed only for its owner's own choice after the lapse (SF5), as built                                                                                                                                                                                                     | owner, 29 Dec |
-| SS-5a.7   | Voids and the first invoice     | A void holds the daily sweep; an owner's new choice issues it again (SF4), as built                                                                                                                                                                                        | owner, 29 Dec |
-| SS-5a.7   | A yearly plan after the 1st     | The part month by days at the monthly rate, no yearly discount; the year from the next 1st                                                                                                                                                                                 | owner, 29 Dec |
-| SS-5a.14  | A ৳0 month                      | Final: neither the monthly run, the button nor the daily sweep bills it again                                                                                                                                                                                              | owner, 30 Dec |
-| SS-5a.14  | A year and the ledger           | A yearly invoice never covers a month already on monthly billing                                                                                                                                                                                                           | owner, 30 Dec |
-| SS-5a.14  | An admin's change               | No "costs nothing extra" promise after an admin change that month                                                                                                                                                                                                          | owner, 30 Dec |
-| SS-5a.14  | The package notice              | Reuses the module wording                                                                                                                                                                                                                                                  | owner, 30 Dec |
-| SS-5a.14  | Where the promise shows         | Only where it is true (not for a module that was in the paid package after a move to a dearer package without it); otherwise only "No refund for this month."                                                                                                              | owner, 30 Dec |
-| SS-5a.14  | The student count               | PER_STUDENT billed on the average daily active student count over the billed period, rounded up, from a daily system job's records; catch-up lines too (built in 5a-2)                                                                                                     | owner, 30 Dec |
-| SS-5a2.4  | The count's window              | An in-advance invoice bills the larger of the average over the month before its period starts and the students active now (security scan, 30 Dec)                                                                                                                          | open          |
-| SS-5a2.9  | The count true-up               | An ended month whose own average rose above its billed count adds the difference at its paid setting to the next invoice; never a credit (security scan, 30 Dec)                                                                                                           | open          |
-| SS-5a2.10 | Recording the count             | Triggers on students add a row at each change that raises the day (the larger count, before or after), insert-only; one daily sample at 23:00; the institute sees no sample times (security scan, 30 Dec)                                                                  | open          |
-| SS-5b.1   | Jantrik's bKash number          | A platform setting, NULL until an admin sets it; while NULL, no claim (owner, 29 Dec: in the settings)                                                                                                                                                                     | owner, 29 Dec |
-| SS-5b.8   | Checking a bKash claim          | By hand, by a platform admin: approve (a payment by the form's SQL) or reject with a reason                                                                                                                                                                                | owner, 29 Dec |
-| SS-5b.2   | The TrxID and the amount        | 8 to 12 letters and digits; at most what is due when claimed                                                                                                                                                                                                               | open          |
-| SS-5b.5   | Claims a day                    | 10 per institute in 24 hours; the 11th is refused                                                                                                                                                                                                                          | open          |
-| SS-5b.9   | A bKash reference once          | Self-serve only: the TrxID alone (8 to 12 capitals and digits, stored upper-cased) required; refused in another institute or on the same invoice by the form, anywhere by an approval; under a lock, not a unique index; platform-made as before (checking them is open)   | open          |
-| SS-5b.11  | The lift                        | Paying a lapsed trial's first invoice cancels the exit (SYSTEM) and restores its status (ACTIVE for a TRIAL), at once                                                                                                                                                      | open          |
-| SS-5b.12  | A lapse paid after the 1st      | The lift moves the billing start to its day when that is a later month                                                                                                                                                                                                     | open          |
-| SS-5b.13  | The deletion held               | A lapsed trial's first invoice moves delete_after to its due date + 30 days at least                                                                                                                                                                                       | open          |
-| SS-5b.14  | A ৳0 choice                     | Does not lift: no payment, no access; the admin cancels the exit, then activates (with no prices set, every choice is ৳0)                                                                                                                                                  | open          |
+| #         | Decision                        | Settled                                                                                                                                                                                                                                                                                                                                            | By            |
+| --------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| SS-1      | Demo server                     | Its own 4 GB server, running the released version                                                                                                                                                                                                                                                                                                  | default       |
+| SS-2      | Demo access                     | Open, with no password: nightly reset and the demo locks                                                                                                                                                                                                                                                                                           | default       |
+| SS-3      | Guardians on the demo           | The demo inbox, for the seeded phones only                                                                                                                                                                                                                                                                                                         | default       |
+| SS-4      | The platform area on the demo   | Off (the team uses staging for it)                                                                                                                                                                                                                                                                                                                 | default       |
+| SS-5      | Sign-up at launch               | `OPEN` with caps (3 per address a day, 30 a day in total, the rest to approval)                                                                                                                                                                                                                                                                    | default       |
+| SS-6      | Trials per phone                | One, ever (a platform admin can grant another)                                                                                                                                                                                                                                                                                                     | default       |
+| SS-7      | Trial length                    | 15 days (a setting from 7 to 60)                                                                                                                                                                                                                                                                                                                   | owner, 28 Dec |
+| SS-8      | SMS during the trial            | 30 a day (the existing ceiling)                                                                                                                                                                                                                                                                                                                    | default       |
+| SS-9      | Read-only after a lapse         | Automatic, by the system actor (`TRIAL_LAPSED`, `UNPAID` exits); never deleted automatically; paying lifts it at once                                                                                                                                                                                                                              | owner         |
+| SS-10     | The export window after a lapse | 30 days after a trial, 60 for a paying customer; deletion stays manual (X-F)                                                                                                                                                                                                                                                                       | default       |
+| SS-11     | The pricing model               | Both: per-student-per-module rates with a monthly minimum, and packages (bundles of modules) priced by student-count band; real prices set later                                                                                                                                                                                                   | owner         |
+| SS-12     | Where prices are stored         | Rows (list prices copied to the institute when it subscribes)                                                                                                                                                                                                                                                                                      | owner         |
+| SS-13     | The first invoice               | The rest of the month the trial ends in, by days, then the 1st of each month                                                                                                                                                                                                                                                                       | owner, 28 Dec |
+| SS-14     | Changing modules                | Add now, charged by days on the next invoice (SS-5a.14); remove now, with no refund or credit, and a notice on `/billing`                                                                                                                                                                                                                          | owner, 29 Dec |
+| SS-15     | Institutes the platform created | Keep today's rules (decision 6; no automatic read-only)                                                                                                                                                                                                                                                                                            | default       |
+| SS-16     | Grace after the due date        | 15 days with reminders, then read-only (a bKash claim waiting adds 3 days)                                                                                                                                                                                                                                                                         | owner         |
+| SS-17     | Modules at sign-up              | Picked by the person signing up. CORE always on; the type ticks a starting set, a platform setting (default: Attendance, Fees, Exams, Notices and Documents for every type, plus Hifz, Donations and Boarding for a Qawmi madrasa; Admission and Online payments unticked)                                                                         | owner, 28 Dec |
+| SS-18     | Modules during the trial        | Only the picked ones are on; the owner switches any module on or off on `/plan`, free, until the trial ends                                                                                                                                                                                                                                        | owner, 28 Dec |
+| SS-19     | Billing cycle for self-serve    | Monthly only; yearly stays for plans a platform admin sets                                                                                                                                                                                                                                                                                         | owner, 28 Dec |
+| SS-20     | Where sign-up starts            | A "Start free trial" button on Jantrik's website opens `/start` on the app host; the link can carry the type (`/start?type=…`)                                                                                                                                                                                                                     | owner, 28 Dec |
+| SS-5a.14  | Charging by days                | Each setting billed for the days it was in effect; a dearer setting between invoices adds a line by days on the next invoice; no "dearest setting for the whole month"                                                                                                                                                                             | owner, 29 Dec |
+| SS-5a.14  | The removal notice              | "No refund for this month. Switching it back on within this month costs nothing extra." For a module added after this month's invoice: "You pay by days only for the days it is on". None in a trial                                                                                                                                               | owner, 29 Dec |
+| SS-5a.3   | A lapsed trial's billing        | Billed only for its owner's own choice after the lapse (SF5), as built                                                                                                                                                                                                                                                                             | owner, 29 Dec |
+| SS-5a.7   | Voids and the first invoice     | A void holds the daily sweep; an owner's new choice issues it again (SF4), as built                                                                                                                                                                                                                                                                | owner, 29 Dec |
+| SS-5a.7   | A yearly plan after the 1st     | The part month by days at the monthly rate, no yearly discount; the year from the next 1st                                                                                                                                                                                                                                                         | owner, 29 Dec |
+| SS-5a.14  | A ৳0 month                      | Final: neither the monthly run, the button nor the daily sweep bills it again                                                                                                                                                                                                                                                                      | owner, 30 Dec |
+| SS-5a.14  | A year and the ledger           | A yearly invoice never covers a month already on monthly billing                                                                                                                                                                                                                                                                                   | owner, 30 Dec |
+| SS-5a.14  | An admin's change               | No "costs nothing extra" promise after an admin change that month                                                                                                                                                                                                                                                                                  | owner, 30 Dec |
+| SS-5a.14  | The package notice              | Reuses the module wording                                                                                                                                                                                                                                                                                                                          | owner, 30 Dec |
+| SS-5a.14  | Where the promise shows         | Only where it is true (not for a module that was in the paid package after a move to a dearer package without it); otherwise only "No refund for this month."                                                                                                                                                                                      | owner, 30 Dec |
+| SS-5a.14  | The student count               | PER_STUDENT billed on the average daily active student count over the billed period, rounded up, from a daily system job's records; catch-up lines too (built in 5a-2)                                                                                                                                                                             | owner, 30 Dec |
+| SS-5a2.4  | The count's window              | An in-advance invoice bills the larger of the average over the month before its period starts and the students active now (security scan, 30 Dec)                                                                                                                                                                                                  | open          |
+| SS-5a2.9  | The count true-up               | An ended month whose own average rose above its billed count adds the difference at its paid setting to the next invoice; never a credit (security scan, 30 Dec)                                                                                                                                                                                   | open          |
+| SS-5a2.10 | Recording the count             | Triggers on students add a row at each change that raises the day (the larger count, before or after), insert-only; one daily sample at 23:00; the institute sees no sample times (security scan, 30 Dec)                                                                                                                                          | open          |
+| SS-5b.1   | Jantrik's bKash number          | A platform setting, NULL until an admin sets it; while NULL, no claim (owner, 29 Dec: in the settings)                                                                                                                                                                                                                                             | owner, 29 Dec |
+| SS-5b.8   | Checking a bKash claim          | By hand, by a platform admin: approve (a payment by the form's SQL) or reject with a reason                                                                                                                                                                                                                                                        | owner, 29 Dec |
+| SS-5b.2   | The TrxID and the amount        | 8 to 12 letters and digits; at most what is due when claimed                                                                                                                                                                                                                                                                                       | open          |
+| SS-5b.5   | Claims a day                    | 10 per institute in 24 hours; the 11th is refused                                                                                                                                                                                                                                                                                                  | open          |
+| SS-5b.9   | A bKash reference once          | Self-serve only: the TrxID alone (8 to 12 capitals and digits, stored upper-cased) required; refused in another institute or on the same invoice by the form, anywhere by an approval; a stored reference holds it by its letters and digits or as a whole word; under a lock, not a unique index; platform-made as before (checking them is open) | open          |
+| SS-5b.11  | The lift                        | Paying a lapsed trial's first invoice cancels the exit (SYSTEM) and restores its status (ACTIVE for a TRIAL), at once                                                                                                                                                                                                                              | open          |
+| SS-5b.12  | A lapse paid after the 1st      | The lift moves the billing start to its day when that is a later month                                                                                                                                                                                                                                                                             | open          |
+| SS-5b.13  | The deletion held               | A lapsed trial's first invoice moves delete_after to its due date + 30 days at least                                                                                                                                                                                                                                                               | open          |
+| SS-5b.14  | A ৳0 choice                     | Does not lift: no payment, no access; the admin cancels the exit, then activates (with no prices set, every choice is ৳0)                                                                                                                                                                                                                          | open          |

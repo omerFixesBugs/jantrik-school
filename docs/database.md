@@ -3593,8 +3593,9 @@ created_by)`; the restrictive policy `app_claim_insert` (FOR INSERT TO `jantrik_
   upper-cased, it must itself be 8 to 12 capitals and digits (the TrxID alone, checked before
   anything is dropped), or the payment is refused (`PLATFORM_BKASH_REFERENCE_SHAPE`), and it is
   stored so. It is refused (`PLATFORM_BKASH_REFERENCE_USED`) when a bKash payment holds the same
-  key (an older payment's reference by its letters and digits, upper-cased) on another
-  institute's invoice or on this invoice; another invoice of the same institute may hold it (one
+  key (a stored reference holds it when its letters and digits, upper-cased, are the key, as an
+  older payment's may hold spaces or dashes, or when the key is a whole word in it, as in
+  `TrxID: ABC1234567`; the review of #218, round 2, N1) on another institute's invoice or on this invoice; another invoice of the same institute may hold it (one
   Send Money over two invoices, by the form). Checked under a transaction advisory lock on the
   key, taken last (not a unique index: payments before this step may share one). A platform-made
   institute's payment is not checked, as before. When the invoice becomes `PAID` it runs
