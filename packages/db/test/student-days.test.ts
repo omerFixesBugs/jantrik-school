@@ -1274,8 +1274,8 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
   // ─────────────────────────── The daily job (SS-5a2.2) ───────────────────────────
 
   // The job samples once a day (23:00 Dhaka, the API's scheduler; here fixed moments, several on
-  // one day as a rerun or a retry would make) and a day keeps its highest count: every count kept
-  // was true at some moment of the day, as a day's setting is its dearest. Between samples the
+  // one day as a rerun or a retry would make) and a day keeps its highest count, as a day's setting
+  // is its dearest. Between samples the
   // trigger raises the day at each change (SS-5a2.10, below); these changes are out of its sight.
   it('the job’s samples keep the day’s highest count: a drop seen by one sample but not another leaves the day at the higher; one row a day', async () => {
     const t = await school();

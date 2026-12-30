@@ -1694,8 +1694,9 @@ each hour: any sample can be planned around).
   `platform_system_record_student_days()` raises each covered institute's today (Asia/Dhaka) to
   its `students` ACTIVE and not deleted, through `billing_active_students()`, the one count every
   bill uses, and `billing_raise_student_day()`, the one write of a day, shared with the trigger
-  (SS-5a2.10): a day keeps its larger count (`GREATEST`), never lowered, and every count it keeps
-  was true at some moment of the day, as a day's setting is its dearest at any moment (SS-5a.14).
+  (SS-5a2.10): a day keeps its larger count (`GREATEST`), never lowered, as a day's setting is its
+  dearest at any moment (SS-5a.14). Not every count kept was ever committed: two changes at once
+  can record a little more than the day's true peak (below, "Open for the owner").
   With the trigger, the job records the level of a day with no change; a missed run leaves the
   day to the day before's count. Defaults, owner to confirm:
   - **23:00 Asia/Dhaka** (`0 23 * * *`), so a month's last day is recorded before the next
@@ -1812,6 +1813,17 @@ each hour: any sample can be planned around).
     insert already takes.
 
 **Open for the owner** (none built):
+
+- **Two changes at the same moment can record a count that never existed** (the review of #217,
+  round 1, M1). Each statement on `students` counts the students "after" it as its own
+  transaction sees them, without another transaction's uncommitted rows. So if one transaction
+  switches 100 students off while another adds 100, both from N, the first records N and the
+  second N + 100, though the committed counts were only N, then N − 100, then N again. The error
+  is small, upward only, limited to that one day, and only while two such changes overlap (an
+  import beside a bulk status change); it moves the month's average by at most 100 ÷ the month's
+  days. Default, owner to confirm: accepted. Closing it would need every student write to wait for
+  the others (a lock per institute), which is what the review's deadlock fix (SS-5a2.10, insert
+  only) removes.
 
 - **Students added after an invoice** are billed for that month by the next invoice's count
   true-up (SS-5a2.9), monthly plans only. **A yearly plan has no true-up inside its year** (no

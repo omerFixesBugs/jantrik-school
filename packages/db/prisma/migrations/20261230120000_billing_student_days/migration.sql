@@ -216,9 +216,13 @@ GRANT EXECUTE ON FUNCTION billing_student_days_covered(uuid) TO jantrik_platform
 
 -- A day's count raised to `p_students` (SS-5a2.2, SS-5a2.10): the day's row is inserted, or
 -- raised when `p_students` is larger (ON CONFLICT … WHERE larger: GREATEST without a write), never
--- lowered; returns whether it wrote. So a day holds the highest count of any moment of it (each
--- change's peak, the trigger; the day's level, the job), and every count kept was true at some
--- moment of the day, as a day's setting is its dearest at any moment (SS-5a.14). A count no larger
+-- lowered; returns whether it wrote. So a day holds the highest count seen at any moment of it
+-- (each change's peak, the trigger; the day's level, the job), as a day's setting is its dearest
+-- at any moment (SS-5a.14). Not always a count that was ever committed (the review of #217, round
+-- 1, M1): two transactions at once each count "after" without the other's uncommitted rows, so
+-- one switching 100 off and one adding 100, from N, record N and N + 100, though the committed
+-- states were N, N − 100, N. A small error, upward only, for that one day, and only while two
+-- such changes overlap (owner to confirm, the plan's open list). A count no larger
 -- than the day's is skipped before the write, so most changes take no lock on the day's row (two
 -- that raise one institute's day at once: the second waits for the first's commit). The one write
 -- of tenant_student_days (pinned in schema-safety.test.ts, with its two callers). It locks no
