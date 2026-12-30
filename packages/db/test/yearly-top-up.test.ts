@@ -716,7 +716,12 @@ describe('self-serve step 5a-3: a yearly plan’s monthly top-up', () => {
                billing_year_month_price(y.setting, 2, 10)::int AS two
         FROM tenant_billing_year_months y
         WHERE y.tenant_id = ${one.id}::uuid AND y.month_start = ${y0}::date`;
-      return { y0, one: await invoicesIn(tx, one), two: await invoicesIn(tx, two), price };
+      return {
+        y0,
+        one: await invoicesIn(tx, one),
+        two: await invoicesIn(tx, two),
+        price: price!,
+      };
     });
     // A year at 2: ৳10.05 × 2 × 12 = 24120, 10% off (2412): 21708, 1809 a month.
     expect(seen.two.map((i) => [i.cycle, i.total])).toEqual([['YEARLY', 21_708]]);
