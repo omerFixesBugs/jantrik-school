@@ -1092,6 +1092,37 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     expect(seen.invoice).toEqual({ status: 'ISSUED', paid_paisa: 0 });
   });
 
+  // The review of #218, round 2 (S2): the approval compares an older payment's reference by its
+  // letters and digits too (`abc-123 4567` holds ABC1234567), not as stored.
+  it('an approval refuses a TrxID an older bKash payment holds with dashes and spaces, on another invoice of the same institute; nothing is written', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const first = await openInvoiceIn(tx, t);
+      const second = await invoiceIn(tx, t.id, { start: monthAgo(today, 1) });
+      const x = trx();
+      // As a payment recorded before #218 stored it: inserted directly, past the form's rule.
+      await asOwnerRole(tx, t.id);
+      await tx.$executeRaw`INSERT INTO platform_payments (id, tenant_id, invoice_id, amount_paisa,
+                                                          method, reference, paid_on,
+                                                          recorded_by_id)
+        VALUES (gen_random_uuid(), ${t.id}::uuid, ${first}::uuid, 1000, 'BKASH',
+                ${`${x.slice(0, 3).toLowerCase()}-${x.slice(3, 6)} ${x.slice(6)}`}, ${today}::date,
+                ${session.adminId}::uuid)`;
+      const claim = await claimIn(tx, t, { invoiceId: second, trxId: x, amount: 1000 });
+      return {
+        approve: await attempt(tx, () => approveIn(tx, claim, 1000)),
+        claim: await claimOf(tx, claim),
+        payments: await paymentsOf(tx, t.id, second),
+        invoice: await invoiceOf(tx, t.id, second),
+      };
+    });
+    expect(seen.approve).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
+    expect(seen.claim).toMatchObject({ status: 'PENDING', payment_id: null });
+    expect(seen.payments).toEqual([]);
+    expect(seen.invoice).toEqual({ status: 'ISSUED', paid_paisa: 0 });
+  });
+
   it('two approvals of one claim at once: one payment, the other refused', async () => {
     const t = await school({ status: 'ACTIVE' });
     const trxId = trx();
