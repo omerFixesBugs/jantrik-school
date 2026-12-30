@@ -42,7 +42,8 @@
 --     shows only "OR REPLACE", the count, one comment's "counted above", and the catch-up lines'
 --     kind, now each line's own (CATCH_UP or CATCH_UP_STUDENTS).
 --   * billing_catch_up (made again, same signature): each line at the average of its own days
---     (SS-5a2.5); p_active (the period's own count) now counts only the days with no row. And the
+--     (SS-5a2.5); p_active (the period's own count) now counts only the days with no row (before
+--     the institute's first). And the
 --     count's true-up (SS-5a2.9; the second security scan of 30 Dec 2026, default, owner to
 --     confirm): the period's own average above the count it billed, at its paid setting, by its
 --     days, one CATCH_UP_STUDENTS line (the enum value: 20261230115900_invoice_line_students);
@@ -874,10 +875,10 @@ END $$;
 -- baseline: default, owner to confirm, so a count changed before the run moves nothing). H is the
 -- dearest setting in force at any moment of the day, priced at n, and the day is dearer when H
 -- prices above the paid setting at n. One line per run of dearer days with the same H, as before,
--- priced at A, the average of its own days rounded up (its days with a row only; with none,
--- `p_active`): (H's month at A − the paid month at A) × days ÷ the month's days, rounded to the
--- paisa half up; a line at ৳0 or less is left out (no refund). `students` is A. Still fixed by
--- history: no change before a run can lower it.
+-- priced at A, the average of its own days' n rounded up (a day before the first row at
+-- `p_active`, as the plan says: the review of #217, round 1, N3): (H's month at A − the paid month
+-- at A) × days ÷ the month's days, rounded to the paisa half up; a line at ৳0 or less is left out
+-- (no refund). `students` is A. Still fixed by history: no change before a run can lower it.
 -- Then the count's true-up (SS-5a2.9; the second security scan of 30 Dec 2026, default, owner to
 -- confirm): an in-advance invoice's count is fixed when it is issued, so students who came after
 -- were never billed for that month. A_M, the period's own average (each of its days' n, as
@@ -898,12 +899,11 @@ DECLARE
   v_month_days int;
   v_lines jsonb := '[]'::jsonb;
   d record;
-  -- The run of dearer days being gathered: its setting, its days, and its recorded counts.
+  -- The run of dearer days being gathered: its setting, its days, and the sum of their counts.
   v_set jsonb;
   v_from date;
   v_to date;
   v_sum bigint;
-  v_counted int;
   v_avg bigint;
   v_unit bigint;
   -- Every day's count, for the period's own average (the true-up).
@@ -923,10 +923,10 @@ BEGIN
       FROM public.tenant_billing_settings s
       WHERE s.tenant_id = p_tenant
     ), n AS (
-      SELECT x.day, x.students AS recorded, coalesce(x.students, p_active) AS students
+      SELECT x.day, coalesce(x.students, p_active) AS students
       FROM public.billing_student_days(p_tenant, p_from, p_to) x
     )
-    SELECT n.day, n.recorded, n.students, best.setting,
+    SELECT n.day, n.students, best.setting,
            coalesce(best.month > public.billing_setting_month(p_paid, n.students), false)
              AS dearer
     FROM n
@@ -943,7 +943,7 @@ BEGIN
       LIMIT 1
     ) best ON true
     UNION ALL
-    SELECT p_to + 1, NULL, NULL, NULL, false
+    SELECT p_to + 1, NULL, NULL, false
     ORDER BY 1
   LOOP
     IF d.day <= p_to THEN
@@ -952,14 +952,12 @@ BEGIN
     END IF;
     IF d.dearer AND v_set IS NOT NULL AND v_set = d.setting AND v_to = d.day - 1 THEN
       v_to := d.day;
-      v_sum := v_sum + coalesce(d.recorded, 0);
-      v_counted := v_counted + (d.recorded IS NOT NULL)::int;
+      v_sum := v_sum + d.students;
       CONTINUE;
     END IF;
     IF v_set IS NOT NULL THEN
       -- The run's line, at the average of its own days (A), both settings alike.
-      v_avg := CASE WHEN v_counted > 0 THEN ceil(v_sum::numeric / v_counted)::bigint
-                    ELSE p_active END;
+      v_avg := ceil(v_sum::numeric / (v_to - v_from + 1))::bigint;
       v_unit := public.billing_setting_month(v_set, v_avg)
                 - public.billing_setting_month(p_paid, v_avg);
       v_lines := v_lines || jsonb_build_array(jsonb_build_object(
@@ -972,8 +970,7 @@ BEGIN
       v_set := d.setting;
       v_from := d.day;
       v_to := d.day;
-      v_sum := coalesce(d.recorded, 0);
-      v_counted := (d.recorded IS NOT NULL)::int;
+      v_sum := d.students;
     END IF;
   END LOOP;
   -- The count's true-up (SS-5a2.9): the period's own average above the count it billed, at the
