@@ -3,10 +3,10 @@
 import { formatCount } from '@jantrik/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  BanknoteIcon,
   BarChart3Icon,
   BlocksIcon,
   Building2Icon,
+  CircleCheckIcon,
   HistoryIcon,
   LayoutDashboardIcon,
   LifeBuoyIcon,
@@ -37,7 +37,7 @@ const NAV = [
   { href: '/platform/institutes', key: 'navInstitutes', icon: Building2Icon },
   { href: '/platform/billing', key: 'navBilling', icon: ReceiptTextIcon },
   // Self-serve step 5b (SS-5b.7): the owners' bKash claims, checked by hand.
-  { href: '/platform/payment-claims', key: 'navPaymentClaims', icon: BanknoteIcon },
+  { href: '/platform/payment-claims', key: 'navPaymentClaims', icon: CircleCheckIcon },
   // Self-serve step 2c (SS-2c.3): the list's packages.
   { href: '/platform/packages', key: 'navPackages', icon: PackageIcon },
   // Support tickets and the trial-request inbox (phase 2 item 7b): Support shows the OPEN count.

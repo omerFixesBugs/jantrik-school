@@ -2047,6 +2047,7 @@
     "rejectTitle": "Reject this claim",
     "dialogClaim": "{name}: {amount}, TrxID {trx}, from {number}",
     "approveHint": "Recorded on invoice {reference} as a bKash payment with this TrxID. {left} is left to pay.",
+    "approveCheck": "Before approving, find this TrxID on Jantrik’s bKash statement and check that the money came from {number}, for {amount}, with the reference {reference}. If any of them differs, reject the claim: someone may have claimed another person’s payment.",
     "approveAmount": "Amount received",
     "approveProblem_amount": "Enter the amount received.",
     "approveProblem_tooMuch": "More than is left to pay.",

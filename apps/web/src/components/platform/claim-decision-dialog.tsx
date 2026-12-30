@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/dialog';
 import type { Locale } from '@/i18n/config';
 import {
+  approveChecks,
   approveInput,
   claimDecisionError,
   initialApproveAmount,
@@ -123,6 +124,11 @@ export function ClaimDecisionDialog({
         >
           {action === 'approve' ? (
             <>
+              <Alert data-testid="claim-approve-check">
+                <AlertDescription>
+                  {t('approveCheck', approveChecks(claim, locale))}
+                </AlertDescription>
+              </Alert>
               <p className="text-muted-foreground text-sm">
                 {t('approveHint', {
                   reference: claim.invoice.reference,

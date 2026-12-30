@@ -2047,6 +2047,7 @@
     "rejectTitle": "এই দাবি বাতিল করুন",
     "dialogClaim": "{name}: {amount}, TrxID {trx}, {number} থেকে",
     "approveHint": "বিল {reference}-এ এই TrxID সহ বিকাশ পরিশোধ হিসেবে নথিভুক্ত হবে। পরিশোধ বাকি {left}।",
+    "approveCheck": "গ্রহণ করার আগে জান্ত্রিকের বিকাশ স্টেটমেন্টে এই TrxID খুঁজে মিলিয়ে নিন: টাকা এসেছে {number} থেকে, পরিমাণ {amount}, রেফারেন্স {reference}। কোনোটি না মিললে দাবিটি বাতিল করুন: হয়তো কেউ অন্যের পরিশোধ নিজের বলে দাবি করেছেন।",
     "approveAmount": "প্রাপ্ত টাকা",
     "approveProblem_amount": "প্রাপ্ত টাকার পরিমাণ লিখুন।",
     "approveProblem_tooMuch": "যত টাকা বাকি, তার চেয়ে বেশি।",

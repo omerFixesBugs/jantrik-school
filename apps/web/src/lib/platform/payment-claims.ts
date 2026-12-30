@@ -1,4 +1,5 @@
-import type { PlatformPaymentClaim } from '@jantrik/shared';
+import { formatBdPhone, formatTaka, type PlatformPaymentClaim } from '@jantrik/shared';
+import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { parseTakaAmount, takaText } from '@/lib/billing-claim';
 
@@ -25,6 +26,17 @@ export function claimActions(c: PlatformPaymentClaim): ('approve' | 'reject')[] 
 /** The amount to confirm, prefilled with the claim's, at most what is left to pay (SS-5b.8). */
 export const initialApproveAmount = (c: PlatformPaymentClaim): string =>
   takaText(Math.min(c.amountPaisa, leftToPay(c)));
+
+/**
+ * What the admin matches on Jantrik's bKash statement before approving (the review of #218, round
+ * 1, N11): the number the money came from, the amount and the invoice's reference. A TrxID read off
+ * someone else's receipt and claimed first shows a different sender or reference there.
+ */
+export const approveChecks = (c: PlatformPaymentClaim, locale: Locale) => ({
+  number: formatBdPhone(c.senderNumber),
+  amount: formatTaka(c.amountPaisa, locale),
+  reference: c.invoice.reference,
+});
 
 /** The amount as typed → the request body, or its problem. */
 export function approveInput(
