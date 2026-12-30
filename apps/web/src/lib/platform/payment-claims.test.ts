@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { PlatformPaymentClaim } from '@jantrik/shared';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@/lib/api/errors';
 import {
+  approveChecks,
   approveInput,
   claimActions,
   claimDecisionError,
@@ -89,5 +92,29 @@ describe('the API’s refusals', () => {
     expect(claimDecisionError(api(422, 'BAD_AMOUNT'))).toBe('tooMuch');
     expect(claimDecisionError(api(409, 'INVOICE_CLOSED'))).toBe('invoiceClosed');
     expect(claimDecisionError(api(500))).toBeNull();
+  });
+});
+
+// The review of #218, round 1 (N11): a TrxID claimed first by someone else is the risk, so the
+// approve dialog asks the admin to match the statement's sender, amount and reference.
+describe('what the admin checks on the bKash statement before approving', () => {
+  it('the number the money came from, the amount claimed and the invoice’s reference', () => {
+    expect(approveChecks(claim(), 'en')).toEqual({
+      number: '01711-000001',
+      amount: '৳500',
+      reference: 'J0F1E2D3C',
+    });
+    expect(approveChecks(claim(), 'bn').amount).toBe('৳৫০০');
+  });
+
+  it.each(['bn', 'en'])('%s: the dialog names all three and the statement', (locale) => {
+    const messages = JSON.parse(
+      readFileSync(path.resolve(import.meta.dirname, `../../../messages/${locale}.json`), 'utf8'),
+    ) as { platformClaims: Record<string, string> };
+    const check = messages.platformClaims['approveCheck'];
+    expect(check).toContain('{number}');
+    expect(check).toContain('{amount}');
+    expect(check).toContain('{reference}');
+    expect(check).toMatch(locale === 'en' ? /statement/ : /স্টেটমেন্ট/);
   });
 });

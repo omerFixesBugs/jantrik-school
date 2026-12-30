@@ -32,10 +32,10 @@ import {
 // row (the bKash number, the list) is global. So, as billing-subscribe.test.ts, every institute
 // is committed platform-made with no plan, and everything else (self-serve, the bKash number, the
 // invoices, the claims, the exits, the runs) happens inside one owner transaction that is always
-// rolled back. The one exception is the race of two approvals, which needs a committed claim: its
-// institute stays ACTIVE with no plan (no run bills it, no lapse finds it), and the bKash number it
-// needs is set and put back inside the transaction that inserts the claim, so no other file sees
-// it change.
+// rolled back. The exceptions are the races (two approvals, two payments with one reference), which
+// need committed claims and invoices: their institutes stay ACTIVE with no plan (no run bills them,
+// no lapse finds them), and the bKash number a claim needs is set and put back inside the
+// transaction that inserts it, so no other file sees it change.
 
 const DENIED = /permission denied/i;
 const CHECK = /violates check constraint/i;
@@ -365,6 +365,17 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
         const claimId = await claimIn(tx, t, { invoiceId, trxId, amount: total });
         await bkashIn(tx, before!.v.bkashNumber);
         return { claimId, invoiceId };
+      },
+      { timeout: BILLING_RUN_TIMEOUT },
+    );
+  /** A committed invoice of `total` (see the header): the institute self-serve, ACTIVE, no plan. */
+  const committedInvoice = (t: School, total: number) =>
+    owner.$transaction(
+      async (raw) => {
+        const tx = raw as unknown as TenantTx;
+        await asOwnerRole(tx, t.id);
+        await tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${t.id}::uuid`;
+        return invoiceIn(tx, t.id, { total });
       },
       { timeout: BILLING_RUN_TIMEOUT },
     );
@@ -889,44 +900,137 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     expect(seen['missing']).toMatch(/PLATFORM_NOT_FOUND/);
   });
 
-  it('a bKash reference once, by either path: the form then a claim, a claim then the form, any case and spaces; cash and bank are not checked', async () => {
+  // The review of #218, round 1 (M1): the rule binds self-serve institutes only, compares the
+  // reference's letters and digits (any case, spaces or punctuation), only when they look like a
+  // TrxID, and lets one Send Money cover two invoices of the same institute (SS-5b.9).
+  it('a bKash reference of a self-serve institute: refused on the same invoice and in another institute, by either path, whatever its case, spaces or punctuation; split over two of its own invoices; a placeholder never checked; cash not checked', async () => {
     const t = await school();
     const other = await school();
     const seen = await rolledBack(async (tx) => {
       const out: Record<string, unknown> = {};
+      const today = await todayOf(tx);
       const invoiceId = await openInvoiceIn(tx, t, 50_000);
+      const second = await invoiceIn(tx, t.id, { start: monthAgo(today, 1) });
       const used = trx();
       await payIn(tx, invoiceId, 1000, { reference: ` ${used.toLowerCase()} ` });
       out['stored'] = (await paymentsOf(tx, t.id, invoiceId)).map((p) => p.reference);
-      const claim = await claimIn(tx, t, { invoiceId, trxId: used, amount: 1000 });
-      out['claimAfterForm'] = await attempt(tx, () => approveIn(tx, claim, 1000));
-      // The admin rejects it (one waiting claim per invoice), then a claim with a new TrxID.
-      await rejectIn(tx, claim, 'The TrxID was recorded already.');
+      // The same invoice again, by the form: as typed, with a dash, with a space.
+      out['sameInvoice'] = await attempt(tx, () => payIn(tx, invoiceId, 1000, { reference: used }));
+      out['dashed'] = await attempt(tx, () =>
+        payIn(tx, invoiceId, 1000, { reference: `${used.slice(0, 4)}-${used.slice(4)}` }),
+      );
+      out['spaced'] = await attempt(tx, () =>
+        payIn(tx, invoiceId, 1000, {
+          reference: `${used.slice(0, 3)} ${used.slice(3).toLowerCase()}.`,
+        }),
+      );
+      // One Send Money over two of its own invoices: accepted.
+      out['split'] = await attempt(tx, () => payIn(tx, second, 1000, { reference: used }));
+      // Another institute, by the form.
+      await selfServeIn(tx, other.id);
+      const otherInvoice = await invoiceIn(tx, other.id);
+      out['otherForm'] = await attempt(tx, () =>
+        payIn(tx, otherInvoice, 1000, { reference: `${used.slice(0, 5)}-${used.slice(5)}` }),
+      );
+      // By a claim: on the same invoice, then in another institute (each rejected after).
+      const own = await claimIn(tx, t, { invoiceId, trxId: used, amount: 1000 });
+      out['claimSameInvoice'] = await attempt(tx, () => approveIn(tx, own, 1000));
+      await rejectIn(tx, own, 'The TrxID was recorded already.');
+      const theirs = await claimIn(tx, other, {
+        invoiceId: otherInvoice,
+        trxId: used,
+        amount: 1000,
+      });
+      out['claimOther'] = await attempt(tx, () => approveIn(tx, theirs, 1000));
+      await rejectIn(tx, theirs, 'The TrxID belongs to another payment.');
+      // A claim approved first, then the form: its other invoice yes, another institute no.
       const fresh = trx();
       const approved = await claimIn(tx, t, { invoiceId, trxId: fresh, amount: 1000 });
       await approveIn(tx, approved, 1000);
-      out['formAfterClaim'] = await attempt(tx, () =>
+      out['formAfterClaimSame'] = await attempt(tx, () =>
         payIn(tx, invoiceId, 1000, { reference: fresh.toLowerCase() }),
       );
-      // Another institute, the same reference by the form.
-      await selfServeIn(tx, other.id);
-      const otherInvoice = await invoiceIn(tx, other.id);
-      out['otherInstitute'] = await attempt(tx, () =>
-        payIn(tx, otherInvoice, 1000, { reference: used }),
+      out['formAfterClaimSplit'] = await attempt(tx, () =>
+        payIn(tx, second, 1000, { reference: fresh }),
       );
+      out['formAfterClaimOther'] = await attempt(tx, () =>
+        payIn(tx, otherInvoice, 1000, { reference: fresh }),
+      );
+      // Not a TrxID's shape (8 to 12 letters and digits once the rest is dropped): never checked.
+      for (const [name, reference] of [
+        ['dash', '-'],
+        ['na', 'N/A'],
+        ['short', 'AB-12345'],
+        ['long', 'ABCDEF-1234567'],
+      ] as const) {
+        await payIn(tx, invoiceId, 100, { reference });
+        out[name] = await attempt(tx, () => payIn(tx, invoiceId, 100, { reference }));
+      }
       // Not bKash: no such rule (a bank's reference may repeat).
       out['cash'] = await attempt(tx, () =>
         payIn(tx, invoiceId, 1000, { method: 'CASH', reference: used }),
       );
       out['noReference'] = await attempt(tx, () => payIn(tx, invoiceId, 1000));
+      out['used'] = used;
       return out;
     });
-    expect(seen['stored']).toEqual([expect.stringMatching(/^T[0-9A-F]{9}$/)]);
-    expect(seen['claimAfterForm']).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
-    expect(seen['formAfterClaim']).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
-    expect(seen['otherInstitute']).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
-    expect(seen['cash']).toBeNull();
-    expect(seen['noReference']).toBeNull();
+    // Stored as typed, trimmed (as before #218).
+    expect(seen['stored']).toEqual([(seen['used'] as string).toLowerCase()]);
+    for (const name of [
+      'sameInvoice',
+      'dashed',
+      'spaced',
+      'otherForm',
+      'claimSameInvoice',
+      'claimOther',
+      'formAfterClaimSame',
+      'formAfterClaimOther',
+    ]) {
+      expect(seen[name], name).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
+    }
+    for (const name of [
+      'split',
+      'formAfterClaimSplit',
+      'dash',
+      'na',
+      'short',
+      'long',
+      'cash',
+      'noReference',
+    ]) {
+      expect(seen[name], name).toBeNull();
+    }
+  });
+
+  it('a platform-made institute keeps the payment form as before #218: one bKash reference on two invoices or twice on one, placeholders, stored as typed; a self-serve institute may not reuse it', async () => {
+    const made = await school();
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const out: Record<string, unknown> = {};
+      const today = await todayOf(tx);
+      const first = await invoiceIn(tx, made.id);
+      const second = await invoiceIn(tx, made.id, { start: monthAgo(today, 1) });
+      const ref = trx();
+      await payIn(tx, first, 1000, { reference: ref });
+      out['twoInvoices'] = await attempt(tx, () => payIn(tx, second, 1000, { reference: ref }));
+      out['sameInvoice'] = await attempt(tx, () =>
+        payIn(tx, first, 1000, { reference: ` ${ref.toLowerCase()} ` }),
+      );
+      await payIn(tx, first, 100, { reference: '-' });
+      out['dash'] = await attempt(tx, () => payIn(tx, second, 100, { reference: '-' }));
+      out['stored'] = (await paymentsOf(tx, made.id, first)).map((p) => p.reference);
+      // A self-serve institute's payment with the same reference: another institute holds it.
+      const invoiceId = await openInvoiceIn(tx, t);
+      out['selfServe'] = await attempt(tx, () => payIn(tx, invoiceId, 1000, { reference: ref }));
+      out['ref'] = ref;
+      return out;
+    });
+    expect(seen['twoInvoices']).toBeNull();
+    expect(seen['sameInvoice']).toBeNull();
+    expect(seen['dash']).toBeNull();
+    const ref = seen['ref'] as string;
+    expect(seen['stored']).toEqual([ref, ref.toLowerCase(), '-']);
+    expect(seen['selfServe']).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
   });
 
   it('two approvals of one claim at once: one payment, the other refused', async () => {
@@ -953,6 +1057,106 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
         SELECT reference FROM platform_payments WHERE invoice_id = ${invoiceId}::uuid`,
     );
     expect(payments).toEqual([{ reference: trxId }]);
+  });
+
+  // The review of #218, round 1 (S2): in part, the invoice stays open, so only the claim's own
+  // lock and its read after it stop a second payment (without them the loser is refused by the
+  // reference rule, not as a decided claim).
+  it('two approvals of one claim in part at once: one payment, the other PLATFORM_CLAIM_DECIDED', async () => {
+    const t = await school({ status: 'ACTIVE' });
+    const trxId = trx();
+    const { claimId, invoiceId } = await committedClaim(t, 7000, trxId);
+    const approve = () =>
+      withPlatformSession(platform, session.tokenHash, async (tx) => {
+        const [row] = await tx.$queryRaw<{ id: string }[]>`
+          SELECT platform_approve_payment_claim(${claimId}::uuid, 3000, NULL)::text AS id`;
+        await tx.$executeRaw`SELECT pg_sleep(0.3)`;
+        return row!.id;
+      });
+    const results = await Promise.allSettled([approve(), approve()]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const refused = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+    expect(String(refused.reason)).toMatch(/PLATFORM_CLAIM_DECIDED/);
+    const [invoice] = await withTenant(
+      app,
+      t.id,
+      (tx) =>
+        tx.$queryRaw<{ status: string; paid_paisa: number; payments: number }[]>`
+        SELECT i.status::text, i.paid_paisa,
+               (SELECT count(*)::int FROM platform_payments p WHERE p.invoice_id = i.id) AS payments
+        FROM platform_invoices i WHERE i.id = ${invoiceId}::uuid`,
+    );
+    expect(invoice).toEqual({ status: 'ISSUED', paid_paisa: 3000, payments: 1 });
+  });
+
+  // The review of #218, round 1 (S2): two institutes' payments do not lock each other's rows, so
+  // only the advisory lock on the reference stops both from passing the check.
+  it('two self-serve institutes’ form payments with one bKash reference at once: one payment, the other refused', async () => {
+    const a = await school({ status: 'ACTIVE' });
+    const b = await school({ status: 'ACTIVE' });
+    const ref = trx();
+    const invoices = [await committedInvoice(a, 7000), await committedInvoice(b, 7000)];
+    const pay = (invoiceId: string) =>
+      withPlatformSession(platform, session.tokenHash, async (tx) => {
+        await tx.$executeRaw`SELECT platform_record_payment(${invoiceId}::uuid, 1000, 'BKASH',
+          ${ref}, (now() AT TIME ZONE 'Asia/Dhaka')::date, NULL)`;
+        await tx.$executeRaw`SELECT pg_sleep(0.3)`;
+      });
+    const results = await Promise.allSettled(invoices.map(pay));
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const refused = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+    expect(String(refused.reason)).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
+    const count = async (tenantId: string, invoiceId: string) =>
+      (
+        await withTenant(
+          app,
+          tenantId,
+          (tx) =>
+            tx.$queryRaw<{ n: number }[]>`
+            SELECT count(*)::int AS n FROM platform_payments WHERE invoice_id = ${invoiceId}::uuid`,
+        )
+      )[0]!.n;
+    expect((await count(a.id, invoices[0]!)) + (await count(b.id, invoices[1]!))).toBe(1);
+  });
+
+  // The review of #218, round 1 (N10): every function of this step that decides or pays runs
+  // under READ COMMITTED only (lock, then read).
+  it('the claim’s decisions, the payment and the lift run under READ COMMITTED only', async () => {
+    for (const level of ['RepeatableRead', 'Serializable'] as const) {
+      const run = (fn: (tx: TenantTx) => Promise<unknown>) =>
+        owner.$transaction((tx) => fn(tx as unknown as TenantTx), { isolationLevel: level });
+      await expect(
+        run(async (tx) => {
+          await asPlatform(tx);
+          await tx.$queryRaw`SELECT platform_approve_payment_claim(${randomUUID()}::uuid, 1000,
+            NULL)::text`;
+        }),
+        `approve ${level}`,
+      ).rejects.toThrow(/PLATFORM_READ_COMMITTED/);
+      await expect(
+        run(async (tx) => {
+          await asPlatform(tx);
+          await tx.$executeRaw`SELECT platform_reject_payment_claim(${randomUUID()}::uuid,
+            'Not on the statement.', NULL)`;
+        }),
+        `reject ${level}`,
+      ).rejects.toThrow(/PLATFORM_READ_COMMITTED/);
+      await expect(
+        run(async (tx) => {
+          await asPlatform(tx);
+          await tx.$executeRaw`SELECT platform_record_payment(${randomUUID()}::uuid, 1000, 'BKASH',
+            NULL, (now() AT TIME ZONE 'Asia/Dhaka')::date, NULL)`;
+        }),
+        `payment ${level}`,
+      ).rejects.toThrow(/PLATFORM_READ_COMMITTED/);
+      await expect(
+        run(async (tx) => {
+          await asSystem(tx);
+          await tx.$queryRaw`SELECT platform_system_lift()`;
+        }),
+        `lift ${level}`,
+      ).rejects.toThrow(/PLATFORM_READ_COMMITTED/);
+    }
   });
 
   it('reject: a reason of 3 to 500 characters, kept for the owner, audited; the claim stays', async () => {
@@ -1144,6 +1348,47 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     expect(seen.lift.lifted).not.toContain(t.id);
     expect(seen.standing.status).toBe('ARCHIVED');
     expect(seen.standing.exits[0]!.cancelled_at).toBeNull();
+  });
+
+  // The review of #218, round 1 (S4): the admin's way out for a ৳0 choice. "Cancel the exit"
+  // alone puts the TRIAL back with its end past, so the next lapse records it again; "Cancel the
+  // exit", then "Activate", leaves it ACTIVE, and the lapse leaves it alone.
+  it('a ৳0 lapsed trial’s way out is the admin’s: Cancel the exit, then Activate; cancelling alone lapses again (SS-5b.14)', async () => {
+    const t = await school(); // no student: ৳0 with no minimum
+    const seen = await rolledBack(async (tx) => {
+      const out: Record<string, unknown> = {};
+      const today = await todayOf(tx);
+      await listIn(tx, { CORE: 2000 });
+      await selfServeIn(tx, t.id, plus(today, -3));
+      await exitIn(tx, t.id, 'TRIAL_LAPSED');
+      await subscribeIn(tx, t, []);
+      const lapse = async () => {
+        await asSystem(tx);
+        const [row] = await tx.$queryRaw<{ v: { lapsed: { tenantId: string }[] } }[]>`
+          SELECT platform_system_lapse() AS v`;
+        return row!.v.lapsed.some((l) => l.tenantId === t.id);
+      };
+      await asPlatform(tx);
+      await tx.$executeRaw`SELECT platform_cancel_exit(${t.id}::uuid,
+        'The owner chose a plan that costs nothing.', '127.0.0.1')`;
+      out['cancelled'] = (await standingOf(tx, t.id)).status;
+      await tx.$executeRaw`SAVEPOINT alone`;
+      out['lapsedAgain'] = await lapse();
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT alone`;
+      await asPlatform(tx);
+      await tx.$executeRaw`SELECT platform_set_institute_status(${t.id}::uuid, 'ACTIVATE',
+        'Activated after the trial ended.', '127.0.0.1')`;
+      out['lapsedAfterActivate'] = await lapse();
+      out['standing'] = await standingOf(tx, t.id);
+      return out;
+    });
+    expect(seen['cancelled']).toBe('TRIAL');
+    expect(seen['lapsedAgain']).toBe(true);
+    expect(seen['lapsedAfterActivate']).toBe(false);
+    const standing = seen['standing'] as Awaited<ReturnType<typeof standingOf>>;
+    expect(standing.status).toBe('ACTIVE');
+    expect(standing.exits).toHaveLength(1);
+    expect(standing.exits[0]!.cancelled_at).not.toBeNull();
   });
 
   // ─────────────────────────── The billing start moved (SS-5b.12) ───────────────────────────

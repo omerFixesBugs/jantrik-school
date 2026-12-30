@@ -286,9 +286,12 @@ it('bills the modules in PRICED_MODULES’ order', () => {
 describe('the bKash claim', () => {
   const invoiceId = '0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0';
 
-  it('names the invoice by J and the first 8 letters and digits of its id, upper-cased', () => {
-    expect(invoiceReference(invoiceId)).toBe('J0F1E2D3C');
-    expect(invoiceReference('ABCDEF01-0000-4000-8000-000000000000')).toBe('JABCDEF01');
+  // The review of #218, round 1 (N7): the last 8, since a uuid v7's first 8 are its time (two
+  // invoices issued in the same minutes would share them).
+  it('names the invoice by J and the last 8 letters and digits of its id, upper-cased', () => {
+    expect(invoiceReference(invoiceId)).toBe('JC3D2E1F0');
+    expect(invoiceReference('01a2c551-3a2f-7032-892a-403e1b11f64b')).toBe('J1B11F64B');
+    expect(invoiceReference('01a2c551-3a2f-7032-892a-503e1b11f64c')).toBe('J1B11F64C');
   });
 
   it('takes a TrxID of 8 to 12 letters and digits, trimmed and upper-cased', () => {

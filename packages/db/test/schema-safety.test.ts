@@ -1768,6 +1768,44 @@ describe('schema safety net', () => {
       'platform_payment_claims_tenant_id_payment_id_fkey',
       'platform_payment_claims_trx_id',
     ]);
+    // The review of #218, round 1 (N10): the CHECKs that carry rules, by their definitions (a
+    // name alone would let a weaker rule in under it).
+    const checkDefs = await app.$queryRaw<{ name: string; def: string }[]>`
+      SELECT conname::text AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint
+      WHERE contype = 'c'
+        AND (conrelid = 'platform_payment_claims'::regclass
+             OR (conrelid = 'platform_settings'::regclass AND conname = 'platform_settings_bkash_number')
+             OR (conrelid = 'tenant_exits'::regclass AND conname = 'tenant_exits_cancelled'))
+      ORDER BY 1`;
+    expect(checkDefs).toEqual([
+      { name: 'platform_payment_claims_amount', def: 'CHECK ((amount_paisa > 0))' },
+      {
+        name: 'platform_payment_claims_decision',
+        def:
+          "CHECK ((((status = 'PENDING'::payment_claim_status) AND (decided_by IS NULL) AND (decided_at IS NULL) AND (payment_id IS NULL) AND (reject_reason IS NULL)) OR " +
+          "((status = 'APPROVED'::payment_claim_status) AND (decided_by IS NOT NULL) AND (decided_at IS NOT NULL) AND (payment_id IS NOT NULL) AND (reject_reason IS NULL)) OR " +
+          "((status = 'REJECTED'::payment_claim_status) AND (decided_by IS NOT NULL) AND (decided_at IS NOT NULL) AND (payment_id IS NULL) AND (reject_reason IS NOT NULL) AND ((char_length(btrim(reject_reason)) >= 3) AND (char_length(btrim(reject_reason)) <= 500)))))",
+      },
+      {
+        name: 'platform_payment_claims_sender_number',
+        def: "CHECK ((sender_number ~ '^\\+8801[3-9][0-9]{8}$'::text))",
+      },
+      {
+        name: 'platform_payment_claims_trx_id',
+        def: "CHECK ((trx_id ~ '^[A-Z0-9]{8,12}$'::text))",
+      },
+      {
+        name: 'platform_settings_bkash_number',
+        def: "CHECK ((bkash_number ~ '^\\+8801[3-9][0-9]{8}$'::text))",
+      },
+      {
+        name: 'tenant_exits_cancelled',
+        def:
+          'CHECK ((((cancelled_at IS NULL) = (cancel_reason IS NULL)) AND ((cancelled_by IS NULL) OR (cancelled_at IS NOT NULL)) AND ' +
+          "((cancelled_at IS NULL) OR (cancelled_by IS NOT NULL) OR (kind <> 'ADMIN'::exit_kind)) AND " +
+          '((cancel_reason IS NULL) OR ((char_length(btrim(cancel_reason)) >= 3) AND (char_length(btrim(cancel_reason)) <= 500)))))',
+      },
+    ]);
     // The claim's trigger: before each insert, enabled, an invoker with search_path pinned, not
     // PUBLIC's to run.
     const [trigger] = await app.$queryRaw<
@@ -1819,6 +1857,50 @@ describe('schema safety net', () => {
       'function billing_record_payment(uuid,integer,text,text,date,text,uuid)',
       'function platform_system_lift()',
     ]);
+    // The review of #218, round 1 (S3): who writes the exits, who cancels one, and who may cancel
+    // one naming no admin (the CHECK above allows it for a system exit; only the lift does it).
+    expect(await writersOf('tenant_exits')).toEqual([
+      'function auth_archive_due_exit(date)',
+      'function billing_lift(uuid)',
+      'function generate_invoices(date,date,text,uuid,platform_actor,text,boolean,uuid)',
+      'function platform_cancel_exit(uuid,text,text)',
+      'function platform_record_exit(uuid,text,text,date,date,date,date,text)',
+      'function platform_system_lapse()',
+    ]);
+    const cancellers = await app.$queryRaw<{ fn: string; nameless: boolean }[]>`
+      SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn,
+             p.prosrc ~* 'cancelled_by\\s*=\\s*NULL' AS nameless
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+        AND p.prosrc ~* '(cancelled_by|cancelled_at)\\s*='
+      ORDER BY 1`;
+    expect(cancellers).toEqual([
+      { fn: 'function billing_lift(uuid)', nameless: true },
+      { fn: 'function platform_cancel_exit(uuid,text,text)', nameless: false },
+    ]);
+    // jantrik_platform on tenant_exits: INSERT and SELECT on the table (X2a), UPDATE on the
+    // cancel's columns (X2a) and, from this step only, on delete_after (SS-5b.13); nothing else.
+    const [exitGrants] = await app.$queryRaw<{ tbl: string[]; columns: string[] }[]>`
+      SELECT ARRAY(SELECT x.privilege_type::text
+                   FROM pg_class c, aclexplode(c.relacl) x
+                   WHERE c.oid = 'tenant_exits'::regclass
+                     AND x.grantee = 'jantrik_platform'::regrole
+                   ORDER BY 1) AS tbl,
+             ARRAY(SELECT a.attname || ':' || x.privilege_type
+                   FROM pg_attribute a, aclexplode(a.attacl) x
+                   WHERE a.attrelid = 'tenant_exits'::regclass
+                     AND x.grantee = 'jantrik_platform'::regrole
+                   ORDER BY 1) AS columns`;
+    expect(exitGrants).toEqual({
+      tbl: ['INSERT', 'SELECT'],
+      columns: [
+        'cancel_reason:UPDATE',
+        'cancelled_at:UPDATE',
+        'cancelled_by:UPDATE',
+        'delete_after:UPDATE',
+        'updated_at:UPDATE',
+      ],
+    });
     const fns = await app.$queryRaw<
       { fn: string; definer: boolean; temp_last: boolean; runners: string[]; platform: boolean }[]
     >`
