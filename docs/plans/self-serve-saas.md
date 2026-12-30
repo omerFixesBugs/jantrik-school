@@ -2294,7 +2294,7 @@ en, Bangla digits), `invoice-lines.test.ts` (the dialog's line and detail) and
 
 ### Part 4 as built: the unpaid grace and the invoice SMS (5c)
 
-**Tier C draft (the owner merges), stacked on 5a-3 (#219). Planned 31 Dec 2026.** The last PR of
+**Tier C draft (the owner merges), stacked on 5a-3 (#219). Built 30 Dec 2026.** The last PR of
 step 5. A self-serve institute whose invoice is still unpaid 15 days after its due date becomes
 read-only by an `UNPAID` system exit, and paying lifts it at once; the owners get an SMS on an
 invoice's issue day, its due day and 7 days after it. Every rule here is for self-serve
@@ -2310,9 +2310,14 @@ deploy change, no real SMS (the fake provider in every test).
   the `unpaid` skip, the claims table `platform_invoice_reminders` with
   `billing_invoice_reminders(at)` and `platform_system_invoice_reminders()`, and the platform
   list's `UNPAID` filter.
-- **API:** the lapse, its moves and the invoice SMS in the 09:00 trial job; the read-only
-  exemption `@AllowedWhenBillingLocked(kinds)` (renamed from `@AllowedWhenTrialLapsed()`);
-  `GET /billing`'s `unpaid` state and each open invoice's read-only date.
+- **API:** the lapse, its moves and the invoice SMS in the 09:00 trial job (`platform-trials.ts`:
+  the trial lapse and its moves, then the unpaid lapse and its moves, the lift's safety run, the
+  trial reminders, the first invoices, and last the invoice SMS, so an invoice issued that morning
+  gets its issue-day SMS the same day; its log line adds `unpaid` and `invoice reminders`); the
+  read-only exemption `@AllowedWhenBillingLocked(kinds)` (renamed from
+  `@AllowedWhenTrialLapsed()`); `GET /billing`'s `unpaid` state with `readOnlyFrom`, and each
+  open invoice's `readOnlyFrom` and `readOnlyDelayed` (read with `billing_unpaid_lapse_day`
+  under RLS, in the `active` and `custom` states only).
 - **Web:** on `/billing`, the read-only date under an unpaid invoice and the `UNPAID` notice; the
   owners' strip and notice; the platform's exit card, list filter and badge, the audit's causes
   and the SMS usage label. bn and en, Bangla digits.
@@ -2382,24 +2387,39 @@ SS-5b.13).
 - **SS-5c.9 The invoice SMS** (the owner's three days; the rest default). A new purpose
   `INVOICE_REMINDER`; a claim table `platform_invoice_reminders` (one row per invoice and kind,
   unique), `platform_system_invoice_reminders()` in the 09:00 job, the `sms` queue, one attempt,
-  logged in `platform_sms_logs`, to every ACTIVE owner's phone as the trial reminders. Three kinds:
+  logged in `platform_sms_logs`, to every ACTIVE owner's phone as the trial reminders; claimed
+  last in the job, after the first invoices. Three kinds:
   `ISSUE` (from the issue day until the day before the due day), `DUE` (from the due day until
   the 6th day after it), `OVERDUE` (from the 7th day after the due day until the day before the
   lapse day): each at most once per invoice, a missed day caught up the next morning but never on
   or after the next kind's day. Only a self-serve ACTIVE institute with no open exit, an invoice
   not `PAID` or `VOID` at the run, and no `PENDING` claim on it. Not counted on the institute's
   SMS cap (Jantrik's own, as the trial reminders).
-- **SS-5c.10 The text.** `invoiceSmsText` in `packages/shared`, bn or en by the institute's
-  language: the amount due, the due date, the reference to pay with, and in the last one the day
-  read-only starts. The amount comes from the invoice (no price in code), in Bangla digits in bn;
-  the reference stays ASCII. As short as it can be: en in one segment ("Tk", not "৳", which would
-  make it Unicode); bn in two.
+- **SS-5c.10 The text.** `invoiceSmsText` in `packages/shared/src/billing.ts`, bn or en by the
+  institute's language: what is left to pay, the due date, the reference to pay with, and in the
+  last one the day read-only starts. The amount comes from the invoice (no price in code), in
+  Bangla digits in bn; the reference stays ASCII. As short as it can be: en in one segment ("Tk",
+  not "৳", which would make it Unicode); bn in two. Defaults, owner to confirm: the dates are day
+  and month only ("10 Jan", "১০ জানু": the SMS goes within weeks of them, and the year would push
+  the bn overdue text to three segments); no link (the owner knows `/billing` from the trial
+  reminders, and a link would make bn three segments); the institute's name only if it adds no
+  segment, as the trial reminders. en: "Jantrik: your invoice of Tk 1,250 is due on 10 Jan. Pay
+  with reference J1A2B3C4D." / "… is due today, 10 Jan. …" / "… was due on 10 Jan. Pay with
+  reference J1A2B3C4D, or the institute is read-only from 26 Jan."; bn: "জান্ত্রিক: আপনার
+  ৳১,২৫০ বিলের শেষ তারিখ ১০ জানু। রেফারেন্স J1A2B3C4D দিয়ে পরিশোধ করুন।" / "… শেষ তারিখ আজ, …" /
+  "… শেষ তারিখ ছিল ১০ জানু। রেফারেন্স J1A2B3C4D দিয়ে পরিশোধ করুন, নইলে ২৬ জানু থেকে শুধু দেখা
+  যাবে।"
 - **SS-5c.11 The pages.** `/billing`: under an open invoice past its due date, the day read-only
   starts (with a waiting claim, the later day and why); the `unpaid` state with its notice (read-only
   from or since the day, paying lifts it at once). The owners' strip and dashboard notice say an
   invoice is unpaid and link to `/billing`. The platform: the exit card says "Recorded by the
-  system" with the kind (already), the cancel dialog's note for `UNPAID`, the list's "Unpaid"
-  filter and badge, the audit causes, and the SMS usage counts the new purpose.
+  system" with the kind (already), the cancel dialog's note for `UNPAID`, the list's "Read-only,
+  invoice unpaid" filter and "Unpaid" badge, the audit causes ("Invoice unpaid"; "First invoice
+  paid" becomes "Invoice paid"), the button's skip "Read-only for an unpaid invoice", and the SMS
+  usage label ("Login codes, trial and invoice reminders": the usage already sums every
+  purpose). Not changed (default, owner to confirm): the dashboard's overdue-invoice notice (the
+  existing billing notice) still says "Please contact Jantrik to pay" for every institute; the
+  SMS and `/billing` carry the self-serve owner's way to pay.
 - **SS-5c.12 Deploy.** `migrate` needs no API stop: every changed function keeps its signature;
   the previous release's job runs neither new function, and its read-only check refuses an
   `UNPAID` institute's claims (its exemption knows `TRIAL_LAPSED` only) until the new release

@@ -139,7 +139,7 @@ enforced only by code).
     them through `PlatformSystemService` (`src/platform/platform-system.ts`), each in its own
     transaction on the platform login with no session set, READ COMMITTED and read back (any
     other level is refused before the function runs, MD-31); it logs counts only. Today there are
-    six:
+    nine:
     - `platform_system_generate_invoices()`: this month's invoices, as the admin's button (below,
       "Subscriptions and billing"). Two differences: a voided invoice holds an institute off it
       until an admin's button bills that institute again, and it bills self-serve institutes only
@@ -160,8 +160,18 @@ enforced only by code).
       student-days job calls it (below, "Self-serve billing").
     - `platform_system_lift()` (self-serve step 5b): every self-serve institute whose lapsed
       trial's first invoice is paid gets its exit cancelled and its access back (`billing_lift`,
-      the payment's own lift run again). Its cause is `INVOICE_PAID`. The daily trial job calls
-      it after the lapse, as a safety net (below, "Paying by bKash").
+      the payment's own lift run again; from self-serve step 5c also an `UNPAID` exit with
+      nothing left past its grace). Its cause is `INVOICE_PAID`. The daily trial job calls it
+      after the lapse, as a safety net (below, "Paying by bKash").
+    - `platform_system_trial_reminders()` (self-serve step 4b): claims the day's trial reminder
+      SMS (below, "Self-serve trials: reminders"); it writes no audit row (the claims are the
+      record).
+    - `platform_system_unpaid_lapse()` (self-serve step 5c): every self-serve ACTIVE institute
+      whose invoice is still open on its lapse day gets an `UNPAID` exit, read-only from the next
+      day. Its cause is `INVOICE_UNPAID`. The daily trial job calls it after the trial lapse
+      (below, "The unpaid grace").
+    - `platform_system_invoice_reminders()` (self-serve step 5c): claims the day's invoice SMS
+      (the issue, due-day and overdue SMS); no audit row. The daily trial job calls it last.
 
     The others come with the steps that define their rules (SS-3.7):
     `platform_system_register_institute` (step 6),
@@ -542,11 +552,12 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   ৳0 to ৳100, audited as `SETTINGS_SMS_COST`). The API may read only the rate.
 - **Costs are stored when an SMS is sent:** `sms_logs.cost_paisa` (an institute's SMS, set when it
   is marked SENT) and `platform_sms_logs.cost_paisa` (login codes and, from self-serve step 4b,
-  trial reminders; SENT rows) = segments × the rate
+  trial reminders, and from step 5c the invoice SMS; SENT rows) = segments × the rate
   then. Changing the rate never changes past costs. Held, cancelled and failed SMS cost nothing.
   SMS sent before part 4 have no cost (nothing to backfill: no real institute has sent any yet).
 - **`/platform/usage`** (`GET /platform/usage?month=YYYY-MM`): for a month, institutes' SMS and
-  Jantrik's own (login codes and trial reminders, every purpose summed; count, segments, cost),
+  Jantrik's own (login codes, trial reminders and invoice SMS, every purpose summed; count,
+  segments, cost),
   the total, and every institute by cost (SMS sent, segments,
   cost, imports that month). Institute and student counts, and last activity, are as of now (the
   page says so). Months are the institute's local date for its SMS and Dhaka time for login codes.
@@ -882,7 +893,8 @@ money with bKash's own app and tells Jantrik the TrxID; a platform admin checks 
   open yet. Please contact Jantrik." and a claim is refused (409 `CLAIM_NOT_OPEN`). Clearing it
   closes new claims; waiting ones can still be decided.
 - **The owner's claim** (`POST /billing/claims {invoiceId, trxId, senderNumber, amountPaisa}`,
-  OWNER, CORE, `@AllowedWhenTrialLapsed()`: a lapsed trial's read-only owner may claim): for an
+  OWNER, CORE, `@AllowedWhenBillingLocked(['TRIAL_LAPSED', 'UNPAID'])`: a lapsed trial's
+  read-only owner may claim, and one read-only for an unpaid invoice, step 5c): for an
   open invoice of the institute. The TrxID is 8 to 12 letters and digits (kept upper-cased), the
   number the money came from a Bangladeshi mobile, the amount at most what is left. Refusals: 403
   (staff), 404 (another institute's invoice: RLS hides it), 409 `CLAIM_CLOSED` (platform-made),
@@ -927,8 +939,72 @@ money with bKash's own app and tells Jantrik the TrxID; a platform admin checks 
 - **Web:** `/billing` shows, under each open invoice, the steps ("Send Money ৳… to …", the
   reference, then the TrxID) and the claim form, loaded on demand (`next/dynamic`); a claim
   waiting ("We check bKash payments by hand, usually within one working day"), approved, or
-  rejected with the admin's reason. The audit page labels the new actions and the cause "First
-  invoice paid".
+  rejected with the admin's reason. The audit page labels the new actions and the cause "Invoice
+  paid" (it said "First invoice paid" until step 5c, when it also lifts an `UNPAID` exit).
+
+## The unpaid grace and the invoice SMS (self-serve step 5c)
+
+Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built: the
+unpaid grace and the invoice SMS (5c)" (SS-5c.1 to SS-5c.12; the owner's SS-16, SS-9, SS-10 and
+4c/4d decisions, the rest defaults for the owner to confirm). Tier C. Tables and functions:
+[database.md](database.md) → "The unpaid grace and the invoice SMS (self-serve step 5c)". Only
+self-serve institutes: a platform-made one is never made read-only by the system and gets no
+invoice SMS.
+
+- **The lapse** (`platform_system_unpaid_lapse()`, the daily trial job at 09:00 Asia/Dhaka, right
+  after the trial lapse): a self-serve ACTIVE institute with no open exit and an invoice still open
+  (not PAID, not VOID; any kind, a part payment's too) on its **lapse day**, its due date + 15 by
+  its own today, gets an `UNPAID` exit as the system (cause `INVOICE_UNPAID`, the reason naming the
+  invoice's reference and due date). A bKash claim waiting on that invoice, made before the lapse
+  day, moves it to the due date + 18; one made later adds nothing, and once rejected (or approved
+  in part) it no longer waits. Access ends the day after the run (read-only from the 00:05 sweep
+  of the next day), export 60 days after it, delete after the same day; never deleted by itself.
+  The job lists it for the sweep at once, and the next run moves it if the sweep did not
+  ([exit.md](exit.md) → Read-only). None while any exit is open (a lapsed trial's first invoice
+  stays under its `TRIAL_LAPSED`), none for a SUSPENDED one (an admin's to handle).
+- **The lift** (SS-5c.6): `billing_lift`, in the payment's own transaction (the payment form, a
+  claim's approval), cancels an open `UNPAID` exit as the system (cause `INVOICE_PAID`, "The
+  unpaid invoices were paid.") once no open invoice is left past its lapse day and an invoice was
+  paid since the exit; the institute is ACTIVE again at once. A part payment does not lift. **A
+  void does not lift**: an admin who voids the invoice cancels the exit by hand on the exit card
+  (the cancel dialog says that the next run lapses it again while an invoice is open past its
+  grace); once one invoice was paid since the lapse, a void of the last other one lets the next
+  run's `platform_system_lift()` lift it.
+- **Billing while read-only** (SS-5c.7): the monthly run, the daily sweep and the admin's button
+  skip an institute with an open `UNPAID` exit (`unpaid` in the button's result: "Read-only for an
+  unpaid invoice"). The lift moves the billing start to the lift's day when that day is in a later
+  month than the last period billed, so the sweep bills the rest of that month by days; the months
+  between were read-only and are never billed.
+- **The owner, read-only** (SS-5c.8): reads `/billing` and pays: `POST /billing/claims` is allowed
+  under `UNPAID` (`@AllowedWhenBillingLocked`), `PUT /billing/subscription` is not (the owner pays
+  first and changes the plan after the lift; the database refuses it anyway), and every other
+  write answers 403 `INSTITUTE_READ_ONLY`.
+- **The invoice SMS** (`platform_system_invoice_reminders()`, the same job, last, after the first
+  invoices, so an invoice issued that morning gets its issue-day SMS the same day; SS-5c.9): for
+  each open invoice of a self-serve ACTIVE institute with no open exit and no claim waiting on it,
+  one SMS per kind and invoice, claimed in `platform_invoice_reminders` before it is queued:
+  `ISSUE` from the issue day to the day before the due date, `DUE` from the due date to the 6th
+  day after it, `OVERDUE` from the 7th day after it to the day before the lapse day. A missed day
+  is caught up the next morning, never on or after the next kind's first day. One platform SMS per
+  ACTIVE owner's staff-profile phone (`SmsService.send(phone, text, 'INVOICE_REMINDER')`, one
+  attempt, logged in `platform_sms_logs`); Jantrik's own, not on the institute's cap. The text
+  (`invoiceSmsText` in `packages/shared/src/billing.ts`, bn or en by the institute's language):
+  what is left to pay (the invoice's own amount), the due date (day and month), the reference to
+  pay with, and in the last one the day read-only starts; no link. en fits one segment ("Tk"), bn
+  two; the institute's name only if it adds no segment.
+- **The job** (`PlatformTrialsService.run`): the trial lapse and its moves, the unpaid lapse and
+  its moves, the lift's safety run, the trial reminders, the first invoices, the invoice SMS. Each
+  failure counts one (a lapse, a listing or move, a claim, an SMS not queued) and stops nothing
+  else; any fails the job after the run for BullMQ's retry. Its log line counts lapsed, unpaid,
+  re-driven, read-only, lifted, reminded, invoice reminders, SMS queued, first invoices and
+  failures, never an institute.
+- **Pages:** `/billing` shows, under an open invoice past its due date, "If it is still unpaid,
+  your institute becomes read-only on …" (with a claim waiting, the later day and why), and the
+  `unpaid` state "An invoice was not paid in time: … read-only on/since …; paying it lifts this at
+  once". The owners' strip and dashboard notice say so and link to `/billing`. On the platform:
+  the list's "Read-only, invoice unpaid" filter (`selfServe=UNPAID`) and the "Unpaid" badge, the
+  exit card's kind and cancel note, the audit cause "Invoice unpaid", and `/platform/usage`'s
+  "Login codes, trial and invoice reminders".
 
 ## Support tickets (phase 2 item 7b)
 

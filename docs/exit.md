@@ -442,32 +442,44 @@ before its waiting period ends either.
   CHECK `tenant_exits_cancelled` allows that for a system exit only), the reason "The first
   invoice was paid.", and the institute's access back: from read-only, the status it had before
   the exit, but ACTIVE for a TRIAL (a TRIAL would lapse again); a TRIAL not yet read-only,
-  ACTIVE; any other status kept (an admin's suspension stays).
+  ACTIVE; any other status kept (an admin's suspension stays). An `UNPAID` exit likewise (self-serve
+  step 5c, SS-5c.6), once no open invoice is left past its lapse day and an invoice was paid since
+  the exit was recorded: the reason "The unpaid invoices were paid."; a part payment or a void
+  alone does not lift it (an admin voids, then cancels by hand, as below).
 - **The platform's view** (`GET /platform/institutes/:id/exits`, `platform_institute_exits`): the
   last 10 exits with their kind, dates, state, who and why (`requestedBy` null: the system).
 - **Kinds** (`tenant_exits.kind`, self-serve step 4a, SS-4a.3): `ADMIN`, an admin's exit as
   above; `TRIAL_LAPSED`, recorded by the system for a self-serve trial that ended
   (`platform_system_lapse`, the daily trial job at 09:00 Asia/Dhaka: [platform.md](platform.md) →
-  "Self-serve trials: the lapse"); `UNPAID`, kept for step 5c's unpaid subscriptions (nothing
-  records it yet). A CHECK holds `requested_by` to the kind: an admin for `ADMIN`, none for the
-  others. A system exit's access ends on the day it is recorded (export 30 days after, delete
-  after the same day), so the job moves the institute to read-only at once, by the same path as
-  an admin's exit (below). A move that fails fails the job, and its retry a minute later moves
-  it; each later run also moves any `TRIAL_LAPSED` exit still not read-only (a move that failed
-  or never ran after the lapse committed). It is audited as `actor = SYSTEM`, cause
-  `TRIAL_LAPSED`, in the platform's log and in the institute's (no actor, `via: system`). The platform shows "Recorded
-  by the system" and the kind. Cancelling one is as for any exit; while the trial's end date is
-  still past, the next run records a new one, so the admin moves `trial_ends_on` first (the
-  cancel dialog says so; SS-4a.6).
+  "Self-serve trials: the lapse"); `UNPAID`, recorded by the system for a self-serve institute
+  whose invoice is still unpaid 15 days after its due date, 18 with a bKash claim waiting that
+  was made in time (`platform_system_unpaid_lapse`, the same 09:00 job, self-serve step 5c:
+  [platform.md](platform.md) → "The unpaid grace"). A CHECK holds `requested_by` to the kind: an
+  admin for `ADMIN`, none for the others. A lapsed trial's access ends on the day it is recorded
+  (export 30 days after, delete after the same day), so the job moves the institute to read-only
+  at once, by the same path as an admin's exit (below). An `UNPAID` exit's access ends the day
+  after (export 60 days after it, SS-10; delete after the same day; never deleted by itself), so
+  the job lists it for the 00:05 sweep, which moves it the next day; the next run moves it if the
+  sweep did not. A move that fails fails the job, and its retry a minute later moves
+  it; each later run also moves any `TRIAL_LAPSED` or `UNPAID` exit whose access has ended and
+  that is still not read-only (a move that failed or never ran after the lapse committed). It is
+  audited as `actor = SYSTEM`, cause `TRIAL_LAPSED` or `INVOICE_UNPAID`, in the platform's log and
+  in the institute's (no actor, `via: system`). The platform shows "Recorded by the system" and
+  the kind. Cancelling one is as for any exit; while the trial's end date is still past (or an
+  invoice is still open past its lapse day), the next run records a new one, so the admin moves
+  `trial_ends_on` first (or records the payment, or voids the invoice; the cancel dialog says so;
+  SS-4a.6, SS-5c.6).
 - **The owners' notice:** `GET /me/exit-notice` (OWNER) reads the institute's open exit through
   `auth_my_institute_exit()` (its dates, its kind and whether read-only started; never the
   reason or who recorded it). The dashboard shows it to owners in Bangla and English: before
   access ends "Jantrik will close this institute's access on …" with the export window and the
   deletion date; from then on "read-only since …"; a lapsed trial "The free trial has ended: …
-  read-only from …". `GET /me/context` has `readOnly` and `readOnlyKind` (the open exit's kind
-  while read-only), and every page of a read-only institute shows a strip with a link to the data
-  export (a lapsed trial's says the free trial ended, and links to `/billing`, where its owners
-  choose their plan: self-serve step 5a).
+  read-only from …"; an unpaid invoice's "An invoice was not paid in time: … read-only from …",
+  with a link to `/billing` to pay it (self-serve step 5c). `GET /me/context` has `readOnly` and
+  `readOnlyKind` (the open exit's kind while read-only), and every page of a read-only institute
+  shows a strip with a link to the data export (a lapsed trial's says the free trial ended, and
+  links to `/billing`, where its owners choose their plan: self-serve step 5a; an unpaid
+  invoice's says so, and links to `/billing` to pay it: step 5c).
 
 ## Read-only (X2.2)
 
@@ -511,16 +523,18 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   (`/me/password`; an owner who signs in with a code needs a password to export), and asking
   Jantrik: opening a support ticket and replying in one (`POST /support/tickets` and
   `POST /support/tickets/:id/messages`, phase 2 item 7b, P2-7b.7; closing one is refused). And
-  one more, only while the open exit is `TRIAL_LAPSED` (`@AllowedWhenTrialLapsed()`, self-serve
-  step 5a, SS-5a.11; the check reads the kind through `auth_my_institute_exit()`, only then):
-  choosing the plan, `PUT /billing/subscription`, and claiming the bKash payment of its first
-  invoice, `POST /billing/claims` (self-serve step 5b, SS-5b.3). Read-only stays until that
-  first invoice is paid: the payment (a platform admin's approval of the claim, or the payment
-  form) lifts it in its own transaction (`billing_lift`: the exit cancelled by the system, cause
-  `INVOICE_PAID`; the institute back to the status it had, ACTIVE for a TRIAL;
-  [platform.md](platform.md) → "Paying by bKash"), and the
-  daily trial job's `platform_system_lift()` catches any lift the payment's own missed. Under
-  any other exit (an admin's, `UNPAID`) these routes are refused as every other write. Reading
+  the billing writes, only while the open exit is one the route names
+  (`@AllowedWhenBillingLocked(kinds)`, self-serve step 5c, SS-5c.8; it was
+  `@AllowedWhenTrialLapsed()`; the check reads the kind through `auth_my_institute_exit()`, only
+  then): choosing the plan, `PUT /billing/subscription`, under `TRIAL_LAPSED` only (self-serve
+  step 5a, SS-5a.11), and claiming a bKash payment, `POST /billing/claims` (step 5b, SS-5b.3),
+  under `TRIAL_LAPSED` or `UNPAID`. Read-only stays until the invoice is paid: the payment (a
+  platform admin's approval of the claim, or the payment form) lifts it in its own transaction
+  (`billing_lift`: the exit cancelled by the system, cause `INVOICE_PAID`; the institute back to
+  the status it had, ACTIVE for a TRIAL; [platform.md](platform.md) → "Paying by bKash" and "The
+  unpaid grace"), and the daily trial job's `platform_system_lift()` catches any lift the
+  payment's own missed. Fail closed: under an admin's exit, or any kind a route does not name,
+  these routes are refused as every other write. Reading
   a ticket still marks Jantrik's replies seen (one column of the institute's own ticket). The download
   link accepts an `ARCHIVED` institute. GETs that tidy up as they read (a lost export failed as
   STALE, an import's expired raw rows cleared) still do.

@@ -3705,6 +3705,69 @@ columns; no new role, and no Docker or deploy change.
   and CHECKs, the functions' owner, settings and runners, their callers),
   `exit-classification.test.ts`.
 
+### The unpaid grace and the invoice SMS (self-serve step 5c)
+
+Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built: the
+unpaid grace and the invoice SMS (5c)" (SS-5c.1 to SS-5c.12); [platform.md](platform.md) → "The
+unpaid grace and the invoice SMS". A self-serve institute's invoice still open 15 days after its
+due date (18 with a claim waiting) makes it read-only by an `UNPAID` system exit; paying lifts it.
+Two migrations; one new platform table and enum; no new role, no Docker or deploy change. Every
+changed function keeps its signature (`CREATE OR REPLACE`).
+
+- **`20261231135900_invoice_reminder_sms_purpose`**: `platform_sms_purpose` gains
+  `INVOICE_REMINDER`, alone (a new enum value cannot be used in the transaction that adds it).
+- **`20261231140000_billing_unpaid_grace`** (its header gives the `diff` commands that show what
+  changed in the functions made again):
+  - **`platform_invoice_reminders`** with the enum `invoice_reminder_kind` (`ISSUE`, `DUE`,
+    `OVERDUE`): one claim row per invoice and kind (`institute_id`, `invoice_id`, `kind`,
+    `created_at`; unique `platform_invoice_reminders_once (invoice_id, kind)`). Jantrik's own
+    record, as `platform_trial_reminders`: no `tenant_id`, no RLS, no foreign key (its check
+    would lock the invoice's row while the claims are made), grants only (`jantrik_platform`
+    SELECT and INSERT; nobody updates or deletes). Written by `billing_invoice_reminders` alone.
+    Exit class `JANTRIK` (`src/exit/tables.ts`).
+  - **`billing_unpaid_lapse_day(invoice)`** (stable, an invoker owned by the migration's role,
+    search_path pinned; EXECUTE for `jantrik_platform` and `jantrik_app`, which reads its own
+    invoices' days on `/billing` under RLS): the due date + 15, or + 18 while a `PENDING` claim on
+    it made before that day (the claim's day in the institute's time zone) waits. Called by
+    `billing_unpaid_lapse`, `billing_lift` and `billing_invoice_reminders` only (pinned).
+  - **`billing_unpaid_lapse(at, tenant)`** (an invoker owned by the migration's role, EXECUTE for
+    `jantrik_platform` only; called by `platform_system_unpaid_lapse()` only): READ COMMITTED
+    only. A quick look with no lock finds each self-serve ACTIVE institute with no open exit and
+    an open invoice whose lapse day has come by its own day of `at`; each is locked
+    (`FOR NO KEY UPDATE`, as the payment, the lift and the billing lock it) and read again in a
+    separate statement. The exit: kind `UNPAID`, no requester, access the day after the run's
+    day, export 60 days after, `delete_after` the last export day; the reason names the invoice
+    whose lapse day came first (its reference and due date). Audited both sides
+    (`INSTITUTE_EXIT_RECORDED`, SYSTEM, cause `INVOICE_UNPAID`; the institute's `tenant_exit`
+    CREATE, `via: system`). Returns `lapsed` and `pending` (every open `UNPAID` exit not read-only
+    whose access has ended), as `platform_system_lapse`.
+  - **`platform_system_unpaid_lapse()`** and **`platform_system_invoice_reminders()`**: no
+    parameters and no session; definers owned by `jantrik_platform`, EXECUTE for
+    `jantrik_platform_app` only, READ COMMITTED checked; on `SYSTEM_PLATFORM` in
+    `schema-safety.test.ts`. Each calls its helper with `now()` and every institute.
+  - **`billing_invoice_reminders(at, tenant)`** (an invoker, EXECUTE for `jantrik_platform` only;
+    called by `platform_system_invoice_reminders()` only): READ COMMITTED only. For each open
+    invoice of a self-serve ACTIVE institute with no open exit and no `PENDING` claim on it, the
+    kind whose days hold the institute's day of `at` (`ISSUE` from the issue day to the day before
+    the due date, `DUE` to the 6th day after it, `OVERDUE` to the day before the lapse day),
+    claimed with `ON CONFLICT DO NOTHING` in one fixed order; only the claims inserted now are
+    returned, with what is left to pay, the due date, the read-only day, the name, the language
+    and the ACTIVE owners' Bangladeshi mobiles. It locks nothing; no audit row (the claims are the
+    record).
+  - **`billing_lift`** (made again): an open `UNPAID` exit is cancelled (as SYSTEM, cause
+    `INVOICE_PAID`, "The unpaid invoices were paid.") once no open invoice is left past its lapse
+    day and an invoice was paid since the exit; the status back as for `TRIAL_LAPSED`. The billing
+    start moves to the lift's day when that day is in a later month than the last period billed
+    (a live invoice that is not a top-up invoice, a ৳0 ledger month, a ৳0 yearly month). The
+    `TRIAL_LAPSED` path is unchanged. **`platform_system_lift()`** (made again by its owner) finds
+    `UNPAID` exits too (a payment since the exit, on a PAID invoice).
+  - **`generate_invoices`** (made again): an institute with an open `UNPAID` exit is skipped as
+    `unpaid` (the run, the sweep and the button alike). **`platform_list_institutes`** (made
+    again by its owner): the `UNPAID` filter, and `PAST_DELETE` over `UNPAID` exits too.
+- Tests: `unpaid-grace.test.ts` (with one committed race: two lapses at once on two
+  connections), `schema-safety.test.ts` (the helpers' owner, settings, runners and callers, the
+  claims table's writer, privileges, RLS and unique), `exit-classification.test.ts`.
+
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
 One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and
