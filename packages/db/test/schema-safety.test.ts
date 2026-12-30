@@ -1567,7 +1567,7 @@ describe('schema safety net', () => {
       'function billing_average_students(uuid,date,date)',
       'function billing_catch_up(uuid,jsonb,date,date,bigint)',
       // Self-serve step 5a-3 (SS-5a3.1): a yearly month's own average.
-      'function billing_year_top_ups(uuid,boolean)',
+      'function billing_year_top_ups(uuid)',
     ]);
     expect(
       await callersOf(app, 'billing_active_students(uuid)', 'billing_active_students'),
@@ -1743,16 +1743,21 @@ describe('schema safety net', () => {
         'billing_top_up_invoice',
       ),
     ).toEqual([billingHelper]);
-    expect(
-      await callersOf(app, 'billing_year_top_ups(uuid, boolean)', 'billing_year_top_ups'),
-    ).toEqual([topUpInvoice, billingHelper]);
+    expect(await callersOf(app, 'billing_year_top_ups(uuid)', 'billing_year_top_ups')).toEqual([
+      topUpInvoice,
+      billingHelper,
+    ]);
     expect(
       await callersOf(
         app,
         'billing_year_month_price(jsonb, bigint, integer)',
         'billing_year_month_price',
       ),
-    ).toEqual(['function billing_year_top_ups(uuid,boolean)']);
+    ).toEqual(['function billing_year_top_ups(uuid)']);
+    // The review of #219, round 1, M2: a yearly plan's first year from the 1st after its ৳0 months.
+    expect(await callersOf(app, 'billing_year_start(uuid, date)', 'billing_year_start')).toEqual([
+      billingHelper,
+    ]);
     expect(
       await callersOf(app, 'billing_yearly_discount(bigint, integer)', 'billing_yearly_discount'),
     ).toEqual(['function billing_year_month_price(jsonb,bigint,integer)', billingHelper]);
@@ -1780,7 +1785,8 @@ describe('schema safety net', () => {
       FROM pg_proc p
       WHERE p.pronamespace = 'public'::regnamespace
         AND p.proname IN ('billing_yearly_discount', 'billing_year_month_price',
-                          'billing_year_top_ups', 'billing_top_up_invoice')
+                          'billing_year_top_ups', 'billing_top_up_invoice',
+                          'billing_year_start')
       ORDER BY 1`;
     // Owned by the migration's role (the table's owner), as generate_invoices.
     const invoker = {
@@ -1797,7 +1803,8 @@ describe('schema safety net', () => {
         ...invoker,
       },
       { fn: 'billing_year_month_price(jsonb,bigint,integer)', ...invoker },
-      { fn: 'billing_year_top_ups(uuid,boolean)', ...invoker },
+      { fn: 'billing_year_start(uuid,date)', ...invoker },
+      { fn: 'billing_year_top_ups(uuid)', ...invoker },
       { fn: 'billing_yearly_discount(bigint,integer)', ...invoker },
     ]);
   });

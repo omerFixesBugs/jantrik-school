@@ -9,6 +9,7 @@ import {
   type IsoDate,
   type MeContext,
   type PlatformInvoiceDetail,
+  type PlatformInvoicePage,
   type PlatformPackage,
 } from '@jantrik/shared';
 import { PlatformTrialsService } from '../src/platform/platform-trials.js';
@@ -631,6 +632,15 @@ describe('self-serve step 5a: /billing', () => {
       expect(yearly.lines.map((l) => [l.kind, l.yearStudents])).toEqual([
         ['MODULE', null],
         ['DISCOUNT', null],
+      ]);
+      // The platform's list marks the top-up invoice (the review of #219, round 1, SF2).
+      const listed = (await p().get(`/platform/invoices?tenantId=${t.id}`).expect(200))
+        .body as PlatformInvoicePage;
+      expect(
+        listed.items.map((i) => [i.id, i.topUp]).sort((a, b) => Number(a[1]) - Number(b[1])),
+      ).toEqual([
+        [year!.id, false],
+        [topUp!.id, true],
       ]);
     } finally {
       // Inert for every other file: its invoices void, no plan, platform-made.
