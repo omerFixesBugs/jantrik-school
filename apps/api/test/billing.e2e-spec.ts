@@ -420,6 +420,10 @@ describe('self-serve step 5a: /billing', () => {
           reference: expect.stringMatching(/^J[0-9A-F]{8}$/),
           // A yearly plan's months topped up on it (self-serve step 5a-3): none.
           topUps: [],
+          // The day an unpaid invoice makes it read-only (self-serve step 5c): none under a lapsed
+          // trial's exit, which is read-only already.
+          readOnlyFrom: null,
+          readOnlyDelayed: false,
         },
       ]);
     });
@@ -505,7 +509,8 @@ describe('self-serve step 5a: /billing', () => {
     );
     const unpaid = await put(owner, body).expect(403);
     expect(unpaid.body).toMatchObject({ code: 'INSTITUTE_READ_ONLY' });
-    expect((await view(owner)).state).toBe('closed');
+    // Its own state since 5c (SS-5c.11): read-only from the exit's day, paying lifts it.
+    expect(await view(owner)).toMatchObject({ state: 'unpaid', readOnlyFrom: await dbToday() });
   });
 
   // Self-serve step 5a-2 (SS-5a2.7): the count the page shows (and estimates with) is the one the
