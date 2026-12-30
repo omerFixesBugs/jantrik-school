@@ -30,6 +30,7 @@ const item = (over: Partial<PlatformInvoiceListItem>): PlatformInvoiceListItem =
   paidPaisa: 0,
   overdue: false,
   topUp: false,
+  graceDueOn: null,
   ...over,
 });
 
@@ -66,6 +67,41 @@ describe('the platform’s invoice list: a top-up invoice', () => {
         namespace: 'platformBilling' as never,
       }) as unknown as (key: string) => string;
       expect(t('topUp')).toBe(text);
+    }
+  });
+});
+
+// The review of #220, round 2, N-b (default, owner to confirm): a back-dated invoice's printed due
+// day stays in the list; the day its owner's grace counts from (the owner's due day) is shown under
+// it, in the card and the row; an ordinary invoice shows its due day alone.
+describe('the platform’s invoice list: a back-dated invoice', () => {
+  const html = renderToStaticMarkup(
+    createElement(InvoiceList, {
+      items: [item({ id: 'a', graceDueOn: '2027-05-20' }), item({ id: 'b' })],
+      showInstitute: true,
+      onOpen: () => {},
+    }),
+  );
+  const noted = (rows: string[]) => rows.map((r) => r.includes('data-testid="invoice-grace-due"'));
+
+  it('shows the owner’s due day under the printed one, in its card and its row only', () => {
+    const [cards, table] = html.split('data-testid="invoice-table"') as [string, string];
+    expect(noted(cards.split('<li').slice(1))).toEqual([true, false]);
+    expect(noted(table.split('<tr').slice(2))).toEqual([true, false]);
+    expect(html.match(/platformBilling\.graceDueOn</g)).toHaveLength(2);
+  });
+
+  it('reads the day in English and in Bangla', async () => {
+    for (const [locale, text] of [
+      ['en', 'Owner’s due date: 20 May'],
+      ['bn', 'মালিকের শেষ তারিখ: 20 May'],
+    ] as const) {
+      const t = createTranslator({
+        locale,
+        messages: (await loadMessages(locale)) as never,
+        namespace: 'platformBilling' as never,
+      }) as unknown as (key: string, values: Record<string, string>) => string;
+      expect(t('graceDueOn', { date: '20 May' })).toBe(text);
     }
   });
 });

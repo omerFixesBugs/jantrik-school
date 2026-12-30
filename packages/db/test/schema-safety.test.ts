@@ -2177,7 +2177,9 @@ describe('schema safety net', () => {
   // institute the tests choose. An invoice's grace (its effective issue and due days, its lapse
   // day: the review of #220, round 1, S2) is counted in one place, billing_invoice_grace
   // (read-only, also run by the app login for the owner's page, under its row-level security);
-  // billing_unpaid_lapse_day reads it for the lapse and the lift (jantrik_platform's). The SMS claims
+  // billing_unpaid_lapse_day reads it for the lapse and the lift (jantrik_platform's), and
+  // platform_invoice_grace_due for the platform's invoice pages (a definer that needs an admin's
+  // session, read-only: the review of #220, round 2, N-b). The SMS claims
   // are written by their helper alone: no RLS (Jantrik's own record, like the trial reminders'),
   // jantrik_platform's SELECT and INSERT only, one row per invoice and kind. A new writer or
   // caller fails here until a reviewed migration adds it.
@@ -2208,7 +2210,8 @@ describe('schema safety net', () => {
       WHERE p.pronamespace = 'public'::regnamespace
         AND p.proname IN ('billing_unpaid_lapse', 'billing_unpaid_lapse_day',
                           'billing_invoice_grace', 'billing_invoice_reminders',
-                          'platform_system_unpaid_lapse', 'platform_system_invoice_reminders')
+                          'platform_invoice_grace_due', 'platform_system_unpaid_lapse',
+                          'platform_system_invoice_reminders')
       ORDER BY 1`;
     const helper = {
       definer: false,
@@ -2233,6 +2236,7 @@ describe('schema safety net', () => {
       { fn: 'billing_invoice_reminders(timestamp with time zone,uuid)', ...helper },
       { fn: 'billing_unpaid_lapse(timestamp with time zone,uuid)', ...helper },
       { fn: 'billing_unpaid_lapse_day(uuid)', ...helper, volatility: 's' },
+      { fn: 'platform_invoice_grace_due(uuid[])', ...system, volatility: 's' },
       { fn: 'platform_system_invoice_reminders()', ...system },
       { fn: 'platform_system_unpaid_lapse()', ...system },
     ]);
@@ -2257,6 +2261,7 @@ describe('schema safety net', () => {
       'function billing_invoice_reminders(timestamp with time zone,uuid)',
       'function billing_unpaid_lapse(timestamp with time zone,uuid)',
       'function billing_unpaid_lapse_day(uuid)',
+      'function platform_invoice_grace_due(uuid[])',
     ]);
     // The lift keeps its callers (5b): the payment's helper and the safety net.
     expect(await callersOf(app, 'billing_lift(uuid)', 'billing_lift')).toEqual([

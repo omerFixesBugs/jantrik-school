@@ -455,6 +455,18 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
     return row!;
   };
 
+  /**
+   * The due days the grace counts from, as the platform's invoice pages read them
+   * (platform_invoice_grace_due: only where not the printed one; the review of #220, round 2, N-b),
+   * with the test admin's session or as the system (none).
+   */
+  const graceDueIn = async (tx: TenantTx, ids: string[], as: 'platform' | 'system') => {
+    await (as === 'platform' ? asPlatform(tx) : asSystem(tx));
+    return tx.$queryRaw<{ id: string; dueOn: string }[]>`
+      SELECT id::text, due_on::text AS "dueOn"
+      FROM platform_invoice_grace_due(${ids}::uuid[]) ORDER BY 1`;
+  };
+
   /** A member (committed; harmless: the institute is platform-made, no plan), with a phone. */
   const memberOf = (
     tenantId: string,
@@ -1398,6 +1410,144 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
     ]);
   });
 
+  // The review of #220, round 2, M-A (default, owner to confirm): an UNPAID lift leaves the billing
+  // start where it is while a voided month (not a top-up invoice's) has no live invoice over it, as
+  // an admin's cancel by hand does: the system's run is held off by the void (SS-3.3) and the
+  // admin's button bills that month again, and any month since. The start moved to the lift's day
+  // would make every month before it `notStarted` for good. Every overdue invoice paid, it still
+  // moves (SS-5c.7). A top-up invoice bills no month of its own, so its void holds nothing.
+  it('a void the lift follows leaves the billing start: the button bills the voided month again, also with one paid and one voided in either order or the older voided; all paid, the start moves; a voided top-up invoice holds nothing (M-A)', async () => {
+    const [voidOnly, payThenVoid, voidThenPay, olderVoided, allPaid, topUp] = await Promise.all([
+      school(),
+      school(),
+      school(),
+      school(),
+      school(),
+      school(),
+    ]);
+    const all = { voidOnly, payThenVoid, voidThenPay, olderVoided, allPaid, topUp };
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const thisMonth = monthStart(today);
+      const m2 = addMonths(thisMonth, -2);
+      const m1 = addMonths(thisMonth, -1);
+      await listIn(tx, { CORE: 1000 });
+      // Monthly from two months back: both months billed, each invoice past its lapse day.
+      for (const t of Object.values(all)) {
+        await subscriberIn(tx, t, { start: m2, students: 10, cycle: 'MONTHLY' });
+      }
+      await runFor(tx, m2);
+      await runFor(tx, m1);
+      const ids: Record<string, Record<string, string>> = {};
+      const totals: Record<string, number> = {};
+      for (const [name, t] of Object.entries(all)) {
+        const own = await invoicesIn(tx, t.id);
+        ids[name] = {};
+        for (const m of [m2, m1]) {
+          const inv = own.find((i) => i.start === m && !i.topUp)!;
+          await datedIn(tx, t.id, inv.id, m, plus(m, 10));
+          ids[name]![m] = inv.id;
+          totals[inv.id] = inv.total;
+        }
+      }
+      const pay = (name: string, m: string) => payIn(tx, ids[name]![m]!, totals[ids[name]![m]!]!);
+      const lapse = async (t: School) => (await lapseAt(tx, null, t.id)).lapsed.length;
+      const lapsed: Record<string, number> = {};
+      // The older paid before the lapse; the newer lapses and is voided; the next run lifts.
+      await pay('voidOnly', m2);
+      lapsed['voidOnly'] = await lapse(voidOnly);
+      await voidIn(tx, ids['voidOnly']![m1]!);
+      // Both lapse: the older paid, then the newer voided (the next run lifts).
+      lapsed['payThenVoid'] = await lapse(payThenVoid);
+      await pay('payThenVoid', m2);
+      await voidIn(tx, ids['payThenVoid']![m1]!);
+      // Both lapse: the newer voided, then the older paid (the payment lifts).
+      lapsed['voidThenPay'] = await lapse(voidThenPay);
+      await voidIn(tx, ids['voidThenPay']![m1]!);
+      await pay('voidThenPay', m2);
+      // Both lapse: the older voided, the newer paid (the payment lifts).
+      lapsed['olderVoided'] = await lapse(olderVoided);
+      await voidIn(tx, ids['olderVoided']![m2]!);
+      await pay('olderVoided', m1);
+      // Both lapse, both paid (the second payment lifts).
+      lapsed['allPaid'] = await lapse(allPaid);
+      await pay('allPaid', m2);
+      await pay('allPaid', m1);
+      // Both paid; a top-up invoice over this month (no month of its own) voided; the older
+      // lapses first and is paid (the payment lifts).
+      await pay('topUp', m1);
+      const extra = await invoiceIn(tx, topUp.id, {
+        issued: today,
+        due: plus(today, 10),
+        start: thisMonth,
+        topUp: true,
+      });
+      lapsed['topUp'] = await lapse(topUp);
+      await voidIn(tx, extra);
+      await pay('topUp', m2);
+      const lifted = await liftIn(tx);
+      const standing: Record<string, string | null> = {};
+      const open: Record<string, boolean> = {};
+      for (const [name, t] of Object.entries(all)) {
+        const s = await standingOf(tx, t.id);
+        standing[name] = s.billingStartsOn;
+        open[name] = s.exits.some((e) => e.cancelled_at === null);
+      }
+      // The admin's button, month by month: the voided months billed again, then this month.
+      await buttonIn(tx, m2);
+      await buttonIn(tx, m1);
+      await buttonIn(tx, thisMonth);
+      const after: Record<string, [string, string, string][]> = {};
+      for (const [name, t] of Object.entries(all)) {
+        after[name] = (await invoicesIn(tx, t.id))
+          .filter((i) => !i.topUp)
+          .map((i) => [i.start, i.end, i.status]);
+      }
+      return { today, thisMonth, m2, m1, lapsed, lifted, standing, open, after };
+    });
+    const { today, thisMonth, m2, m1 } = seen;
+    expect(seen.lapsed).toEqual({
+      voidOnly: 1,
+      payThenVoid: 1,
+      voidThenPay: 1,
+      olderVoided: 1,
+      allPaid: 1,
+      topUp: 1,
+    });
+    // Each exit is lifted (the voids' by the system's run, the rest by their payment).
+    expect(seen.open).toEqual({
+      voidOnly: false,
+      payThenVoid: false,
+      voidThenPay: false,
+      olderVoided: false,
+      allPaid: false,
+      topUp: false,
+    });
+    expect(seen.lifted.lifted).toEqual(expect.arrayContaining([voidOnly.id, payThenVoid.id]));
+    // A voided month with no live invoice over it holds the start; none does not.
+    expect(seen.standing).toEqual({
+      voidOnly: m2,
+      payThenVoid: m2,
+      voidThenPay: m2,
+      olderVoided: m2,
+      allPaid: today,
+      topUp: today,
+    });
+    const paid = (m: string): [string, string, string] => [m, monthEnd(m), 'PAID'];
+    const billed = (m: string): [string, string, string] => [m, monthEnd(m), 'ISSUED'];
+    for (const name of ['voidOnly', 'payThenVoid', 'voidThenPay'] as const) {
+      expect(seen.after[name], name).toEqual([paid(m2), billed(m1), billed(thisMonth)]);
+    }
+    expect(seen.after['olderVoided']).toEqual([billed(m2), paid(m1), billed(thisMonth)]);
+    // The start moved to today: the button bills nothing before it (the daily sweep bills the
+    // rest of this month by days, as before), this month only when today is its 1st.
+    for (const name of ['allPaid', 'topUp'] as const) {
+      expect(seen.after[name], name).toEqual(
+        today === thisMonth ? [paid(m2), paid(m1), billed(thisMonth)] : [paid(m2), paid(m1)],
+      );
+    }
+  });
+
   // ─────────────────────────── The invoice SMS (SS-5c.9) ───────────────────────────
 
   it('the SMS: the issue day, the due day, 7 days after it; each once, a missed day the next morning but never on or after the next kind’s day, none from the lapse day', async () => {
@@ -1523,8 +1673,8 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
   // dates give (its effective due day: the later of its due date and the day written + the days to
   // pay), and issued on the later of its issue day and the day written. billing_invoice_grace is
   // the one place that counts it; the lapse, the lift, the SMS and /billing read it.
-  it('a back-dated invoice: its grace and SMS count from the day it was written (the issue SMS the next morning, the lapse at that due day + 15); an ordinary invoice’s days are its own', async () => {
-    const [late, plain] = await Promise.all([school(), school()]);
+  it('a back-dated invoice: its grace and SMS count from the day it was written (the issue SMS the next morning, the lapse at that due day + 15; a claim waits by that due day); the platform reads that day beside the printed one; an ordinary invoice’s days are its own', async () => {
+    const [late, plain, claimed] = await Promise.all([school(), school(), school()]);
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
       await selfServeIn(tx, late.id);
@@ -1538,8 +1688,22 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
         issued: plus(today, -25),
         due: plus(today, -15),
       });
+      // The review of #220, round 2, N-a: a claim made today, 15 days and more after the printed
+      // due day but before the due day the grace counts from + 15, waits (+ 3 days).
+      await selfServeIn(tx, claimed.id);
+      const claimedInvoice = await invoiceIn(tx, claimed.id, {
+        issued: plus(today, -40),
+        due: plus(today, -30),
+        written: 'now',
+      });
+      await claimIn(tx, claimed, claimedInvoice);
       return {
         today,
+        claimed: await graceOf(tx, claimedInvoice),
+        // N-b: the platform's read of the due day the grace counts from, where it is not the
+        // printed one; with no admin session, nothing.
+        platformDue: await graceDueIn(tx, [lateInvoice, plainInvoice], 'platform'),
+        systemDue: await graceDueIn(tx, [lateInvoice, plainInvoice], 'system'),
         late: await graceOf(tx, lateInvoice),
         lateDay: await lapseDayOf(tx, lateInvoice),
         plain: await graceOf(tx, plainInvoice),
@@ -1563,6 +1727,14 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       delayed: false,
     });
     expect(seen.lateDay).toBe(plus(today, 25));
+    expect(seen.claimed).toEqual({
+      issueOn: today,
+      dueOn: plus(today, 10),
+      lapseOn: plus(today, 28),
+      delayed: true,
+    });
+    expect(seen.platformDue).toEqual([{ id: seen.lateInvoice, dueOn: plus(today, 10) }]);
+    expect(seen.systemDue).toEqual([]);
     expect(seen.plain).toEqual({
       issueOn: plus(today, -25),
       dueOn: plus(today, -15),

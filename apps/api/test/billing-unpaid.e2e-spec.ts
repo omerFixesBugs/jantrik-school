@@ -6,11 +6,13 @@ import {
   invoiceReference,
   invoiceSmsText,
   type BillingClaim,
+  type BillingNotice,
   type BillingView,
   type IsoDate,
   type PlatformInstituteExit,
   type PlatformInstitutePage,
   type PlatformInvoiceDetail,
+  type PlatformInvoicePage,
   type PlatformSettings,
 } from '@jantrik/shared';
 import type { Job } from 'bullmq';
@@ -126,6 +128,8 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
   };
   const view = async (token: string) =>
     (await http(h).get('/billing').set(bearer(token)).expect(200)).body as BillingView;
+  const notice = async (token: string) =>
+    (await http(h).get('/me/billing-notice').set(bearer(token)).expect(200)).body as BillingNotice;
   const claim = (token: string, invoiceId: string, amountPaisa: number) =>
     http(h)
       .post('/billing/claims')
@@ -517,15 +521,59 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
         totalPaisa: 50_000,
         written: 'now',
       });
-      const shown = (await view(await login(two.owners[0]!))).invoices;
-      expect(shown.map((i) => [i.id, i.readOnlyFrom, i.readOnlyDelayed]).sort()).toEqual(
+      const twoToken = await login(two.owners[0]!);
+      const shown = (await view(twoToken)).invoices;
+      expect(shown.map((i) => [i.id, i.dueOn, i.readOnlyFrom, i.readOnlyDelayed]).sort()).toEqual(
         [
-          [older, addDays(today, 6), false],
-          [newer, addDays(today, 6), false],
+          [older, addDays(today, -10), addDays(today, 6), false],
+          [newer, addDays(today, -2), addDays(today, 6), false],
         ].sort(),
       );
-      const [b] = (await view(await login(back.owners[0]!))).invoices;
-      expect(b).toMatchObject({ id: backInvoice, readOnlyFrom: null });
+      const backToken = await login(back.owners[0]!);
+      const [b] = (await view(backToken)).invoices;
+      // The review of #220, round 2, N-b (default, owner to confirm): the owner sees the due day
+      // the grace counts from (as the SMS gives it), the platform the printed one and that day.
+      expect(b).toMatchObject({ id: backInvoice, dueOn: addDays(today, 10), readOnlyFrom: null });
+      expect(await notice(backToken)).toEqual({ overdue: null });
+      expect(await notice(twoToken)).toEqual({
+        overdue: { count: 2, duePaisa: 100_000, oldestDueOn: addDays(today, -10) },
+      });
+      const detail = (await p().get(`/platform/invoices/${backInvoice}`).expect(200))
+        .body as PlatformInvoiceDetail;
+      expect(detail).toMatchObject({ dueOn: addDays(today, -30), graceDueOn: addDays(today, 10) });
+      const page = (await p().get('/platform/invoices').query({ tenantId: back.id }).expect(200))
+        .body as PlatformInvoicePage;
+      expect(page.items.map((i) => [i.id, i.dueOn, i.graceDueOn])).toEqual([
+        [backInvoice, addDays(today, -30), addDays(today, 10)],
+      ]);
+      const plain = (await p().get(`/platform/invoices/${older}`).expect(200))
+        .body as PlatformInvoiceDetail;
+      expect(plain).toMatchObject({ dueOn: addDays(today, -10), graceDueOn: null });
+    });
+
+    // The review of #220, round 2, N-c: past its due day means after it, by the institute's day.
+    it('due today: not past due, no read-only day; due yesterday: past due, read-only 16 days after it', async () => {
+      await awayFromMidnight();
+      const today = await dbToday();
+      const edge = await institute();
+      // A month apart (one invoice a month).
+      const yesterday = await invoiceFor(edge.id, {
+        issuedOn: addDays(today, -41),
+        dueOn: addDays(today, -1),
+        totalPaisa: 50_000,
+      });
+      const dueToday = await invoiceFor(edge.id, {
+        issuedOn: addDays(today, -10),
+        dueOn: today,
+        totalPaisa: 50_000,
+      });
+      const shown = (await view(await login(edge.owners[0]!))).invoices;
+      expect(shown.map((i) => [i.id, i.dueOn, i.readOnlyFrom]).sort()).toEqual(
+        [
+          [yesterday, addDays(today, -1), addDays(today, 15)],
+          [dueToday, today, null],
+        ].sort(),
+      );
     });
   });
 });
