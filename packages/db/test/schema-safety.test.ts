@@ -1590,8 +1590,10 @@ describe('schema safety net', () => {
   // The student-days trigger (SS-5a2.10; the fourth security scan of 30 Dec 2026): its function
   // is a definer of jantrik_platform (it writes tenant_student_days as the job does), pinned, run
   // by no login and not PUBLIC (a trigger function cannot be called anyway), with no parameters,
-  // never reading the context, and on exactly students' two statement triggers.
-  it('the trigger definers are exactly TRIGGER_DEFINERS: jantrik_platform’s, pinned, run by no login, never reading the context, on students’ statement triggers only', async () => {
+  // never reading the context, and on exactly students' three statement triggers (INSERT, UPDATE,
+  // and since the review of #217, round 1, N6, DELETE), each enabled ('O': fires in every session
+  // but a replica's, which no login may become; N4).
+  it('the trigger definers are exactly TRIGGER_DEFINERS: jantrik_platform’s, pinned, run by no login, never reading the context, on students’ statement triggers only, each enabled', async () => {
     const rows = await app.$queryRaw<
       {
         fn: string;
@@ -1612,7 +1614,7 @@ describe('schema safety net', () => {
              has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec,
              p.prosrc ~* '\\mapp_(current_tenant_id|current_user_id|verified_context)\\M'
                AS context,
-             ARRAY(SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t
+             ARRAY(SELECT t.tgenabled || ' ' || pg_get_triggerdef(t.oid) FROM pg_trigger t
                    WHERE t.tgfoid = p.oid ORDER BY t.tgname) AS triggers
       FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
       WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef
@@ -1628,8 +1630,9 @@ describe('schema safety net', () => {
         public_exec: false,
         context: false,
         triggers: [
-          'CREATE TRIGGER students_student_days_insert AFTER INSERT ON public.students REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION billing_students_changed()',
-          'CREATE TRIGGER students_student_days_update AFTER UPDATE ON public.students REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION billing_students_changed()',
+          'O CREATE TRIGGER students_student_days_delete AFTER DELETE ON public.students REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION billing_students_changed()',
+          'O CREATE TRIGGER students_student_days_insert AFTER INSERT ON public.students REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION billing_students_changed()',
+          'O CREATE TRIGGER students_student_days_update AFTER UPDATE ON public.students REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION billing_students_changed()',
         ],
       },
     ]);

@@ -1869,7 +1869,42 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     }
   });
 
-  it('an institute whose leaving has started gets no row from its students’ changes, and a purge’s delete of students writes none (no DELETE trigger)', async () => {
+  // A delete of students goes through the same function (the review of #217, round 1, N6): the
+  // app login may delete students, and "no code path deletes one" is no rule the database keeps.
+  // Before = after + the deleted rows that were ACTIVE and not deleted.
+  it('a delete of active students records the count before it (AFTER DELETE, the same function); a delete of inactive or soft-deleted ones writes nothing', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await selfServeIn(tx, t.id);
+      // 10 students, two of them inactive and one soft-deleted: 7 active, no row today.
+      await studentsIn(tx, t, 10);
+      await statusOf(tx, t, 'INACTIVE', 'N', 9, 10);
+      await unseen(tx, t, async () => {
+        await asOwnerRole(tx, t.id);
+        await tx.$executeRaw`
+          UPDATE students SET deleted_at = now()
+          WHERE tenant_id = ${t.id}::uuid AND student_code = 'N-8'`;
+      });
+      // One statement each, in the institute's context (the owner role here; the app login's
+      // DELETE fires the same trigger).
+      const deleteIn = async (codes: string[]) => {
+        await asOwnerRole(tx, t.id);
+        return tx.$executeRaw`
+          DELETE FROM students WHERE tenant_id = ${t.id}::uuid AND student_code = ANY (${codes})`;
+      };
+      const quiet = await deleteIn(['N-8', 'N-9', 'N-10']);
+      const afterQuiet = await recordedIn(tx, t);
+      const active = await deleteIn(['N-1', 'N-2', 'N-3']);
+      return { today, quiet, afterQuiet, active, days: await recordedIn(tx, t) };
+    });
+    expect(seen.quiet).toBe(3);
+    expect(seen.afterQuiet).toEqual([]);
+    expect(seen.active).toBe(3);
+    expect(seen.days).toEqual([[seen.today, 7]]);
+  });
+
+  it('an institute whose leaving has started gets no row from its students’ changes, and a purge’s delete of students writes none (the DELETE trigger skips it)', async () => {
     const closing = await school();
     const purging = await school();
     const seen = await rolledBack(async (tx) => {
