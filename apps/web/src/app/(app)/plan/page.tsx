@@ -40,7 +40,8 @@ const CoreSwitch = dynamic(
  * The institute's plan, for its owners and admins (phase 2 item 1, docs/plans/phase2.md → P2-1.6):
  * the trial's days left, every module with "on" or "not in your plan" (an owner asks Jantrik for a
  * trial), and whether the dashboard shows the setup checklist. A module on without the module it
- * needs says it is not billed (SS-2b.10). No price and no payment: billing is not built.
+ * needs says it is not billed (SS-2b.10). No price and no payment here: a self-serve institute's
+ * owners choose their plan on /billing (self-serve step 5a).
  *
  * A self-serve institute (self-serve step 4b, SS-4b.9): while its trial runs, its owner switches
  * each module on and off here instead of asking Jantrik (an admin sees the states); after it, no
@@ -52,7 +53,12 @@ export default function PlanPage() {
     <PageGate page="plan">
       {context && (
         <div className="flex flex-col gap-5">
-          <TrialBanner owner={context.roles.includes('OWNER')} link={false} className="" />
+          {/* Its link is /plan itself, but a self-serve owner's is /billing (SS-5a.12). */}
+          <TrialBanner
+            owner={context.roles.includes('OWNER')}
+            link={context.selfServe}
+            className=""
+          />
           <PackageCard />
           <ModulesCard context={context} />
           <ChecklistCard owner={context.roles.includes('OWNER')} />

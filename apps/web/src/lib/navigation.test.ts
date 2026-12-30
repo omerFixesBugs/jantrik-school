@@ -187,3 +187,19 @@ describe('admission, notices, documents and online payments under their own modu
     }
   });
 });
+
+// Self-serve step 5a (SS-5a.12): /billing is a self-serve institute's owners' only; a
+// platform-made institute's plan is the platform's.
+describe('billing: a self-serve institute’s owners only', () => {
+  it('shows to an owner of a self-serve institute, to nobody else', () => {
+    const item = navItem('billing');
+    expect(canSee(item, { ...ctx([], ['OWNER']), selfServe: true })).toBe(true);
+    expect(canSee(item, { ...ctx([], ['OWNER']), selfServe: false })).toBe(false);
+    expect(canSee(item, ctx([], ['OWNER']))).toBe(false);
+    for (const role of ['ADMIN', 'TEACHER', 'ACCOUNTANT', 'STAFF', 'GUARDIAN'] as Role[]) {
+      expect(canSee(item, { ...ctx([], [role]), selfServe: true }), role).toBe(false);
+    }
+    // Never a locked-module page: its module is CORE.
+    expect(lockedModule(item, ctx([], ['OWNER']))).toBeNull();
+  });
+});

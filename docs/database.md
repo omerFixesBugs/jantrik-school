@@ -3267,6 +3267,197 @@ enabled)` and UPDATE `(enabled, enabled_at, updated_at)` under the RESTRICTIVE U
   stale one, a platform-made institute refused, the row it writes, who may run it),
   `schema-safety.test.ts`, `exit-classification.test.ts`.
 
+### Subscribing and the first invoice (self-serve step 5a)
+
+Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built:
+subscribing and the monthly invoices (5a)" (SS-5a.1 to SS-5a.14); the API and the web:
+[platform.md](platform.md) → "Self-serve billing". Two migrations; two new tenant tables
+(`tenant_billing_settings`, `tenant_billing_periods`), one enum (`free_period_reason`), four new
+columns and a line kind (below); no new role, and no Docker or deploy change.
+
+- **`20261229120000_billing_part_month`** (SS-5a.6): a self-serve subscriber's billing may start
+  on any day. `tenant_subscriptions_billing_start_month` (a start on the 1st) is dropped;
+  `platform_invoices_period` allows a period that starts on the 1st, as before, or a part month
+  that starts later and ends on its month's last day (a first invoice). `set_plan` refuses a
+  start that is not the 1st for a platform-made institute (`PLATFORM_BAD_BILLING_START`, 422
+  `BAD_BILLING_START`), so nothing changes for those. And the invoice line kind `CATCH_UP`
+  (SS-5a.14; an enum value needs its own migration).
+- **`20261229120100_billing_subscribe`** (its header gives the two `diff` commands that show
+  what changed in the moved SQL):
+  - **Charging by days** (SS-5a.14, the owner's decision of 29 Dec 2026): each setting is billed
+    for the days it was in effect; a dearer one between invoices adds a `CATCH_UP` line by days
+    on the next invoice.
+    - **`tenant_billing_settings`** (id, `tenant_id`, `effective_at` timestamptz(6), `setting`
+      jsonb, `starts`, `actor`, `created_at`; unique `(tenant_id, effective_at)`): a self-serve
+      institute's priced setting (`billing_setting()`: pricing, the modules on with their prices,
+      the package with its bands, the minimum, the flat price) each time it changes, written by
+      `billing_record_setting(tenant, starts, actor)` under the institute's lock (an owner's
+      choice only when it differs from the latest; a platform admin's or the system's change
+      always, even when equal: the review of #215, round 3, SF1, so the month's promise and
+      restore end with any admin change; an equal row changes no catch-up; `effective_at` after
+      the latest), called by
+      `billing_apply_subscription` (as OWNER), `platform_set_plan`, `platform_set_module` and
+      `platform_set_institute_status` (as ADMIN; the callers and each one's actor pinned). A
+      `starts` row (the first, a first subscription's, an admin's activation) begins billing: a
+      day is priced only from the latest one before its end. Append-only. READ COMMITTED only
+      (`BILLING_READ_COMMITTED`: it locks, then reads the latest row; N2). `actor`
+      (`billing_setting_actor`: OWNER, ADMIN, SYSTEM; the review of #215, round 2, S1): who made
+      the change; the paid package is restored only while every row since the month was settled
+      is OWNER's.
+    - **`tenant_billing_periods`**, the billing ledger (id, `tenant_id`, `period_start`,
+      `period_end`, `setting`, `active_students`, `invoice_id`, `free_reason`, `caught_up_by`,
+      `created_at`, `updated_at`; unique `(tenant_id, period_end)`: a period ends with its month,
+      so one row per month; FKs `(tenant_id, invoice_id)` and `(tenant_id, caught_up_by)` to
+      `platform_invoices`; CHECKs: the period within one month ending on its last day, the
+      setting's shape, a count ≥ 0, an invoice or a reason never both nor neither, `NO_STUDENTS`
+      with 0 students, a catch-up never on the row's own invoice). One row per MONTHLY period of a
+      self-serve institute settled (a month or a first part month, with an invoice or at ৳0; a
+      year has none): its baseline (the paid setting and the count), set once at first
+      settlement; its invoice, or why ৳0 (`SETTING_FREE`, `NO_STUDENTS`: information, a ৳0 month
+      is final either way); and the invoice that billed its catch-up, set once and never
+      cleared. The one later change: a voided month billed again by the button takes the new
+      invoice at the same baseline (a voided first part month too, by its row's days: the
+      month's run no longer counts it `notStarted` once the ledger holds that month, the review of
+      #215, round 2, S3; a yearly plan's as one month, and after an admin moved the billing start
+      within that month: round 3, N-a; coming to ৳0 then, it becomes a ৳0 row, final, its own
+      catch-up still billed: N3), and SF4's lapsed trial choosing again after a void is
+      settled anew while its catch-up was never billed. Written by `generate_invoices` alone
+      (pinned).
+    - Both are tenant tables: forced RLS and `tenant_isolation`; `jantrik_app` SELECT;
+      `jantrik_platform` SELECT and INSERT (`platform_read`, `platform_insert`), and on the ledger
+      UPDATE of `invoice_id`, `free_reason` (N3), `caught_up_by`, `updated_at` and (SF4's
+      exception) `period_start`, `setting`, `active_students` only (`platform_update`); no DELETE
+      or TRUNCATE for anyone (pinned in `schema-safety.test.ts`). Exit class `JANTRIK_ACCOUNTS`
+      ([exit.md](exit.md)).
+    - **`platform_invoice_lines.catch_up_from`, `catch_up_to`** (date) and **`catch_up_setting`**
+      (jsonb): set exactly on a `CATCH_UP` line (CHECK: the days within one month). Its
+      `unit_paisa` is the dearer setting's month less the paid one's, `amount_paisa` that × days
+      ÷ the month's days, half up; `active_students` the count both were priced at.
+    - **The pricing:** `billing_setting(tenant)`, `billing_setting_lines(setting, students)` (the
+      month's lines, which the run bills and a catch-up prices alike), `billing_setting_month`,
+      and `billing_catch_up(tenant, paid setting, from, to, students)` (per Asia/Dhaka day, the
+      dearest setting in force at any moment of it since the latest `starts` row, grouped into
+      lines; ৳0 lines dropped). Invokers, pinned search_path, EXECUTE for `jantrik_platform`
+      only, each caller pinned.
+  - **`tenant_subscriptions.subscribed_at`** (timestamptz, NULL until the owner chooses; SF5):
+    when the owner last chose on `/billing`, set by `billing_apply_subscription` only
+    (`jantrik_platform` alone may update it). A lapsed trial is billed only for a choice after its
+    lapse (below). It is left out of `set_plan`'s audit snapshots (bookkeeping, not the plan).
+  - **`set_plan(…, p_admin, p_actor, p_cause, p_user, p_package_copy)`** (SS-5a.2):
+    `platform_set_plan`'s body,
+    moved into an invoker helper (as step 3 moved the billing SQL), EXECUTE for
+    `jantrik_platform` only, owned by the migration's role. `platform_set_plan` keeps its
+    signature, grants and session check and calls it as ADMIN; `billing_apply_subscription` calls
+    it as SYSTEM with cause `BILLING_SUBSCRIBE` and the owner's id (the institute's own row names
+    the owner as its actor, `via: 'system'`). `p_package_copy` (SYSTEM only, else
+    `PLATFORM_BAD_PACKAGE`; the review of #215, round 2, S1): the package is restored from this
+    paid copy (the ledger's setting: names, modules, bands), never read from the list, on sale or
+    not; the platform's form passes none.
+  - **`generate_invoices(…, p_first boolean, p_tenant uuid)`** (SS-5a.6 to SS-5a.8): two more
+    arguments; the six-argument helper is dropped after its two callers are made again with
+    `false, NULL`. With `p_first` (SYSTEM only, no month or date) it issues each due first
+    invoice: a self-serve subscriber with a plan whose billing start is not after its own
+    today, ACTIVE, or a lapsed trial whose owner chose after the lapse (an open `TRIAL_LAPSED`
+    exit, TRIAL or ARCHIVED, and `subscribed_at` not before the exit; a plan a platform admin set
+    on it is `trial` or `suspended`), from the billing start to that month's end, each line × days
+    ÷ the month's days rounded half up (`amount` on each line), the total their sum. Skips as the
+    monthly run (`noPlan`, `notStarted`, `trial`, `suspended`, `exists`, `voided`, `free`,
+    `tooLarge`, `noPackage`) plus `old` (a start before the previous month: it reaches back one
+    month at most). A yearly plan's part month is billed by days at the monthly rate, with no
+    discount, its year from the next 1st (the owner, 29 Dec 2026); from a 1st, its year at once.
+    Its run row (`INVOICES_GENERATE`, cause `FIRST_INVOICE`) is written
+    only when it issued one. A SYSTEM run of either kind skips a platform-made institute
+    (`platformMade`). `p_tenant` (first invoices only, else `PLATFORM_BAD_ACTOR`): that institute
+    alone, for `billing_apply_subscription`; the void hold (`voided`) does not apply to it (the
+    owner's choice came after any void), the daily sweep keeps it.
+    - **What it bills** (SS-5a.14), in every run: the setting in force
+      (`billing_setting_lines`), or for a voided month billed again the ledger row's stored
+      setting and count; and the catch-up of every ledger period ended, not caught up and billed
+      (its invoice live, or at ৳0), none over its own days, oldest first, priced at the period's
+      own count only (fixed at its settlement; the run's count never enters it: the review of
+      #215, round 2, MF1), whatever its cycle. After the invoice it writes the
+      month's ledger row (or attaches the invoice to it) and sets `caught_up_by` on each period
+      it priced, under the institute's lock and the periods' invoices' locks (`FOR UPDATE`, after
+      the institute). At ৳0 (`free`) an ACTIVE self-serve month gets its row with the reason.
+      `exists` also counts a ledger row with a live invoice or at ৳0 over the days, and for a
+      year any ledger row over them. The audit row's `caughtUp` (the periods' first days) and
+      `catchUpPaisa`.
+  - **`platform_system_first_invoices()`** and **`platform_system_billing_offer()`**: no
+    parameters, no session; definers owned by `jantrik_platform`, EXECUTE for
+    `jantrik_platform_app` only, pinned, on `SYSTEM_PLATFORM` in `schema-safety.test.ts`.
+  - **`billing_offer()`** (SS-5a.4, SS-5a.5): what an owner may choose: `billing_models`, the
+    list minimum, every module's list price (a missing row 0), the packages on sale with their
+    bands (none when the models are MODULES), `onSale` and `version` (an md5 of the rest). An
+    invoker, `STABLE`, pinned, EXECUTE for `jantrik_platform` only.
+  - **`billing_paid()`** (SS-5a.14; the review of #215, round 3, N-c): what this month paid for,
+    the one source for GET /billing and the restore: the ledger's row over the signed
+    institute's today, billed (its invoice live, or at ৳0), as `{periodEnd, setting, backFree}`
+    (`backFree`: no ADMIN or SYSTEM history row from a millisecond before the row's
+    `created_at`); NULL without one. An invoker read under the caller's RLS (never a definer
+    with an institute parameter), `STABLE`, pinned, EXECUTE for `jantrik_app` (GET /billing) and
+    `jantrik_platform` (inside `billing_apply_subscription` and `billing_version`, its callers
+    pinned).
+  - **`billing_version()`** (SS-5a.4): the signed institute's version, an md5 of its status, its
+    plan row's `xmin` and `updated_at` (UTC, to the microsecond), the modules on, and the paid
+    period (`billing_paid()`'s `periodEnd` and `backFree`, or without a row the institute's own
+    month: the review of #215, round 3, N-b, so a page of another month is stale). An invoker,
+    pinned, EXECUTE for `jantrik_app` (GET /billing reads it) and `jantrik_platform`.
+  - **`billing_apply_subscription(p_package text, p_modules text[], p_version text,
+p_offer_version text)`** (SS-5a.1 to SS-5a.5): the choice's writes, re-checked from the signed
+    context alone: READ COMMITTED (`BILLING_READ_COMMITTED`), a person and an institute, the
+    choice's shape (`BILLING_BAD_CHOICE`: NULLs, CORE, an unknown key, a duplicate, a package id
+    that is not a uuid), an ACTIVE OWNER (`BILLING_NOT_OWNER`), then the institute's row locked
+    `FOR NO KEY UPDATE` and its state (`BILLING_CLOSED`: not self-serve, another exit open, not
+    TRIAL or ACTIVE (TRIAL or ARCHIVED while lapsed), a lapsed trial whose first invoice is
+    issued, an ACTIVE FLAT or yearly plan, or nothing on sale), both versions
+    (`BILLING_CHANGED`), the models and the package (`BILLING_BAD_CHOICE`; the list package held
+    `FOR SHARE` while it is copied). Then the plan through `set_plan` (a first subscription copies
+    the list's prices; an ACTIVE subscriber keeps its own; MONTHLY, due in 10 days on a first;
+    the package this month's invoice paid for, chosen again within the month, is restored from
+    the ledger's paid setting, on sale or not, and passes the models check as keeping one's own
+    does: the review of #215, round 2, S1; only while no history row since the ledger row was
+    written, from a millisecond before its `created_at`, is by anyone but the owner: after a
+    platform admin's change it goes the list's way),
+    every module but CORE as chosen (each switch audited on both sides), the setting history's
+    row (SS-5a.14), `subscribed_at`, and TRIAL → ACTIVE (not for
+    a lapsed trial). A first subscription whose billing has started (a lapsed trial, a trial past
+    its end) gets its first invoice in the same transaction, through `generate_invoices` for
+    that institute alone (SYSTEM, cause `FIRST_INVOICE`; SF7). Returns
+    `{status, billingStartsOn, modulesChanged, firstInvoiceIssued}`. A
+    definer owned by `jantrik_platform`, **EXECUTE for `jantrik_auth` only**: with 4b's
+    `trial_module_platform_audit`, the second exact exception to "only `jantrik_platform_app`
+    runs `jantrik_platform`'s functions" (`AUTH_RUN_PLATFORM_FUNCTIONS`), its only caller pinned.
+  - **`billing_subscribe(…)`** (the same arguments, SS-5a.10): a definer owned by `jantrik_auth`,
+    EXECUTE for `jantrik_app` only, pinned, READ COMMITTED only; checks the ACTIVE OWNER and calls
+    the helper. On the context-scoped list and `PASSWORD_READING_OWNER_FUNCTIONS` in
+    `schema-safety.test.ts`. `jantrik_auth` gains no right but EXECUTE on the helper, and
+    `jantrik_app` still has no UPDATE on `tenants`, `tenant_modules` or `tenant_subscriptions`
+    (tested).
+  - **`platform_void_held()`** (SS-5a.9): the institutes the latest monthly system run held off
+    (`details.voidedTenants`), by name and link name, with the run's time and month; a session
+    is required.
+  - **`platform_list_invoices`**: its month filter finds a first invoice under its month.
+  - **`platform_get_invoice`**: a `CATCH_UP` line carries `catchUp` (its days, the dearer
+    setting's pricing and package names); **`platform_set_module`** and
+    **`platform_set_institute_status`** are made again to record the setting history.
+  - The previous release keeps working through `migrate` (SS-5a.13): `platform_set_plan` and
+    `platform_generate_invoices` keep their signatures and save and bill as before; it calls no
+    new function.
+- Tests: `billing-subscribe.test.ts` (the offer and both versions; from a trial, a trial past its
+  end, a lapsed trial and an ACTIVE subscriber; the refusals; a lost update; READ COMMITTED; who
+  may run what; the first invoice by days with the worked example, rounding, a start on the 1st,
+  the skips, a yearly plan, the shared estimate held equal to it; a lapsed trial's own choice,
+  its void and re-choice; the void-held list; charging by days: the dodge, packages, modules that
+  need another, the honest owner (up, down, off and on within a paid month, the same day, a
+  swap), billed once, skipped and voided months, no day before billing starts, February and
+  rounding, the history's writers, a ৳0 month and part month, fewer and more students, a
+  catch-up on a yearly invoice), `platform-billing.test.ts` (step 3's system-run tests on
+  self-serve institutes, `platformMade`, the helper's new arguments; the button's catch-up once
+  through a void and a reissue; a ৳0 month final for the button and the sweep; a voided month
+  billed again at its baseline, or never; a year never over a ledger month),
+  `schema-safety.test.ts` (who may write the history and the ledger, and update which columns;
+  the helpers' callers), `exit-classification.test.ts`.
+
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
 One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and

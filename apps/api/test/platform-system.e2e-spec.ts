@@ -1,9 +1,11 @@
+import { withTenant } from '@jantrik/db';
 import {
   addMonths,
   zeroModulePrices,
   type PlatformAuditEntry,
   type PlatformInvoiceDetail,
   type PlatformInvoicePage,
+  type PlatformVoidHeld,
 } from '@jantrik/shared';
 import { PlatformSystemService } from '../src/platform/platform-system.js';
 import {
@@ -21,6 +23,7 @@ import { ownerClient, platform, platformAdminCookie } from './support/platform.j
 // Asia/Dhaka, issued today, audited as SYSTEM (cause MONTHLY_INVOICES). The prices are the test's
 // own. Other test files may make institutes due meanwhile (CI runs the db tests beside these), so
 // the counts are checked for this file's institute, not for every institute in the database.
+// Since step 5a (SS-5a.8) a system run bills self-serve institutes only: this one is marked so.
 
 /** YYYY-MM, `delta` months from this month in Asia/Dhaka, as the platform counts months. */
 const month = (delta: number) => addMonths(testToday().slice(0, 7), delta);
@@ -45,6 +48,17 @@ describe('platform: the system run (self-serve step 3)', () => {
     const since = Date.now() - 1000;
     const t = await createTenant(h, { status: 'ACTIVE', modules: ['ATTENDANCE'] });
     for (let i = 0; i < 2; i++) await createStudent(h, t.id, `S-${i}`);
+    // Self-serve, as step 6's sign-up will mark it (the owner role: no login role may, SS-4a.1).
+    const owner = ownerClient();
+    try {
+      await withTenant(
+        owner,
+        t.id,
+        (tx) => tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${t.id}::uuid`,
+      );
+    } finally {
+      await owner.$disconnect();
+    }
     await p()
       .put(`/platform/institutes/${t.id}/plan`)
       .send({
@@ -91,9 +105,9 @@ describe('platform: the system run (self-serve step 3)', () => {
     expect(await invoices()).toHaveLength(1);
 
     // Audited as SYSTEM: no admin, no ip, the cause.
-    const owner = ownerClient();
+    const reader = ownerClient();
     try {
-      const logs = await owner.platformAuditLog.findMany({
+      const logs = await reader.platformAuditLog.findMany({
         where: { targetTenantId: t.id },
         orderBy: { createdAt: 'asc' },
       });
@@ -107,7 +121,7 @@ describe('platform: the system run (self-serve step 3)', () => {
         details: expect.objectContaining({ cause: 'MONTHLY_INVOICES', totalPaisa: 3000 }),
       });
     } finally {
-      await owner.$disconnect();
+      await reader.$disconnect();
     }
     // The platform's audit page shows this test's runs as SYSTEM: no admin, no ip, the cause.
     const audit = (await p().get('/platform/audit?limit=200').expect(200))
@@ -123,5 +137,53 @@ describe('platform: the system run (self-serve step 3)', () => {
       expect(run).toMatchObject({ adminName: null, ip: null });
       expect(run.details).toMatchObject({ month: `${month(0)}-01`, cause: 'MONTHLY_INVOICES' });
     }
+  });
+
+  // Self-serve step 5a (SS-5a.9): the institutes a void holds off the latest monthly system run,
+  // by name, for the platform's billing page.
+  it('lists the institutes a void held off the latest system run', async () => {
+    const t = await createTenant(h, { status: 'ACTIVE' });
+    await createStudent(h, t.id, 'S-0');
+    const owner = ownerClient();
+    try {
+      await withTenant(
+        owner,
+        t.id,
+        (tx) => tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${t.id}::uuid`,
+      );
+    } finally {
+      await owner.$disconnect();
+    }
+    await p()
+      .put(`/platform/institutes/${t.id}/plan`)
+      .send({
+        planName: 'Standard',
+        pricing: 'PER_STUDENT',
+        modulePrices: { ...zeroModulePrices(), CORE: 1000 },
+        minimumPaisa: 0,
+        cycle: 'MONTHLY',
+        dueDays: 10,
+        trialEndsOn: null,
+        billingStartsOn: `${month(0)}-01`,
+      })
+      .expect(200);
+    const system = h.app.get(PlatformSystemService);
+    await system.generateInvoices();
+    const [inv] = (
+      (await p().get(`/platform/invoices?tenantId=${t.id}`).expect(200)).body as PlatformInvoicePage
+    ).items;
+    await p()
+      .post(`/platform/invoices/${inv!.id}/void`)
+      .send({ reason: 'Wrong student count' })
+      .expect(200);
+    expect((await system.generateInvoices()).skipped.voided).toBeGreaterThanOrEqual(1);
+
+    const held = (await p().get('/platform/invoices/void-held').expect(200))
+      .body as PlatformVoidHeld;
+    expect(held.month).toBe(`${month(0)}-01`);
+    expect(held.runAt).not.toBeNull();
+    expect(held.institutes).toContainEqual({ id: t.id, name: 'Test Institute', slug: t.slug });
+    // A platform session only.
+    await platform(h).get('/platform/invoices/void-held').expect(401);
   });
 });

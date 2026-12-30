@@ -33,6 +33,10 @@ describe('schema safety net', () => {
         'tenant_module_prices',
         // Self-serve step 2c (SS-2c.4): the institute's copy of its package's bands.
         'tenant_package_bands',
+        // Self-serve step 5a (SS-5a.14): the history of its priced setting (charging by days),
+        // and its billing ledger (the security review of #215).
+        'tenant_billing_settings',
+        'tenant_billing_periods',
         'platform_invoices',
         'platform_invoice_lines',
         'platform_payments',
@@ -338,6 +342,9 @@ describe('schema safety net', () => {
     // The verified person's institutes with an exit not yet read-only: ids, a date, a zone (X2.2).
     'jantrik_app: auth_my_pending_exits',
     'jantrik_app: auth_resolve_tenant', // the institute of a slug
+    // Self-serve step 5a (SS-5a.10): the subscription's state, billing start and two flags, of the
+    // context's institute (the writes are billing_apply_subscription's, jantrik_platform's).
+    'jantrik_app: billing_subscribe',
     // Log retention (X3): counts of rows removed, and the institutes' ids (outside any context).
     'jantrik_app: retention_audit_delete',
     'jantrik_app: retention_institutes',
@@ -467,6 +474,11 @@ describe('schema safety net', () => {
       'auth_my_institute_exit',
       'auth_my_password_is_set',
       'auth_my_pending_exits',
+      // Self-serve step 5a (SS-5a.10): an owner's subscription (owned by jantrik_auth) and its
+      // writes (owned by jantrik_platform, run by billing_subscribe alone): the context's
+      // institute and person only.
+      'billing_apply_subscription',
+      'billing_subscribe',
       // The device log import: the context's institute and person only.
       'import_store_punches',
       // The card-punch kiosk (9a): the context's institute and person only.
@@ -855,12 +867,21 @@ describe('schema safety net', () => {
   // invoice jobs), so they need no session either. Each does one fixed thing and takes no price,
   // status or module list from its caller; each is pinned here with its parameters, as
   // pg_get_function_arguments prints them. A later step adds its own (SS-3.7).
+  // The billing SQL the system runs and the button share (SS-3.2), with the first invoices since
+  // self-serve step 5a (SS-5a.7).
+  // The review of #215, round 1 (SF7): and one institute's first invoice, in an owner's choice.
+  const BILLING_HELPER =
+    'generate_invoices(date, date, text, uuid, platform_actor, text, boolean, uuid)';
   const SYSTEM_PLATFORM: Record<string, string> = {
     platform_system_generate_invoices: '',
     // Self-serve step 4a (SS-4a.4): the trial lapse, for the daily trial job.
     platform_system_lapse: '',
     // Self-serve step 4b (SS-4b.3): the day's trial reminders, claimed for the same job.
     platform_system_trial_reminders: '',
+    // Self-serve step 5a (SS-5a.7): the first invoices by days, for the same job and after a
+    // subscription; (SS-5a.10) the offer an owner may choose from, for GET /billing (no write).
+    platform_system_first_invoices: '',
+    platform_system_billing_offer: '',
   };
 
   it('every platform function is owned by jantrik_platform and (after login) needs a session', async () => {
@@ -939,7 +960,7 @@ describe('schema safety net', () => {
                    WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners,
              has_function_privilege('jantrik_platform', p.oid, 'EXECUTE') AS platform
       FROM pg_proc p
-      WHERE p.oid = 'generate_invoices(date, date, text, uuid, platform_actor, text)'::regprocedure`;
+      WHERE p.oid = ${BILLING_HELPER}::regprocedure`;
     expect(helper).toEqual({ definer: false, temp_last: true, runners: [], platform: true });
   });
 
@@ -973,16 +994,17 @@ describe('schema safety net', () => {
         ORDER BY 1`
     ).map((r) => r.caller);
   const helperCallers = (client: PrismaClient) =>
-    callersOf(
-      client,
-      'generate_invoices(date, date, text, uuid, platform_actor, text)',
-      'generate_invoices',
-    );
+    callersOf(client, BILLING_HELPER, 'generate_invoices');
+  // Self-serve step 5a (SS-5a.7): and the first invoices; since the review of #215 (round 1,
+  // SF7), an owner's choice issues its own first invoice (billing_apply_subscription, whose only
+  // caller is billing_subscribe, pinned below).
   const BILLING_CALLERS = [
+    'function billing_apply_subscription(text,text[],text,text)',
     'function platform_generate_invoices(date,date,text)',
+    'function platform_system_first_invoices()',
     'function platform_system_generate_invoices()',
   ];
-  it('only platform_generate_invoices and platform_system_generate_invoices call the billing helper', async () => {
+  it('only the button, the monthly run, the first invoices and an owner’s choice call the billing helper', async () => {
     expect(await helperCallers(app)).toEqual(BILLING_CALLERS);
   });
 
@@ -999,16 +1021,16 @@ describe('schema safety net', () => {
       await owner.$transaction(async (tx) => {
         for (const sql of [
           `CREATE FUNCTION ss3_probe_plpgsql() RETURNS jsonb LANGUAGE plpgsql AS $$
-             BEGIN RETURN public."generate_invoices" (now()::date, NULL, NULL, NULL, 'SYSTEM', 'X'); END $$`,
+             BEGIN RETURN public."generate_invoices" (now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false, NULL); END $$`,
           `CREATE FUNCTION ss3_probe_return() RETURNS jsonb LANGUAGE sql
-             RETURN generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X')`,
+             RETURN generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false, NULL)`,
           `CREATE FUNCTION ss3_probe_atomic() RETURNS jsonb LANGUAGE sql
-             BEGIN ATOMIC SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X'); END`,
+             BEGIN ATOMIC SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false, NULL); END`,
           `CREATE FUNCTION ss3_probe_button() RETURNS jsonb LANGUAGE sql
              BEGIN ATOMIC SELECT platform_generate_invoices(now()::date, NULL, NULL); END`,
           `CREATE TABLE ss3_probe_t (x int)`,
           `CREATE POLICY ss3_probe_policy ON ss3_probe_t FOR SELECT TO jantrik_platform
-             USING ((SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X'))
+             USING ((SELECT generate_invoices(now()::date, NULL, NULL, NULL, 'SYSTEM', 'X', false, NULL))
                     IS NOT NULL)`,
         ]) {
           await tx.$executeRawUnsafe(sql);
@@ -1064,8 +1086,15 @@ describe('schema safety net', () => {
   // jantrik_platform, so jantrik_auth needs no right on platform_audit_logs. It is run by
   // trial_set_module (owned by jantrik_auth), so EXECUTE goes to jantrik_auth alone: never
   // PUBLIC, jantrik_app, jantrik_platform_app or any other login.
-  const AUTH_RUN_PLATFORM_FUNCTION = 'trial_module_platform_audit(module_key,boolean)';
-  it('only jantrik_platform_app may run functions owned by jantrik_platform (but the one jantrik_auth runs)', async () => {
+  // The second, the same way (self-serve step 5a, SS-5a.10): `billing_apply_subscription` writes
+  // an owner's subscription (the plan, the modules, the status) as jantrik_platform, so
+  // jantrik_auth needs no right on a plan, module or platform table. Run by billing_subscribe
+  // (owned by jantrik_auth) alone.
+  const AUTH_RUN_PLATFORM_FUNCTIONS = [
+    'billing_apply_subscription(text,text[],text,text)',
+    'trial_module_platform_audit(module_key,boolean)',
+  ];
+  it('only jantrik_platform_app may run functions owned by jantrik_platform (but the two jantrik_auth runs)', async () => {
     const rows = await app.$queryRaw<
       {
         fn: string;
@@ -1092,17 +1121,271 @@ describe('schema safety net', () => {
       WHERE p.pronamespace = 'public'::regnamespace
         AND p.proowner = 'jantrik_platform'::regrole`;
     expect(rows.length).toBeGreaterThanOrEqual(9);
-    const others = rows.filter((r) => r.fn !== AUTH_RUN_PLATFORM_FUNCTION);
+    const others = rows.filter((r) => !AUTH_RUN_PLATFORM_FUNCTIONS.includes(r.fn));
     expect(others.filter((r) => r.app_exec || r.public_exec || !r.platform_exec)).toEqual([]);
-    expect(rows.filter((r) => r.fn === AUTH_RUN_PLATFORM_FUNCTION)).toEqual([
-      {
-        fn: AUTH_RUN_PLATFORM_FUNCTION,
+    expect(
+      rows
+        .filter((r) => AUTH_RUN_PLATFORM_FUNCTIONS.includes(r.fn))
+        .sort((a, b) => a.fn.localeCompare(b.fn)),
+    ).toEqual(
+      AUTH_RUN_PLATFORM_FUNCTIONS.map((fn) => ({
+        fn,
         app_exec: false,
         platform_exec: false,
         public_exec: false,
         grantees: ['jantrik_auth'],
         runners: [],
+      })),
+    );
+  });
+
+  // Self-serve step 5a (SS-5a.10): any function jantrik_auth owns may run the subscription's
+  // writes, so their caller is pinned as the trial audit helper's is (callersOf: the body's text,
+  // or any object's recorded dependency). The plan SQL (set_plan) and the offer (billing_offer)
+  // are invokers any function jantrik_platform owns may run: their callers are pinned too, and
+  // like generate_invoices no runtime login may run them. billing_version is the app's to run (it
+  // reads only what the app reads of its own institute), and so is billing_paid (GET /billing and
+  // the restore's one source: the review of #215, round 3, N-c), an invoker read under the
+  // caller's RLS, never a definer.
+  it('only billing_subscribe runs the subscription writes; set_plan, billing_offer, billing_version and billing_paid are pinned', async () => {
+    expect(
+      await callersOf(
+        app,
+        'billing_apply_subscription(text, text[], text, text)',
+        'billing_apply_subscription',
+      ),
+    ).toEqual(['function billing_subscribe(text,text[],text,text)']);
+    expect(
+      await callersOf(
+        app,
+        'set_plan(uuid, text, text, jsonb, integer, integer, uuid, timestamptz, text, integer, integer, date, date, text, uuid, platform_actor, text, uuid, jsonb)',
+        'set_plan',
+      ),
+    ).toEqual([
+      'function billing_apply_subscription(text,text[],text,text)',
+      'function platform_set_plan(uuid,text,text,jsonb,integer,integer,uuid,timestamp with time zone,text,integer,integer,date,date,text)',
+    ]);
+    expect(await callersOf(app, 'billing_offer()', 'billing_offer')).toEqual([
+      'function billing_apply_subscription(text,text[],text,text)',
+      'function platform_system_billing_offer()',
+    ]);
+    expect(await callersOf(app, 'billing_paid()', 'billing_paid')).toEqual([
+      'function billing_apply_subscription(text,text[],text,text)',
+      'function billing_version()',
+    ]);
+    const rows = await app.$queryRaw<
+      { fn: string; definer: boolean; temp_last: boolean; runners: string[]; platform: boolean }[]
+    >`
+      SELECT p.proname::text AS fn, p.prosecdef AS definer,
+             'search_path=pg_catalog, public, pg_temp' = ANY(p.proconfig) AS temp_last,
+             ARRAY(SELECT l FROM unnest(${RUNTIME_LOGINS}::text[]) AS l
+                   WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners,
+             has_function_privilege('jantrik_platform', p.oid, 'EXECUTE') AS platform
+      FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace
+        AND p.proname IN ('set_plan', 'billing_offer', 'billing_version', 'billing_paid')
+      ORDER BY 1`;
+    expect(rows).toEqual([
+      { fn: 'billing_offer', definer: false, temp_last: true, runners: [], platform: true },
+      {
+        fn: 'billing_paid',
+        definer: false,
+        temp_last: true,
+        runners: ['jantrik_app'],
+        platform: true,
       },
+      {
+        fn: 'billing_version',
+        definer: false,
+        temp_last: true,
+        runners: ['jantrik_app'],
+        platform: true,
+      },
+      { fn: 'set_plan', definer: false, temp_last: true, runners: [], platform: true },
+    ]);
+  });
+
+  // SS-5a.14 (charging by days, the owner's decisions of 29 Dec 2026): what a catch-up is priced
+  // from is written by the definers alone. The history (tenant_billing_settings) is append-only:
+  // jantrik_platform inserts it (billing_record_setting, run by the definers that change a plan, a
+  // module or the status), and no role updates or deletes it. When the owner chose (subscribed_at,
+  // the review of #215, round 1, SF5) is set by billing_apply_subscription. So neither an
+  // institute's request (jantrik_app) nor another definer's owner (jantrik_auth) can rewrite what
+  // was in force or clear a month's catch-up, and a new caller of the recorder or of the catch-up
+  // fails here until a reviewed migration adds it.
+  // The security review of #215: the billing ledger (tenant_billing_periods: each monthly period's
+  // baseline, its paid setting and count, set once; its invoice or reason at ৳0; its catch-up
+  // mark) is written by generate_invoices alone; jantrik_platform may update its invoice (a
+  // voided month billed again), its reason (one billed again at ৳0: the review of #215, round 2,
+  // N3), its catch-up mark and, for SF4's exception, the baseline; never its institute or period's
+  // end, and nobody deletes a row.
+  it('only the definers write the setting history and the billing ledger; nobody changes the history', async () => {
+    const rows = await app.$queryRaw<{ col: string; updaters: string[] }[]>`
+      SELECT c.tbl || '.' || c.col AS col,
+             ARRAY(SELECT r.rolname::text FROM pg_roles r
+                   WHERE r.rolname LIKE 'jantrik%'
+                     AND r.oid <> (SELECT k.relowner FROM pg_class k
+                                   WHERE k.oid = c.tbl::regclass)
+                     AND has_column_privilege(r.oid, c.tbl, c.col, 'UPDATE')
+                   ORDER BY 1) AS updaters
+      FROM (VALUES ('tenant_subscriptions', 'subscribed_at'),
+                   ('tenant_billing_periods', 'id'),
+                   ('tenant_billing_periods', 'tenant_id'),
+                   ('tenant_billing_periods', 'period_start'),
+                   ('tenant_billing_periods', 'period_end'),
+                   ('tenant_billing_periods', 'setting'),
+                   ('tenant_billing_periods', 'active_students'),
+                   ('tenant_billing_periods', 'invoice_id'),
+                   ('tenant_billing_periods', 'free_reason'),
+                   ('tenant_billing_periods', 'caught_up_by'),
+                   ('tenant_billing_periods', 'created_at'),
+                   ('tenant_billing_settings', 'actor'),
+                   ('tenant_billing_settings', 'effective_at'),
+                   ('tenant_billing_settings', 'setting'),
+                   ('tenant_billing_settings', 'starts')) AS c (tbl, col)
+      ORDER BY 1`;
+    const platformOnly = ['jantrik_platform'];
+    expect(rows).toEqual([
+      { col: 'tenant_billing_periods.active_students', updaters: platformOnly },
+      { col: 'tenant_billing_periods.caught_up_by', updaters: platformOnly },
+      { col: 'tenant_billing_periods.created_at', updaters: [] },
+      { col: 'tenant_billing_periods.free_reason', updaters: platformOnly },
+      { col: 'tenant_billing_periods.id', updaters: [] },
+      { col: 'tenant_billing_periods.invoice_id', updaters: platformOnly },
+      { col: 'tenant_billing_periods.period_end', updaters: [] },
+      { col: 'tenant_billing_periods.period_start', updaters: platformOnly },
+      { col: 'tenant_billing_periods.setting', updaters: platformOnly },
+      { col: 'tenant_billing_periods.tenant_id', updaters: [] },
+      { col: 'tenant_billing_settings.actor', updaters: [] },
+      { col: 'tenant_billing_settings.effective_at', updaters: [] },
+      { col: 'tenant_billing_settings.setting', updaters: [] },
+      { col: 'tenant_billing_settings.starts', updaters: [] },
+      { col: 'tenant_subscriptions.subscribed_at', updaters: platformOnly },
+    ]);
+    const writers = await app.$queryRaw<{ privilege: string; roles: string[] }[]>`
+      SELECT w.t || ' ' || w.p AS privilege,
+             ARRAY(SELECT r.rolname::text FROM pg_roles r
+                   WHERE r.rolname LIKE 'jantrik%'
+                     AND r.oid <> (SELECT k.relowner FROM pg_class k WHERE k.oid = w.t::regclass)
+                     AND has_table_privilege(r.oid, w.t, w.p)
+                   ORDER BY 1) AS roles
+      FROM unnest(ARRAY['tenant_billing_settings', 'tenant_billing_periods']) AS t (t)
+      CROSS JOIN unnest(ARRAY['DELETE', 'INSERT', 'TRUNCATE']) AS p (p)
+      CROSS JOIN LATERAL (SELECT t.t, p.p) AS w
+      ORDER BY 1`;
+    expect(writers).toEqual([
+      { privilege: 'tenant_billing_periods DELETE', roles: [] },
+      { privilege: 'tenant_billing_periods INSERT', roles: platformOnly },
+      { privilege: 'tenant_billing_periods TRUNCATE', roles: [] },
+      { privilege: 'tenant_billing_settings DELETE', roles: [] },
+      { privilege: 'tenant_billing_settings INSERT', roles: platformOnly },
+      { privilege: 'tenant_billing_settings TRUNCATE', roles: [] },
+    ]);
+    // The functions that write each (INSERT INTO or UPDATE, by the body's text): a new writer
+    // fails here until a reviewed migration adds it.
+    const writersOf = async (table: string) =>
+      (
+        await app.$queryRaw<{ fn: string }[]>`
+          SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn
+          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+            AND p.prosrc ~* ('(insert\\s+into|update)\\s+(public\\.)?"?' || ${table} || '\\M')
+          ORDER BY 1`
+      ).map((r) => r.fn);
+    const planForm =
+      'function platform_set_plan(uuid,text,text,jsonb,integer,integer,uuid,timestamp with time zone,text,integer,integer,date,date,text)';
+    const billingHelper =
+      'function generate_invoices(date,date,text,uuid,platform_actor,text,boolean,uuid)';
+    expect(
+      await callersOf(
+        app,
+        'billing_record_setting(uuid, boolean, billing_setting_actor)',
+        'billing_record_setting',
+      ),
+    ).toEqual([
+      'function billing_apply_subscription(text,text[],text,text)',
+      'function platform_set_institute_status(uuid,text,text,text)',
+      'function platform_set_module(uuid,text,boolean,text)',
+      planForm,
+    ]);
+    expect(
+      await callersOf(app, 'billing_catch_up(uuid, jsonb, date, date, bigint)', 'billing_catch_up'),
+    ).toEqual([billingHelper]);
+    expect(await callersOf(app, 'billing_setting(uuid)', 'billing_setting')).toEqual([
+      'function billing_record_setting(uuid,boolean,billing_setting_actor)',
+      billingHelper,
+    ]);
+    expect(
+      await callersOf(app, 'billing_setting_lines(jsonb, bigint)', 'billing_setting_lines'),
+    ).toEqual(['function billing_setting_month(jsonb,bigint)', billingHelper]);
+    expect(
+      await callersOf(app, 'billing_setting_month(jsonb, bigint)', 'billing_setting_month'),
+    ).toEqual(['function billing_catch_up(uuid,jsonb,date,date,bigint)', billingHelper]);
+    expect(await writersOf('tenant_billing_periods')).toEqual([billingHelper]);
+    expect(await writersOf('tenant_billing_settings')).toEqual([
+      'function billing_record_setting(uuid,boolean,billing_setting_actor)',
+    ]);
+    // Who made each change (the review of #215, round 2, S1): an owner's choice restores the
+    // package this month paid for only while every row since the month was settled is OWNER's, so
+    // only the owner's own choice records as OWNER; every other caller names its actor.
+    const recordsAs = await app.$queryRaw<{ fn: string; actor: string }[]>`
+      SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn, m[1] AS actor
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      CROSS JOIN LATERAL regexp_matches(
+        p.prosrc, 'billing_record_setting\\(\\s*[^;]*\\x27(\\w+)\\x27\\s*\\)', 'g') AS m
+      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+      ORDER BY 1, 2`;
+    expect(recordsAs).toEqual([
+      { fn: 'function billing_apply_subscription(text,text[],text,text)', actor: 'OWNER' },
+      { fn: 'function platform_set_institute_status(uuid,text,text,text)', actor: 'ADMIN' },
+      { fn: 'function platform_set_module(uuid,text,boolean,text)', actor: 'ADMIN' },
+      { fn: planForm, actor: 'ADMIN' },
+    ]);
+  });
+
+  // The review of #215, round 2 (S4): a catch-up prices only what the history recorded, so every
+  // function that writes what billing_setting() reads (the plan row, the institute's prices and
+  // bands, the modules) records the setting after it, or is an exception listed here with its
+  // reason. A new writer fails here until a reviewed migration calls billing_record_setting or
+  // adds it below.
+  it('every function that writes a priced table records the setting history, but the listed exceptions', async () => {
+    const rows = await app.$queryRaw<{ fn: string; records: boolean }[]>`
+      SELECT w.fn, w.records
+      FROM (SELECT DISTINCT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn,
+                   p.prosrc ~ 'billing_record_setting\\(' AS records
+            FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            CROSS JOIN unnest(ARRAY['tenant_modules', 'tenant_module_prices',
+                                    'tenant_package_bands', 'tenant_subscriptions']) AS t (tbl)
+            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+              AND p.prosrc ~* ('(insert\\s+into|update|delete\\s+from)\\s+(public\\.)?"?' || t.tbl
+                               || '\\M')) AS w
+      ORDER BY w.fn COLLATE "C"`;
+    expect(rows).toEqual([
+      // The owner's choice on /billing (as OWNER).
+      { fn: 'function billing_apply_subscription(text,text[],text,text)', records: true },
+      // Exception: registers a platform-made institute, for which nothing is recorded (only a
+      // self-serve institute has a history; step 6's sign-up will mark one, with its own row).
+      {
+        fn: 'function platform_register_institute(uuid,text,text,jsonb,integer,integer,uuid,timestamp with time zone,text,integer,integer,date,integer,integer,jsonb,text)',
+        records: false,
+      },
+      // Its ACTIVATE records a starting row; SUSPEND and REACTIVATE change nothing priced.
+      { fn: 'function platform_set_institute_status(uuid,text,text,text)', records: true },
+      // Exception: the student and staff limits, which no price reads.
+      { fn: 'function platform_set_limits(uuid,integer,integer,text)', records: false },
+      { fn: 'function platform_set_module(uuid,text,boolean,text)', records: true },
+      // Exception: an invoker whose two callers (platform_set_plan, billing_apply_subscription,
+      // pinned above) record once after it, so no step between is ever in force.
+      {
+        fn: 'function set_plan(uuid,text,text,jsonb,integer,integer,uuid,timestamp with time zone,text,integer,integer,date,date,text,uuid,platform_actor,text,uuid,jsonb)',
+        records: false,
+      },
+      // Exception: a self-serve TRIAL's own switch (no open exit): no trial day is billed, and
+      // every way out into billing (a subscription, an activation, a lapsed trial's choice)
+      // writes a starting row.
+      { fn: 'function trial_set_module(text,boolean)', records: false },
     ]);
   });
 

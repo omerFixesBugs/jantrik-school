@@ -20,6 +20,7 @@ import {
   type PlatformInvoiceDetail,
   type PlatformInvoiceListItem,
   type PlatformInvoicePage,
+  type PlatformVoidHeld,
 } from '@jantrik/shared';
 import type { Request } from 'express';
 import type { z } from 'zod';
@@ -119,6 +120,16 @@ export class PlatformBillingService {
     return row!.v;
   }
 
+  /**
+   * The institutes the latest monthly system run held off by a void (self-serve step 5a, SS-5a.9,
+   * SS-3.7), by name: until an admin's button bills each again.
+   */
+  async voidHeld(): Promise<PlatformVoidHeld> {
+    const [row] = await this.db.tx.$queryRaw<{ v: PlatformVoidHeld }[]>`
+      SELECT platform_void_held() AS v`;
+    return row!.v;
+  }
+
   async pay(id: string, p: z.output<typeof platformPaymentSchema>, ip: string) {
     await this.db.tx.$executeRaw`
       SELECT platform_record_payment(${id}::uuid, ${p.amountPaisa}::int, ${p.method},
@@ -155,6 +166,12 @@ export class PlatformBillingController {
   @PlatformTxTimeout(60_000) // every institute in one transaction
   generate(@Body() dto: GenerateDto, @Req() req: Request): Promise<PlatformGenerateResult> {
     return this.billing.generate(dto, ipOf(req));
+  }
+
+  /** Before ':id': the institutes a void holds off the monthly run (SS-5a.9). */
+  @Get('void-held')
+  voidHeld(): Promise<PlatformVoidHeld> {
+    return this.billing.voidHeld();
   }
 
   @Get(':id')

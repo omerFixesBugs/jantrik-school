@@ -137,7 +137,7 @@ three:
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | -------------------------------------------- |
 | `INSTITUTE`        | the institute's own data (setup, people, attendance, devices, exams, fees, payments, admission, promotion, notices, documents and the issued register, files, Hifz, donations, boarding, SMS log, audit log) | yes                                                                               | yes                                          |
 | `WORKING`          | counters, the onboarding row, student imports, the file total, `institute_exports` (without `key_id`)                                                                                                        | yes, as context                                                                   | yes                                          |
-| `JANTRIK_ACCOUNTS` | `tenant_subscriptions`, `platform_invoices`, `platform_invoice_lines`, `platform_payments`                                                                                                                   | yes (the institute's invoices)                                                    | kept for the legal period (X-H)              |
+| `JANTRIK_ACCOUNTS` | `tenant_subscriptions`, `tenant_billing_settings`, `tenant_billing_periods`, `platform_invoices`, `platform_invoice_lines`, `platform_payments`                                                              | yes (the institute's invoices)                                                    | kept for the legal period (X-H)              |
 | `PERSON`           | `users`, `sessions`, `refresh_tokens` (global; a person may belong to other institutes)                                                                                                                      | no: the institute's view of them is its memberships, staff profiles and guardians | only when nothing links them elsewhere (X-G) |
 | `JANTRIK`          | `tenants` (the row), `exit_document_codes`, templates, `platform_*` admin tables, `platform_settings`, `app_context_key`, `_prisma_migrations`                                                               | no                                                                                | kept (`tenants` becomes a tombstone)         |
 
@@ -434,7 +434,7 @@ before its waiting period ends either.
 - **Kinds** (`tenant_exits.kind`, self-serve step 4a, SS-4a.3): `ADMIN`, an admin's exit as
   above; `TRIAL_LAPSED`, recorded by the system for a self-serve trial that ended
   (`platform_system_lapse`, the daily trial job at 09:00 Asia/Dhaka: [platform.md](platform.md) →
-  "Self-serve trials: the lapse"); `UNPAID`, kept for step 5's unpaid subscriptions (nothing
+  "Self-serve trials: the lapse"); `UNPAID`, kept for step 5c's unpaid subscriptions (nothing
   records it yet). A CHECK holds `requested_by` to the kind: an admin for `ADMIN`, none for the
   others. A system exit's access ends on the day it is recorded (export 30 days after, delete
   after the same day), so the job moves the institute to read-only at once, by the same path as
@@ -452,7 +452,8 @@ before its waiting period ends either.
   deletion date; from then on "read-only since …"; a lapsed trial "The free trial has ended: …
   read-only from …". `GET /me/context` has `readOnly` and `readOnlyKind` (the open exit's kind
   while read-only), and every page of a read-only institute shows a strip with a link to the data
-  export (a lapsed trial's says the free trial ended).
+  export (a lapsed trial's says the free trial ended, and links to `/billing`, where its owners
+  choose their plan: self-serve step 5a).
 
 ## Read-only (X2.2)
 
@@ -495,7 +496,12 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   export and its download link (`/institute/exports`), the person's own password code and set
   (`/me/password`; an owner who signs in with a code needs a password to export), and asking
   Jantrik: opening a support ticket and replying in one (`POST /support/tickets` and
-  `POST /support/tickets/:id/messages`, phase 2 item 7b, P2-7b.7; closing one is refused). Reading
+  `POST /support/tickets/:id/messages`, phase 2 item 7b, P2-7b.7; closing one is refused). And
+  one more, only while the open exit is `TRIAL_LAPSED` (`@AllowedWhenTrialLapsed()`, self-serve
+  step 5a, SS-5a.11; the check reads the kind through `auth_my_institute_exit()`, only then):
+  choosing the plan, `PUT /billing/subscription`. Read-only stays until that plan's first invoice
+  is paid (step 5b lifts it); under any other exit (an admin's, `UNPAID`) the route is refused as
+  every other write. Reading
   a ticket still marks Jantrik's replies seen (one column of the institute's own ticket). The download
   link accepts an `ARCHIVED` institute. GETs that tidy up as they read (a lost export failed as
   STALE, an import's expired raw rows cleared) still do.

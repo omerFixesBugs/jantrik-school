@@ -136,9 +136,26 @@ function InvoiceLines({
             <span className="font-medium">
               {l.kind === 'PACKAGE' && l.package
                 ? t('linePackage', { name: packageName(l.package, locale) })
-                : l.kind === 'MODULE' && l.module
-                  ? tModules(l.module)
-                  : t(`line_${l.kind}`)}
+                : l.kind === 'CATCH_UP' && l.catchUp
+                  ? // A past month's days at a dearer setting, by days (SS-5a.14).
+                    t('lineCatchUp', {
+                      from: formatDate(l.catchUp.from, locale),
+                      to: formatDate(l.catchUp.to, locale),
+                      setting:
+                        l.catchUp.pricing === 'PACKAGE' &&
+                        l.catchUp.packageNameBn !== null &&
+                        l.catchUp.packageNameEn !== null
+                          ? packageName(
+                              { nameBn: l.catchUp.packageNameBn, nameEn: l.catchUp.packageNameEn },
+                              locale,
+                            )
+                          : l.catchUp.pricing === 'FLAT'
+                            ? t('catchUp_FLAT')
+                            : t('catchUp_PER_STUDENT'),
+                    })
+                  : l.kind === 'MODULE' && l.module
+                    ? tModules(l.module)
+                    : t(`line_${l.kind}`)}
             </span>
             {l.kind === 'PACKAGE' && l.package ? (
               // The band billed, the students counted when it was issued, the price × months.
@@ -148,6 +165,13 @@ function InvoiceLines({
                   students: formatCount(l.activeStudents ?? 0, locale),
                   unit: formatTaka(l.unitPaisa, locale),
                   months: l.months,
+                })}
+              </span>
+            ) : l.kind === 'CATCH_UP' ? (
+              <span className="text-muted-foreground" data-testid="catch-up-line-detail">
+                {t('lineDetailCatchUp', {
+                  unit: formatTaka(l.unitPaisa, locale),
+                  students: formatCount(l.activeStudents ?? 0, locale),
                 })}
               </span>
             ) : l.activeStudents !== null ? (

@@ -133,7 +133,7 @@ describe('self-serve step 4b: trial reminders and switching modules', () => {
 
     beforeAll(async () => {
       const web = h.app.get(ConfigService<Env, true>).get('WEB_PUBLIC_URL', { infer: true });
-      link = web ? `${web.replace(/\/$/, '')}/plan` : null;
+      link = web ? `${web.replace(/\/$/, '')}/billing` : null;
       due = [];
       for (const [days, english] of [
         [7, false],

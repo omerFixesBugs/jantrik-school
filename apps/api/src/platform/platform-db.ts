@@ -25,6 +25,14 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
   PLATFORM_ALREADY_REGISTERED: [409, 'ALREADY_REGISTERED', 'The institute already has a plan'],
   PLATFORM_BAD_AMOUNT: [422, 'BAD_AMOUNT', 'More than is left to pay', 'amountPaisa'],
   PLATFORM_BAD_DATE: [422, 'BAD_DATE', 'The date is in the future or too far back'],
+  // A platform-made institute's billing starts on the 1st of a month (self-serve step 5a, SS-5a.6:
+  // only a self-serve subscriber's may start on another day).
+  PLATFORM_BAD_BILLING_START: [
+    422,
+    'BAD_BILLING_START',
+    'Billing starts on the 1st of a month',
+    'billingStartsOn',
+  ],
   PLATFORM_BAD_MONTH: [422, 'BAD_MONTH', 'At most next month can be invoiced'],
   PLATFORM_BAD_RATE: [
     422,

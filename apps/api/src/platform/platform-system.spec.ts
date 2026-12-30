@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import type { PlatformGenerateResult } from '@jantrik/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformPrismaService } from './platform-prisma.service.js';
 import { PlatformSystemService } from './platform-system.js';
@@ -16,8 +17,14 @@ const lapse = {
   ],
 };
 
+/** The offer as platform_system_billing_offer returns it (the tests' own prices). */
+const offer = { models: 'BOTH', minimumPaisa: 0, onSale: true, version: 'v' };
+
 /** A platform client whose transaction reports `level` and whose system run returns `result`. */
-const service = (level: string, result = { created: 2, skipped: { exists: 1 } }) => {
+const service = (
+  level: string,
+  result: PlatformGenerateResult = { created: 2, skipped: { exists: 1 } },
+) => {
   const queries: string[] = [];
   const tx = {
     $queryRaw: vi.fn((strings: TemplateStringsArray) => {
@@ -27,6 +34,8 @@ const service = (level: string, result = { created: 2, skipped: { exists: 1 } })
       if (sql.includes('platform_system_generate_invoices'))
         return Promise.resolve([{ v: result }]);
       if (sql.includes('platform_system_lapse')) return Promise.resolve([{ v: lapse }]);
+      if (sql.includes('platform_system_first_invoices')) return Promise.resolve([{ v: result }]);
+      if (sql.includes('platform_system_billing_offer')) return Promise.resolve([{ v: offer }]);
       return Promise.reject(new Error(`unexpected query: ${sql}`));
     }),
   };
@@ -57,6 +66,7 @@ describe('PlatformSystemService', () => {
       const { system, queries } = service(level);
       await expect(system.generateInvoices(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
       await expect(system.lapseTrials(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
+      await expect(system.firstInvoices(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
       expect(queries.some((q) => q.includes('platform_system_'))).toBe(false);
     }
   });
@@ -70,6 +80,25 @@ describe('PlatformSystemService', () => {
     expect(queries[0]).toContain("current_setting('transaction_isolation')");
     expect(queries[1]).toContain('platform_system_lapse()');
     // It logs nothing of them: the job logs its counts.
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  // Self-serve step 5a (SS-5a.7, SS-5a.10): the first invoices, logged as counts only (the skips
+  // worth reading), and the offer for /billing, which logs nothing.
+  it('runs the first invoices and reads the offer in READ COMMITTED transactions', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const { system, queries } = service('read committed', {
+      created: 1,
+      skipped: { exists: 4, voided: 1, noPlan: 9 },
+    });
+    await expect(system.firstInvoices()).resolves.toMatchObject({ created: 1 });
+    expect(queries[1]).toContain('platform_system_first_invoices()');
+    expect(log).toHaveBeenCalledWith(
+      'First invoices: 1 created; 1 held by a void, 0 free, 0 too large',
+    );
+    log.mockClear();
+    await expect(system.billingOffer()).resolves.toEqual(offer);
+    expect(queries[3]).toContain('platform_system_billing_offer()');
     expect(log).not.toHaveBeenCalled();
   });
 });

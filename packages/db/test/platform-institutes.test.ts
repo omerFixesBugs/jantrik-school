@@ -248,6 +248,10 @@ describe('platform institute functions', () => {
       'support_ticket_messages',
       'support_ticket_screenshots',
       'support_tickets',
+      // Self-serve step 5a (SS-5a.14): the billing ledger and the setting history, written only
+      // by the billing definers (generate_invoices, billing_record_setting).
+      'tenant_billing_periods',
+      'tenant_billing_settings',
       // Self-serve step 2b (SS-2b.3): the institute's own prices, written by the plan functions.
       'tenant_module_prices',
       'tenant_modules',

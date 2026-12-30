@@ -22,6 +22,11 @@ import { PlatformAuthService } from './platform-auth.service.js';
 import { PlatformBillingController, PlatformBillingService } from './platform-billing.js';
 import { PlatformDb } from './platform-db.js';
 import { PlatformInstitutesController, PlatformInstitutesService } from './platform-institutes.js';
+import {
+  PLATFORM_BILLING_QUEUE,
+  PlatformInvoicesJob,
+  PlatformInvoicesProcessor,
+} from './platform-invoices-job.js';
 import { PlatformPackagesController, PlatformPackagesService } from './platform-packages.js';
 import { PlatformPrismaService } from './platform-prisma.service.js';
 import { PlatformSupportController, PlatformSupportService } from './platform-support.js';
@@ -122,6 +127,8 @@ export class PlatformController {
     ExitsModule,
     // The daily trial job (self-serve step 4a, SS-4a.5).
     BullModule.registerQueue({ name: PLATFORM_TRIALS_QUEUE }),
+    // The monthly invoice job (self-serve step 5a, SS-5a.8).
+    BullModule.registerQueue({ name: PLATFORM_BILLING_QUEUE }),
   ],
   controllers: [
     PlatformController,
@@ -141,12 +148,15 @@ export class PlatformController {
     PlatformUsageService,
     PlatformSupportService,
     // The system functions (self-serve step 3): no route. The daily trial job (step 4a) runs the
-    // lapse; step 5's monthly job will run the invoices.
+    // lapse, the reminders and the first invoices; the monthly job (step 5a) the month's invoices.
     PlatformSystemService,
     PlatformTrialsService,
     PlatformTrialsProcessor,
+    PlatformInvoicesJob,
+    PlatformInvoicesProcessor,
   ],
-  // The global PlatformAuthGuard and PlatformContextInterceptor (registered in AppModule) need it.
-  exports: [PlatformDb, PlatformPrismaService],
+  // The global PlatformAuthGuard and PlatformContextInterceptor (registered in AppModule) need
+  // the first two; the owner's /billing (src/billing, self-serve step 5a) the system functions.
+  exports: [PlatformDb, PlatformPrismaService, PlatformSystemService],
 })
 export class PlatformModule {}

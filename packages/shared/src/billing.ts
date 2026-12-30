@@ -1,0 +1,328 @@
+import type { BillingSubscriptionInput } from './billing-schema.js';
+import type { IsoDate } from './dates.js';
+import type {
+  BillingModels,
+  InstituteStatus,
+  InvoiceStatus,
+  ModulePrices,
+  PlanPricing,
+  PlatformPackageBand,
+  PricedModule,
+} from './platform.js';
+import { LOCKABLE_MODULES, modulesNotBilled, type LockableModule } from './self-serve.js';
+
+// ─────────────────────────── The owner's /billing (self-serve step 5a) ───────────────────────────
+// docs/plans/self-serve-saas.md → "Part 4 as built: subscribing and the monthly invoices (5a)".
+// No price is written here: every price comes from the platform's list or the institute's plan.
+// Zod-free, for the browser (docs/design.md → Performance budget): the request's schema is
+// billing-schema.ts, and the types of platform.ts are imported as types only.
+
+/**
+ * Every priced module in the order an invoice's MODULE lines follow: CORE, then the rest in
+ * `module_key`'s order. PRICED_MODULES' order (platform.ts, which carries zod), from
+ * LOCKABLE_MODULES, which a test keeps equal to PLATFORM_MODULES (billing.test.ts checks this).
+ */
+export const BILLED_MODULES: readonly PricedModule[] = ['CORE', ...LOCKABLE_MODULES];
+
+/** A package on sale, as the owner may choose it. */
+export interface BillingPackageOffer {
+  id: string;
+  nameBn: string;
+  nameEn: string;
+  modules: LockableModule[];
+  /** The open band last. */
+  bands: PlatformPackageBand[];
+}
+
+/** What an owner may choose (SS-5a.5): the platform's list. */
+export interface BillingOffer {
+  models: BillingModels;
+  minimumPaisa: number;
+  /** Paisa per active student per month, every module (0: free). */
+  modulePrices: ModulePrices;
+  /** On sale, in the list's order (none when the models are MODULES). */
+  packages: BillingPackageOffer[];
+  /** False: plans are not on sale yet; subscribing is refused. */
+  onSale: boolean;
+  version: string;
+}
+
+/**
+ * Where the institute stands (SS-5a.3): `trial` (may subscribe), `lapsed` (read-only, may
+ * subscribe), `waiting` (lapsed and subscribed: its first invoice waits for the payment),
+ * `active` (a subscriber: may change), `custom` (a platform admin's FLAT or yearly plan: only
+ * they change it), `closed` (suspended, an exit, or not self-serve: nothing to choose here).
+ */
+export const BILLING_STATES = ['trial', 'lapsed', 'waiting', 'active', 'custom', 'closed'] as const;
+export type BillingState = (typeof BILLING_STATES)[number];
+
+/** One of the institute's invoices from Jantrik. */
+export interface BillingInvoice {
+  id: string;
+  periodStart: IsoDate;
+  /** A first invoice ends with its month but starts on the billing start (SS-5a.6). */
+  periodEnd: IsoDate;
+  issuedOn: IsoDate;
+  dueOn: IsoDate;
+  status: InvoiceStatus;
+  totalPaisa: number;
+  paidPaisa: number;
+}
+
+/** The institute's own plan (null: none chosen yet). */
+export interface BillingPlan {
+  name: string | null;
+  pricing: PlanPricing;
+  cycle: 'MONTHLY' | 'YEARLY';
+  /** Its copy of the package (on PACKAGE pricing only). */
+  package: (BillingPackageOffer & { onSale: boolean }) | null;
+  modulePrices: ModulePrices;
+  minimumPaisa: number;
+}
+
+/** GET /billing (OWNER). */
+export interface BillingView {
+  /** Only a self-serve institute chooses here (SS-15); the rest is null then. */
+  selfServe: boolean;
+  state: BillingState;
+  status: InstituteStatus;
+  /** The institute's own today. */
+  today: IsoDate;
+  trialEndsOn: IsoDate | null;
+  billingStartsOn: IsoDate | null;
+  /** Counted now, as the monthly invoice counts them. */
+  activeStudents: number;
+  /** The modules on besides CORE, in the modules' order. */
+  modulesOn: LockableModule[];
+  plan: BillingPlan | null;
+  /**
+   * The prices a choice is billed at: `list` (a first subscription copies the list's) or `own`
+   * (an ACTIVE subscriber keeps its own; a package newly chosen is the list's, SS-5a.2).
+   */
+  pricesFrom: 'list' | 'own';
+  offer: BillingOffer | null;
+  /** The institute's version (SS-5a.4): send it back. */
+  version: string;
+  /** When the next invoice is issued (a first invoice, or the 1st of next month). */
+  nextInvoiceOn: IsoDate | null;
+  /**
+   * What this month's invoice paid for (its paid setting, SS-5a.14): null without one (a trial,
+   * billing not started, no invoice yet this month). A change that switches off what it paid for
+   * is not refunded, and switching it back on within the month costs nothing extra; anything else
+   * on is charged by days, for the days it is on (the owner, 29 Dec 2026).
+   */
+  paid: BillingPaid | null;
+  /** The latest invoices, newest first. */
+  invoices: BillingInvoice[];
+}
+
+/** What a month's invoice paid for (BillingView.paid). */
+export interface BillingPaid {
+  /** Its package (null: built its own, or a flat price). */
+  packageId: string | null;
+  /**
+   * That package as this month paid for it (its names, modules and bands). An ACTIVE subscriber
+   * that left it may choose it again within the month at these bands, on sale or not: the
+   * database restores it as it was paid (the review of #215, round 2, S1). Null when `backFree`
+   * is false: the database would not restore it then.
+   */
+  package: BillingPackageOffer | null;
+  /** The modules it paid for: its package's and those billed beside it or on their own. */
+  modules: LockableModule[];
+  /**
+   * Switching back within the month to what it paid for costs nothing extra: every change to the
+   * priced setting since the month was settled was the owner's own (none by a platform admin).
+   * False after an admin's change: the page promises nothing, and offers no paid copy (S1).
+   */
+  backFree: boolean;
+}
+
+/** A paid setting's package as /billing offers it again: its bands as the list writes them. */
+function paidPackage(p: {
+  id?: unknown;
+  nameBn?: unknown;
+  nameEn?: unknown;
+  modules?: unknown;
+  bands?: unknown;
+}): BillingPackageOffer | null {
+  if (
+    typeof p.id !== 'string' ||
+    typeof p.nameBn !== 'string' ||
+    typeof p.nameEn !== 'string' ||
+    !Array.isArray(p.bands)
+  ) {
+    return null;
+  }
+  const modules = Array.isArray(p.modules) ? (p.modules as unknown[]) : [];
+  return {
+    id: p.id,
+    nameBn: p.nameBn,
+    nameEn: p.nameEn,
+    modules: modules.filter((m): m is LockableModule => LOCKABLE_MODULES.includes(m as never)),
+    bands: (p.bands as { up_to_students?: unknown; price_paisa?: unknown }[]).map((b) => ({
+      upToStudents: typeof b.up_to_students === 'number' ? b.up_to_students : null,
+      pricePaisa: Number(b.price_paisa),
+    })),
+  };
+}
+
+/**
+ * A month's paid setting (tenant_billing_periods.setting, as billing_setting() wrote it) as
+ * /billing reads it: its package (as it was paid, while `backFree`) and the modules it paid for;
+ * null for none (a platform-made institute, or a month not settled in the ledger). `backFree`:
+ * every change since the month was settled was the owner's own (BillingPaid.backFree).
+ */
+export function billingPaid(setting: unknown, backFree: boolean): BillingPaid | null {
+  if (setting === null || typeof setting !== 'object' || Array.isArray(setting)) return null;
+  const s = setting as {
+    pricing?: unknown;
+    package?: {
+      id?: unknown;
+      nameBn?: unknown;
+      nameEn?: unknown;
+      modules?: unknown;
+      bands?: unknown;
+    } | null;
+    modules?: unknown;
+  };
+  const onPackage = s.pricing === 'PACKAGE' && typeof s.package?.id === 'string';
+  const billed =
+    s.modules !== null && typeof s.modules === 'object' ? Object.keys(s.modules as object) : [];
+  const inPackage = onPackage && Array.isArray(s.package?.modules) ? s.package.modules : [];
+  const paid = new Set<unknown>([...billed, ...inPackage]);
+  return {
+    packageId: onPackage ? (s.package!.id as string) : null,
+    package: onPackage && backFree ? paidPackage(s.package!) : null,
+    modules: LOCKABLE_MODULES.filter((m) => paid.has(m)),
+    backFree,
+  };
+}
+
+/** PUT /billing/subscription's answer. */
+export interface BillingSubscribeResult {
+  status: InstituteStatus;
+  billingStartsOn: IsoDate;
+  modulesChanged: boolean;
+  /**
+   * Its first invoice was issued with the choice, in the same transaction (billing starts today,
+   * and it came to more than ৳0).
+   */
+  firstInvoiceIssued: boolean;
+}
+
+// ─────────────────────────── The month's estimate ───────────────────────────
+
+export interface BillingEstimateLine {
+  kind: 'PACKAGE' | 'MODULE' | 'MINIMUM';
+  module: PricedModule | null;
+  /** MODULE: the active students; PACKAGE: the count that picked its band; MINIMUM: null. */
+  students: number | null;
+  unitPaisa: number;
+  amountPaisa: number;
+}
+export interface BillingEstimate {
+  lines: BillingEstimateLine[];
+  /** ৳0: no invoice (none is ever issued for ৳0). */
+  totalPaisa: number;
+}
+
+/**
+ * A month's bill for a choice, worked out as the monthly invoice works it (generate_invoices):
+ * - build your own (`pkg` null): CORE and each module on, at its price per active student, but
+ *   none at ৳0 and none whose required module is off (SS-2b.10); below the minimum, a MINIMUM line
+ *   adds the difference;
+ * - a package: its band's price for the active students, plus each module on outside it per
+ *   student (CORE never: it is included); no minimum.
+ * The live total on /billing; the invoice itself is the database's.
+ */
+export function billingMonthly(input: {
+  activeStudents: number;
+  modulePrices: ModulePrices;
+  minimumPaisa: number;
+  pkg: { modules: readonly string[]; bands: readonly PlatformPackageBand[] } | null;
+  /** The modules to be on besides CORE (a package's own may be listed or not). */
+  modules: readonly string[];
+}): BillingEstimate {
+  const { activeStudents: n, modulePrices, pkg } = input;
+  const on = new Set<string>(['CORE', ...(pkg?.modules ?? []), ...input.modules]);
+  const idle = new Set(modulesNotBilled([...on]).map((m) => m.module as string));
+  const lines: BillingEstimateLine[] = [];
+  if (pkg) {
+    // The band the active students fall in (packageBandFor's rule): up to and including its top,
+    // above every top the open band.
+    const band = pkg.bands.find((b) => b.upToStudents === null || n <= b.upToStudents);
+    if (band) {
+      lines.push({
+        kind: 'PACKAGE',
+        module: null,
+        students: n,
+        unitPaisa: band.pricePaisa,
+        amountPaisa: band.pricePaisa,
+      });
+    }
+  }
+  for (const module of BILLED_MODULES) {
+    const unit = modulePrices[module] ?? 0;
+    if (unit <= 0 || !on.has(module) || idle.has(module)) continue;
+    if (pkg && (module === 'CORE' || pkg.modules.includes(module))) continue;
+    lines.push({ kind: 'MODULE', module, students: n, unitPaisa: unit, amountPaisa: unit * n });
+  }
+  if (!pkg) {
+    const sum = lines.reduce((s, l) => s + l.amountPaisa, 0);
+    if (sum < input.minimumPaisa) {
+      const gap = input.minimumPaisa - sum;
+      lines.push({
+        kind: 'MINIMUM',
+        module: null,
+        students: null,
+        unitPaisa: gap,
+        amountPaisa: gap,
+      });
+    }
+  }
+  return { lines, totalPaisa: lines.reduce((s, l) => s + l.amountPaisa, 0) };
+}
+
+/** A first invoice's estimate: the month's lines by days, and the days it counts. */
+export interface BillingFirstInvoiceEstimate extends BillingEstimate {
+  /** From the billing start to its month's end, both counted. */
+  days: number;
+  monthDays: number;
+}
+
+/**
+ * A first invoice (SS-5a.6), worked out as generate_invoices works it: from `start` to the end of
+ * its month, each of the month's lines (`month`, billingMonthly's) × the days ÷ the month's days,
+ * rounded to the paisa half up (SQL's round() of a positive numeric), the MINIMUM line too; the
+ * total is their sum. Whole-number arithmetic, so no float lands a half on the wrong side.
+ */
+export function billingFirstInvoice(
+  month: BillingEstimate,
+  start: IsoDate,
+): BillingFirstInvoiceEstimate {
+  const [y, m, d] = start.split('-').map(Number) as [number, number, number];
+  const monthDays = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const days = monthDays - d + 1;
+  const lines = month.lines.map((l) => ({
+    ...l,
+    // round(a × days ÷ monthDays) half up, for a ≥ 0: ⌊(2·a·days + monthDays) ÷ (2·monthDays)⌋.
+    amountPaisa: Math.floor((2 * l.amountPaisa * days + monthDays) / (2 * monthDays)),
+  }));
+  return { lines, totalPaisa: lines.reduce((s, l) => s + l.amountPaisa, 0), days, monthDays };
+}
+
+/** The choice as PUT /billing/subscription takes it: the modules in the modules' order. */
+export function billingSubscriptionPayload(choice: {
+  packageId: string | null;
+  modules: Iterable<string>;
+  version: string;
+  offerVersion: string;
+}): BillingSubscriptionInput {
+  const chosen = new Set(choice.modules);
+  return {
+    packageId: choice.packageId,
+    modules: LOCKABLE_MODULES.filter((m) => chosen.has(m)),
+    version: choice.version,
+    offerVersion: choice.offerVersion,
+  };
+}

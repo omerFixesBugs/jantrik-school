@@ -10,6 +10,7 @@ import {
   CalendarClockIcon,
   ClipboardCheckIcon,
   ClipboardPenLineIcon,
+  CreditCardIcon,
   ReceiptTextIcon,
   CalendarCheckIcon,
   HandHeartIcon,
@@ -60,6 +61,7 @@ export type NavKey =
   | 'documents'
   | 'setup'
   | 'plan'
+  | 'billing'
   | 'support'
   | 'staff'
   | 'recycleBin'
@@ -85,6 +87,11 @@ export interface NavItem {
   roles?: Role[];
   /** A module whose screens are not built yet: the sidebar says "soon" (never a dead end). */
   soon?: boolean;
+  /**
+   * Only in an institute that signed itself up (`MeContext.selfServe`, SS-15): a platform-made
+   * one's plan is the platform's (/billing, self-serve step 5a).
+   */
+  selfServe?: boolean;
 }
 
 const STAFF: Role[] = ['OWNER', 'ADMIN', 'TEACHER'];
@@ -353,6 +360,18 @@ export const NAV_ITEMS: NavItem[] = [
     roles: ['OWNER', 'ADMIN'],
   },
   {
+    // The owner's plan and Jantrik's invoices (self-serve step 5a, SS-5a.12): a self-serve
+    // institute's owners only, read-only too (a lapsed trial chooses its plan here). The API's
+    // guard is OWNER; a platform-made institute's owner never sees it (PageGate, as here).
+    key: 'billing',
+    href: '/billing',
+    icon: CreditCardIcon,
+    group: 'admin',
+    module: 'CORE',
+    roles: ['OWNER'],
+    selfServe: true,
+  },
+  {
     // Support tickets (phase 2 item 7b, P2-7b): the institute asks Jantrik and reads its answers.
     // OWNER/ADMIN; the API's guard is the same.
     key: 'support',
@@ -397,7 +416,11 @@ export const NAV_ITEMS: NavItem[] = [
 /** The item's module and those it needs (SS-2a.6), in that order. */
 const modulesOf = (item: NavItem): ModuleKey[] => [item.module, ...(item.needs ?? [])];
 
-export function canSee(item: NavItem, ctx: Pick<MeContext, 'modules' | 'roles'>): boolean {
+export function canSee(
+  item: NavItem,
+  ctx: Pick<MeContext, 'modules' | 'roles'> & { selfServe?: boolean },
+): boolean {
+  if (item.selfServe && !ctx.selfServe) return false;
   if (!modulesOf(item).every((m) => ctx.modules.includes(m))) return false;
   return roleAllowed(item, ctx.roles);
 }

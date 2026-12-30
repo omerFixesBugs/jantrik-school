@@ -71,6 +71,11 @@ export interface MeContext {
    * (TRIAL_LAPSED: the free trial ended). Null when not read-only.
    */
   readOnlyKind: ExitKind | null;
+  /**
+   * The institute signed itself up (`tenants.origin` SELF_SERVE, SS-15): its owners choose their
+   * plan on /billing (self-serve step 5a); a platform-made one's plan is the platform's.
+   */
+  selfServe: boolean;
 }
 
 /** An institute's theme: the preset in force and the owner's accent, if any. */
