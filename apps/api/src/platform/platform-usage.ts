@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import {
   platformBillingModelsSchema,
+  platformBkashNumberSchema,
   platformModulePricesSchema,
   platformMonthlyMinimumSchema,
   platformSettingsSchema,
@@ -34,6 +35,7 @@ class ModulePricesDto extends zodDto(platformModulePricesSchema) {}
 class MonthlyMinimumDto extends zodDto(platformMonthlyMinimumSchema) {}
 class BillingModelsDto extends zodDto(platformBillingModelsSchema) {}
 class TrialSettingsDto extends zodDto(platformTrialSettingsSchema) {}
+class BkashNumberDto extends zodDto(platformBkashNumberSchema) {}
 
 interface RawSettings extends Omit<PlatformSettings, 'modulePrices'> {
   modulePrices: PlatformModulePrice[];
@@ -168,6 +170,18 @@ export class PlatformUsageService {
     return this.settings();
   }
 
+  /**
+   * Jantrik's bKash number (self-serve step 5b, SS-5b.1), set or cleared (null) and audited.
+   * While none is set the owners' page shows no claim form and a claim is refused; clearing it
+   * leaves the claims already waiting to be decided.
+   */
+  async setBkashNumber(number: string | null, ip: string): Promise<PlatformSettings> {
+    await this.db.tx.$executeRaw`SELECT platform_set_bkash_number(${number}::text, ${ip})`.catch(
+      platformDbError,
+    );
+    return this.settings();
+  }
+
   async setSmsCost(paisa: number, ip: string): Promise<PlatformSettings> {
     await this.db.tx.$executeRaw`SELECT platform_set_sms_cost(${paisa}::int, ${ip})`.catch(
       platformDbError,
@@ -221,5 +235,11 @@ export class PlatformUsageController {
   @Put('settings/trial')
   setTrialSettings(@Body() dto: TrialSettingsDto, @Req() req: Request): Promise<PlatformSettings> {
     return this.usage.setTrialSettings(dto, req.ip ?? 'unknown');
+  }
+
+  /** Jantrik's bKash number, or null (self-serve step 5b, SS-5b.1). */
+  @Put('settings/bkash-number')
+  setBkashNumber(@Body() dto: BkashNumberDto, @Req() req: Request): Promise<PlatformSettings> {
+    return this.usage.setBkashNumber(dto.bkashNumber, req.ip ?? 'unknown');
   }
 }

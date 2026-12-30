@@ -1,13 +1,27 @@
-import { Body, Controller, Get, Injectable, Module, Put } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpException,
+  Injectable,
+  Module,
+  Post,
+  Put,
+} from '@nestjs/common';
+import { Prisma } from '@jantrik/db';
 import {
   addDays,
+  billingClaimSchema,
   billingPaid,
   billingSubscriptionSchema,
   dateFromDb,
   dateToDb,
+  invoiceReference,
   isLockableModule,
   LOCKABLE_MODULES,
   PRICED_MODULES,
+  type BillingClaim,
+  type BillingClaimInput,
   type BillingInvoice,
   type BillingOffer,
   type BillingPlan,
@@ -20,6 +34,7 @@ import {
   type LockableModule,
   type ModulePrices,
 } from '@jantrik/shared';
+import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { AllowedWhenTrialLapsed, RequireModule, Roles } from '../common/decorators.js';
 import { raised } from '../common/prisma-error.filter.js';
@@ -27,13 +42,20 @@ import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
 import { PlatformModule } from '../platform/platform.module.js';
 import { PlatformSystemService } from '../platform/platform-system.js';
+import { RateLimiter } from '../redis/rate-limiter.service.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 
 class BillingSubscriptionDto extends zodDto(billingSubscriptionSchema) {}
+class BillingClaimDto extends zodDto(billingClaimSchema) {}
 
 /** The invoices /billing lists, newest first. */
 const INVOICES_SHOWN = 12;
+/**
+ * An institute's bKash claims in 24 hours (self-serve step 5b, SS-5b.5; default, owner to
+ * confirm): every claim that passes the API's checks counts, refused by the database or not.
+ */
+const CLAIMS_A_DAY = 10;
 
 /** The 1st of the month after `day`'s. */
 const firstOfNextMonth = (day: IsoDate): IsoDate => {
@@ -82,6 +104,8 @@ export class BillingService {
     private readonly context: RequestContext,
     private readonly access: TenantAccessService,
     private readonly system: PlatformSystemService,
+    private readonly limiter: RateLimiter,
+    private readonly audit: AuditService,
   ) {}
 
   async view(): Promise<BillingView> {
@@ -95,13 +119,15 @@ export class BillingService {
         version: string;
         exit_kind: string | null;
         paid: { setting: unknown; backFree: boolean } | null;
+        bkash: string | null;
       }[]
     >`
       SELECT t.status::text AS status, t.origin::text AS origin,
              to_char((now() AT TIME ZONE t.timezone)::date, 'YYYY-MM-DD') AS today,
              public.billing_version() AS version,
              (SELECT x.kind FROM public.auth_my_institute_exit() x LIMIT 1) AS exit_kind,
-             public.billing_paid() AS paid
+             public.billing_paid() AS paid,
+             (SELECT s.bkash_number FROM public.platform_settings s) AS bkash
       FROM public.tenants t`;
     if (!head) throw apiError(403, 'NO_TENANT', 'Select an institute first');
     const [sub, modules, prices, bands, invoices] = await Promise.all([
@@ -141,6 +167,25 @@ export class BillingService {
       }),
     ]);
     const selfServe = head.origin === 'SELF_SERVE';
+    // The claims of the invoices shown, newest first (self-serve step 5b, SS-5b.15); a
+    // platform-made institute makes none.
+    const claims = selfServe
+      ? await tx.platformPaymentClaim.findMany({
+          where: { invoiceId: { in: invoices.map((i) => i.id) } },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: {
+            id: true,
+            invoiceId: true,
+            trxId: true,
+            senderNumber: true,
+            amountPaisa: true,
+            status: true,
+            rejectReason: true,
+            createdAt: true,
+            decidedAt: true,
+          },
+        })
+      : [];
     const billingStartsOn = sub?.billingStartsOn ? dateFromDb(sub.billingStartsOn) : null;
     // A lapsed trial's first invoice, as the database looks for it (every invoice, not the 12).
     const firstInvoiced =
@@ -242,7 +287,86 @@ export class BillingService {
         status: i.status,
         totalPaisa: i.totalPaisa,
         paidPaisa: i.paidPaisa,
+        reference: invoiceReference(i.id),
       })),
+      // Jantrik's bKash number (SS-5b.1): a self-serve owner's to pay to; null closes claims.
+      bkashNumber: selfServe ? head.bkash : null,
+      claims: claims.map((c): BillingClaim => ({
+        ...c,
+        createdAt: c.createdAt.toISOString(),
+        decidedAt: c.decidedAt?.toISOString() ?? null,
+      })),
+    };
+  }
+
+  /**
+   * The owner's claim of a bKash payment (self-serve step 5b, SS-5b.2 to SS-5b.6), for an open
+   * invoice of their own self-serve institute while Jantrik's number is set; a lapsed trial's
+   * read-only owner too (the controller's exemption). The API checks first, in plain answers: 409
+   * CLAIM_CLOSED (platform-made), 409 CLAIM_NOT_OPEN (no number), 404 (not this institute's
+   * invoice: row-level security hides it), 409 CLAIM_INVOICE_CLOSED, 422 CLAIM_BAD_AMOUNT. Then
+   * the day's limit (429), then the insert: the database checks it all again (its guard, under the
+   * app's row-level security) and holds a TrxID once and one waiting claim per invoice (409
+   * CLAIM_TRX_TAKEN, CLAIM_WAITING). Audited in the institute's log; a platform admin decides it.
+   */
+  async claim(input: BillingClaimInput): Promise<BillingClaim> {
+    const tenantId = this.context.requireTenantId();
+    const userId = this.context.requirePrincipal().userId;
+    const tx = this.db.tx;
+    const [row] = await tx.$queryRaw<
+      { origin: string; bkash: string | null; invoice: string | null; due: number | null }[]
+    >`
+      SELECT t.origin::text AS origin,
+             (SELECT s.bkash_number FROM public.platform_settings s) AS bkash,
+             i.status::text AS invoice, i.total_paisa - i.paid_paisa AS due
+      FROM public.tenants t
+      LEFT JOIN public.platform_invoices i
+        ON i.tenant_id = t.id AND i.id = ${input.invoiceId}::uuid`;
+    if (!row) throw apiError(403, 'NO_TENANT', 'Select an institute first');
+    if (row.origin !== 'SELF_SERVE') throw CLAIM_REFUSALS.CLAIM_CLOSED();
+    if (row.bkash === null) throw CLAIM_REFUSALS.CLAIM_NOT_OPEN();
+    if (row.invoice === null) throw CLAIM_REFUSALS.CLAIM_NOT_FOUND();
+    if (row.invoice !== 'ISSUED') throw CLAIM_REFUSALS.CLAIM_INVOICE_CLOSED();
+    if (input.amountPaisa > (row.due ?? 0)) throw CLAIM_REFUSALS.CLAIM_BAD_AMOUNT();
+    await this.limiter.consumeIfAllowed({
+      key: `billing-claim:${tenantId}`,
+      limit: CLAIMS_A_DAY,
+      windowSec: 86_400,
+    });
+    let claim: ClaimRow;
+    try {
+      const [inserted] = await tx.$queryRaw<ClaimRow[]>`
+        INSERT INTO public.platform_payment_claims
+          (id, tenant_id, invoice_id, trx_id, sender_number, amount_paisa, created_by)
+        VALUES (gen_random_uuid(), ${tenantId}::uuid, ${input.invoiceId}::uuid, ${input.trxId},
+                ${input.senderNumber}, ${input.amountPaisa}::int, ${userId}::uuid)
+        RETURNING id::text, invoice_id::text, trx_id, sender_number, amount_paisa,
+                  status::text, reject_reason, created_at, decided_at`;
+      claim = inserted!;
+    } catch (error) {
+      throw claimRefusal(error) ?? error;
+    }
+    await this.audit.record({
+      entity: 'platform_payment_claim',
+      entityId: claim.id,
+      action: 'CREATE',
+      newValues: {
+        invoiceId: claim.invoice_id,
+        trxId: claim.trx_id,
+        amountPaisa: claim.amount_paisa,
+        status: claim.status,
+      },
+    });
+    return {
+      id: claim.id,
+      invoiceId: claim.invoice_id,
+      trxId: claim.trx_id,
+      senderNumber: claim.sender_number,
+      amountPaisa: claim.amount_paisa,
+      status: claim.status,
+      rejectReason: claim.reject_reason,
+      createdAt: claim.created_at.toISOString(),
+      decidedAt: claim.decided_at?.toISOString() ?? null,
     };
   }
 
@@ -267,6 +391,78 @@ export class BillingService {
     if (result.modulesChanged) await this.access.invalidateModulesAfterCommit(tenantId);
     return result;
   }
+}
+
+interface ClaimRow {
+  id: string;
+  invoice_id: string;
+  trx_id: string;
+  sender_number: string;
+  amount_paisa: number;
+  status: BillingClaim['status'];
+  reject_reason: string | null;
+  created_at: Date;
+  decided_at: Date | null;
+}
+
+/**
+ * A claim's refusals in plain words (SS-5b.3 to SS-5b.6), the API's own checks and the database
+ * guard's (`payment_claim_guard`, the same names) alike.
+ */
+const CLAIM_REFUSALS = {
+  CLAIM_NOT_OWNER: () => apiError(403, 'CLAIM_NOT_OWNER', 'Only an owner claims a payment'),
+  CLAIM_NOT_OPEN: () =>
+    apiError(409, 'CLAIM_NOT_OPEN', 'Paying by bKash is not open yet. Please contact Jantrik.'),
+  CLAIM_CLOSED: () =>
+    apiError(409, 'CLAIM_CLOSED', 'Payments for this institute are settled with Jantrik directly'),
+  CLAIM_NOT_FOUND: () => apiError(404, 'NOT_FOUND', 'Invoice not found'),
+  CLAIM_INVOICE_CLOSED: () =>
+    apiError(409, 'CLAIM_INVOICE_CLOSED', 'The invoice is already paid or void'),
+  CLAIM_BAD_AMOUNT: () =>
+    apiError(422, 'CLAIM_BAD_AMOUNT', 'More than is left to pay on the invoice', {
+      field: 'amountPaisa',
+    }),
+} as const;
+
+/** The two unique indexes of the claims table (SS-5b.4), by name. */
+const CLAIM_UNIQUE: Record<string, () => HttpException> = {
+  platform_payment_claims_trx_once: () =>
+    apiError(409, 'CLAIM_TRX_TAKEN', 'This TrxID has already been claimed', { field: 'trxId' }),
+  platform_payment_claims_one_waiting: () =>
+    apiError(409, 'CLAIM_WAITING', 'A claim on this invoice is waiting to be checked'),
+};
+
+/**
+ * The database's refusal of a claim as the API answers it (the guard's markers; a TrxID held or a
+ * claim waiting, by the unique index's name); null for anything else (a logged 500).
+ */
+export function claimRefusal(error: unknown): HttpException | null {
+  // The longer names first: none is part of another today, and none may become one unnoticed.
+  const markers = Object.keys(CLAIM_REFUSALS).sort((a, b) => b.length - a.length);
+  for (const marker of markers) {
+    if (raised(error, marker)) return CLAIM_REFUSALS[marker as keyof typeof CLAIM_REFUSALS]();
+  }
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return null;
+  const cause = (
+    error.meta as
+      | {
+          driverAdapterError?: {
+            cause?: {
+              originalCode?: unknown;
+              originalMessage?: unknown;
+              constraint?: { index?: unknown } | null;
+            };
+          };
+        }
+      | undefined
+  )?.driverAdapterError?.cause;
+  if (error.code !== 'P2002' && cause?.originalCode !== '23505') return null;
+  const index = cause?.constraint?.index;
+  const text = `${error.message} ${typeof cause?.originalMessage === 'string' ? cause.originalMessage : ''}`;
+  const name =
+    typeof index === 'string' ? index : Object.keys(CLAIM_UNIQUE).find((n) => text.includes(n));
+  const refusal = name ? CLAIM_UNIQUE[name] : undefined;
+  return refusal ? refusal() : null;
 }
 
 /** billing_subscribe's refusals as the API answers them; anything else stays a 500. */
@@ -340,11 +536,18 @@ export class BillingController {
     return this.billing.view();
   }
 
-  /** The one write a lapsed trial's read-only owner may make (SS-5a.11). */
+  /** One of the two writes a lapsed trial's read-only owner may make (SS-5a.11). */
   @Put('subscription')
   @AllowedWhenTrialLapsed()
   subscribe(@Body() dto: BillingSubscriptionDto): Promise<BillingSubscribeResult> {
     return this.billing.subscribe(dto);
+  }
+
+  /** The other: claiming the bKash payment of its first invoice (self-serve step 5b, SS-5b.3). */
+  @Post('claims')
+  @AllowedWhenTrialLapsed()
+  claim(@Body() dto: BillingClaimDto): Promise<BillingClaim> {
+    return this.billing.claim(dto);
   }
 }
 

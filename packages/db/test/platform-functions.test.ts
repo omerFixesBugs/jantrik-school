@@ -254,9 +254,12 @@ describe('platform tables and functions', () => {
     await expect(login(id, { step: 9223372036854775807n })).rejects.toThrow(
       /PLATFORM_CODE_EXPIRED/,
     );
-    const token = await login(id);
+    // One step for both logins: read twice, a 30-second boundary between them would make the
+    // replay a fresh step (a flake seen in the review of #218).
+    const step = nowStep();
+    const token = await login(id, { step });
     expect((await me(token))[0]).toMatchObject({ name: 'Platform Tester' });
-    await expect(login(id)).rejects.toThrow(/PLATFORM_CODE_REUSED/); // replay
+    await expect(login(id, { step })).rejects.toThrow(/PLATFORM_CODE_REUSED/); // replay
     // The password or authenticator changed since the login started (e.g. the CLI).
     await expect(login(id, { step: nowStep() + 1n, password: 'old-hash' })).rejects.toThrow(
       /PLATFORM_CREDENTIALS_CHANGED/,

@@ -49,6 +49,8 @@ const view = (over: Partial<BillingView> = {}): BillingView => ({
   // This month's invoice paid for EXAMS; FEES was switched on after it.
   paid: { packageId: null, package: null, modules: ['EXAMS'], backFree: true },
   invoices: [],
+  bkashNumber: null,
+  claims: [],
   ...over,
 });
 

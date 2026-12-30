@@ -5,8 +5,10 @@ import {
   TRIAL_DAYS_MAX,
   TRIAL_DAYS_MIN,
   TRIAL_SMS_DAILY_CAP_MAX,
+  formatBdPhone,
   formatDate,
   formatTime,
+  normalizeBdPhone,
   toAsciiDigits,
   type BillingModels as BillingModelsValue,
   type PlatformSettings,
@@ -36,7 +38,8 @@ import { platformApi } from '@/lib/platform/platform-api';
 /**
  * Platform settings (every change audited): the list price of every module and the monthly
  * minimum (self-serve step 2b: a plan starts from them, a change never touches a plan), what
- * one SMS segment costs Jantrik, and a self-serve trial's length and SMS a day (step 4a).
+ * one SMS segment costs Jantrik, a self-serve trial's length and SMS a day (step 4a), and
+ * Jantrik's bKash number the owners pay to (step 5b).
  */
 export default function PlatformSettingsPage() {
   const t = useTranslations('platformSettings');
@@ -64,6 +67,7 @@ export default function PlatformSettingsPage() {
           <BillingModels settings={q.data} />
           <SmsCost settings={q.data} />
           <TrialSettings settings={q.data} />
+          <BkashNumber settings={q.data} />
         </>
       )}
     </div>
@@ -417,6 +421,57 @@ function TrialSettings({ settings }: { settings: PlatformSettings }) {
           data-testid="trial-sms"
         />
         <Button type="submit" className="w-fit" disabled={save.isPending} data-testid="save-trial">
+          {t('save')}
+        </Button>
+      </form>
+    </SectionCard>
+  );
+}
+
+/**
+ * Jantrik's bKash number (self-serve step 5b, SS-5b.1): the owners pay to it on /billing. Empty
+ * until set; while empty, no owner can claim a payment. Clearing it closes new claims; the ones
+ * already waiting are still checked on "Payments to check".
+ */
+function BkashNumber({ settings }: { settings: PlatformSettings }) {
+  const t = useTranslations('platformSettings');
+  const shown = (n: string | null) => (n ? formatBdPhone(n) : '');
+  const [number, setNumber] = useState(shown(settings.bkashNumber));
+  const [invalid, setInvalid] = useState(false);
+  const save = useSettingsSave(
+    '/platform/settings/bkash-number',
+    (bkashNumber: string | null) => ({ bkashNumber }),
+    t('bkashSaved'),
+    (next) => setNumber(shown(next.bkashNumber)),
+  );
+  return (
+    <SectionCard id="settings-bkash" title={t('bkashTitle')} hint={t('bkashHint')}>
+      <form
+        className="flex flex-col gap-3 sm:max-w-sm"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          const typed = number.trim();
+          const next = typed === '' ? null : normalizeBdPhone(typed);
+          setInvalid(typed !== '' && next === null);
+          if (typed !== '' && next === null) return;
+          if (next === settings.bkashNumber) toast.info(t('noChanges'));
+          else save.mutate(next);
+        }}
+      >
+        <TextField
+          id="bkash-number"
+          label={t('bkashNumber')}
+          hint={settings.bkashNumber ? t('bkashNumberHint') : t('bkashNumberUnset')}
+          value={number}
+          onChange={setNumber}
+          type="tel"
+          inputMode="tel"
+          dir="ltr"
+          error={invalid ? t('errorBkashNumber') : null}
+          data-testid="bkash-number"
+        />
+        <Button type="submit" className="w-fit" disabled={save.isPending} data-testid="save-bkash">
           {t('save')}
         </Button>
       </form>

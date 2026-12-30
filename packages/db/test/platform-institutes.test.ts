@@ -236,6 +236,9 @@ describe('platform institute functions', () => {
       'module_trial_requests',
       'platform_invoice_lines',
       'platform_invoices',
+      // Self-serve step 5b (SS-5b.6): the owners' bKash claims, read by "Payments to check" and
+      // decided by its two definers.
+      'platform_payment_claims',
       'platform_payments',
       'sms_logs',
       'staff_profiles',

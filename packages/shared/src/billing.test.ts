@@ -5,9 +5,18 @@ import {
   billingMonthly,
   billingPaid,
   billingSubscriptionPayload,
+  invoiceReference,
+  normalizeClaimTrxId,
 } from './billing.js';
-import { billingSubscriptionSchema } from './billing-schema.js';
-import { PRICED_MODULES, zeroModulePrices } from './platform.js';
+import { billingClaimSchema, billingSubscriptionSchema } from './billing-schema.js';
+import {
+  platformApproveClaimSchema,
+  platformBkashNumberSchema,
+  platformPaymentClaimQuerySchema,
+  platformRejectClaimSchema,
+  PRICED_MODULES,
+  zeroModulePrices,
+} from './platform.js';
 
 // Self-serve step 5a (SS-5a.12): the live total on /billing works a month out as the monthly
 // invoice does (generate_invoices; platform-billing.test.ts pins the database's own amounts).
@@ -270,4 +279,89 @@ describe('the subscription payload', () => {
 // be PRICED_MODULES' order (the database's `module_key`).
 it('bills the modules in PRICED_MODULES’ order', () => {
   expect([...BILLED_MODULES]).toEqual([...PRICED_MODULES]);
+});
+
+// Self-serve step 5b (SS-5b.2, SS-5b.15): the owner's claim of a bKash payment. The database checks
+// it again (platform_payment_claims' CHECKs and its guard); this is what the form refuses first.
+describe('the bKash claim', () => {
+  const invoiceId = '0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0';
+
+  // The review of #218, round 1 (N7): the last 8, since a uuid v7's first 8 are its time (two
+  // invoices issued in the same minutes would share them).
+  it('names the invoice by J and the last 8 letters and digits of its id, upper-cased', () => {
+    expect(invoiceReference(invoiceId)).toBe('JC3D2E1F0');
+    expect(invoiceReference('01a2c551-3a2f-7032-892a-403e1b11f64b')).toBe('J1B11F64B');
+    expect(invoiceReference('01a2c551-3a2f-7032-892a-503e1b11f64c')).toBe('J1B11F64C');
+  });
+
+  it('takes a TrxID of 8 to 12 letters and digits, trimmed and upper-cased', () => {
+    expect(normalizeClaimTrxId(' 9ab1cd2ef3 ')).toBe('9AB1CD2EF3');
+    expect(normalizeClaimTrxId('ABCD1234')).toBe('ABCD1234');
+    expect(normalizeClaimTrxId('ABCD1234EFGH')).toBe('ABCD1234EFGH');
+    for (const bad of ['', 'ABC1234', 'ABCD1234EFGH5', 'ABCD-1234', 'ABCD 1234', 'অআ১২৩৪৫৬৭৮']) {
+      expect(normalizeClaimTrxId(bad), bad).toBeNull();
+    }
+  });
+
+  it('accepts a claim and gives the TrxID and the sender’s number as the database keeps them', () => {
+    const parsed = billingClaimSchema.parse({
+      invoiceId,
+      trxId: ' 9ab1cd2ef3',
+      senderNumber: '01711-000000',
+      amountPaisa: 150_000,
+    });
+    expect(parsed).toEqual({
+      invoiceId,
+      trxId: '9AB1CD2EF3',
+      senderNumber: '+8801711000000',
+      amountPaisa: 150_000,
+    });
+  });
+
+  it('refuses a bad TrxID, a number that is not a Bangladeshi mobile, an amount below ৳0.01 or not whole, and anything more', () => {
+    const base = { invoiceId, trxId: 'ABCD1234', senderNumber: '01711000000', amountPaisa: 100 };
+    expect(billingClaimSchema.safeParse(base).success).toBe(true);
+    for (const bad of [
+      { ...base, invoiceId: 'nope' },
+      { ...base, trxId: 'ABC' },
+      { ...base, senderNumber: '12345' },
+      { ...base, amountPaisa: 0 },
+      { ...base, amountPaisa: -5 },
+      { ...base, amountPaisa: 10.5 },
+      { ...base, amountPaisa: 2_147_483_648 },
+      { ...base, status: 'APPROVED' },
+    ]) {
+      expect(billingClaimSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+});
+
+describe('the platform’s side of a claim', () => {
+  it('sets Jantrik’s bKash number as a Bangladeshi mobile in +880 form, or clears it with null', () => {
+    expect(platformBkashNumberSchema.parse({ bkashNumber: '01811-000005' })).toEqual({
+      bkashNumber: '+8801811000005',
+    });
+    expect(platformBkashNumberSchema.parse({ bkashNumber: null })).toEqual({ bkashNumber: null });
+    for (const bad of [{ bkashNumber: '' }, { bkashNumber: '01211000000' }, {}]) {
+      expect(platformBkashNumberSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('lists the waiting claims unless asked for another status', () => {
+    expect(platformPaymentClaimQuerySchema.parse({})).toMatchObject({ status: 'PENDING' });
+    expect(platformPaymentClaimQuerySchema.parse({ status: 'ALL' })).toMatchObject({
+      status: 'ALL',
+    });
+    expect(platformPaymentClaimQuerySchema.safeParse({ status: 'PAID' }).success).toBe(false);
+  });
+
+  it('approves a whole positive amount and rejects with a reason of 3 to 500 characters', () => {
+    expect(platformApproveClaimSchema.safeParse({ amountPaisa: 100 }).success).toBe(true);
+    expect(platformApproveClaimSchema.safeParse({ amountPaisa: 0 }).success).toBe(false);
+    expect(platformRejectClaimSchema.parse({ reason: '  No such TrxID  ' })).toEqual({
+      reason: 'No such TrxID',
+    });
+    expect(platformRejectClaimSchema.safeParse({ reason: ' ab ' }).success).toBe(false);
+    expect(platformRejectClaimSchema.safeParse({ reason: 'x'.repeat(501) }).success).toBe(false);
+  });
 });

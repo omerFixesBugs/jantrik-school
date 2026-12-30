@@ -15,6 +15,13 @@ const FIRST_INVOICES_TX_TIMEOUT_MS = 60_000;
 const OFFER_TX_TIMEOUT_MS = 10_000;
 /** A sample of the day's student counts: one insert of every covered institute's, none locked. */
 const STUDENT_DAYS_TX_TIMEOUT_MS = 60_000;
+/** The lift's safety run: each institute it fits locked and lifted, as the lapse. */
+const LIFT_TX_TIMEOUT_MS = 60_000;
+
+/** What one lift's safety run did (self-serve step 5b, SS-5b.11): the institutes it lifted. */
+export interface LiftRun {
+  lifted: string[];
+}
 
 /** What one sample of the day's student counts did (self-serve step 5a-2, SS-5a2.2). */
 export interface StudentDaysRecorded {
@@ -72,8 +79,11 @@ export interface TrialReminder {
  * (step 5a-2, SS-5a2.2) by the same queue's daily job (a trigger on students raises a day at
  * each change between its samples, SS-5a2.10). The owner's /billing (src/billing)
  * reads the offer here and, after a subscription whose billing has started, runs the first
- * invoices. The other system functions (the lift, the self-serve sign-up, online payments) come
- * with steps 5b, 6 and 7 (SS-3.7).
+ * invoices. The lift (step 5b, SS-5b.11) runs with the payment that pays a lapsed trial's first
+ * invoice, in its own transaction; its safety run here, in the daily trial job after the lapse,
+ * finds any the payment's could not (a payment recorded while the previous release ran). The
+ * other system functions (the self-serve sign-up, online payments) come with steps 6 and 7
+ * (SS-3.7).
  */
 @Injectable()
 export class PlatformSystemService {
@@ -180,6 +190,21 @@ export class PlatformSystemService {
       `Student days: ${result.day}, ${result.written} written of ${result.institutes} institutes`,
     );
     return result;
+  }
+
+  /**
+   * The lift's safety run (self-serve step 5b, SS-5b.11): every self-serve institute with an open
+   * TRIAL_LAPSED exit whose owner chose after the lapse and whose invoice issued after it is paid
+   * gets its exit cancelled and is ACTIVE again, as SYSTEM with the cause INVOICE_PAID: the same
+   * `billing_lift` the payment runs. Idempotent: a second run finds no open exit. Returns the
+   * institutes it lifted; logs nothing of them (the job logs its count).
+   */
+  async lift(): Promise<LiftRun> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: LiftRun }[]>`
+        SELECT public.platform_system_lift() AS v`;
+      return row!.v;
+    }, LIFT_TX_TIMEOUT_MS);
   }
 
   /** A system function's own transaction on the platform login: READ COMMITTED, checked first. */

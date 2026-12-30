@@ -11,21 +11,27 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useBilling } from '@/lib/billing';
+import { showsPay } from '@/lib/billing-claim';
 import { canChoose } from '@/lib/billing-choice';
 import { useErrorMessage } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 
-// The choice loads only where it shows (the page's first load stays small).
+// The choice and paying by bKash load only where they show (the page's first load stays small).
 const BillingForm = dynamic(
   () => import('@/components/billing/billing-form').then((m) => m.BillingForm),
   { loading: () => <Skeleton className="h-64" /> },
+);
+const BillingPay = dynamic(
+  () => import('@/components/billing/billing-pay').then((m) => m.BillingPay),
+  { loading: () => <Skeleton className="h-48" /> },
 );
 
 /**
  * The owner's billing (self-serve step 5a, docs/plans/self-serve-saas.md → SS-5a.12): where the
  * institute stands, the choice of plan (a package on sale or build your own, the month's total,
  * then Subscribe or Save changes), and Jantrik's invoices. A self-serve institute's owners only;
- * a lapsed trial's read-only owner chooses here too. No payment yet (5b).
+ * a lapsed trial's read-only owner chooses here too, and pays its first invoice by bKash (step
+ * 5b, SS-5b.15: the claim a platform admin checks by hand).
  */
 export default function BillingPage() {
   const describe = useErrorMessage();
@@ -45,6 +51,7 @@ export default function BillingPage() {
           {/* A key of its version: a reload after any change starts the form from the new state. */}
           {canChoose(q.data) && <BillingForm key={q.data.version} view={q.data} />}
           <Invoices view={q.data} />
+          {showsPay(q.data) && <BillingPay view={q.data} />}
         </div>
       )}
     </PageGate>
@@ -141,12 +148,18 @@ function Invoices({ view }: { view: BillingView }) {
   return (
     <SectionCard id="billing-invoices-card" title={t('invoicesTitle')}>
       <BillingInvoices invoices={view.invoices} />
-      {view.invoices.some((i) => i.status === 'ISSUED') && (
-        <p className="text-muted-foreground flex items-start gap-2 text-sm">
-          <ReceiptTextIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          {t('payLater')}
-        </p>
-      )}
+      {/* Until Jantrik's bKash number is set, no claim (SS-5b.1): the owner contacts Jantrik. */}
+      {view.selfServe &&
+        view.bkashNumber === null &&
+        view.invoices.some((i) => i.status === 'ISSUED') && (
+          <p
+            className="text-muted-foreground flex items-start gap-2 text-sm"
+            data-testid="billing-bkash-not-open"
+          >
+            <ReceiptTextIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+            {t('bkashNotOpen')}
+          </p>
+        )}
     </SectionCard>
   );
 }

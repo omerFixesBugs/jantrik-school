@@ -191,10 +191,12 @@ describe('tenant_exits and the platform exit functions', () => {
       SELECT column_name AS column FROM information_schema.column_privileges
       WHERE table_name = 'tenant_exits' AND grantee = 'jantrik_platform'
         AND privilege_type = 'UPDATE' ORDER BY 1`;
+    // Self-serve step 5b (SS-5b.13): and the deletion date a lapsed trial's first invoice holds.
     expect(platformUpdate.map((r) => r.column)).toEqual([
       'cancel_reason',
       'cancelled_at',
       'cancelled_by',
+      'delete_after',
       'updated_at',
     ]);
   });

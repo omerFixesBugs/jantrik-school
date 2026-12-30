@@ -100,6 +100,29 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
   PLATFORM_NOTE_REQUIRED: [422, 'NOTE_REQUIRED', 'A note of 3 to 500 characters', 'note'],
   PLATFORM_TRIAL_REQUEST_CLOSED: [409, 'TRIAL_REQUEST_CLOSED', 'The request is already closed'],
   PLATFORM_STALE: [409, 'STALE', 'Someone changed this meanwhile: reload and try again'],
+  // Self-serve step 5b (SS-5b.1, SS-5b.8, SS-5b.9): Jantrik's bKash number, a claim already
+  // decided (two approvals at once: one payment, the other this), a bKash reference already on a
+  // payment (either path). The request schemas refuse a bad number first.
+  PLATFORM_BAD_BKASH_NUMBER: [
+    422,
+    'BAD_BKASH_NUMBER',
+    'A Bangladeshi mobile number, such as 01712345678',
+    'bkashNumber',
+  ],
+  PLATFORM_CLAIM_DECIDED: [409, 'CLAIM_DECIDED', 'This claim was already approved or rejected'],
+  PLATFORM_BKASH_REFERENCE_USED: [
+    409,
+    'BKASH_REFERENCE_USED',
+    'A bKash payment with this TrxID is already recorded',
+    'reference',
+  ],
+  // The security review of b32a06a1: a self-serve institute's bKash payment needs its TrxID.
+  PLATFORM_BKASH_REFERENCE_SHAPE: [
+    422,
+    'BKASH_REFERENCE_SHAPE',
+    'Enter the bKash TrxID alone: 8 to 12 letters and digits',
+    'reference',
+  ],
 };
 
 export function platformDbError(error: unknown): never {

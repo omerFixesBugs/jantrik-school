@@ -730,6 +730,10 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
     },
   },
   platform_payments: accounts,
+  // Self-serve step 5b (SS-5b.6): the owner's bKash claims, waiting, approved (with the payment)
+  // or rejected (with the reason): Jantrik's accounts, as the payments (the deciding admin's id
+  // as recorded_by_id is).
+  platform_payment_claims: accounts,
 
   // ── People (global) ──
   users: person,

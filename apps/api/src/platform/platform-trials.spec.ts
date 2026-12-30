@@ -24,7 +24,8 @@ import {
 // of the rest, and the log carries counts only. Then the reminders (self-serve step 4b, SS-4b.4):
 // claimed, then one SMS per owner's phone; one failing stops none of the rest, and every failure
 // is counted so the job fails for its retry. Last, the first invoices (self-serve step 5a,
-// SS-5a.7): a failed run counts one failure.
+// SS-5a.7): a failed run counts one failure. After the lapse and its moves, the lift's safety run
+// (self-serve step 5b, SS-5b.11): a failed run counts one failure, and stops nothing after it.
 
 const lapsed: LapsedTrial[] = [
   { tenantId: '0190a000-0000-7000-8000-000000000001', accessEndsOn: '2027-01-02' },
@@ -50,6 +51,10 @@ const job = (
     firstInvoices: vi.fn((): Promise<PlatformGenerateResult> => {
       calls.push('first invoices');
       return Promise.resolve({ created: 0, skipped: {} });
+    }),
+    lift: vi.fn((): Promise<{ lifted: string[] }> => {
+      calls.push('lift');
+      return Promise.resolve({ lifted: [] });
     }),
   };
   const exits = {
@@ -90,7 +95,7 @@ const reminder = (n: number, over: Partial<TrialReminder> = {}): TrialReminder =
   phones: [`+88017000000${n}1`, `+88017000000${n}2`],
   ...over,
 });
-const noReminders = { reminded: 0, smsQueued: 0, firstInvoices: 0 };
+const noReminders = { lifted: 0, reminded: 0, smsQueued: 0, firstInvoices: 0 };
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -110,7 +115,7 @@ describe('PlatformTrialsService', () => {
       lapsed.flatMap((l) => [`track ${l.tenantId}`, `move ${l.tenantId}`]),
     );
     expect(log).toHaveBeenCalledWith(
-      'Trial job: 3 lapsed, 0 re-driven, 1 read-only, 0 reminded, 0 SMS queued, 0 first invoices, 1 failures',
+      'Trial job: 3 lapsed, 0 re-driven, 1 read-only, 0 lifted, 0 reminded, 0 SMS queued, 0 first invoices, 1 failures',
     );
     // The failure by its error's name, never its message or the institute.
     expect(error).toHaveBeenCalledWith('Trial lapse: a move to read-only failed: Error');
@@ -177,7 +182,7 @@ describe('PlatformTrialsService', () => {
       lapsed.slice(0, 2).flatMap((l) => [`track ${l.tenantId}`, `move ${l.tenantId}`]),
     );
     expect(log).toHaveBeenCalledWith(
-      'Trial job: 1 lapsed, 1 re-driven, 2 read-only, 0 reminded, 0 SMS queued, 0 first invoices, 0 failures',
+      'Trial job: 1 lapsed, 1 re-driven, 2 read-only, 0 lifted, 0 reminded, 0 SMS queued, 0 first invoices, 0 failures',
     );
   });
 
@@ -208,6 +213,7 @@ describe('PlatformTrialsService', () => {
       lapsed: 3,
       redriven: 0,
       readOnly: 3,
+      lifted: 0,
       reminded: 2,
       smsQueued: 3,
       firstInvoices: 0,
@@ -216,6 +222,7 @@ describe('PlatformTrialsService', () => {
     expect(calls).toEqual([
       'lapse',
       ...lapsed.flatMap((l) => [`track ${l.tenantId}`, `move ${l.tenantId}`]),
+      'lift',
       'claim',
       ...reminder(1).phones.map((p) => `sms ${p} TRIAL_REMINDER`),
       'sms +8801800000021 TRIAL_REMINDER',
@@ -232,7 +239,7 @@ describe('PlatformTrialsService', () => {
     );
     expect(sms.send.mock.calls[2]![1]).toContain(link);
     expect(log).toHaveBeenCalledWith(
-      'Trial job: 3 lapsed, 0 re-driven, 3 read-only, 2 reminded, 3 SMS queued, 0 first invoices, 0 failures',
+      'Trial job: 3 lapsed, 0 re-driven, 3 read-only, 0 lifted, 2 reminded, 3 SMS queued, 0 first invoices, 0 failures',
     );
     for (const [line] of log.mock.calls) expect(String(line)).not.toMatch(/0190|\+880|Shapla/);
   });
@@ -252,6 +259,7 @@ describe('PlatformTrialsService', () => {
     const { service, sms } = job(['ARCHIVED', 'ARCHIVED', 'ARCHIVED'], [reminder(1), reminder(2)]);
     sms.send.mockRejectedValueOnce(new Error('redis down +880170000011'));
     await expect(service.run()).resolves.toMatchObject({
+      lifted: 0,
       reminded: 2,
       smsQueued: 3,
       failures: 1,
@@ -282,6 +290,7 @@ describe('PlatformTrialsService', () => {
       lapsed: 0,
       redriven: 0,
       readOnly: 0,
+      lifted: 0,
       reminded: 1,
       smsQueued: 2,
       firstInvoices: 0,
@@ -304,18 +313,60 @@ describe('PlatformTrialsService', () => {
     await expect(issued.service.run()).resolves.toMatchObject({ firstInvoices: 2, failures: 0 });
     expect(issued.calls.at(-1)).toBe('first invoices');
     expect(log).toHaveBeenCalledWith(
-      'Trial job: 3 lapsed, 0 re-driven, 3 read-only, 1 reminded, 2 SMS queued, 2 first invoices, 0 failures',
+      'Trial job: 3 lapsed, 0 re-driven, 3 read-only, 0 lifted, 1 reminded, 2 SMS queued, 2 first invoices, 0 failures',
     );
 
     const fails = job(['ARCHIVED', 'ARCHIVED', 'ARCHIVED'], [reminder(1)]);
     fails.system.firstInvoices.mockRejectedValueOnce(new Error('deadlock 0190c000'));
     await expect(fails.service.run()).resolves.toMatchObject({
+      lifted: 0,
       reminded: 1,
       smsQueued: 2,
       firstInvoices: 0,
       failures: 1,
     });
     expect(error).toHaveBeenCalledWith('First invoices: the run failed: Error');
+    for (const [line] of error.mock.calls) expect(String(line)).not.toMatch(/0190|deadlock/);
+  });
+
+  // ───────── The lift's safety run (self-serve step 5b, SS-5b.11) ─────────
+
+  it('lifts after the lapse and its moves, before the reminders; counts what it lifted', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const lifts = job(['ARCHIVED', 'ARCHIVED', 'ARCHIVED'], [reminder(1)]);
+    lifts.system.lift.mockImplementationOnce(() => {
+      lifts.calls.push('lift');
+      return Promise.resolve({ lifted: [lapsed[0]!.tenantId, lapsed[1]!.tenantId] });
+    });
+    await expect(lifts.service.run()).resolves.toMatchObject({ lifted: 2, failures: 0 });
+    const order = lifts.calls.filter((c) => !c.startsWith('track') && !c.startsWith('sms'));
+    expect(order).toEqual([
+      'lapse',
+      ...lapsed.map((l) => `move ${l.tenantId}`),
+      'lift',
+      'claim',
+      'first invoices',
+    ]);
+    expect(log).toHaveBeenCalledWith(
+      'Trial job: 3 lapsed, 0 re-driven, 3 read-only, 2 lifted, 1 reminded, 2 SMS queued, 0 first invoices, 0 failures',
+    );
+    // Counts only: never an institute.
+    for (const [line] of log.mock.calls) expect(String(line)).not.toMatch(/0190a000/);
+  });
+
+  it('a lift that fails counts one failure; the reminders and the first invoices still run', async () => {
+    vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const fails = job(['ARCHIVED', 'ARCHIVED', 'ARCHIVED'], [reminder(1)]);
+    fails.system.lift.mockRejectedValueOnce(new Error('deadlock 0190d000'));
+    await expect(fails.service.run()).resolves.toMatchObject({
+      lifted: 0,
+      reminded: 1,
+      smsQueued: 2,
+      failures: 1,
+    });
+    expect(fails.calls.at(-1)).toBe('first invoices');
+    expect(error).toHaveBeenCalledWith('Lift: the run failed: Error');
     for (const [line] of error.mock.calls) expect(String(line)).not.toMatch(/0190|deadlock/);
   });
 });

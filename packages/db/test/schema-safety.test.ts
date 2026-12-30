@@ -42,6 +42,8 @@ describe('schema safety net', () => {
         'platform_invoices',
         'platform_invoice_lines',
         'platform_payments',
+        // Self-serve step 5b (SS-5b.2): an owner's bKash payment claim, checked by hand.
+        'platform_payment_claims',
         'onboarding_progress',
         // Phase 2 item 1: the setup checklist's hidden flag and the module trial requests.
         'setup_checklist_states',
@@ -562,14 +564,18 @@ describe('schema safety net', () => {
     let found: unknown;
     try {
       await owner.$transaction(async (tx) => {
+        // Its own table, never a real one: a policy or ALTER TABLE on a real table takes ACCESS
+        // EXCLUSIVE on it, queues behind a parallel file's open writer and holds that writer's
+        // next statement past its lock_timeout (student-days' twoWriters, review of #218, round 2).
         for (const sql of [
+          'CREATE TABLE p1j8_probe_t (tenant_id uuid)',
           `CREATE FUNCTION p1j8_probe() RETURNS uuid LANGUAGE sql AS 'SELECT app_current_tenant_id()'`,
-          'CREATE POLICY p1j8_probe ON students FOR SELECT USING (tenant_id = app_current_tenant_id())',
+          'CREATE POLICY p1j8_probe ON p1j8_probe_t FOR SELECT USING (tenant_id = app_current_tenant_id())',
           `CREATE FUNCTION p1j8_probe_space() RETURNS uuid LANGUAGE sql AS 'SELECT "app_current_user_id" ( )'`,
           `CREATE FUNCTION p1j8_probe_direct() RETURNS uuid LANGUAGE sql AS 'SELECT (public.app_verified_context()).tenant_id'`,
-          'CREATE VIEW p1j8_probe_view AS SELECT id FROM students WHERE tenant_id = app_current_tenant_id()',
-          'ALTER TABLE grade_bands ADD COLUMN p1j8_probe uuid DEFAULT app_current_tenant_id()',
-          'ALTER TABLE grade_bands ADD CONSTRAINT p1j8_probe CHECK (tenant_id = app_current_tenant_id()) NOT VALID',
+          'CREATE VIEW p1j8_probe_view AS SELECT tenant_id FROM p1j8_probe_t WHERE tenant_id = app_current_tenant_id()',
+          'ALTER TABLE p1j8_probe_t ADD COLUMN p1j8_probe uuid DEFAULT app_current_tenant_id()',
+          'ALTER TABLE p1j8_probe_t ADD CONSTRAINT p1j8_probe CHECK (tenant_id = app_current_tenant_id()) NOT VALID',
         ]) {
           await tx.$executeRawUnsafe(sql);
         }
@@ -582,12 +588,12 @@ describe('schema safety net', () => {
       await owner.$disconnect();
     }
     expect(found).toEqual([
-      { what: 'constraint grade_bands.p1j8_probe' },
-      { what: 'default grade_bands.p1j8_probe' },
+      { what: 'constraint p1j8_probe_t.p1j8_probe' },
+      { what: 'default p1j8_probe_t.p1j8_probe' },
       { what: 'function p1j8_probe' },
       { what: 'function p1j8_probe_direct' },
       { what: 'function p1j8_probe_space' },
-      { what: 'policy students.p1j8_probe' },
+      { what: 'policy p1j8_probe_t.p1j8_probe' },
       { what: 'view p1j8_probe_view' },
     ]);
   });
@@ -893,6 +899,9 @@ describe('schema safety net', () => {
     platform_system_billing_offer: '',
     // Self-serve step 5a-2 (SS-5a2.2): the day's active students, for the daily student-days job.
     platform_system_record_student_days: '',
+    // Self-serve step 5b (SS-5b.11): the lift of a paid lapsed trial, for the daily trial job
+    // (a safety net: a payment lifts it at once).
+    platform_system_lift: '',
   };
 
   it('every platform function is owned by jantrik_platform and (after login) needs a session', async () => {
@@ -1642,6 +1651,368 @@ describe('schema safety net', () => {
     expect(rows.map((r) => r.fn)).toEqual(TRIGGER_DEFINERS);
   });
 
+  // Which functions write a table, by the body's text: INSERT INTO, UPDATE (ONLY), DELETE FROM
+  // (ONLY), MERGE INTO (ONLY), the schema and the name quoted or not (the review of #218, round 2,
+  // N2).
+  const tableWritersIn = async (client: PrismaClient, table: string) =>
+    (
+      await client.$queryRaw<{ fn: string }[]>`
+        SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND p.prosrc ~* ('(insert\\s+into|update(\\s+only)?|delete\\s+from(\\s+only)?'
+                           || '|merge\\s+into(\\s+only)?)\\s+("?public"?\\.)?"?' || ${table} || '\\M')
+        ORDER BY 1`
+    ).map((r) => r.fn);
+  // Which functions set an exit's cancel (cancelled_at, cancelled_by), alone or in a SET (…) = (…)
+  // tuple, the column quoted or not; and which may set no admin: cancelled_by = NULL, or a tuple,
+  // whose NULL its text does not tell, so a tuple counts as one.
+  const cancellersIn = (client: PrismaClient) =>
+    client.$queryRaw<{ fn: string; nameless: boolean }[]>`
+      SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn,
+             p.prosrc ~* ('"?cancelled_by"?\\s*=\\s*NULL'
+                          || '|set\\s*\\([^)]*"?cancelled_by"?[^)]*\\)\\s*=') AS nameless
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+        AND p.prosrc ~* ('"?cancelled_(by|at)"?\\s*='
+                         || '|set\\s*\\([^)]*"?cancelled_(by|at)"?[^)]*\\)\\s*=')
+      ORDER BY 1`;
+
+  // Self-serve step 5b (SS-5b.2 to SS-5b.11): an owner's bKash claim is inserted by the app login
+  // alone (its own columns only; a restrictive policy: PENDING, by the person in the context),
+  // checked first by its trigger (an invoker, under the app's row-level security, pinned, run by
+  // no login directly); decided by the two platform definers alone (the decision's columns), and
+  // never deleted. Every payment is written by one helper (billing_record_payment, run by the
+  // payment form's definer and the approval only), and every lift by another (billing_lift, run
+  // by that helper and the system's run only): invokers, pinned, for jantrik_platform alone. A new
+  // writer or caller fails here until a reviewed migration adds it.
+  it('the bKash claims (5b): who reads and writes them, their policies, indexes, CHECKs and trigger; the payment and lift helpers and their callers', async () => {
+    const privileges = await app.$queryRaw<{ privilege: string; roles: string[] }[]>`
+      SELECT p.p AS privilege,
+             ARRAY(SELECT r.rolname::text FROM pg_roles r
+                   WHERE r.rolname LIKE 'jantrik%'
+                     AND r.oid <> (SELECT k.relowner FROM pg_class k
+                                   WHERE k.oid = 'platform_payment_claims'::regclass)
+                     AND (has_table_privilege(r.oid, 'platform_payment_claims', p.p)
+                          OR CASE WHEN p.p IN ('INSERT', 'SELECT', 'UPDATE')
+                                  THEN has_any_column_privilege(r.oid,
+                                                                'platform_payment_claims', p.p)
+                                  ELSE false END)
+                   ORDER BY 1) AS roles
+      FROM unnest(ARRAY['DELETE', 'INSERT', 'SELECT', 'TRUNCATE', 'UPDATE']) AS p (p)
+      ORDER BY 1`;
+    expect(privileges).toEqual([
+      { privilege: 'DELETE', roles: [] },
+      { privilege: 'INSERT', roles: ['jantrik_app'] },
+      { privilege: 'SELECT', roles: ['jantrik_app', 'jantrik_platform'] },
+      { privilege: 'TRUNCATE', roles: [] },
+      { privilege: 'UPDATE', roles: ['jantrik_platform'] },
+    ]);
+    // By column: the app inserts the owner's columns only, the platform updates the decision's.
+    const columns = await app.$queryRaw<
+      { col: string; app_insert: boolean; platform_update: boolean }[]
+    >`
+      SELECT a.attname::text AS col,
+             has_column_privilege('jantrik_app', 'platform_payment_claims', a.attname::text,
+                                  'INSERT') AS app_insert,
+             has_column_privilege('jantrik_platform', 'platform_payment_claims',
+                                  a.attname::text, 'UPDATE') AS platform_update
+      FROM pg_attribute a
+      WHERE a.attrelid = 'platform_payment_claims'::regclass AND a.attnum > 0
+        AND NOT a.attisdropped
+      ORDER BY a.attnum`;
+    expect(columns).toEqual([
+      { col: 'id', app_insert: true, platform_update: false },
+      { col: 'tenant_id', app_insert: true, platform_update: false },
+      { col: 'invoice_id', app_insert: true, platform_update: false },
+      { col: 'trx_id', app_insert: true, platform_update: false },
+      { col: 'sender_number', app_insert: true, platform_update: false },
+      { col: 'amount_paisa', app_insert: true, platform_update: false },
+      { col: 'status', app_insert: false, platform_update: true },
+      { col: 'reject_reason', app_insert: false, platform_update: true },
+      { col: 'created_by', app_insert: true, platform_update: false },
+      { col: 'created_at', app_insert: false, platform_update: false },
+      { col: 'decided_by', app_insert: false, platform_update: true },
+      { col: 'decided_at', app_insert: false, platform_update: true },
+      { col: 'payment_id', app_insert: false, platform_update: true },
+    ]);
+    const policies = await app.$queryRaw<
+      { name: string; permissive: string; cmd: string; roles: string[]; check: string | null }[]
+    >`
+      SELECT policyname::text AS name, permissive, cmd, roles::text[] AS roles,
+             with_check AS check
+      FROM pg_policies WHERE schemaname = 'public' AND tablename = 'platform_payment_claims'
+      ORDER BY 1`;
+    expect(policies).toEqual([
+      {
+        name: 'app_claim_insert',
+        permissive: 'RESTRICTIVE',
+        cmd: 'INSERT',
+        roles: ['jantrik_app'],
+        check:
+          "((status = 'PENDING'::payment_claim_status) AND (created_by = ( SELECT app_current_user_id() AS app_current_user_id)))",
+      },
+      {
+        name: 'platform_read',
+        permissive: 'PERMISSIVE',
+        cmd: 'SELECT',
+        roles: ['jantrik_platform'],
+        check: null,
+      },
+      {
+        name: 'platform_update',
+        permissive: 'PERMISSIVE',
+        cmd: 'UPDATE',
+        roles: ['jantrik_platform'],
+        check: 'true',
+      },
+      {
+        name: 'tenant_isolation',
+        permissive: 'PERMISSIVE',
+        cmd: 'ALL',
+        roles: ['public'],
+        check: '(tenant_id = ( SELECT app_current_tenant_id() AS app_current_tenant_id))',
+      },
+    ]);
+    const indexes = await app.$queryRaw<{ def: string }[]>`
+      SELECT pg_get_indexdef(i.indexrelid) AS def FROM pg_index i
+      WHERE i.indrelid = 'platform_payment_claims'::regclass ORDER BY 1`;
+    expect(indexes.map((r) => r.def)).toEqual([
+      'CREATE INDEX platform_payment_claims_status_created_at_idx ON public.platform_payment_claims USING btree (status, created_at)',
+      'CREATE INDEX platform_payment_claims_tenant_id_invoice_id_created_at_idx ON public.platform_payment_claims USING btree (tenant_id, invoice_id, created_at)',
+      "CREATE UNIQUE INDEX platform_payment_claims_one_waiting ON public.platform_payment_claims USING btree (tenant_id, invoice_id) WHERE (status = 'PENDING'::payment_claim_status)",
+      'CREATE UNIQUE INDEX platform_payment_claims_pkey ON public.platform_payment_claims USING btree (id)',
+      "CREATE UNIQUE INDEX platform_payment_claims_trx_once ON public.platform_payment_claims USING btree (trx_id) WHERE (status <> 'REJECTED'::payment_claim_status)",
+    ]);
+    const checks = await app.$queryRaw<{ name: string }[]>`
+      SELECT conname::text AS name FROM pg_constraint
+      WHERE conrelid = 'platform_payment_claims'::regclass AND contype IN ('c', 'f')
+      ORDER BY 1`;
+    expect(checks.map((r) => r.name)).toEqual([
+      'platform_payment_claims_amount',
+      'platform_payment_claims_created_by_fkey',
+      'platform_payment_claims_decided_by_fkey',
+      'platform_payment_claims_decision',
+      'platform_payment_claims_sender_number',
+      'platform_payment_claims_tenant_id_fkey',
+      'platform_payment_claims_tenant_id_invoice_id_fkey',
+      'platform_payment_claims_tenant_id_payment_id_fkey',
+      'platform_payment_claims_trx_id',
+    ]);
+    // The review of #218, round 1 (N10): the CHECKs that carry rules, by their definitions (a
+    // name alone would let a weaker rule in under it).
+    const checkDefs = await app.$queryRaw<{ name: string; def: string }[]>`
+      SELECT conname::text AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint
+      WHERE contype = 'c'
+        AND (conrelid = 'platform_payment_claims'::regclass
+             OR (conrelid = 'platform_settings'::regclass AND conname = 'platform_settings_bkash_number')
+             OR (conrelid = 'tenant_exits'::regclass AND conname = 'tenant_exits_cancelled'))
+      ORDER BY 1`;
+    expect(checkDefs).toEqual([
+      { name: 'platform_payment_claims_amount', def: 'CHECK ((amount_paisa > 0))' },
+      {
+        name: 'platform_payment_claims_decision',
+        def:
+          "CHECK ((((status = 'PENDING'::payment_claim_status) AND (decided_by IS NULL) AND (decided_at IS NULL) AND (payment_id IS NULL) AND (reject_reason IS NULL)) OR " +
+          "((status = 'APPROVED'::payment_claim_status) AND (decided_by IS NOT NULL) AND (decided_at IS NOT NULL) AND (payment_id IS NOT NULL) AND (reject_reason IS NULL)) OR " +
+          "((status = 'REJECTED'::payment_claim_status) AND (decided_by IS NOT NULL) AND (decided_at IS NOT NULL) AND (payment_id IS NULL) AND (reject_reason IS NOT NULL) AND ((char_length(btrim(reject_reason)) >= 3) AND (char_length(btrim(reject_reason)) <= 500)))))",
+      },
+      {
+        name: 'platform_payment_claims_sender_number',
+        def: "CHECK ((sender_number ~ '^\\+8801[3-9][0-9]{8}$'::text))",
+      },
+      {
+        name: 'platform_payment_claims_trx_id',
+        def: "CHECK ((trx_id ~ '^[A-Z0-9]{8,12}$'::text))",
+      },
+      {
+        name: 'platform_settings_bkash_number',
+        def: "CHECK ((bkash_number ~ '^\\+8801[3-9][0-9]{8}$'::text))",
+      },
+      {
+        name: 'tenant_exits_cancelled',
+        def:
+          'CHECK ((((cancelled_at IS NULL) = (cancel_reason IS NULL)) AND ((cancelled_by IS NULL) OR (cancelled_at IS NOT NULL)) AND ' +
+          "((cancelled_at IS NULL) OR (cancelled_by IS NOT NULL) OR (kind <> 'ADMIN'::exit_kind)) AND " +
+          '((cancel_reason IS NULL) OR ((char_length(btrim(cancel_reason)) >= 3) AND (char_length(btrim(cancel_reason)) <= 500)))))',
+      },
+    ]);
+    // The claim's trigger: before each insert, enabled, an invoker with search_path pinned, not
+    // PUBLIC's to run.
+    const [trigger] = await app.$queryRaw<
+      { def: string; enabled: string; definer: boolean; temp_last: boolean; runners: string[] }[]
+    >`
+      SELECT pg_get_triggerdef(t.oid) AS def, t.tgenabled::text AS enabled,
+             p.prosecdef AS definer,
+             'search_path=pg_catalog, public, pg_temp' = ANY(p.proconfig) AS temp_last,
+             ARRAY(SELECT l FROM unnest(${RUNTIME_LOGINS}::text[]) AS l
+                   WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners
+      FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+      WHERE t.tgrelid = 'platform_payment_claims'::regclass AND NOT t.tgisinternal`;
+    expect(trigger).toEqual({
+      def: 'CREATE TRIGGER platform_payment_claims_guard BEFORE INSERT ON public.platform_payment_claims FOR EACH ROW EXECUTE FUNCTION payment_claim_guard()',
+      enabled: 'O',
+      definer: false,
+      temp_last: true,
+      runners: [],
+    });
+    // Who writes a claim's decision, a payment, the exits' cancel: by the body's text.
+    expect(await tableWritersIn(app, 'platform_payment_claims')).toEqual([
+      'function platform_approve_payment_claim(uuid,integer,text)',
+      'function platform_reject_payment_claim(uuid,text,text)',
+    ]);
+    expect(await tableWritersIn(app, 'platform_payments')).toEqual([
+      'function billing_record_payment(uuid,integer,text,text,date,text,uuid)',
+    ]);
+    expect(
+      await callersOf(
+        app,
+        'billing_record_payment(uuid, integer, text, text, date, text, uuid)',
+        'billing_record_payment',
+      ),
+    ).toEqual([
+      'function platform_approve_payment_claim(uuid,integer,text)',
+      'function platform_record_payment(uuid,integer,text,text,date,text)',
+    ]);
+    expect(await callersOf(app, 'billing_lift(uuid)', 'billing_lift')).toEqual([
+      'function billing_record_payment(uuid,integer,text,text,date,text,uuid)',
+      'function platform_system_lift()',
+    ]);
+    // The review of #218, round 1 (S3): who writes the exits, who cancels one, and who may cancel
+    // one naming no admin (the CHECK above allows it for a system exit; only the lift does it).
+    expect(await tableWritersIn(app, 'tenant_exits')).toEqual([
+      'function auth_archive_due_exit(date)',
+      'function billing_lift(uuid)',
+      'function generate_invoices(date,date,text,uuid,platform_actor,text,boolean,uuid)',
+      'function platform_cancel_exit(uuid,text,text)',
+      'function platform_record_exit(uuid,text,text,date,date,date,date,text)',
+      'function platform_system_lapse()',
+    ]);
+    expect(await cancellersIn(app)).toEqual([
+      { fn: 'function billing_lift(uuid)', nameless: true },
+      { fn: 'function platform_cancel_exit(uuid,text,text)', nameless: false },
+    ]);
+    // jantrik_platform on tenant_exits: INSERT and SELECT on the table (X2a), UPDATE on the
+    // cancel's columns (X2a) and, from this step only, on delete_after (SS-5b.13); nothing else.
+    const [exitGrants] = await app.$queryRaw<{ tbl: string[]; columns: string[] }[]>`
+      SELECT ARRAY(SELECT x.privilege_type::text
+                   FROM pg_class c, aclexplode(c.relacl) x
+                   WHERE c.oid = 'tenant_exits'::regclass
+                     AND x.grantee = 'jantrik_platform'::regrole
+                   ORDER BY 1) AS tbl,
+             ARRAY(SELECT a.attname || ':' || x.privilege_type
+                   FROM pg_attribute a, aclexplode(a.attacl) x
+                   WHERE a.attrelid = 'tenant_exits'::regclass
+                     AND x.grantee = 'jantrik_platform'::regrole
+                   ORDER BY 1) AS columns`;
+    expect(exitGrants).toEqual({
+      tbl: ['INSERT', 'SELECT'],
+      columns: [
+        'cancel_reason:UPDATE',
+        'cancelled_at:UPDATE',
+        'cancelled_by:UPDATE',
+        'delete_after:UPDATE',
+        'updated_at:UPDATE',
+      ],
+    });
+    const fns = await app.$queryRaw<
+      { fn: string; definer: boolean; temp_last: boolean; runners: string[]; platform: boolean }[]
+    >`
+      SELECT p.proname::text AS fn, p.prosecdef AS definer,
+             'search_path=pg_catalog, public, pg_temp' = ANY(p.proconfig) AS temp_last,
+             ARRAY(SELECT l FROM unnest(${RUNTIME_LOGINS}::text[]) AS l
+                   WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners,
+             has_function_privilege('jantrik_platform', p.oid, 'EXECUTE') AS platform
+      FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace
+        AND p.proname IN ('billing_record_payment', 'billing_lift')
+      ORDER BY 1`;
+    const helper = { definer: false, temp_last: true, runners: [], platform: true };
+    expect(fns).toEqual([
+      { fn: 'billing_lift', ...helper },
+      { fn: 'billing_record_payment', ...helper },
+    ]);
+    // The platform's definers of this step: jantrik_platform's, for the platform login only (the
+    // general checks above), each with exactly its parameters.
+    const definers = await app.$queryRaw<{ fn: string; owner: string; runners: string[] }[]>`
+      SELECT p.oid::regprocedure::text AS fn, r.rolname::text AS owner,
+             ARRAY(SELECT l FROM unnest(${RUNTIME_LOGINS}::text[]) AS l
+                   WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners
+      FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+      WHERE p.pronamespace = 'public'::regnamespace
+        AND p.proname IN ('platform_set_bkash_number', 'platform_list_payment_claims',
+                          'platform_approve_payment_claim', 'platform_reject_payment_claim',
+                          'platform_system_lift')
+      ORDER BY 1`;
+    expect(definers).toEqual(
+      [
+        'platform_approve_payment_claim(uuid,integer,text)',
+        'platform_list_payment_claims(text,integer,integer)',
+        'platform_reject_payment_claim(uuid,text,text)',
+        'platform_set_bkash_number(text,text)',
+        'platform_system_lift()',
+      ].map((fn) => ({ fn, owner: 'jantrik_platform', runners: ['jantrik_platform_app'] })),
+    );
+  });
+
+  it('the writers and cancellers pins find UPDATE ONLY, DELETE FROM ONLY, MERGE INTO, quoted names and a SET tuple', async () => {
+    const owner = ownerClient();
+    class Rollback extends Error {}
+    let found: { writers: string[]; cancellers: { fn: string; nameless: boolean }[] } | undefined;
+    const fn = (name: string, body: string) =>
+      `CREATE FUNCTION ${name}(p uuid) RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+         SET search_path = pg_catalog, public, pg_temp AS $$ BEGIN ${body}; END $$`;
+    try {
+      await owner.$transaction(async (tx) => {
+        for (const sql of [
+          fn(
+            'p218r2_a_only',
+            `UPDATE ONLY "public"."tenant_exits"
+               SET (cancelled_at, cancelled_by, cancel_reason) = (now(), NULL, 'x x x')
+             WHERE id = p`,
+          ),
+          fn('p218r2_b_delete', 'DELETE FROM ONLY public."tenant_exits" WHERE id = p'),
+          fn(
+            'p218r2_c_merge',
+            `MERGE INTO "tenant_exits" e USING (SELECT p AS id) s ON e.id = s.id
+             WHEN MATCHED THEN DELETE`,
+          ),
+          fn('p218r2_d_quoted', `UPDATE "tenant_exits" SET "cancelled_by" = NULL WHERE id = p`),
+        ]) {
+          await tx.$executeRawUnsafe(sql);
+        }
+        const client = tx as unknown as PrismaClient;
+        found = {
+          writers: await tableWritersIn(client, 'tenant_exits'),
+          cancellers: await cancellersIn(client),
+        };
+        throw new Rollback();
+      });
+    } catch (error) {
+      if (!(error instanceof Rollback)) throw error;
+    } finally {
+      await owner.$disconnect();
+    }
+    expect(found!.writers).toEqual([
+      'function auth_archive_due_exit(date)',
+      'function billing_lift(uuid)',
+      'function generate_invoices(date,date,text,uuid,platform_actor,text,boolean,uuid)',
+      'function p218r2_a_only(uuid)',
+      'function p218r2_b_delete(uuid)',
+      'function p218r2_c_merge(uuid)',
+      'function p218r2_d_quoted(uuid)',
+      'function platform_cancel_exit(uuid,text,text)',
+      'function platform_record_exit(uuid,text,text,date,date,date,date,text)',
+      'function platform_system_lapse()',
+    ]);
+    expect(found!.cancellers).toEqual([
+      { fn: 'function billing_lift(uuid)', nameless: true },
+      { fn: 'function p218r2_a_only(uuid)', nameless: true },
+      { fn: 'function p218r2_d_quoted(uuid)', nameless: true },
+      { fn: 'function platform_cancel_exit(uuid,text,text)', nameless: false },
+    ]);
+  });
+
   // The review of #215, round 2 (S4): a catch-up prices only what the history recorded, so every
   // function that writes what billing_setting() reads (the plan row, the institute's prices and
   // bands, the modules) records the setting after it, or is an exception listed here with its
@@ -1663,6 +2034,10 @@ describe('schema safety net', () => {
     expect(rows).toEqual([
       // The owner's choice on /billing (as OWNER).
       { fn: 'function billing_apply_subscription(text,text[],text,text)', records: true },
+      // Exception (self-serve step 5b, SS-5b.12): the lift moves a lapsed trial's billing start
+      // to its own day, a date and no price; nothing priced changes, and the month's promise
+      // stays (billing_paid: any recorded row would end it).
+      { fn: 'function billing_lift(uuid)', records: false },
       // Exception: registers a platform-made institute, for which nothing is recorded (only a
       // self-serve institute has a history; step 6's sign-up will mark one, with its own row).
       {

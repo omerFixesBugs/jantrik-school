@@ -14,7 +14,7 @@ export const dayText = (day: IsoDate, locale: Locale) =>
 /**
  * Jantrik's invoices to the institute, newest first (self-serve step 5a, SS-5a.12): the period (a
  * first invoice's starts on the billing start, SS-5a.6), the status, the total, what is paid and
- * the due day. No payment here (5b).
+ * the due day. Paying by bKash is below them (billing-pay.tsx, step 5b).
  */
 export function BillingInvoices({ invoices }: { invoices: BillingInvoice[] }) {
   const t = useTranslations('billing');

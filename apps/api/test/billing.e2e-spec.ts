@@ -408,6 +408,8 @@ describe('self-serve step 5a: /billing', () => {
           status: 'ISSUED',
           totalPaisa: Math.round((BAND_PAISA * days) / monthDays),
           paidPaisa: 0,
+          // What the owner writes as bKash's reference (self-serve step 5b, SS-5b.15).
+          reference: expect.stringMatching(/^J[0-9A-F]{8}$/),
         },
       ]);
     });

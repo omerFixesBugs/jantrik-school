@@ -180,6 +180,8 @@ describe('platform: billing', () => {
     expect((await pay({ amountPaisa: 100, paidOn: future }).expect(422)).body).toMatchObject({
       code: 'BAD_DATE',
     });
+    // A platform-made institute's form is as before self-serve step 5b (SS-5b.9 binds self-serve
+    // institutes only): any reference, stored as typed.
     const part = (await pay({ amountPaisa: 2000, reference: 'TRX-9' }).expect(200))
       .body as PlatformInvoiceDetail;
     expect(part).toMatchObject({ status: 'ISSUED', paidPaisa: 2000 });
