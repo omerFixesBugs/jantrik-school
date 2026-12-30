@@ -34,6 +34,7 @@ import type { Locale } from '@/i18n/config';
 import { usePlatformToday } from '@/lib/platform/hooks';
 import { platformApi } from '@/lib/platform/platform-api';
 import { InvoiceStatusBadge, periodLabel } from '@/components/platform/billing-kit';
+import { yearTopUpValues } from '@/components/billing/year-top-up';
 
 // One invoice, with its payments, "Record payment" and "Void": a file of its own so the pages that
 // list invoices load it only when one is opened (next/dynamic; their budgets, perf/budget.json).
@@ -65,7 +66,14 @@ export function InvoiceDialog({ id, onClose }: { id: string; onClose: () => void
       >
         <DialogHeader>
           <DialogTitle>
-            {inv ? `${inv.tenant.name} · ${periodLabel(inv, locale)}` : t('invoice')}
+            {inv
+              ? `${inv.tenant.name} · ${
+                  // A top-up invoice (SS-5a3.3): its months' top-ups alone.
+                  inv.topUp
+                    ? t('topUpTitle', { period: periodLabel(inv, locale) })
+                    : periodLabel(inv, locale)
+                }`
+              : t('invoice')}
           </DialogTitle>
           {inv && (
             <DialogDescription>
@@ -157,6 +165,19 @@ export function InvoiceLines({
             <span className="font-medium">
               {l.kind === 'PACKAGE' && l.package
                 ? t('linePackage', { name: packageName(l.package, locale) })
+                : l.kind === 'YEAR_TOP_UP' && l.catchUp && l.yearStudents !== null
+                  ? // A yearly month's own average above its year's count (SS-5a3.1).
+                    t(
+                      'lineYearTopUp',
+                      yearTopUpValues(
+                        {
+                          month: l.catchUp.from,
+                          students: l.activeStudents ?? 0,
+                          yearStudents: l.yearStudents,
+                        },
+                        locale,
+                      ),
+                    )
                 : l.kind === 'CATCH_UP_STUDENTS' && l.catchUp
                   ? // A past month's own average above the count it billed (SS-5a2.9).
                     t('lineCatchUpStudents', {
@@ -197,6 +218,11 @@ export function InvoiceLines({
                   months: l.months,
                   count: own,
                 })}
+              </span>
+            ) : l.kind === 'YEAR_TOP_UP' ? (
+              // One month of the year at the average less at its count, after the discount.
+              <span className="text-muted-foreground" data-testid="year-top-up-line-detail">
+                {t('lineDetailYearTopUp')}
               </span>
             ) : l.kind === 'CATCH_UP' || l.kind === 'CATCH_UP_STUDENTS' ? (
               // The month more, by days, at the days' average (a true-up: the month's own).

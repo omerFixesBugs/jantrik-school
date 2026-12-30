@@ -72,6 +72,24 @@ export interface BillingInvoice {
    * invoiceReference(id), as the platform's list shows it.
    */
   reference: string;
+  /**
+   * Its yearly plan's months' top-ups (self-serve step 5a-3, SS-5a3.1), oldest month first: a
+   * top-up invoice's every line, or the last month's on the next year's invoice; none otherwise.
+   */
+  topUps: BillingTopUp[];
+}
+
+/**
+ * A month of a yearly plan whose own average daily active students (`students`) were above the
+ * count its year billed (`yearStudents`): the extra students for that month at the yearly
+ * per-month rate, after the yearly discount (SS-5a3.1, SS-5a3.2).
+ */
+export interface BillingTopUp {
+  /** The month's 1st. */
+  month: IsoDate;
+  students: number;
+  yearStudents: number;
+  amountPaisa: number;
 }
 
 /** An owner's bKash claim (self-serve step 5b, SS-5b.2), as checked by hand. */

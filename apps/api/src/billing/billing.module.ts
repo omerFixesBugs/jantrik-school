@@ -23,6 +23,7 @@ import {
   type BillingClaim,
   type BillingClaimInput,
   type BillingInvoice,
+  type BillingTopUp,
   type BillingOffer,
   type BillingPlan,
   type BillingState,
@@ -186,6 +187,19 @@ export class BillingService {
           },
         })
       : [];
+    // The yearly months topped up on the invoices shown (self-serve step 5a-3, SS-5a3.1), oldest
+    // month first; their lines are the institute's own, read under RLS.
+    const topUps = await tx.platformInvoiceLine.findMany({
+      where: { invoiceId: { in: invoices.map((i) => i.id) }, kind: 'YEAR_TOP_UP' },
+      orderBy: [{ catchUpFrom: 'asc' }, { sortOrder: 'asc' }],
+      select: {
+        invoiceId: true,
+        catchUpFrom: true,
+        activeStudents: true,
+        yearStudents: true,
+        amountPaisa: true,
+      },
+    });
     const billingStartsOn = sub?.billingStartsOn ? dateFromDb(sub.billingStartsOn) : null;
     // A lapsed trial's first invoice, as the database looks for it (every invoice, not the 12).
     const firstInvoiced =
@@ -288,6 +302,16 @@ export class BillingService {
         totalPaisa: i.totalPaisa,
         paidPaisa: i.paidPaisa,
         reference: invoiceReference(i.id),
+        topUps: topUps
+          .filter((l) => l.invoiceId === i.id)
+          .map(
+            (l): BillingTopUp => ({
+              month: dateFromDb(l.catchUpFrom!),
+              students: l.activeStudents ?? 0,
+              yearStudents: l.yearStudents ?? 0,
+              amountPaisa: l.amountPaisa,
+            }),
+          ),
       })),
       // Jantrik's bKash number (SS-5b.1): a self-serve owner's to pay to; null closes claims.
       bkashNumber: selfServe ? head.bkash : null,
