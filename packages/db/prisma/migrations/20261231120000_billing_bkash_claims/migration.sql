@@ -421,8 +421,10 @@ ALTER FUNCTION platform_system_lift() OWNER TO jantrik_platform;
 --   * it is refused (PLATFORM_BKASH_REFERENCE_USED) when a bKash payment with the same key is on
 --     another institute's invoice or on this invoice; another invoice of the same institute may
 --     hold it (one Send Money over two invoices, by the form; an approval refuses any holder,
---     below). An older payment's reference is compared by its letters and digits, upper-cased
---     (it may hold spaces or dashes).
+--     below). A stored reference holds the key when its letters and digits, upper-cased, are the
+--     key (an older payment may hold spaces or dashes), or when the key is a whole word in it
+--     (`TrxID: ABC1234567`, typed on a platform-made institute or before this step); the key is
+--     8 to 12 letters and digits, so it is safe in the pattern.
 -- Checked under a transaction advisory lock on the key, taken last, so two payments with it at
 -- once are one and a refusal: a function's check, not a unique index, since older payments may
 -- hold a reference twice. A platform-made institute's payment is not checked (every rule of this
@@ -472,8 +474,9 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended('platform_payments.bkash:' || v_key, 0));
     IF EXISTS (SELECT 1 FROM public.platform_payments p
                WHERE p.method = 'BKASH'
-                 AND upper(regexp_replace(coalesce(p.reference, ''), '[^A-Za-z0-9]', '', 'g'))
-                     = v_key
+                 AND (upper(regexp_replace(coalesce(p.reference, ''), '[^A-Za-z0-9]', '', 'g'))
+                        = v_key
+                      OR p.reference ~* ('(^|[^A-Za-z0-9])' || v_key || '([^A-Za-z0-9]|$)'))
                  AND (p.tenant_id <> v_inv.tenant_id OR p.invoice_id = v_inv.id)) THEN
       RAISE EXCEPTION 'PLATFORM_BKASH_REFERENCE_USED';
     END IF;
@@ -567,7 +570,8 @@ ALTER FUNCTION platform_list_payment_claims(text, int, int) OWNER TO jantrik_pla
 -- then read: the institute, the invoice, the claim, in that order (as the payment), each a
 -- statement of its own, then the claim read again. Refuses PLATFORM_NOT_FOUND (no such claim),
 -- PLATFORM_CLAIM_DECIDED (not PENDING: two approvals at once are one payment and this), then
--- PLATFORM_BKASH_REFERENCE_USED when any bKash payment holds the TrxID, of any institute or
+-- PLATFORM_BKASH_REFERENCE_USED when any bKash payment holds the TrxID (by its letters and digits
+-- or as a whole word, as billing_record_payment reads a stored reference), of any institute or
 -- invoice, its own institute's other invoices included (under the payment's advisory lock on the
 -- TrxID, taken after the claim's; the security review of b32a06a1: the claim's guard cannot see
 -- payments, and only the payment form splits one Send Money over two invoices), then the
@@ -600,8 +604,10 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('platform_payments.bkash:' || v_claim.trx_id, 0));
   IF EXISTS (SELECT 1 FROM public.platform_payments p
              WHERE p.method = 'BKASH'
-               AND upper(regexp_replace(coalesce(p.reference, ''), '[^A-Za-z0-9]', '', 'g'))
-                   = v_claim.trx_id) THEN
+               AND (upper(regexp_replace(coalesce(p.reference, ''), '[^A-Za-z0-9]', '', 'g'))
+                      = v_claim.trx_id
+                    OR p.reference ~* ('(^|[^A-Za-z0-9])' || v_claim.trx_id
+                                       || '([^A-Za-z0-9]|$)'))) THEN
     RAISE EXCEPTION 'PLATFORM_BKASH_REFERENCE_USED';
   END IF;
   SELECT timezone INTO v_tz FROM public.tenants WHERE id = v_claim.tenant_id;
