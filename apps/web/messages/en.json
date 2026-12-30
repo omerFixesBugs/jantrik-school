@@ -629,7 +629,7 @@
     "confirm": "Confirm",
     "cancel": "Cancel",
     "subscribed": "Your plan is saved",
-    "changed": "Your plan or the prices changed meanwhile. Check the page and try again.",
+    "changed": "Your billing changed meanwhile. The page now shows it; choose again.",
     "closedError": "Your plan cannot be chosen here now.",
     "badChoice": "That choice is not on offer. Check the page and try again.",
     "problem_pickPackage": "Choose a package.",
