@@ -250,9 +250,10 @@ export class BillingService {
     const pastDue = new Set(grace.filter((g) => g.past_due).map((g) => g.id));
     // The due day each invoice shown counts its grace from (the review of #220, round 2, N-b;
     // default, owner to confirm): a back-dated invoice's, the day it was written + its days to
-    // pay, as the SMS and the billing notice give it. Under RLS: the institute's own invoices.
+    // pay, as the SMS and the billing notice give it. Under RLS: the institute's own invoices. A
+    // platform-made institute's are printed (5c is for self-serve institutes only, SS-15).
     const dueDays = new Map(
-      invoices.length === 0
+      !selfServe || invoices.length === 0
         ? []
         : (
             await tx.$queryRaw<{ id: string; due_on: IsoDate }[]>`

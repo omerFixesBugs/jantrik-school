@@ -78,8 +78,9 @@ export interface BillingInvoice {
   /**
    * The due day the owner's grace counts from (self-serve step 5c; the review of #220, round 2,
    * N-b; default, owner to confirm), as the SMS and the billing notice give it: the invoice's due
-   * date, or for a back-dated invoice the day it was written + its days to pay
-   * (`billing_invoice_grace`). The platform shows the printed date and this day beside it.
+   * date, or for a self-serve institute's back-dated invoice the day it was written + its days to
+   * pay (`billing_invoice_grace`). The platform shows the printed date and this day beside it. A
+   * platform-made institute's is the printed date (5c is for self-serve institutes only, SS-15).
    */
   dueOn: IsoDate;
   status: InvoiceStatus;

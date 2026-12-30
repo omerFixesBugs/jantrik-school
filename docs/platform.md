@@ -542,8 +542,9 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   shows the amount; the detail and the billing page show it. No automatic suspension.
 - **The owner's notice:** `GET /me/billing-notice` (institute API, OWNER only) reads the
   institute's own invoices under RLS; the dashboard shows "Jantrik's invoice of ৳… was due on …"
-  until it is paid. Since self-serve step 5c the due day is the one the owner's grace counts from
-  (a back-dated invoice's, the day it was written + its days to pay; above, "The unpaid grace").
+  until it is paid. Since self-serve step 5c a self-serve institute's due day is the one its grace
+  counts from (a back-dated invoice's, the day it was written + its days to pay; below, "The
+  unpaid grace"); a platform-made one's stays the printed date.
 - **Tables** (tenant tables; the institute may read its own; only the platform functions write;
   no DELETE): `platform_invoices`, `platform_invoice_lines`, `platform_payments`.
 
@@ -965,7 +966,8 @@ invoice SMS.
   days to pay, so its grace and its SMS count from when it reached the owner. The owner sees that
   due day everywhere (`/billing`, the billing notice, the SMS); the platform's invoice list and
   invoice show the printed due date and, beside it, "Owner's due date" when the two differ
-  (`platform_invoice_grace_due`; the review of #220, round 2, N-b; default, owner to confirm).
+  (`platform_invoice_grace_due`; the review of #220, round 2, N-b; default, owner to confirm). A
+  platform-made institute's invoices keep their printed days everywhere.
   Access ends the day after the run (read-only from the 00:05 sweep
   of the next day), export 60 days after it, delete after the same day; never deleted by itself.
   The job lists it for the sweep at once, and the next run moves it if the sweep did not

@@ -3736,13 +3736,14 @@ changed function keeps its signature (`CREATE OR REPLACE`).
     a set): for an invoice the caller cannot read, or none, a row of NULLs; every caller joins it
     to an invoice it read (round 2, N-d). Called by `billing_unpaid_lapse_day`,
     `billing_unpaid_lapse`, `billing_invoice_reminders` and `platform_invoice_grace_due` only
-    (pinned); the app login reads it for `/billing` and `/me/billing-notice`, which give the owner
-    its `due_on` (round 2, N-b).
+    (pinned); the app login reads it for `/billing` and `/me/billing-notice`, which give a
+    self-serve institute's owner its `due_on` (round 2, N-b; a platform-made one's, the printed
+    date).
   - **`platform_invoice_grace_due(invoices)`** (round 2, N-b; stable, a definer owned by
     `jantrik_platform`, search_path pinned, EXECUTE for `jantrik_platform_app` only; an admin's
-    session needed, as every platform read): of the invoices given, those whose grace's `due_on`
-    is not their printed due date, with that day, for the platform's invoice list and invoice
-    ("Owner's due date").
+    session needed, as every platform read): of the invoices given, a self-serve institute's whose
+    grace's `due_on` is not their printed due date, with that day, for the platform's invoice
+    list and invoice ("Owner's due date").
   - **`billing_unpaid_lapse_day(invoice)`** (the same kind of function; EXECUTE for
     `jantrik_platform` only): its `lapse_on`. Called by `billing_unpaid_lapse`, `billing_lift`
     and `platform_system_lift` only (pinned).

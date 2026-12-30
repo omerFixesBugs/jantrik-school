@@ -2357,7 +2357,9 @@ SS-5b.13).
   due after that day, the oldest such day). The platform's invoice list and invoice show the
   printed due date, and beside it "Owner's due date" when the two differ
   (`platform_invoice_grace_due`, read-only, an admin's session needed). Its "Overdue" badge and
-  filter stay on the printed date.
+  filter stay on the printed date. A platform-made institute's invoices keep their printed days
+  everywhere (5c is for self-serve institutes only, SS-15: the admin back-dates its invoices on
+  purpose, and 3a's notice counts from the printed date).
 - **SS-5c.2 A waiting claim** (the owner's "adds 3 days"; the rest default). A `PENDING` bKash
   claim on that invoice made before its lapse day (the claim's own day, the institute's time zone,
   before the due day + 15) moves the lapse day to the due day + 18. A claim made on or after the

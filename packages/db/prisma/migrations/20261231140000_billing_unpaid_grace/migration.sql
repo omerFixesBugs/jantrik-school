@@ -18,7 +18,8 @@
 --     jantrik_platform only.
 --   * platform_invoice_grace_due(invoices) (the review of #220, round 2, N-b): new. For the
 --     platform's invoice pages, the due day an owner's grace counts from, of the invoices asked
---     whose day is not their printed one (a back-dated invoice). A definer owned by
+--     whose day is not their printed one (a self-serve institute's back-dated invoice). A definer
+--     owned by
 --     jantrik_platform, read-only (STABLE), pinned, EXECUTE for jantrik_platform_app only; an
 --     admin's session needed (app_current_platform_admin_id), as for every platform read.
 --   * billing_unpaid_lapse(at, institute) (SS-5c.1 to SS-5c.5): new. The lapse at a moment, for
@@ -137,16 +138,19 @@ GRANT EXECUTE ON FUNCTION billing_unpaid_lapse_day(uuid) TO jantrik_platform;
 -- The platform's invoice pages (the review of #220, round 2, N-b; default, owner to confirm): the
 -- printed due date stays the invoice's; beside it, the due day the owner's grace counts from
 -- (billing_invoice_grace), which the owner's /billing, notice and SMS show, where the two differ
--- (a back-dated invoice). Of the invoices asked (a page's, at most 100), those only; refused
--- without an admin's session. Read-only.
+-- (a back-dated invoice). A self-serve institute's only: a platform-made one's owner sees the
+-- printed days (5c is for self-serve institutes, SS-15). Of the invoices asked (a page's, at most
+-- 100), those only; refused without an admin's session. Read-only.
 CREATE FUNCTION platform_invoice_grace_due(p_invoices uuid[])
 RETURNS TABLE (id uuid, due_on date)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT i.id, g.due_on
   FROM public.platform_invoices i
+  JOIN public.tenants t ON t.id = i.tenant_id
   CROSS JOIN LATERAL public.billing_invoice_grace(i.id) g
   WHERE public.app_current_platform_admin_id() IS NOT NULL
     AND i.id = ANY (p_invoices)
+    AND t.origin = 'SELF_SERVE'
     AND g.due_on <> i.due_on
 $$;
 

@@ -594,9 +594,10 @@ export interface PlatformInvoiceListItem {
    */
   topUp: boolean;
   /**
-   * The due day the owner's grace counts from, where it is not `dueOn` (a back-dated invoice: the
-   * day it was written + its days to pay; self-serve step 5c, the review of #220, round 2, N-b;
-   * default, owner to confirm): the day the owner's /billing, notice and SMS give. Null otherwise.
+   * The due day the owner's grace counts from, where it is not `dueOn` (a self-serve institute's
+   * back-dated invoice: the day it was written + its days to pay; self-serve step 5c, the review of
+   * #220, round 2, N-b; default, owner to confirm): the day the owner's /billing, notice and SMS
+   * give. Null otherwise (a platform-made institute's owner sees the printed date).
    */
   graceDueOn: IsoDate | null;
 }
@@ -712,8 +713,9 @@ export interface PlatformVoidHeld {
 }
 
 /**
- * GET /me/billing-notice (OWNER): Jantrik's invoices past their due date, if any: the due day the
- * owner's grace counts from (BillingInvoice.dueOn; the review of #220, round 2, N-b).
+ * GET /me/billing-notice (OWNER): Jantrik's invoices past their due date, if any: the due day
+ * BillingInvoice.dueOn gives (a self-serve institute's, the one its grace counts from; the review
+ * of #220, round 2, N-b).
  */
 export interface BillingNotice {
   overdue: { count: number; duePaisa: number; oldestDueOn: IsoDate } | null;
