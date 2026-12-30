@@ -3,6 +3,7 @@ import { zeroModulePrices } from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   findOrCreateUser,
+  withContext,
   withPlatformSession,
   withTenant,
   type PrismaClient,
@@ -130,9 +131,13 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     await tx.$executeRaw`SET LOCAL ROLE NONE`;
     await setSignedContext(tx, { tenantId });
   };
-  /** The app login in a person's signed context, as the API's request transaction opens it. */
-  const asApp = async (tx: TenantTx, tenantId: string, userId: string) => {
-    await tx.$executeRaw`SET LOCAL ROLE jantrik_app`;
+  /**
+   * The owner role in a person's signed context: the claim's trigger and tenant_isolation act on
+   * it as on the app login (FORCE RLS), so the rolled-back tests write claims this way; what is
+   * the app login's alone (its grants, its restrictive policy) is tested on committed rows below.
+   */
+  const asClaimant = async (tx: TenantTx, tenantId: string, userId: string) => {
+    await tx.$executeRaw`SET LOCAL ROLE NONE`;
     await setSignedContext(tx, { tenantId, userId });
   };
   /** Jantrik's bKash number (NULL: closed), by the platform's settings form. */
@@ -193,13 +198,13 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       RETURNING id::text`;
     return row!.id;
   };
-  /** An owner's claim, as POST /billing/claims inserts it (the app login, the owner's context). */
+  /** An owner's claim, as POST /billing/claims inserts it (in the owner's context). */
   const claimIn = async (
     tx: TenantTx,
     t: School,
     c: { invoiceId: string; trxId?: string; sender?: string; amount?: number; userId?: string },
   ) => {
-    await asApp(tx, t.id, c.userId ?? t.ownerId);
+    await asClaimant(tx, t.id, c.userId ?? t.ownerId);
     const [row] = await tx.$queryRaw<{ id: string }[]>`
       INSERT INTO platform_payment_claims (id, tenant_id, invoice_id, trx_id, sender_number,
                                            amount_paisa, created_by)
@@ -342,6 +347,27 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     for (let i = 0; i < (opts.students ?? 0); i++) await createStudent(app, t.id, `S-${i}`);
     return { id: t.id, ownerId: await memberOf(t.id, 'OWNER') };
   };
+  /**
+   * A committed claim (see the header): the institute self-serve, ACTIVE, no plan; an invoice of
+   * `total`; the bKash number set and put back inside the same transaction.
+   */
+  const committedClaim = (t: School, total: number, trxId = trx()) =>
+    owner.$transaction(
+      async (raw) => {
+        const tx = raw as unknown as TenantTx;
+        await asPlatform(tx);
+        const [before] = await tx.$queryRaw<{ v: { bkashNumber: string | null } }[]>`
+          SELECT platform_get_settings() AS v`;
+        await asOwnerRole(tx, t.id);
+        await tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${t.id}::uuid`;
+        const invoiceId = await invoiceIn(tx, t.id, { total });
+        await bkashIn(tx, BKASH);
+        const claimId = await claimIn(tx, t, { invoiceId, trxId, amount: total });
+        await bkashIn(tx, before!.v.bkashNumber);
+        return { claimId, invoiceId };
+      },
+      { timeout: BILLING_RUN_TIMEOUT },
+    );
   /** A self-serve institute with an open invoice and Jantrik's number set (inside `tx`). */
   const openInvoiceIn = async (tx: TenantTx, t: School, total = 50_000) => {
     await bkashIn(tx, BKASH);
@@ -459,7 +485,7 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       const audit = await tx.$queryRaw<{ actor: string; admin_id: string; details: unknown }[]>`
         SELECT actor::text, admin_id::text, details FROM platform_audit_logs
         WHERE action = 'SETTINGS_BKASH_NUMBER' AND admin_id = ${session.adminId}::uuid
-          AND created_at = now()::timestamptz(3)`;
+          AND created_at = now()::timestamptz(3) AND details ->> 'to' = '+8801811000005'`;
       const checked = await attempt(
         tx,
         () => tx.$executeRaw`UPDATE platform_settings SET bkash_number = '01811000005'`,
@@ -501,7 +527,7 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       const invoiceId = await openInvoiceIn(tx, t);
       const id = await claimIn(tx, t, { invoiceId, trxId: '  ab12cd34ef ', amount: 20_000 });
       // The institute reads its own claim.
-      await asApp(tx, t.id, t.ownerId);
+      await asClaimant(tx, t.id, t.ownerId);
       const own = await tx.$queryRaw<{ id: string; created_by: string }[]>`
         SELECT id::text, created_by::text FROM platform_payment_claims`;
       return { claim: await claimOf(tx, id), own, id };
@@ -536,9 +562,9 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       );
       out['admin'] = await attempt(tx, () => claimIn(tx, t, { invoiceId, userId: admin }));
       out['disabled'] = await attempt(tx, () => claimIn(tx, t, { invoiceId, userId: disabled }));
-      // Another person named as the claimant than the one in the context (the policy).
+      // Another person named as the claimant than the one in the context.
       out['notMe'] = await attempt(tx, async () => {
-        await asApp(tx, t.id, admin);
+        await asClaimant(tx, t.id, admin);
         await tx.$executeRaw`
           INSERT INTO platform_payment_claims (id, tenant_id, invoice_id, trx_id, sender_number,
                                                amount_paisa, created_by)
@@ -547,15 +573,6 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       });
       out['aboveDue'] = await attempt(tx, () => claimIn(tx, t, { invoiceId, amount: 50_001 }));
       out['zero'] = await attempt(tx, () => claimIn(tx, t, { invoiceId, amount: 0 }));
-      // A decided status or a decision from the app login: not its columns.
-      out['approved'] = await attempt(tx, async () => {
-        await asApp(tx, t.id, t.ownerId);
-        await tx.$executeRaw`
-          INSERT INTO platform_payment_claims (id, tenant_id, invoice_id, trx_id, sender_number,
-                                               amount_paisa, created_by, status)
-          VALUES (gen_random_uuid(), ${t.id}::uuid, ${invoiceId}::uuid, ${trx()},
-                  ${randomPhone()}, 100, ${t.ownerId}::uuid, 'APPROVED')`;
-      });
       const paid = await invoiceIn(tx, t.id, {
         total: 1000,
         start: monthAgo(await todayOf(tx), 1),
@@ -568,10 +585,9 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     expect(seen['platformMade']).toMatch(/CLAIM_CLOSED/);
     expect(seen['admin']).toMatch(/CLAIM_NOT_OWNER/);
     expect(seen['disabled']).toMatch(/CLAIM_NOT_OWNER/);
-    expect(seen['notMe']).toMatch(/row-level security/);
+    expect(seen['notMe']).toMatch(/CLAIM_NOT_OWNER/);
     expect(seen['aboveDue']).toMatch(/CLAIM_BAD_AMOUNT/);
     expect(seen['zero']).toMatch(/CLAIM_BAD_AMOUNT/);
-    expect(seen['approved']).toMatch(DENIED);
     expect(seen['paid']).toMatch(/CLAIM_INVOICE_CLOSED/);
   });
 
@@ -680,7 +696,7 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     expect(seen['otherAfterReject']).toBeNull();
   });
 
-  it('row-level security: an institute neither reads nor claims another’s invoice; the app login never updates, deletes or decides a claim', async () => {
+  it('row-level security: an institute neither reads another’s claims nor claims for another’s invoice', async () => {
     const a = await school();
     const b = await school();
     const seen = await rolledBack(async (tx) => {
@@ -688,11 +704,11 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       const invoiceA = await openInvoiceIn(tx, a);
       await selfServeIn(tx, b.id);
       const claimA = await claimIn(tx, a, { invoiceId: invoiceA });
-      await asApp(tx, b.id, b.ownerId);
+      await asClaimant(tx, b.id, b.ownerId);
       out['read'] = await tx.$queryRaw`SELECT id FROM platform_payment_claims`;
       // B names A's institute: the policy.
       out['asA'] = await attempt(tx, async () => {
-        await asApp(tx, b.id, b.ownerId);
+        await asClaimant(tx, b.id, b.ownerId);
         await tx.$executeRaw`
           INSERT INTO platform_payment_claims (id, tenant_id, invoice_id, trx_id, sender_number,
                                                amount_paisa, created_by)
@@ -701,39 +717,73 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       });
       // B's institute with A's invoice: the composite foreign key (and the trigger's read).
       out['pointAtA'] = await attempt(tx, () => claimIn(tx, b, { invoiceId: invoiceA }));
-      await asApp(tx, a.id, a.ownerId);
-      out['update'] = await attempt(
-        tx,
-        () =>
-          tx.$executeRaw`UPDATE platform_payment_claims SET amount_paisa = 1 WHERE id = ${claimA}::uuid`,
-      );
-      out['decide'] = await attempt(
-        tx,
-        () =>
-          tx.$executeRaw`UPDATE platform_payment_claims SET status = 'APPROVED'
-          WHERE id = ${claimA}::uuid`,
-      );
-      out['delete'] = await attempt(
-        tx,
-        () => tx.$executeRaw`DELETE FROM platform_payment_claims WHERE id = ${claimA}::uuid`,
-      );
-      out['approve'] = await attempt(
-        tx,
-        () => tx.$queryRaw`SELECT platform_approve_payment_claim(${claimA}::uuid, 100, NULL)`,
-      );
-      out['reject'] = await attempt(
-        tx,
-        () =>
-          tx.$queryRaw`SELECT platform_reject_payment_claim(${claimA}::uuid, 'no payment', NULL)`,
-      );
+      await asClaimant(tx, a.id, a.ownerId);
+      out['own'] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id::text FROM platform_payment_claims`;
+      out['claimA'] = claimA;
       return out;
     });
     expect(seen['read']).toEqual([]);
-    expect(seen['asA']).toMatch(/row-level security/);
+    // The trigger reads under the context's RLS, so it refuses first (A's owner is no member it
+    // can see); tenant_isolation's WITH CHECK stands behind it.
+    expect(seen['asA']).toMatch(/CLAIM_NOT_OWNER|row-level security/);
     expect(seen['pointAtA']).toMatch(/CLAIM_NOT_FOUND|foreign key/);
-    for (const name of ['update', 'decide', 'delete', 'approve', 'reject']) {
-      expect(seen[name], name).toMatch(DENIED);
+    expect(seen['own']).toEqual([{ id: seen['claimA'] }]);
+  });
+
+  it('the app login reads its own claims and inserts only the owner’s columns, as itself; it never updates, deletes or decides a claim', async () => {
+    const a = await school({ status: 'ACTIVE' });
+    const b = await school({ status: 'ACTIVE' });
+    const { claimId, invoiceId } = await committedClaim(a, 3000);
+    await committedClaim(b, 3000);
+    const asA = <T>(fn: (tx: TenantTx) => Promise<T>) =>
+      withContext(app, { tenantId: a.id, userId: a.ownerId }, fn);
+    const own = await asA(
+      (tx) => tx.$queryRaw<{ id: string }[]>`SELECT id::text FROM platform_payment_claims`,
+    );
+    expect(own).toEqual([{ id: claimId }]);
+    const insert = (column: string, value: string) =>
+      asA((tx) =>
+        tx.$executeRawUnsafe(`
+          INSERT INTO platform_payment_claims (id, tenant_id, invoice_id, trx_id, sender_number,
+                                               amount_paisa, created_by, ${column})
+          VALUES (gen_random_uuid(), '${a.id}', '${invoiceId}', '${trx()}', '${randomPhone()}',
+                  100, '${a.ownerId}', ${value})`),
+      );
+    await expect(insert('status', "'APPROVED'")).rejects.toThrow(DENIED);
+    await expect(insert('decided_at', 'now()')).rejects.toThrow(DENIED);
+    await expect(insert('created_at', 'now()')).rejects.toThrow(DENIED);
+    // Another person named as the claimant: the trigger (and behind it the restrictive policy).
+    await expect(
+      asA(
+        (tx) => tx.$executeRaw`
+          INSERT INTO platform_payment_claims (id, tenant_id, invoice_id, trx_id, sender_number,
+                                               amount_paisa, created_by)
+          VALUES (gen_random_uuid(), ${a.id}::uuid, ${invoiceId}::uuid, ${trx()},
+                  ${randomPhone()}, 100, ${b.ownerId}::uuid)`,
+      ),
+    ).rejects.toThrow(/CLAIM_NOT_OWNER/);
+    for (const sql of [
+      `UPDATE platform_payment_claims SET amount_paisa = 1 WHERE id = '${claimId}'`,
+      `UPDATE platform_payment_claims SET status = 'REJECTED' WHERE id = '${claimId}'`,
+      `DELETE FROM platform_payment_claims WHERE id = '${claimId}'`,
+      `SELECT platform_approve_payment_claim('${claimId}', 100, NULL)`,
+      `SELECT platform_reject_payment_claim('${claimId}', 'no payment', NULL)`,
+      `SELECT platform_list_payment_claims(NULL, 0, 10)`,
+    ]) {
+      await expect(
+        asA((tx) => tx.$executeRawUnsafe(sql)),
+        sql,
+      ).rejects.toThrow(DENIED);
     }
+    // B's owner sees B's claim only.
+    const bOwn = await withContext(
+      app,
+      { tenantId: b.id, userId: b.ownerId },
+      (tx) =>
+        tx.$queryRaw<{ tenant_id: string }[]>`SELECT tenant_id::text FROM platform_payment_claims`,
+    );
+    expect(bOwn).toEqual([{ tenant_id: b.id }]);
   });
 
   // ─────────────────────────── Approving and rejecting (SS-5b.8 to SS-5b.10) ───────────────────────────
@@ -771,7 +821,8 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       payment_id: seen.paymentId,
       reject_reason: null,
     });
-    expect(seen.payments[0]).toEqual({
+    // One transaction: both payments share created_at, so find the first by its id.
+    expect(seen.payments.find((p) => p.id === seen.paymentId)).toEqual({
       id: seen.paymentId,
       amount_paisa: 20_000,
       method: 'BKASH',
@@ -781,7 +832,7 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     });
     expect(seen.payments).toHaveLength(2);
     expect(seen.platform).toHaveLength(2);
-    expect(seen.platform[0]).toMatchObject({
+    expect(seen.platform.find((r) => r.details['paymentId'] === seen.paymentId)).toMatchObject({
       actor: 'ADMIN',
       admin_id: session.adminId,
       ip: '127.0.0.1',
@@ -882,22 +933,7 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     const t = await school({ status: 'ACTIVE' });
     const trxId = trx();
     // Committed (see the header): self-serve, ACTIVE, no plan; the bKash number put back.
-    const { claimId, invoiceId } = await owner.$transaction(
-      async (raw) => {
-        const tx = raw as unknown as TenantTx;
-        await asPlatform(tx);
-        const [before] = await tx.$queryRaw<{ v: { bkashNumber: string | null } }[]>`
-        SELECT platform_get_settings() AS v`;
-        await asOwnerRole(tx, t.id);
-        await tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${t.id}::uuid`;
-        const invoice = await invoiceIn(tx, t.id, { total: 7000 });
-        await bkashIn(tx, BKASH);
-        const claim = await claimIn(tx, t, { invoiceId: invoice, trxId, amount: 7000 });
-        await bkashIn(tx, before!.v.bkashNumber);
-        return { claimId: claim, invoiceId: invoice };
-      },
-      { timeout: BILLING_RUN_TIMEOUT },
-    );
+    const { claimId, invoiceId } = await committedClaim(t, 7000, trxId);
     const approve = () =>
       withPlatformSession(platform, session.tokenHash, async (tx) => {
         const [row] = await tx.$queryRaw<{ id: string }[]>`
@@ -932,7 +968,7 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       out['twice'] = await attempt(tx, () => rejectIn(tx, claim, 'Again, not found.'));
       out['claim'] = await claimOf(tx, claim);
       // The owner sees the reason.
-      await asApp(tx, t.id, t.ownerId);
+      await asClaimant(tx, t.id, t.ownerId);
       out['own'] = await tx.$queryRaw`
         SELECT status::text, reject_reason FROM platform_payment_claims`;
       out['platform'] = await platformAuditIn(tx, t.id, 'PAYMENT_CLAIM_REJECT');

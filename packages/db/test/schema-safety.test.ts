@@ -1747,10 +1747,10 @@ describe('schema safety net', () => {
       SELECT pg_get_indexdef(i.indexrelid) AS def FROM pg_index i
       WHERE i.indrelid = 'platform_payment_claims'::regclass ORDER BY 1`;
     expect(indexes.map((r) => r.def)).toEqual([
-      "CREATE UNIQUE INDEX platform_payment_claims_one_waiting ON public.platform_payment_claims USING btree (tenant_id, invoice_id) WHERE (status = 'PENDING'::payment_claim_status)",
-      'CREATE UNIQUE INDEX platform_payment_claims_pkey ON public.platform_payment_claims USING btree (id)',
       'CREATE INDEX platform_payment_claims_status_created_at_idx ON public.platform_payment_claims USING btree (status, created_at)',
       'CREATE INDEX platform_payment_claims_tenant_id_invoice_id_created_at_idx ON public.platform_payment_claims USING btree (tenant_id, invoice_id, created_at)',
+      "CREATE UNIQUE INDEX platform_payment_claims_one_waiting ON public.platform_payment_claims USING btree (tenant_id, invoice_id) WHERE (status = 'PENDING'::payment_claim_status)",
+      'CREATE UNIQUE INDEX platform_payment_claims_pkey ON public.platform_payment_claims USING btree (id)',
       "CREATE UNIQUE INDEX platform_payment_claims_trx_once ON public.platform_payment_claims USING btree (trx_id) WHERE (status <> 'REJECTED'::payment_claim_status)",
     ]);
     const checks = await app.$queryRaw<{ name: string }[]>`

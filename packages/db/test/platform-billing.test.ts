@@ -162,8 +162,9 @@ describe('platform billing', () => {
   };
   const pay = (invoiceId: string, amount: number, paidOn = iso(new Date())) =>
     asPlatform(
+      // A bKash reference is recorded once (self-serve step 5b, SS-5b.9): each payment its own.
       (tx) => tx.$executeRaw`SELECT platform_record_payment(${invoiceId}::uuid, ${amount}::int,
-        'BKASH', 'TRX-1', ${paidOn}::date, NULL)`,
+        'BKASH', ${`TRX-${randomUUID().slice(0, 8)}`}, ${paidOn}::date, NULL)`,
     );
 
   /** A list package of the test's own: its id and the updatedAt a plan form would have shown. */
