@@ -2142,13 +2142,13 @@ states, the platform list's actions).
 
 ### Part 4 as built: a yearly plan's monthly top-up (5a-3)
 
-**Tier C draft (the owner merges), after 5b (#218, merged 30 Dec 2026). Built 31 Dec 2026.** A yearly invoice is
-priced in advance at one count (SS-5a2.4: the month before the year, or the students active then
-if more), so students who come back after it were never billed inside the year (the December
-dodge: 10 students billed, 500 back at 06:01 on 1 January). Each ended month of a self-serve
-institute's year is now checked once against the count its yearly invoice billed. Self-serve
-institutes only (`tenants.origin = SELF_SERVE`); yearly plans are set by a platform admin
-(SS-19). No price in code, no new role, no new queue, no Docker or deploy change.
+**Tier C draft (the owner merges), after 5b (#218, merged 30 Dec 2026). Built 30 Dec 2026.** A
+yearly invoice is priced in advance at one count (SS-5a2.4: the month before the year, or the
+students active then if more), so students who come back after it were never billed inside the
+year (the December dodge: 10 students billed, 500 back at 06:01 on 1 January). Each ended month
+of a self-serve institute's year is now checked once against the count its yearly invoice billed.
+Self-serve institutes only (`tenants.origin = SELF_SERVE`); yearly plans are set by a platform
+admin (SS-19). No price in code, no new role, no new queue, no Docker or deploy change.
 
 - **Database:** two migrations. `20261231125900_invoice_line_year_top_up`: the invoice line kind
   `YEAR_TOP_UP` (a new enum value needs its own migration). `20261231130000_billing_yearly_topup`:
@@ -2341,9 +2341,9 @@ invoice). Web: `year-top-up.test.ts` (the label in bn and en, Bangla digits) and
 default that waits for the owner's answer: the four of 28 Dec 2026 were accepted the same day;
 SS-5a2.4, SS-5a2.9, SS-5a2.10 and SS-5a2.11 (the yearly top-up, 5a-3) are the owner's since 30
 Dec 2026, and so are SS-5a3.1, SS-5a3.3 (but the sweep and the button) and SS-5a3.4; 5a-3's other
-defaults ("Part 4 as built: a yearly plan's monthly top-up (5a-3)") wait; 5a-2's other defaults ("Part 4 as built: the student count, a daily average (5a-2)")
-wait; so do 5b's (31 Dec 2026, "Part 4 as built:
-paying by bKash, checked by hand (5b)"), the main ones below, but SS-5b.12 and SS-5b.13, the
+defaults ("Part 4 as built: a yearly plan's monthly top-up (5a-3)") wait; 5a-2's other defaults
+("Part 4 as built: the student count, a daily average (5a-2)") wait; so do 5b's (31 Dec 2026,
+"Part 4 as built: paying by bKash, checked by hand (5b)"), the main ones below, but SS-5b.12 and SS-5b.13, the
 owner's since 30 Dec 2026.
 
 | #         | Decision                        | Settled                                                                                                                                                                                                                                                                                                                                            | By            |
