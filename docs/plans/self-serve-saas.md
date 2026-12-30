@@ -1639,7 +1639,8 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     closes. Students have no status-change times (`status` alone, `left_on`, and `updated_at`
     moved by any edit), and the institute's audit log is written by the application, not a
     billing record: hence the daily count of its own.
-- **Open for 5b** (the review of #215, round 1, SF3; not built in 5a):
+- **Open for 5b** (the review of #215, round 1, SF3; not built in 5a; **both built in 5b:**
+  SS-5b.12 and SS-5b.13, "Part 4 as built: paying by bKash, checked by hand (5b)"):
   - **A lapsed trial that pays after the 1st: that month is never billed.** The monthly run skips
     it while it is ARCHIVED (`suspended`), the first-invoice sweep then finds its first invoice
     (`exists`), and later `old`. Example: it subscribes on 31 Jan (a one-day invoice) and is
@@ -1910,6 +1911,163 @@ callers, grants, the column grant, the restrictive policy, the indexes and CHECK
 definer and the three triggers enabled), the job's schedule, the API's count and the dialog's
 wording.
 
+### Part 4 as built: paying by bKash, checked by hand (5b)
+
+**Tier C draft (the owner merges), stacked on 5a-2 (#217). Built 31 Dec 2026.** An owner of a
+self-serve institute pays an invoice by bKash Send Money to Jantrik's number and types the TrxID;
+a platform admin checks it against the bKash statement by hand and approves or rejects it. An
+approved claim is a payment recorded by the same SQL as the platform's payment form. Paying a
+lapsed trial's first invoice lifts its read-only at once. No bKash API, no network call, no price
+and no bKash number in code, no new role, no new queue, no Docker or deploy change. Every rule here
+is for self-serve institutes only (`tenants.origin = SELF_SERVE`); platform-made ones keep the
+payment form alone.
+
+- **Database:** one migration, `20261231120000_billing_bkash_claims`: the setting
+  `platform_settings.bkash_number`, the table `platform_payment_claims`, the payment helper, the
+  claim definers, the lift, `platform_record_payment` and `generate_invoices` made again
+  (`CREATE OR REPLACE`, signatures kept), and the exit CHECK a system cancel needs.
+- **API:** `POST /billing/claims` and the claims in `GET /billing`; the platform's
+  `/platform/payment-claims` list, approve and reject; `PUT /platform/settings/bkash-number`; the
+  lift's safety run in the daily trial job.
+- **Web:** on `/billing`, how to pay and the claim form under each open invoice, and its claims;
+  the platform's "Payments to check" page (its own route, `/platform/payment-claims`); the bKash
+  number on `/platform/settings`; the audit labels; bn and en.
+
+**The owner's decisions (owner, 29 Dec 2026):** Step 5 GO. Jantrik's bKash number goes in the
+platform settings; nothing hard-coded. Payment claims are checked by hand by a platform admin. No
+real bKash. No prices in code. (SS-16's "a bKash claim waiting adds 3 days" is step 5c's, not
+this step's.)
+
+**Decisions** (anything not in the owner's words is a default, marked):
+
+- **SS-5b.1 Jantrik's bKash number** (owner, 29 Dec 2026: a platform setting). The column
+  `platform_settings.bkash_number`: a Bangladesh mobile number in the fees' form
+  (`+8801[3-9]` and 8 digits, a DB CHECK), NULL until a platform admin sets it on
+  `/platform/settings`. Set or cleared by `platform_set_bkash_number`, audited
+  `SETTINGS_BKASH_NUMBER` (from and to). The app login reads this column (the owner's page, the
+  claim's check). **While it is NULL** the owner's page shows no claim form, only "Paying by bKash
+  is not open yet. Please contact Jantrik.", and a claim is refused (409 `CLAIM_NOT_OPEN`).
+  Clearing it again closes claims; claims already waiting stay and may still be approved or
+  rejected (default, owner to confirm).
+- **SS-5b.2 The claim.** A tenant table, `platform_payment_claims`: the institute, its invoice
+  (a composite foreign key: never another institute's), the TrxID, the sender's number, the amount
+  sent (paisa), the status (`PENDING`, `APPROVED`, `REJECTED`), the reason of a rejection, who
+  claimed (a person) and when, which platform admin decided and when, and the payment an approval
+  recorded (a composite foreign key too). CHECKs tie the status to its fields: `PENDING` has no
+  decision; `APPROVED` has its admin, time and payment, no reason; `REJECTED` has its admin, time
+  and a reason of 3 to 500 characters, no payment. **The TrxID** is stored trimmed and
+  upper-cased, 8 to 12 letters and digits (bKash's are 10 today; default, owner to confirm). **The
+  sender's number:** the same mobile form. **The amount:** at least ৳0.01 and at most what is due
+  on the invoice when the claim is made (default, owner to confirm: an owner who sent more claims
+  what is due and settles the rest with Jantrik).
+- **SS-5b.3 Who may claim.** An ACTIVE OWNER (the `/billing` permission; checked in the database
+  too, as the person in the signed context), for an invoice of their own institute that is open
+  (`ISSUED`: not `PAID`, not `VOID`), while Jantrik's number is set. A read-only lapsed trial may
+  claim: `@AllowedWhenTrialLapsed()` now marks this endpoint too (with `PUT
+/billing/subscription`, and no other). **A platform-made institute is refused with 409
+  `CLAIM_CLOSED`** (default, owner to confirm: its owner knows how it came to Jantrik, so a 404
+  hides nothing). Another institute's invoice is a 404: row-level security hides it, and the
+  foreign key refuses it in the database.
+- **SS-5b.4 A TrxID once.** A partial unique index on the TrxID over waiting and approved claims,
+  across all institutes: the answer is the same whoever holds it (409 `CLAIM_TRX_TAKEN`, "This
+  TrxID has already been claimed"); a rejected claim frees its TrxID, so its owner may claim again
+  with it. **One waiting claim per invoice:** a partial unique index on (institute, invoice) over
+  `PENDING` (409 `CLAIM_WAITING`).
+- **SS-5b.5 A daily limit.** At most 10 claims per institute in 24 hours (a rolling window in
+  Redis, the existing limiter: every claim that passes the API's checks counts, refused by the
+  database or not, so the limit also slows guessing whether a TrxID is taken); the 11th is 429
+  with `Retry-After` (default, owner to confirm).
+- **SS-5b.6 Who writes a claim.** `jantrik_app` reads its own institute's claims and inserts them
+  (the owner's columns only; a restrictive policy requires `PENDING` and the context's person as
+  the claimant); it never updates or deletes one. `jantrik_platform` reads every claim and
+  updates only the decision's columns, inside the two definers. Nobody deletes a claim. A trigger
+  before insert (an invoker, under the app's row-level security) normalises the TrxID and
+  refuses, before the row is written: no bKash number (`CLAIM_NOT_OPEN`), not self-serve
+  (`CLAIM_CLOSED`), the claimant not an ACTIVE OWNER (`CLAIM_NOT_OWNER`), an invoice not open
+  (`CLAIM_INVOICE_CLOSED`), an amount above what is due (`CLAIM_BAD_AMOUNT`). **The exit:**
+  `JANTRIK_ACCOUNTS`, as `platform_payments` (exported, kept as Jantrik's record), with the
+  deciding admin's id exported as `platform_payments.recorded_by_id` is.
+- **SS-5b.7 "Payments to check".** A platform page of its own, `/platform/payment-claims` (the
+  institute page is at 324.3 of its 326 KB). Waiting claims first, oldest first; then the decided
+  ones, newest decision first. Each row: the institute, the invoice (its reference, period, amount
+  due and paid so far), the amount claimed, the TrxID, the sender's number, when and who claimed;
+  a decided one its decision, admin, time and reason. A filter by status (waiting by default).
+- **SS-5b.8 Approving.** The admins who record payments today: any active platform admin with
+  a session (the platform has no finer permissions, and none is added). The admin confirms the amount
+  (prefilled with the claim's, editable). `platform_approve_payment_claim(claim, amount, ip)`, one
+  transaction: it locks the institute, the invoice and the claim, in that order, then reads them
+  (lock, then read); it refuses a claim that is not `PENDING` (409 `CLAIM_DECIDED`) and an invoice
+  that is not open (409 `INVOICE_CLOSED`), and the payment form's own refusals (an amount below
+  ৳0.01 or above what is due); it records the payment through `billing_record_payment`, the same
+  SQL as `POST /platform/invoices/:id/payments` now (bKash, the TrxID as the reference, the admin
+  as recorder), **paid on the day the owner claimed** (in the institute's time zone; default, owner
+  to confirm); marks the claim `APPROVED` with the payment, the admin and the time; and writes
+  `PAYMENT_CLAIM_APPROVE` to the platform's log and the institute's own (with the payment's own
+  `PAYMENT_RECORD`). Two approvals at once: one payment, the other 409.
+- **SS-5b.9 A bKash reference once.** Every bKash payment's reference is stored trimmed and
+  upper-cased, and a reference already on any bKash payment (any institute, by either path: an
+  approved claim or the payment form) is refused (409 `BKASH_REFERENCE_USED`). It is checked in
+  `billing_record_payment` under a transaction lock on the reference (an advisory lock), not by a
+  unique index, because payments recorded before this step may already hold the same reference
+  twice and an index would fail the deploy (default, owner to confirm). A bKash payment with no
+  reference is still allowed on the form, as before.
+- **SS-5b.10 Rejecting.** `platform_reject_payment_claim(claim, reason, ip)`: a reason of 3 to
+  500 characters, shown to the owner; audited `PAYMENT_CLAIM_REJECT` on both sides. The row stays;
+  its TrxID is free again; the owner may claim again, with the same TrxID or another.
+- **SS-5b.11 The lift.** When an invoice becomes `PAID`, by either path, in the same transaction
+  (`billing_lift`, called by `billing_record_payment`): a self-serve institute with an open
+  `TRIAL_LAPSED` exit, whose owner chose after the lapse, and with a paid invoice issued after
+  the lapse, gets its exit cancelled and its access back: ACTIVE (from read-only, or from a
+  `TRIAL` the API had not moved yet; never back to `TRIAL`, which would lapse again: default,
+  owner to confirm). As SYSTEM (no admin; the exit's `cancelled_by` stays empty and its reason is
+  "The first invoice was paid."), audited `INSTITUTE_EXIT_CANCELLED` with the cause
+  `INVOICE_PAID` on both sides. Idempotent: a second call finds no open exit. The exit CHECK now
+  lets a system cancel name no admin, for a system exit only (an admin's exit is still cancelled
+  by an admin). **`platform_system_lift()`** runs the same lift for every institute it fits, with
+  no session, after the daily trial job's lapse: a safety net for a payment recorded while the
+  previous release ran (the deploy). Step 5c extends `billing_lift` with the `UNPAID` exit.
+- **SS-5b.12 A lapse paid after the 1st** ("Open for 5b", SF3, first item; default, owner to
+  confirm). The lift moves `billing_starts_on` to its own day when that day falls in a later month
+  than the paid first invoice's period, so the daily sweep bills the rest of that month by days.
+  Subscribed 31 January, lifted 5 February: the sweep bills 5 to 28 February. Lifted in the same
+  month as the invoice: nothing moves (the 1st's run bills the next month). Lifted two months
+  later: the months between were read-only and are not billed; the lift's month is billed from
+  its day. The move writes no setting history (`billing_record_setting`): nothing priced changed,
+  and the month's "costs nothing extra" promise stays.
+- **SS-5b.13 The deletion held** ("Open for 5b", SF3, second item; default, owner to confirm).
+  Issuing a lapsed trial's first invoice moves its exit's `delete_after` to no earlier than the
+  invoice's due date + 30 days, as SYSTEM with the invoice's cause (`INSTITUTE_EXIT_DELETE_HELD`,
+  both sides). A void does not move it back. The lift cancels the exit anyway. The purge (X2b) is
+  not built yet: `delete_after` is the date from which a platform admin may delete by hand.
+- **SS-5b.14 A ৳0 choice does not lift** (default, owner to confirm). A lapsed trial whose choice
+  comes to ৳0 gets no invoice (SS-5a.5), so nothing is paid and it stays read-only; its owner may
+  choose again, or a platform admin cancels the exit by hand. So no choice opens an institute
+  without a payment.
+- **SS-5b.15 The owner's page** (`/billing`, bn and en, Bangla digits in bn). Under each open
+  invoice: Jantrik's bKash number, the reference to write (the invoice's reference: `J` and the
+  first 8 characters of its id, upper-cased, as the platform's list shows it; default, owner to
+  confirm), the amount due, the steps ("Send Money ৳… to …, with the reference …, then enter the
+  TrxID below"), and the form (TrxID, the sender's number, the amount sent, prefilled with what is
+  due). The invoice's claims: waiting ("We check bKash payments by hand, usually within one working
+  day"), approved, rejected with the admin's reason. Errors in plain words: a TrxID already
+  claimed, a claim already waiting, not open yet, the daily limit. Mobile first (390 px), light
+  theme, the form loaded on demand (`next/dynamic`), within the size budget.
+
+**Tests:** `payment-claims.test.ts` (the setting: its CHECK, its audit, the app's read; the
+claim's CHECKs, both partial uniques across two institutes, the trigger's refusals, row-level
+security both ways and another institute's invoice, no update or delete by the app login; the
+approve definer: paid in full, in part, refused on a void, a paid invoice, a decided claim, a bad
+amount, two at once (one payment), a reference used by either path; reject's reason; the lift:
+self-serve only, `TRIAL_LAPSED` only, idempotent, inside the payment's transaction, SYSTEM's
+audit, the system run; the billing start moved (31 Jan → 5 Feb, the same month, two months on);
+the deletion held and not moved back by a void; a ৳0 choice), `schema-safety.test.ts` (the table,
+grants and policies, the definers, their owners and pinned search_path, the helpers' only
+callers, the exit's class), the API's `billing-claims.e2e-spec.ts` (the owner's claim: happy, a
+read-only institute, platform-made refused, no bKash number, a duplicate, a waiting claim, the
+daily limit, another institute's invoice; the platform's list, approve and reject, an institute
+person and no session refused; the lift end to end), and the web's unit tests (the claim form's
+checks, the claim states, the platform list's actions).
+
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 
 - **What the owner sees:** the packages on sale with their band prices, and "build your own": each
@@ -2008,7 +2166,8 @@ wording.
 "Owner" marks the owner's own answer; "default" marks a default the owner accepted. "Open" marks a
 default that waits for the owner's answer: the four of 28 Dec 2026 were accepted the same day;
 SS-5a2.4, SS-5a2.9 and SS-5a2.10 (30 Dec 2026, 5a-2) wait, with 5a-2's other defaults ("Part 4
-as built: the student count, a daily average (5a-2)").
+as built: the student count, a daily average (5a-2)"); so do 5b's (31 Dec 2026, "Part 4 as built:
+paying by bKash, checked by hand (5b)"), the main ones below.
 
 | #         | Decision                        | Settled                                                                                                                                                                                                                                                                    | By            |
 | --------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
@@ -2046,3 +2205,12 @@ as built: the student count, a daily average (5a-2)").
 | SS-5a2.4  | The count's window              | An in-advance invoice bills the larger of the average over the month before its period starts and the students active now (security scan, 30 Dec)                                                                                                                          | open          |
 | SS-5a2.9  | The count true-up               | An ended month whose own average rose above its billed count adds the difference at its paid setting to the next invoice; never a credit (security scan, 30 Dec)                                                                                                           | open          |
 | SS-5a2.10 | Recording the count             | Triggers on students add a row at each change that raises the day (the larger count, before or after), insert-only; one daily sample at 23:00; the institute sees no sample times (security scan, 30 Dec)                                                                  | open          |
+| SS-5b.1   | Jantrik's bKash number          | A platform setting, NULL until an admin sets it; while NULL, no claim (owner, 29 Dec: in the settings)                                                                                                                                                                     | owner, 29 Dec |
+| SS-5b.8   | Checking a bKash claim          | By hand, by a platform admin: approve (a payment by the form's SQL) or reject with a reason                                                                                                                                                                                | owner, 29 Dec |
+| SS-5b.2   | The TrxID and the amount        | 8 to 12 letters and digits; at most what is due when claimed                                                                                                                                                                                                               | open          |
+| SS-5b.5   | Claims a day                    | 10 per institute in 24 hours; the 11th is refused                                                                                                                                                                                                                          | open          |
+| SS-5b.9   | A bKash reference once          | Checked under a lock in the payment SQL, not a unique index (old duplicates)                                                                                                                                                                                               | open          |
+| SS-5b.11  | The lift                        | Paying a lapsed trial's first invoice cancels the exit (SYSTEM) and makes it ACTIVE, at once                                                                                                                                                                               | open          |
+| SS-5b.12  | A lapse paid after the 1st      | The lift moves the billing start to its day when that is a later month                                                                                                                                                                                                     | open          |
+| SS-5b.13  | The deletion held               | A lapsed trial's first invoice moves delete_after to its due date + 30 days at least                                                                                                                                                                                       | open          |
+| SS-5b.14  | A ৳0 choice                     | Does not lift: no payment, no access                                                                                                                                                                                                                                       | open          |
