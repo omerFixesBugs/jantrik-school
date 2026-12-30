@@ -9,6 +9,7 @@ import {
   invoicesToPay,
   parseTakaAmount,
   payState,
+  showsPay,
   takaText,
 } from './billing-claim';
 
@@ -76,6 +77,14 @@ describe('what an invoice shows', () => {
     expect(payState(view(), invoice({ status: 'PAID', paidPaisa: 77_450 }))).toBe('none');
     expect(payState(view(), invoice({ status: 'VOID' }))).toBe('none');
     expect(payState(view({ selfServe: false }), invoice())).toBe('none');
+  });
+
+  it('the page loads the bKash part for an open invoice once the number is set, or for claims', () => {
+    expect(showsPay(view())).toBe(true);
+    expect(showsPay(view({ bkashNumber: null }))).toBe(false);
+    expect(showsPay(view({ bkashNumber: null, claims: [claim()] }))).toBe(true);
+    expect(showsPay(view({ invoices: [invoice({ status: 'PAID' })] }))).toBe(false);
+    expect(showsPay(view({ selfServe: false, claims: [claim()] }))).toBe(false);
   });
 
   it('the invoices to pay, oldest first; an invoice’s claims, newest first as the API sends them', () => {

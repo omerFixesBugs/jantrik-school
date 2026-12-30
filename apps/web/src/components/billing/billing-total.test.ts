@@ -77,6 +77,7 @@ describe('the invoices', () => {
     status: 'ISSUED',
     totalPaisa: 7742,
     paidPaisa: 0,
+    reference: 'JINV1',
     ...over,
   });
 

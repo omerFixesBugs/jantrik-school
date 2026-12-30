@@ -2,13 +2,15 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  BillingClaim,
+  BillingClaimInput,
   BillingSubscribeResult,
   BillingSubscriptionInput,
   BillingView,
 } from '@jantrik/shared';
 import { useAuth } from '@/lib/auth/auth-provider';
 
-// The owner's /billing (self-serve step 5a, SS-5a.11): its two requests.
+// The owner's /billing (self-serve step 5a, SS-5a.11): its requests; the bKash claim (step 5b).
 
 const billingKey = (tenantId: string | undefined) => ['billing', tenantId];
 
@@ -39,5 +41,20 @@ export function useSubscribe() {
         queryClient.invalidateQueries({ queryKey: ['me-context'] }),
         queryClient.invalidateQueries({ queryKey: ['plan-trial'] }),
       ]),
+  });
+}
+
+/**
+ * POST /billing/claims (OWNER, self-serve step 5b, SS-5b.3): the bKash payment of an open invoice,
+ * for a platform admin to check. After it, or after a refusal (a claim waiting, the invoice paid
+ * meanwhile), the page is read again.
+ */
+export function useClaim() {
+  const { client, session } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: BillingClaimInput) =>
+      client.api<BillingClaim>('/billing/claims', { method: 'POST', json: body }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: billingKey(session?.tenant?.id) }),
   });
 }

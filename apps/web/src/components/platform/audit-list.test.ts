@@ -138,6 +138,62 @@ describe('the platform audit list: who acted', () => {
     expect(html).toContain('platform.auditTrialSettings → platform.auditTrialSettings');
   });
 
+  // Self-serve step 5b: Jantrik's bKash number, a claim decided, a lapsed trial lifted when its
+  // first invoice is paid, and its deletion held while that invoice is due.
+  it('the bKash number’s change, a claim approved or rejected, a lift and a deletion held', () => {
+    const number = render(
+      entry({
+        action: 'SETTINGS_BKASH_NUMBER',
+        entity: 'platform_settings',
+        details: { from: null, to: '+8801811000005' },
+      }),
+    );
+    expect(number).toContain('platform.action_SETTINGS_BKASH_NUMBER');
+    expect(number).toContain('— → 01811-000005');
+    const approved = render(
+      entry({
+        action: 'PAYMENT_CLAIM_APPROVE',
+        entity: 'platform_payment_claim',
+        details: { amountPaisa: 50_000, claimedPaisa: 50_000, trxId: 'ABCD123456' },
+      }),
+    );
+    expect(approved).toContain('platform.action_PAYMENT_CLAIM_APPROVE');
+    expect(approved).toContain('৳500 · ABCD123456');
+    const rejected = render(
+      entry({
+        action: 'PAYMENT_CLAIM_REJECT',
+        entity: 'platform_payment_claim',
+        details: { amountPaisa: 50_000, trxId: 'ABCD123456', reason: 'No such payment' },
+      }),
+    );
+    expect(rejected).toContain('platform.action_PAYMENT_CLAIM_REJECT');
+    expect(rejected).toContain('platform.auditReason');
+    const lifted = render(
+      entry({
+        actor: 'SYSTEM',
+        adminName: null,
+        ip: null,
+        action: 'INSTITUTE_EXIT_CANCELLED',
+        entity: 'tenant_exit',
+        details: { cause: 'INVOICE_PAID', reason: 'The first invoice was paid.' },
+      }),
+    );
+    expect(lifted).toContain('platform.cause_INVOICE_PAID');
+    expect(lifted).toContain('platform.action_INSTITUTE_EXIT_CANCELLED');
+    const held = render(
+      entry({
+        actor: 'SYSTEM',
+        adminName: null,
+        ip: null,
+        action: 'INSTITUTE_EXIT_DELETE_HELD',
+        entity: 'tenant_exit',
+        details: { cause: 'FIRST_INVOICE', from: '2027-02-20', to: '2027-03-12' },
+      }),
+    );
+    expect(held).toContain('platform.action_INSTITUTE_EXIT_DELETE_HELD');
+    expect(held).toContain('platform.auditDeleteHeld');
+  });
+
   it('an admin’s and the CLI’s entries are as before, with no cause label', () => {
     const admin = render(entry({}));
     expect(actorOf(admin)).toContain('Rahim Uddin');

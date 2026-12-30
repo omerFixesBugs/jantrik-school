@@ -23,6 +23,8 @@ export const ROUTE_MESSAGES = {
     'notAvailable',
     'platform',
     'platformBilling',
+    // Self-serve step 5b: "Payments to check", the owners' bKash claims.
+    'platformClaims',
     'platformInstitutes',
     // Self-serve step 2c: the packages page, the plan form's package, invoice lines and audit.
     'platformPackages',

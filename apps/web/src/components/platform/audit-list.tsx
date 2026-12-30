@@ -64,6 +64,12 @@ const KNOWN_ACTIONS = new Set([
   'SETTINGS_TRIAL',
   // Self-serve 5a-2: the daily sample of the day's student counts (SYSTEM).
   'STUDENT_DAYS_RECORD',
+  // Self-serve 5b: Jantrik's bKash number, the owners' claims decided, and a lapsed trial's
+  // deletion held while its first invoice is due (SYSTEM).
+  'SETTINGS_BKASH_NUMBER',
+  'PAYMENT_CLAIM_APPROVE',
+  'PAYMENT_CLAIM_REJECT',
+  'INSTITUTE_EXIT_DELETE_HELD',
 ]);
 const MODULES = new Set<string>(PLATFORM_MODULES);
 const BILLING_MODELS = new Set<string>(BILLING_MODELS_VALUES);
@@ -103,6 +109,28 @@ export function AuditList({ entries }: { entries: PlatformAuditEntry[] }) {
       return KNOWN_REASONS.has(reason) ? t(`reason_${reason}`) : t('auditReason', { reason }); // free text, e.g. from the CLI
     }
     if (typeof d['method'] === 'string') return t(`method_${d['method']}`);
+    if (e.action === 'SETTINGS_BKASH_NUMBER') {
+      // {from, to}: "— → 01811-000005" (null: not set).
+      const phone = (v: unknown) => (typeof v === 'string' ? formatBdPhone(v) : '—');
+      return `${phone(d['from'])} → ${phone(d['to'])}`;
+    }
+    if (
+      e.action === 'PAYMENT_CLAIM_APPROVE' &&
+      typeof d['amountPaisa'] === 'number' &&
+      typeof d['trxId'] === 'string'
+    ) {
+      return `${formatTaka(d['amountPaisa'], locale)} · ${d['trxId']}`;
+    }
+    if (
+      e.action === 'INSTITUTE_EXIT_DELETE_HELD' &&
+      typeof d['from'] === 'string' &&
+      typeof d['to'] === 'string'
+    ) {
+      return t('auditDeleteHeld', {
+        from: formatDate(d['from'], locale, 'medium'),
+        to: formatDate(d['to'], locale, 'medium'),
+      });
+    }
     if (e.action === 'SETTINGS_MODULE_PRICES' && isPrices(d['to'])) {
       // {from: {CORE: 0}, to: {CORE: 1200}}: "Core ৳0 → ৳12".
       const from = isPrices(d['from']) ? d['from'] : {};
