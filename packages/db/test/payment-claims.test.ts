@@ -1034,7 +1034,6 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
   // before #218; one with a letter or digit joined to it (`ABC12345677`) is another reference.
   it('a stored bKash reference holds a TrxID it carries as a whole word, for the form and the approval', async () => {
     const made = await school();
-    const older = await school();
     const t = await school();
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
@@ -1043,17 +1042,17 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       const madeInvoice = await invoiceIn(tx, made.id);
       await payIn(tx, madeInvoice, 100, { reference: `TrxID: ${x}` });
       await payIn(tx, madeInvoice, 100, { reference: `${z}7` });
-      // On a self-serve institute, as a payment recorded before #218 stored it.
-      await selfServeIn(tx, older.id);
-      const olderInvoice = await invoiceIn(tx, older.id);
-      await asOwnerRole(tx, older.id);
+      const first = await openInvoiceIn(tx, t);
+      const second = await invoiceIn(tx, t.id, { start: monthAgo(today, 1) });
+      // On the institute's own first invoice, as a payment recorded before #218 stored it. The
+      // form lets another invoice of the institute hold it, so on the second invoice only the
+      // approval's own check refuses it.
+      await asOwnerRole(tx, t.id);
       await tx.$executeRaw`INSERT INTO platform_payments (id, tenant_id, invoice_id, amount_paisa,
                                                           method, reference, paid_on,
                                                           recorded_by_id)
-        VALUES (gen_random_uuid(), ${older.id}::uuid, ${olderInvoice}::uuid, 100, 'BKASH',
+        VALUES (gen_random_uuid(), ${t.id}::uuid, ${first}::uuid, 100, 'BKASH',
                 ${`Trx ${y.toLowerCase()}`}, ${today}::date, ${session.adminId}::uuid)`;
-      const first = await openInvoiceIn(tx, t);
-      const second = await invoiceIn(tx, t.id, { start: monthAgo(today, 1) });
       const out: Record<string, unknown> = {
         formX: await attempt(tx, () => payIn(tx, first, 100, { reference: x })),
         formY: await attempt(tx, () => payIn(tx, first, 100, { reference: y })),
@@ -1062,17 +1061,17 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       const claimY = await claimIn(tx, t, { invoiceId: second, trxId: y, amount: 100 });
       out['approveX'] = await attempt(tx, () => approveIn(tx, claimX, 100));
       out['approveY'] = await attempt(tx, () => approveIn(tx, claimY, 100));
-      out['payments'] = [
-        ...(await paymentsOf(tx, t.id, first)),
-        ...(await paymentsOf(tx, t.id, second)),
-      ];
+      out['first'] = (await paymentsOf(tx, t.id, first)).map((p) => p.reference);
+      out['second'] = await paymentsOf(tx, t.id, second);
       out['formZ'] = await attempt(tx, () => payIn(tx, second, 100, { reference: z }));
+      out['y'] = y;
       return out;
     });
     for (const name of ['formX', 'formY', 'approveX', 'approveY']) {
       expect(seen[name], name).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
     }
-    expect(seen['payments']).toEqual([]);
+    expect(seen['first']).toEqual([`Trx ${(seen['y'] as string).toLowerCase()}`]);
+    expect(seen['second']).toEqual([]);
     expect(seen['formZ']).toBeNull();
   });
 
