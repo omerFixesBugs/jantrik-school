@@ -148,12 +148,17 @@ transaction sets `app.platform_session` (the session token's hash);
   `platform_invoice_lines_module`, step 2b). `jantrik_app` may only SELECT its own rows (the owner's overdue notice);
   `jantrik_platform` inserts, and updates invoices only (status, paid amount, void). No DELETE for
   anyone: billing is history. One live invoice per institute and period is a partial unique index
-  (`WHERE status <> 'VOID'`), so a voided month can be invoiced again.
+  (`WHERE status <> 'VOID'`), so a voided month can be invoiced again. The owners' bKash claims
+  (`platform_payment_claims`, self-serve step 5b) are a tenant table too: the app inserts its
+  owner's claim, the platform decides it (→ "Paying by bKash, checked by hand").
 - **`platform_settings`** (part 4): one global row (`CHECK (id = 1)`), Jantrik's SMS rate and,
   since step 2b, the monthly minimum of the list (`monthly_minimum_paisa`, which `jantrik_app`
   cannot read). `jantrik_app` may SELECT only `sms_cost_per_segment_paisa` (it copies the rate onto each SMS when
   sent: `sms_logs.cost_paisa`, `platform_sms_logs.cost_paisa`); only `platform_set_sms_cost`
-  changes it. Read it without a `WHERE id = 1`: the app has no right to the `id` column.
+  changes it. Read it without a `WHERE id = 1`: the app has no right to the `id` column. Since
+  self-serve step 5b the app also reads `bkash_number`, Jantrik's bKash number (a mobile number,
+  CHECK `platform_settings_bkash_number`; NULL until set; only `platform_set_bkash_number` changes
+  it, audited `SETTINGS_BKASH_NUMBER`).
 - **`platform_module_prices`** (step 2b): the list price of every module, one row per
   `module_key` (a platform table: no `tenant_id`, no RLS). Only `jantrik_platform` has rights
   (SELECT, INSERT, UPDATE); `PUBLIC` none. Read only by `platform_get_settings` and written only
@@ -3514,6 +3519,85 @@ INSERT`, `REFERENCING NEW TABLE`), `students_student_days_update` (`AFTER UPDATE
   and the column grant, the restrictive policy, the indexes and CHECKs, `TRIGGER_DEFINERS`, the
   three triggers enabled), `platform-institutes.test.ts`,
   `exit-classification.test.ts`.
+
+### Paying by bKash, checked by hand (self-serve step 5b)
+
+Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built:
+paying by bKash, checked by hand (5b)" (SS-5b.1 to SS-5b.15; the owner's decisions of 29 Dec
+2026, the rest defaults for the owner to confirm). One migration,
+**`20261231120000_billing_bkash_claims`** (its header gives the `diff` command that shows what
+changed in `generate_invoices`). No new role, no queue, no network call: there is no bKash API in
+this step. Every rule is for self-serve institutes only (`tenants.origin = SELF_SERVE`).
+
+- **`platform_settings.bkash_number`**: Jantrik's bKash number (`^\+8801[3-9][0-9]{8}$`, CHECK
+  `platform_settings_bkash_number`), NULL until a platform admin sets it. The app login may read
+  this column (the owner's page; the claim's trigger). `platform_set_bkash_number(number, ip)`, a
+  session definer, sets it (trimmed) or clears it (NULL or blank), audited `SETTINGS_BKASH_NUMBER`
+  with `from` and `to`, only on a change. `platform_get_settings` (made again by its owner) adds
+  `bkashNumber`.
+- **`platform_payment_claims`** (tenant table): an owner's claim of a bKash payment. Columns: the
+  institute, the invoice (composite foreign key `(tenant_id, invoice_id)` → `platform_invoices`),
+  `trx_id`, `sender_number`, `amount_paisa`, `status` (enum `payment_claim_status`: `PENDING`,
+  `APPROVED`, `REJECTED`), `reject_reason`, `created_by` (a person), `created_at`, `decided_by` (a
+  platform admin), `decided_at`, `payment_id` (composite foreign key `(tenant_id, payment_id)` →
+  `platform_payments`, which gains the unique `(tenant_id, id)` for it). Every key `ON DELETE
+RESTRICT`. CHECKs: `platform_payment_claims_trx_id` (`^[A-Z0-9]{8,12}$`), `_sender_number` (the
+  mobile form), `_amount` (> 0), `_decision` (`PENDING` has no decision; `APPROVED` its admin,
+  time and payment, no reason; `REJECTED` its admin, time and a reason of 3 to 500 characters, no
+  payment). Partial uniques: `platform_payment_claims_trx_once` (`trx_id` over waiting and
+  approved claims, across institutes: a rejected claim frees its TrxID) and
+  `platform_payment_claims_one_waiting` (`(tenant_id, invoice_id)` over `PENDING`). Indexes
+  `(tenant_id, invoice_id, created_at)` and `(status, created_at)`.
+  - **Rights:** forced RLS with the wrapped `tenant_isolation`. `jantrik_app` SELECTs its own rows
+    and INSERTs only `(id, tenant_id, invoice_id, trx_id, sender_number, amount_paisa,
+created_by)`; the restrictive policy `app_claim_insert` (FOR INSERT TO `jantrik_app`) requires
+    `status = 'PENDING'` and `created_by` the person in the signed context. `jantrik_platform`
+    reads every row (`platform_read`) and UPDATEs only the decision's columns (`status`,
+    `reject_reason`, `decided_by`, `decided_at`, `payment_id`; `platform_update`), inside its
+    definers. No DELETE for anyone.
+  - **`payment_claim_guard()`** (invoker, search_path pinned, EXECUTE for no one), trigger
+    `platform_payment_claims_guard` BEFORE INSERT: trims and upper-cases the TrxID, trims the
+    number, then refuses, in order: `CLAIM_NOT_OWNER` (not the context's person, or not an ACTIVE
+    OWNER), `CLAIM_NOT_OPEN` (no bKash number), `CLAIM_CLOSED` (not self-serve), `CLAIM_NOT_FOUND`,
+    `CLAIM_INVOICE_CLOSED` (not `ISSUED`), `CLAIM_BAD_AMOUNT` (above what is due now). It reads
+    under the caller's RLS, so another institute's invoice is never found.
+  - Exit class `JANTRIK_ACCOUNTS` (as `platform_payments`); its audit entity
+    `platform_payment_claim` is kept 7 years (`MONEY_MARKS`).
+- **`billing_record_payment(invoice, amount, method, reference, paid_on, ip, admin)`**: the
+  payment form's SQL, now shared with the approval (invoker, pinned, EXECUTE for
+  `jantrik_platform`; callers pinned in `schema-safety.test.ts`). Lock, then read: the institute
+  FOR NO KEY UPDATE, then the invoice FOR UPDATE. A bKash reference is stored trimmed and
+  upper-cased and refused (`PLATFORM_BKASH_REFERENCE_USED`) when any bKash payment already holds
+  it, checked under a transaction advisory lock on the reference (not a unique index: payments
+  before this step may share one). When the invoice becomes `PAID` it runs `billing_lift`.
+  `platform_record_payment` (made again by its owner, same signature) calls it with the session's
+  admin.
+- **The platform's definers** (session definers of `jantrik_platform`, audited both sides):
+  `platform_list_payment_claims(status, offset, limit)` (waiting first, oldest first; then the
+  decided, newest decision first; with the invoice, the claimant's staff profile and the deciding
+  admin), `platform_approve_payment_claim(claim, amount, ip)` (locks the institute, the invoice
+  and the claim in that order, then reads; `PLATFORM_CLAIM_DECIDED` once decided; the payment by
+  `billing_record_payment`: bKash, the TrxID as reference, paid on the claim's day in the
+  institute's time zone; `PAYMENT_CLAIM_APPROVE`) and `platform_reject_payment_claim(claim,
+reason, ip)` (a reason of 3 to 500 characters, else `PLATFORM_REASON_REQUIRED`;
+  `PAYMENT_CLAIM_REJECT`). READ COMMITTED only.
+- **The lift**, `billing_lift(institute)` (invoker, pinned, EXECUTE for `jantrik_platform`): a
+  self-serve institute with an open `TRIAL_LAPSED` exit (not purged), whose owner chose after the
+  lapse and with a `PAID` invoice issued since: the exit cancelled by the system (no admin, reason
+  "The first invoice was paid."), the institute ACTIVE (from read-only, its previous status, a
+  TRIAL becoming ACTIVE), and the billing start moved to the lift's day when that falls in a later
+  month than the paid invoice's period (SS-5b.12); audited `INSTITUTE_EXIT_CANCELLED` with the
+  cause `INVOICE_PAID` on both sides. Idempotent. **`platform_system_lift()`** (a system definer,
+  `SYSTEM_PLATFORM`; no session) runs it for every institute it fits, for the daily trial job.
+- **`tenant_exits`**: the CHECK `tenant_exits_cancelled` lets a system exit (not `ADMIN`) be
+  cancelled with no admin; `jantrik_platform` may UPDATE `delete_after`, which
+  **`generate_invoices`** (made again, same signature) moves to the first invoice's due date + 30
+  days at least when it issues a lapsed trial's first invoice (`INSTITUTE_EXIT_DELETE_HELD`, both
+  sides; a void does not move it back; SS-5b.13).
+- Tests: `payment-claims.test.ts`, `schema-safety.test.ts` (privileges, column grants, policies,
+  indexes, constraint names, the trigger, writers, callers, helper and definer owners,
+  `platform_system_lift` in `SYSTEM_PLATFORM`), `exits.test.ts`, `platform-billing.test.ts`,
+  `log-retention.test.ts`.
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 

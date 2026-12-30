@@ -137,7 +137,7 @@ three:
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | -------------------------------------------- |
 | `INSTITUTE`        | the institute's own data (setup, people, attendance, devices, exams, fees, payments, admission, promotion, notices, documents and the issued register, files, Hifz, donations, boarding, SMS log, audit log) | yes                                                                               | yes                                          |
 | `WORKING`          | counters, the onboarding row, student imports, the file total, `institute_exports` (without `key_id`)                                                                                                        | yes, as context                                                                   | yes                                          |
-| `JANTRIK_ACCOUNTS` | `tenant_subscriptions`, `tenant_billing_settings`, `tenant_billing_periods`, `tenant_student_days`, `platform_invoices`, `platform_invoice_lines`, `platform_payments`                                       | yes (the institute's invoices)                                                    | kept for the legal period (X-H)              |
+| `JANTRIK_ACCOUNTS` | `tenant_subscriptions`, `tenant_billing_settings`, `tenant_billing_periods`, `tenant_student_days`, `platform_invoices`, `platform_invoice_lines`, `platform_payments`, `platform_payment_claims`            | yes (the institute's invoices)                                                    | kept for the legal period (X-H)              |
 | `PERSON`           | `users`, `sessions`, `refresh_tokens` (global; a person may belong to other institutes)                                                                                                                      | no: the institute's view of them is its memberships, staff profiles and guardians | only when nothing links them elsewhere (X-G) |
 | `JANTRIK`          | `tenants` (the row), `exit_document_codes`, templates, `platform_*` admin tables, `platform_settings`, `app_context_key`, `_prisma_migrations`                                                               | no                                                                                | kept (`tenants` becomes a tombstone)         |
 
@@ -416,7 +416,11 @@ before its waiting period ends either.
   - `access_ends_on`: today or later. From that day the institute is read-only (below).
   - `export_until`: at least 30 days after access ends (30 when not given).
   - `delete_after`: on or after `export_until` (its day when not given). The purge (X2b) may run
-    only after it, and never by itself (X-F).
+    only after it, and never by itself (X-F). A lapsed trial whose owner chose a plan keeps its
+    data while that first invoice is due: issuing it moves `delete_after` to at least the
+    invoice's due date + 30 days (self-serve step 5b, SS-5b.13; `INSTITUTE_EXIT_DELETE_HELD` in
+    the platform's log, a `tenant_exit` UPDATE in the institute's; a void of the invoice does not
+    move it back). The purge is not built yet (X2b).
   - Each at most a year after the one before (typing mistakes).
 - **Recording** (Platform → the institute → Leaving Jantrik; `POST /platform/institutes/:id/exits
 {confirmSlug, reason, accessEndsOn, exportUntil?, deleteAfter?}`, `platform_record_exit`): the
@@ -431,7 +435,10 @@ before its waiting period ends either.
   suspension to its `suspended_from` and time); one not read-only yet keeps its status. Staff sign
   in again; devices and online payments stay off until the institute switches them on (an
   ordinary admin action). Audited in both logs (`INSTITUTE_EXIT_CANCELLED`). 409 `NO_OPEN_EXIT`
-  without one, `EXIT_PURGED` after the purge.
+  without one, `EXIT_PURGED` after the purge. A `TRIAL_LAPSED` exit is also cancelled by the
+  system when its first invoice is paid (the lift, self-serve step 5b): no `cancelled_by` (the
+  CHECK `tenant_exits_cancelled` allows that for a system exit only), the reason "The first
+  invoice was paid.", and the institute ACTIVE (never TRIAL, which would lapse again).
 - **The platform's view** (`GET /platform/institutes/:id/exits`, `platform_institute_exits`): the
   last 10 exits with their kind, dates, state, who and why (`requestedBy` null: the system).
 - **Kinds** (`tenant_exits.kind`, self-serve step 4a, SS-4a.3): `ADMIN`, an admin's exit as
@@ -502,9 +509,13 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   `POST /support/tickets/:id/messages`, phase 2 item 7b, P2-7b.7; closing one is refused). And
   one more, only while the open exit is `TRIAL_LAPSED` (`@AllowedWhenTrialLapsed()`, self-serve
   step 5a, SS-5a.11; the check reads the kind through `auth_my_institute_exit()`, only then):
-  choosing the plan, `PUT /billing/subscription`. Read-only stays until that plan's first invoice
-  is paid (step 5b lifts it); under any other exit (an admin's, `UNPAID`) the route is refused as
-  every other write. Reading
+  choosing the plan, `PUT /billing/subscription`, and claiming the bKash payment of its first
+  invoice, `POST /billing/claims` (self-serve step 5b, SS-5b.3). Read-only stays until that
+  first invoice is paid: the payment (a platform admin's approval of the claim, or the payment
+  form) lifts it in its own transaction (`billing_lift`: the exit cancelled by the system, cause
+  `INVOICE_PAID`; the institute ACTIVE; [platform.md](platform.md) → "Paying by bKash"), and the
+  daily trial job's `platform_system_lift()` catches any lift the payment's own missed. Under
+  any other exit (an admin's, `UNPAID`) these routes are refused as every other write. Reading
   a ticket still marks Jantrik's replies seen (one column of the institute's own ticket). The download
   link accepts an `ARCHIVED` institute. GETs that tidy up as they read (a lost export failed as
   STALE, an import's expired raw rows cleared) still do.

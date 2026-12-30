@@ -1973,8 +1973,8 @@ this step's.)
   TrxID has already been claimed"); a rejected claim frees its TrxID, so its owner may claim again
   with it. **One waiting claim per invoice:** a partial unique index on (institute, invoice) over
   `PENDING` (409 `CLAIM_WAITING`).
-- **SS-5b.5 A daily limit.** At most 10 claims per institute in 24 hours (a rolling window in
-  Redis, the existing limiter: every claim that passes the API's checks counts, refused by the
+- **SS-5b.5 A daily limit.** At most 10 claims per institute in 24 hours (a fixed window of
+  24 hours in Redis, the existing limiter: every claim that passes the API's checks counts, refused by the
   database or not, so the limit also slows guessing whether a TrxID is taken); the 11th is 429
   with `Retry-After` (default, owner to confirm).
 - **SS-5b.6 Who writes a claim.** `jantrik_app` reads its own institute's claims and inserts them
