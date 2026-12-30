@@ -958,11 +958,26 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
   // (the page reads itself again, lapsed, and offers the choice), and nothing is saved; the
   // owner's next choice counts and issues the first invoice. A choice made after the lapse, in a
   // transaction of its own, works (as "a lapsed trial (read-only or not moved yet)" above, the exit
-  // written in the choice's own transaction). Committed on two connections, behind the billing lock
-  // for the whole window: the institute is committed self-serve with its trial ended only for that
-  // window (the lapse must find it), then left platform-made, its exit cancelled. The list's prices
-  // are set inside the choices' own transactions, never committed, as everywhere in this file.
-  it('a choice whose transaction began before the 09:00 trial lapse committed is refused (BILLING_CHANGED) and saves nothing; the owner’s next choice counts and issues the first invoice (SS-5c.6; the owner, 31 Dec 2026)', async () => {
+  // written in the choice's own transaction), and so does one begun while the lapse's transaction
+  // was open, which waits on the institute's lock (the other order: the review of #220, round 3).
+  // Committed on two connections, behind the billing lock for the whole window: the institute is
+  // committed self-serve with its trial ended only for that window (the lapse must find it), then
+  // left platform-made, its exit cancelled. The list's prices are set inside the choices' own
+  // transactions, never committed, as everywhere in this file.
+  const lapseWindow = async (
+    run: (w: {
+      t: School;
+      choiceDb: PrismaClient;
+      lapseDb: PrismaClient;
+      undone: <T>(db: PrismaClient, fn: (tx: TenantTx) => Promise<T>) => Promise<T>;
+      standingIn: (tx: TenantTx) => Promise<{
+        plan: string | null;
+        subscribedAt: Date | null;
+        exits: { kind: string; createdAt: Date }[];
+        invoices: Awaited<ReturnType<typeof invoicesIn>>;
+      }>;
+    }) => Promise<void>,
+  ) => {
     const t = await school({ students: 1 });
     const choiceDb = ownerClient();
     const lapseDb = ownerClient();
@@ -1011,6 +1026,45 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
         const tx = raw as unknown as TenantTx;
         await selfServeIn(tx, t.id, plus(await todayOf(tx), -1));
       });
+      await run({ t, choiceDb, lapseDb, undone, standingIn });
+    } finally {
+      try {
+        // Inert again for every other file: its exit cancelled, platform-made (no plan was ever
+        // committed, nor an invoice).
+        await owner.$transaction(async (raw) => {
+          const tx = raw as unknown as TenantTx;
+          await asPlatform(tx);
+          await attempt(
+            tx,
+            () => tx.$executeRaw`SELECT platform_cancel_exit(${t.id}::uuid,
+              'Cleaned up by the test.', '127.0.0.1')`,
+          );
+          await asOwnerRole(tx, t.id);
+          await tx.$executeRaw`UPDATE tenants SET origin = 'PLATFORM' WHERE id = ${t.id}::uuid`;
+        });
+      } finally {
+        release();
+        await gate;
+        await Promise.all([choiceDb.$disconnect(), lapseDb.$disconnect()]);
+      }
+    }
+  };
+  /** The 09:00 trial lapse on `db`, as the system; `hold` runs before it commits. */
+  const lapseOn = (db: PrismaClient, hold: () => Promise<void> = async () => {}) =>
+    db.$transaction(
+      async (raw) => {
+        const tx = raw as unknown as TenantTx;
+        await asSystem(tx);
+        const [row] = await tx.$queryRaw<{ v: { lapsed: { tenantId: string }[] } }[]>`
+          SELECT platform_system_lapse() AS v`;
+        await hold();
+        return row!.v;
+      },
+      { timeout: 60_000 },
+    );
+
+  it('a choice whose transaction began before the 09:00 trial lapse committed is refused (BILLING_CHANGED) and saves nothing; the owner’s next choice counts and issues the first invoice (SS-5c.6; the owner, 31 Dec 2026)', async () => {
+    await lapseWindow(async ({ t, choiceDb, lapseDb, undone, standingIn }) => {
       let began!: () => void;
       const beginning = new Promise<void>((r) => (began = r));
       let lapsed!: () => void;
@@ -1032,16 +1086,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       // Milliseconds apart, so the lapse's created_at (stored to the millisecond) is the later.
       await new Promise((r) => setTimeout(r, 20));
       // B: the 09:00 trial lapse, committed while A waits.
-      const lapse = await lapseDb.$transaction(
-        async (raw) => {
-          const tx = raw as unknown as TenantTx;
-          await asSystem(tx);
-          const [row] = await tx.$queryRaw<{ v: { lapsed: { tenantId: string }[] } }[]>`
-            SELECT platform_system_lapse() AS v`;
-          return row!.v;
-        },
-        { timeout: 60_000 },
-      );
+      const lapse = await lapseOn(lapseDb);
       lapsed();
       const a = await choice;
       const committed = await undone(owner, standingIn);
@@ -1068,27 +1113,65 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
         [again.today, 'ISSUED'],
       ]);
       expect(again.after.exits.map((e) => e.kind)).toEqual(['TRIAL_LAPSED']);
-    } finally {
-      try {
-        // Inert again for every other file: its exit cancelled, platform-made (no plan was ever
-        // committed, nor an invoice).
-        await owner.$transaction(async (raw) => {
-          const tx = raw as unknown as TenantTx;
-          await asPlatform(tx);
-          await attempt(
-            tx,
-            () => tx.$executeRaw`SELECT platform_cancel_exit(${t.id}::uuid,
-              'Cleaned up by the test.', '127.0.0.1')`,
-          );
-          await asOwnerRole(tx, t.id);
-          await tx.$executeRaw`UPDATE tenants SET origin = 'PLATFORM' WHERE id = ${t.id}::uuid`;
+    });
+  }, 300_000);
+
+  it('a choice begun while the 09:00 trial lapse’s transaction is open waits on the institute’s lock, is not refused, and counts: its subscribed_at after the exit, the first invoice issued (SS-5c.6, the other order)', async () => {
+    await lapseWindow(async ({ t, choiceDb, lapseDb, undone, standingIn }) => {
+      let lapseHolding!: () => void;
+      const holdingLapse = new Promise<void>((r) => (lapseHolding = r));
+      let calling!: () => void;
+      const called = new Promise<void>((r) => (calling = r));
+      let committedAt = 0;
+      // B: the 09:00 trial lapse, begun first; it holds the institute's lock until A has called
+      // its choice, and a while after.
+      const lapse = lapseOn(lapseDb, async () => {
+        lapseHolding();
+        await called;
+        await new Promise((r) => setTimeout(r, 1500));
+      }).then((v) => {
+        committedAt = Date.now();
+        return v;
+      });
+      await holdingLapse;
+      await new Promise((r) => setTimeout(r, 20));
+      // A: the owner's choice, begun while the lapse is open (now() is its start, after the
+      // exit's created_at); it reads the page before the lapse commits, then waits on the lock.
+      const choice = undone(choiceDb, async (tx) => {
+        const [row] = await tx.$queryRaw<{ now: Date }[]>`SELECT now() AS now`;
+        await listIn(tx, { prices: { CORE: 2000 } });
+        const version = await versionIn(tx, t.id);
+        const offerVersion = (await offerIn(tx)).version;
+        const calledAt = Date.now();
+        calling();
+        let result: { firstInvoiceIssued: boolean } | undefined;
+        const refused = await attempt(tx, async () => {
+          result = await subscribeIn(tx, t, { modules: [], version, offerVersion });
         });
-      } finally {
-        release();
-        await gate;
-        await Promise.all([choiceDb.$disconnect(), lapseDb.$disconnect()]);
-      }
-    }
+        const returnedAt = Date.now();
+        return {
+          began: row!.now,
+          calledAt,
+          returnedAt,
+          refused,
+          result,
+          after: await standingIn(tx),
+        };
+      });
+      const v = await lapse;
+      const a = await choice;
+      expect(v.lapsed.map((l) => l.tenantId)).toContain(t.id);
+      // It called before the lapse committed and went on only after: it waited on the lock.
+      expect(a.calledAt).toBeLessThan(committedAt);
+      expect(a.returnedAt).toBeGreaterThanOrEqual(committedAt);
+      expect(a.refused).toBeNull();
+      expect(a.after.exits.map((e) => e.kind)).toEqual(['TRIAL_LAPSED']);
+      const exitAt = a.after.exits[0]!.createdAt.getTime();
+      expect(a.began.getTime()).toBeGreaterThan(exitAt);
+      expect(a.after.subscribedAt!.getTime()).toBeGreaterThanOrEqual(exitAt);
+      expect(a.result?.firstInvoiceIssued).toBe(true);
+      expect(a.after.invoices.map((i) => i.status)).toEqual(['ISSUED']);
+    });
   }, 300_000);
 
   it('an ACTIVE subscriber’s change keeps its own prices and billing start; FLAT or YEARLY is refused', async () => {

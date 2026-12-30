@@ -460,9 +460,10 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
   };
   /**
    * An exit of the past, as it stands once over: read-only from `from` (its access_ends_on),
-   * recorded the day before, cancelled at 10:00 on `liftedOn` (the lift, or an admin's cancel by
-   * hand). Its dates are set by hand: the database's clock cannot be moved, a cancel always
-   * carries the present time and an access date is never in the past.
+   * recorded the day before, cancelled at `liftedAt` (10:00 by default, Asia/Dhaka) on `liftedOn`
+   * (the lift, or an admin's cancel by hand). Its dates are set by hand: the database's clock
+   * cannot be moved, a cancel always carries the present time and an access date is never in the
+   * past.
    */
   const pastExitIn = async (
     tx: TenantTx,
@@ -470,6 +471,7 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
     kind: 'UNPAID' | 'ADMIN',
     from: string,
     liftedOn: string,
+    liftedAt = '10:00',
   ) => {
     await asOwnerRole(tx, tenantId);
     const admin = kind === 'ADMIN' ? session.adminId : null;
@@ -480,8 +482,8 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       VALUES (gen_random_uuid(), ${tenantId}::uuid, ${at(plus(from, -1))}::timestamptz,
               ${admin}::uuid, ${kind}::exit_kind, 'Closed by the test.', ${from}::date,
               ${plus(from, 60)}::date, ${plus(from, 60)}::date,
-              ${at(liftedOn, '10:00')}::timestamptz, ${admin}::uuid, 'Lifted by the test.',
-              ${at(plus(from, -1))}::timestamptz, ${at(liftedOn, '10:00')}::timestamptz)`;
+              ${at(liftedOn, liftedAt)}::timestamptz, ${admin}::uuid, 'Lifted by the test.',
+              ${at(plus(from, -1))}::timestamptz, ${at(liftedOn, liftedAt)}::timestamptz)`;
   };
   /** Moves an invoice's issue and due dates, as if written on that issue day (the run issues it today). */
   const datedIn = async (
@@ -1490,17 +1492,21 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
   // that day and that was not cancelled, or cancelled on a later day; the lift's own day is the
   // owner's again. Day by day, so two exits back to back count. Such a month is still checked once
   // (decided, with no line), so no later invoice tops it up; one partly read-only is topped up as
-  // before. Each institute's year is from three months back, billed at 10, with 15 students a day
-  // in its three ended months: a month topped up is 13,500 − 9,000 at the yearly rate less 10%.
-  it('a yearly month spent wholly read-only gets no top-up, under an UNPAID exit, an ADMIN exit or two back to back, and no later invoice adds it; lifted on its last day, or read-only from its 2nd, it is topped up (the owner, 31 Dec 2026)', async () => {
-    const [whole, lastDay, fromSecond, admin, backToBack] = await Promise.all([
+  // before. The lift's day is the institute's (Asia/Dhaka), not UTC's: lifted at 00:30 on the 1st
+  // of the next month, still the month's last day in UTC, the month was wholly read-only (the
+  // review of #220, round 3, S1). Each institute's year is from three months back, billed at 10,
+  // with 15 students a day in its three ended months: a month topped up is 13,500 − 9,000 at the
+  // yearly rate less 10%.
+  it('a yearly month spent wholly read-only gets no top-up, under an UNPAID exit, an ADMIN exit or two back to back, lifted at 00:30 on the next 1st too, and no later invoice adds it; lifted on its last day, or read-only from its 2nd, it is topped up (the owner, 31 Dec 2026)', async () => {
+    const [whole, lastDay, fromSecond, admin, backToBack, earlyNext] = await Promise.all([
+      school(),
       school(),
       school(),
       school(),
       school(),
       school(),
     ]);
-    const all = { whole, lastDay, fromSecond, admin, backToBack };
+    const all = { whole, lastDay, fromSecond, admin, backToBack, earlyNext };
     type Name = keyof typeof all;
     const seen = await rolledBack(async (tx) => {
       const thisMonth = monthStart(await todayOf(tx));
@@ -1524,6 +1530,8 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       // An UNPAID exit lifted on b's 10th, and an admin's exit read-only from that same day.
       await pastExitIn(tx, backToBack.id, 'UNPAID', plus(a, 19), plus(b, 9));
       await pastExitIn(tx, backToBack.id, 'ADMIN', plus(b, 9), c);
+      // Lifted at 00:30 on c's 1st, the institute's day: b's last day in UTC (18:30).
+      await pastExitIn(tx, earlyNext.id, 'UNPAID', b, c, '00:30');
       const linesOf = async () => {
         const out = {} as Record<Name, (readonly [string, number])[]>;
         for (const [name, t] of Object.entries(all)) {
@@ -1551,6 +1559,7 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       fromSecond: topped(a, b, c),
       admin: topped(a, c),
       backToBack: topped(a, c),
+      earlyNext: topped(a, c),
     });
     expect(seen.again).toEqual(seen.first);
     for (const [name, months] of Object.entries(seen.months)) {
