@@ -116,6 +116,7 @@ export function usePlatformError() {
         INVOICE_CLOSED: tBilling('errorClosed'),
         // Self-serve step 5b (SS-5b.9): a bKash TrxID already on a payment, by either path.
         BKASH_REFERENCE_USED: tBilling('errorReferenceUsed'),
+        BKASH_REFERENCE_SHAPE: tBilling('errorReferenceShape'),
         HAS_PAYMENTS: tBilling('errorHasPayments'),
         BAD_MONTH: tBilling('errorMonth'),
         BAD_RATE: tBilling('errorRate'),
