@@ -420,7 +420,9 @@ before its waiting period ends either.
     data while that first invoice is due: issuing it moves `delete_after` to at least the
     invoice's due date + 30 days (self-serve step 5b, SS-5b.13; `INSTITUTE_EXIT_DELETE_HELD` in
     the platform's log, a `tenant_exit` UPDATE in the institute's; a void of the invoice does not
-    move it back). The purge is not built yet (X2b).
+    move it back). The owner, 30 Dec 2026: "a trial's data is not deleted while its first invoice
+    is open". The purge is not built yet (X2b); it must also skip an institute whose first invoice
+    is still open (`ISSUED`), whatever `delete_after` says (below, "Not built here").
   - Each at most a year after the one before (typing mistakes).
 - **Recording** (Platform → the institute → Leaving Jantrik; `POST /platform/institutes/:id/exits
 {confirmSlug, reason, accessEndsOn, exportUntil?, deleteAfter?}`, `platform_record_exit`): the
@@ -748,6 +750,10 @@ owner's rule: **nothing is removed before its period ends.**
 
 - X2b: the purge (`DELETED`, the tombstone), shared persons, Redis keys and export files, the
   certificate, the restore guard. The purge will delete by `EXIT_TABLES` class.
+  - **A lapsed trial's open first invoice** (self-serve step 5b, SS-5b.13): the purge must also
+    skip an institute whose first invoice is still open (`ISSUED`), whatever `delete_after` says,
+    since the owner's rule (30 Dec 2026) is "a trial's data is not deleted while its first invoice
+    is open": "while open", not "until due + 30". The hold of `delete_after` stays as built.
   - **The recycle bin** (phase 2 item 7a): `recycle_bin_items` is `INSTITUTE` and goes with the
     rest; its restrictive DELETE policy lets a `DELETED` institute's items go at once, before
     their 30 days. A held file (a question's picture) is an ordinary `stored_files` row of the

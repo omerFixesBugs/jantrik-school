@@ -1640,7 +1640,8 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     moved by any edit), and the institute's audit log is written by the application, not a
     billing record: hence the daily count of its own.
 - **Open for 5b** (the review of #215, round 1, SF3; not built in 5a; **both built in 5b:**
-  SS-5b.12 and SS-5b.13, "Part 4 as built: paying by bKash, checked by hand (5b)"):
+  SS-5b.12 and SS-5b.13, the owner's decisions of 30 Dec 2026, "Part 4 as built: paying by bKash,
+  checked by hand (5b)"):
   - **A lapsed trial that pays after the 1st: that month is never billed.** The monthly run skips
     it while it is ARCHIVED (`suspended`), the first-invoice sweep then finds its first invoice
     (`exists`), and later `old`. Example: it subscribes on 31 Jan (a one-day invoice) and is
@@ -2073,19 +2074,24 @@ this step's.)
   for every institute it fits, with no session, after the daily trial job's lapse: a safety net for
   a payment recorded while the previous release ran (the deploy). Step 5c extends `billing_lift`
   with the `UNPAID` exit.
-- **SS-5b.12 A lapse paid after the 1st** ("Open for 5b", SF3, first item; default, owner to
-  confirm). The lift moves `billing_starts_on` to its own day when that day falls in a later month
-  than the paid first invoice's period, so the daily sweep bills the rest of that month by days.
-  Subscribed 31 January, lifted 5 February: the sweep bills 5 to 28 February. Lifted in the same
-  month as the invoice: nothing moves (the 1st's run bills the next month). Lifted two months
-  later: the months between were read-only and are not billed; the lift's month is billed from
-  its day. The move writes no setting history (`billing_record_setting`): nothing priced changed,
-  and the month's "costs nothing extra" promise stays.
-- **SS-5b.13 The deletion held** ("Open for 5b", SF3, second item; default, owner to confirm).
-  Issuing a lapsed trial's first invoice moves its exit's `delete_after` to no earlier than the
-  invoice's due date + 30 days, as SYSTEM with the invoice's cause (`INSTITUTE_EXIT_DELETE_HELD`,
-  both sides). A void does not move it back. The lift cancels the exit anyway. The purge (X2b) is
-  not built yet: `delete_after` is the date from which a platform admin may delete by hand.
+- **SS-5b.12 A lapse paid after the 1st** ("Open for 5b", SF3, first item; owner, 30 Dec 2026: "a
+  trial paying after the 1st is billed by days from the day it unlocks"). The lift moves
+  `billing_starts_on` to its own day when that day falls in a later month than the paid first
+  invoice's period, so the daily sweep bills the rest of that month by days. Subscribed 31 January,
+  lifted 5 February: the sweep bills 5 to 28 February. Lifted in the same month as the invoice:
+  nothing moves (the 1st's run bills the next month). Lifted two months later: the months between
+  were read-only and are not billed; the lift's month is billed from its day. The move writes no
+  setting history (`billing_record_setting`): nothing priced changed, and the month's "costs nothing
+  extra" promise stays.
+- **SS-5b.13 The deletion held** ("Open for 5b", SF3, second item; owner, 30 Dec 2026: "a
+  trial's data is not deleted while its first invoice is open"). Issuing a lapsed trial's first
+  invoice moves its exit's `delete_after` to no earlier than the invoice's due date + 30 days, as
+  SYSTEM with the invoice's cause (`INSTITUTE_EXIT_DELETE_HELD`, both sides). A void does not move
+  it back. The lift cancels the exit anyway. The purge (X2b) is not built yet: `delete_after` is
+  the date from which a platform admin may delete by hand.
+  - **Open for the purge (X2b, not built):** the purge must also skip an institute whose first
+    invoice is still open (`ISSUED`), whatever `delete_after` says, since the owner's rule is
+    "while open", not "until due + 30". The hold above stays as built.
 - **SS-5b.14 A ৳0 choice does not lift** (default, owner to confirm). A lapsed trial whose choice
   comes to ৳0 gets no invoice (SS-5a.5), so nothing is paid and it stays read-only; its owner may
   choose again. So no choice opens an institute without a payment. **The admin's way out** (the
@@ -2228,7 +2234,8 @@ states, the platform list's actions).
 default that waits for the owner's answer: the four of 28 Dec 2026 were accepted the same day;
 SS-5a2.4, SS-5a2.9 and SS-5a2.10 (30 Dec 2026, 5a-2) wait, with 5a-2's other defaults ("Part 4
 as built: the student count, a daily average (5a-2)"); so do 5b's (31 Dec 2026, "Part 4 as built:
-paying by bKash, checked by hand (5b)"), the main ones below.
+paying by bKash, checked by hand (5b)"), the main ones below, but SS-5b.12 and SS-5b.13, the
+owner's since 30 Dec 2026.
 
 | #         | Decision                        | Settled                                                                                                                                                                                                                                                                                                                                            | By            |
 | --------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
@@ -2272,6 +2279,6 @@ paying by bKash, checked by hand (5b)"), the main ones below.
 | SS-5b.5   | Claims a day                    | 10 per institute in 24 hours; the 11th is refused                                                                                                                                                                                                                                                                                                  | open          |
 | SS-5b.9   | A bKash reference once          | Self-serve only: the TrxID alone (8 to 12 capitals and digits, stored upper-cased) required; refused in another institute or on the same invoice by the form, anywhere by an approval; a stored reference holds it by its letters and digits or as a whole word; under a lock, not a unique index; platform-made as before (checking them is open) | open          |
 | SS-5b.11  | The lift                        | Paying a lapsed trial's first invoice cancels the exit (SYSTEM) and restores its status (ACTIVE for a TRIAL), at once                                                                                                                                                                                                                              | open          |
-| SS-5b.12  | A lapse paid after the 1st      | The lift moves the billing start to its day when that is a later month                                                                                                                                                                                                                                                                             | open          |
-| SS-5b.13  | The deletion held               | A lapsed trial's first invoice moves delete_after to its due date + 30 days at least                                                                                                                                                                                                                                                               | open          |
+| SS-5b.12  | A lapse paid after the 1st      | The lift moves the billing start to its day when that is a later month                                                                                                                                                                                                                                                                             | owner, 30 Dec |
+| SS-5b.13  | The deletion held               | A lapsed trial's first invoice moves delete_after to its due date + 30 days at least; the purge (X2b, not built) must also skip it while that invoice is open                                                                                                                                                                                      | owner, 30 Dec |
 | SS-5b.14  | A ৳0 choice                     | Does not lift: no payment, no access; the admin cancels the exit, then activates (with no prices set, every choice is ৳0)                                                                                                                                                                                                                          | open          |
