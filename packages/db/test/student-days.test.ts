@@ -2190,37 +2190,77 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     });
   });
 
-  // The cost on the busiest writes: 2,000 students added, then switched off, one statement each,
-  // in a self-serve institute (the trigger counts once per statement) and a platform-made one
-  // (it stops at the cover check). Measured on a developer PC (30 Dec 2026, three runs): the
-  // INSERT 88–120 ms self-serve and 71–123 ms platform-made, the UPDATE 107–116 ms and 99–136 ms:
-  // the count is lost in the noise.
-  it('a 2,000-student INSERT and a 2,000-student status UPDATE, one statement each, finish quickly', async () => {
+  // The cost the trigger adds to the app's own writes (the review of #217, round 1, N1): the app
+  // writes one student per statement, so 1,000 one-row inserts, each its own statement (a DO loop:
+  // no client round trip in the time), in an institute of 3,000 students, self-serve (the trigger
+  // counts its students and adds a row) against platform-made (it stops at the cover check);
+  // interleaved in four rounds of 250, so a drift falls on both. Each insert raises the day by
+  // one, so each adds one CHANGE row (the row growth: one per admission that raises the day), and
+  // the day's count is 4,000. Measured on a developer PC (30 Dec 2026, five runs): 1.17–1.26 ms a
+  // write self-serve, 0.36–0.42 ms platform-made, so the trigger adds about 0.8 ms a write at
+  // 3,000–4,000 students (0.35–0.42 ms at 300–1,300: most of it is the count of the institute's
+  // students, students_tenant_id_status_idx). The bound is generous, for CI.
+  it('1,000 one-row inserts in an institute of 3,000 students: the trigger’s cost per write, and one row each', async () => {
     const t = await school();
     const p = await school();
     const seen = await rolledBack(async (tx) => {
       await selfServeIn(tx, t.id);
-      const time = async (fn: () => Promise<unknown>) => {
-        const start = performance.now();
-        await fn();
-        return Math.round(performance.now() - start);
-      };
-      const ms: Record<string, { insert: number; update: number }> = {};
-      for (const [name, s] of [
-        ['selfServe', t],
-        ['platformMade', p],
-      ] as const) {
-        ms[name] = {
-          insert: await time(() => studentsIn(tx, s, 2000, 'P', true)),
-          update: await time(() => statusOf(tx, s, 'INACTIVE', 'P', 1, 2000, true)),
-        };
+      await studentsIn(tx, t, 3000, 'B');
+      await studentsIn(tx, p, 3000, 'B');
+      const ms = { selfServe: 0, platformMade: 0 };
+      for (let round = 0; round < 4; round++) {
+        for (const [name, s] of [
+          ['selfServe', t],
+          ['platformMade', p],
+        ] as const) {
+          await asOwnerRole(tx, s.id);
+          const start = performance.now();
+          await tx.$executeRawUnsafe(`
+            DO $$ BEGIN
+              FOR i IN ${round * 250 + 1}..${round * 250 + 250} LOOP
+                INSERT INTO students (id, tenant_id, student_code, name_en)
+                VALUES (gen_random_uuid(), app_current_tenant_id(), 'W-' || i, 'Student ' || i);
+              END LOOP;
+            END $$`);
+          ms[name] += performance.now() - start;
+        }
       }
-      return { ms, today: await todayOf(tx), rows: await recordedIn(tx, t) };
+      const today = await todayOf(tx);
+      await asOwnerRole(tx, t.id);
+      const [rows] = await tx.$queryRaw<{ change: number; other: number; top: number }[]>`
+        SELECT count(*) FILTER (WHERE kind = 'CHANGE' AND day = ${today}::date)::int AS change,
+               count(*) FILTER (WHERE kind <> 'CHANGE' OR day <> ${today}::date)::int AS other,
+               max(active_students) AS top
+        FROM tenant_student_days WHERE tenant_id = ${t.id}::uuid`;
+      // The two reads each write and each day of the billing make: one step of the days' index
+      // (tenant_id, day, active_students), never a scan of the institute's rows.
+      await asSystem(tx);
+      const plans: string[] = [];
+      for (const q of [
+        `SELECT r.active_students FROM tenant_student_days r
+         WHERE r.tenant_id = '${t.id}' AND r.day <= '${today}'
+         ORDER BY r.day DESC, r.active_students DESC LIMIT 1`,
+        `SELECT EXISTS (SELECT 1 FROM tenant_student_days d WHERE d.tenant_id = '${t.id}'
+                        AND d.day = '${today}' AND d.active_students >= 3999)`,
+      ]) {
+        const plan = await tx.$queryRawUnsafe<{ 'QUERY PLAN': string }[]>(`EXPLAIN ${q}`);
+        plans.push(plan.map((l) => l['QUERY PLAN']).join('\n'));
+      }
+      return {
+        perWrite: { selfServe: ms.selfServe / 1000, platformMade: ms.platformMade / 1000 },
+        rows,
+        plans,
+        platformRows: await recordedIn(tx, p),
+      };
     });
-    expect(seen.rows).toEqual([[seen.today, 2000]]);
-    for (const { insert, update } of Object.values(seen.ms)) {
-      expect(insert).toBeLessThan(5000);
-      expect(update).toBeLessThan(5000);
+    expect(seen.rows).toEqual({ change: 1000, other: 0, top: 4000 });
+    expect(seen.platformRows).toEqual([]);
+    for (const plan of seen.plans) {
+      expect(plan).toMatch(
+        /Index (Only )?Scan (Backward )?using tenant_student_days_tenant_id_day_active_students_idx/,
+      );
     }
-  }, 60_000);
+    expect(seen.perWrite.selfServe).toBeLessThan(25);
+    expect(seen.perWrite.platformMade).toBeLessThan(25);
+  }, 120_000);
 });
