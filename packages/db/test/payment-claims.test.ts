@@ -903,7 +903,12 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
   // The review of #218, round 1 (M1): the rule binds self-serve institutes only, compares the
   // reference's letters and digits (any case, spaces or punctuation), only when they look like a
   // TrxID, and lets one Send Money cover two invoices of the same institute (SS-5b.9).
-  it('a bKash reference of a self-serve institute: refused on the same invoice and in another institute, by either path, whatever its case, spaces or punctuation; split over two of its own invoices by the form; anything but a TrxID refused; cash not checked', async () => {
+  // SS-5b.9 for a self-serve institute (the review of #218, round 1, M1; the security reviews of
+  // b32a06a1 and of its follow-up): the reference is the TrxID alone, trimmed and upper-cased,
+  // checked before anything is dropped (`Tx ABC1234567` must not pass as `TXABC1234567`), stored
+  // so; refused on the same invoice and in another institute, by either path; the form may split
+  // one Send Money over two of the institute's own invoices.
+  it('a bKash reference of a self-serve institute: the TrxID alone, stored upper-cased; refused on the same invoice and in another institute by either path; split over two of its own invoices by the form; cash not checked', async () => {
     const t = await school();
     const other = await school();
     const seen = await rolledBack(async (tx) => {
@@ -911,27 +916,35 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       const today = await todayOf(tx);
       const invoiceId = await openInvoiceIn(tx, t, 50_000);
       const second = await invoiceIn(tx, t.id, { start: monthAgo(today, 1) });
-      const used = trx();
-      await payIn(tx, invoiceId, 1000, { reference: ` ${used.toLowerCase()} ` });
-      out['stored'] = (await paymentsOf(tx, t.id, invoiceId)).map((p) => p.reference);
-      // The same invoice again, by the form: as typed, with a dash, with a space.
-      out['sameInvoice'] = await attempt(tx, () => payIn(tx, invoiceId, 1000, { reference: used }));
-      out['dashed'] = await attempt(tx, () =>
-        payIn(tx, invoiceId, 1000, { reference: `${used.slice(0, 4)}-${used.slice(4)}` }),
-      );
-      out['spaced'] = await attempt(tx, () =>
-        payIn(tx, invoiceId, 1000, {
-          reference: `${used.slice(0, 3)} ${used.slice(3).toLowerCase()}.`,
-        }),
-      );
-      // One Send Money over two of its own invoices: accepted.
-      out['split'] = await attempt(tx, () => payIn(tx, second, 1000, { reference: used }));
-      // Another institute, by the form.
       await selfServeIn(tx, other.id);
       const otherInvoice = await invoiceIn(tx, other.id);
+      const used = trx();
+      // Anything but the TrxID alone: words, a label, a placeholder, a space or a dash inside.
+      for (const [name, reference] of [
+        ['tx', `Tx ${used}`],
+        ['label', `ID: ${used}`],
+        ['pending', 'N/A pending'],
+        ['spaced', `${used.slice(0, 3)} ${used.slice(3)}`],
+        ['dashed', `${used.slice(0, 3)}-${used.slice(3)}`],
+        ['wordy', `TRX ${used} PAID`],
+        ['dash', '-'],
+        ['na', 'N/A'],
+        ['short', 'AB12345'],
+        ['long', 'ABCDEF1234567'],
+        ['blank', '  '],
+      ] as const) {
+        out[name] = await attempt(tx, () => payIn(tx, invoiceId, 100, { reference }));
+      }
+      out['noReference'] = await attempt(tx, () => payIn(tx, invoiceId, 100));
+      // The TrxID alone, any case, spaces around it: accepted, stored upper-cased.
+      await payIn(tx, invoiceId, 1000, { reference: ` ${used.toLowerCase()} ` });
+      out['stored'] = (await paymentsOf(tx, t.id, invoiceId)).map((p) => p.reference);
+      // The same invoice again; another institute; one Send Money over its own two invoices.
+      out['sameInvoice'] = await attempt(tx, () => payIn(tx, invoiceId, 1000, { reference: used }));
       out['otherForm'] = await attempt(tx, () =>
-        payIn(tx, otherInvoice, 1000, { reference: `${used.slice(0, 5)}-${used.slice(5)}` }),
+        payIn(tx, otherInvoice, 1000, { reference: used }),
       );
+      out['split'] = await attempt(tx, () => payIn(tx, second, 1000, { reference: used }));
       // By a claim: on the same invoice, then in another institute (each rejected after).
       const own = await claimIn(tx, t, { invoiceId, trxId: used, amount: 1000 });
       out['claimSameInvoice'] = await attempt(tx, () => approveIn(tx, own, 1000));
@@ -956,30 +969,6 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       out['formAfterClaimOther'] = await attempt(tx, () =>
         payIn(tx, otherInvoice, 1000, { reference: fresh }),
       );
-      // The security review of b32a06a1 (b): a self-serve institute's bKash payment needs a TrxID
-      // (8 to 12 letters and digits once the rest is dropped), or a TrxID with a few words around
-      // it would skip the check. Placeholders and no reference are refused too.
-      const late = trx();
-      for (const [name, reference] of [
-        ['dash', '-'],
-        ['na', 'N/A'],
-        ['short', 'AB-12345'],
-        ['long', 'ABCDEF-1234567'],
-        ['wordy', `TRX ${late} PAID`],
-        ['blank', '  '],
-      ] as const) {
-        out[name] = await attempt(tx, () => payIn(tx, invoiceId, 100, { reference }));
-      }
-      out['noReference'] = await attempt(tx, () => payIn(tx, invoiceId, 100));
-      // A TrxID with spaces and dashes is one: accepted once, then refused on the same invoice.
-      out['dashedFresh'] = await attempt(tx, () =>
-        payIn(tx, invoiceId, 100, {
-          reference: `${late.slice(0, 3)}-${late.slice(3, 7)} ${late.slice(7)}`,
-        }),
-      );
-      out['wordyAfter'] = await attempt(tx, () =>
-        payIn(tx, invoiceId, 100, { reference: late.toLowerCase() }),
-      );
       // Not bKash: no such rule (a bank's reference may repeat).
       out['cash'] = await attempt(tx, () =>
         payIn(tx, invoiceId, 1000, { method: 'CASH', reference: used }),
@@ -987,27 +976,57 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       out['used'] = used;
       return out;
     });
-    // Stored as typed, trimmed (as before #218).
-    expect(seen['stored']).toEqual([(seen['used'] as string).toLowerCase()]);
+    expect(seen['stored']).toEqual([seen['used']]);
+    for (const name of [
+      'tx',
+      'label',
+      'pending',
+      'spaced',
+      'dashed',
+      'wordy',
+      'dash',
+      'na',
+      'short',
+      'long',
+      'blank',
+      'noReference',
+    ]) {
+      expect(seen[name], name).toMatch(/PLATFORM_BKASH_REFERENCE_SHAPE/);
+    }
     for (const name of [
       'sameInvoice',
-      'dashed',
-      'spaced',
       'otherForm',
       'claimSameInvoice',
       'claimOther',
       'formAfterClaimSame',
       'formAfterClaimOther',
-      'wordyAfter',
     ]) {
       expect(seen[name], name).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
     }
-    for (const name of ['dash', 'na', 'short', 'long', 'wordy', 'blank', 'noReference']) {
-      expect(seen[name], name).toMatch(/PLATFORM_BKASH_REFERENCE_SHAPE/);
-    }
-    for (const name of ['split', 'formAfterClaimSplit', 'dashedFresh', 'cash']) {
+    for (const name of ['split', 'formAfterClaimSplit', 'cash']) {
       expect(seen[name], name).toBeNull();
     }
+  });
+
+  // An older payment may hold a reference with spaces or dashes: it is compared by its letters and
+  // digits, upper-cased.
+  it('an older bKash payment’s reference with spaces or dashes still holds its TrxID', async () => {
+    const t = await school();
+    const other = await school();
+    const seen = await rolledBack(async (tx) => {
+      const invoiceId = await openInvoiceIn(tx, t);
+      await selfServeIn(tx, other.id);
+      const otherInvoice = await invoiceIn(tx, other.id);
+      const old = trx();
+      await payIn(tx, otherInvoice, 1000, { reference: old });
+      // As a payment recorded before this step stored it.
+      await asOwnerRole(tx, other.id);
+      await tx.$executeRaw`UPDATE platform_payments
+        SET reference = ${`${old.slice(0, 3).toLowerCase()}-${old.slice(3, 6)} ${old.slice(6)}`}
+        WHERE invoice_id = ${otherInvoice}::uuid`;
+      return { form: await attempt(tx, () => payIn(tx, invoiceId, 1000, { reference: old })) };
+    });
+    expect(seen.form).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
   });
 
   it('a platform-made institute keeps the payment form as before #218: one bKash reference on two invoices or twice on one, words around it, placeholders or none, stored as typed; a self-serve institute may not reuse it', async () => {
