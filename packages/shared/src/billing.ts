@@ -90,7 +90,11 @@ export interface BillingView {
   today: IsoDate;
   trialEndsOn: IsoDate | null;
   billingStartsOn: IsoDate | null;
-  /** Counted now, as the monthly invoice counts them. */
+  /**
+   * The students the next invoice will bill, as the database counts them (self-serve step 5a-2,
+   * SS-5a2.7): the average daily active count over the month before it, or the students active
+   * now if more (billing_advance_students). A platform-made institute's: active now.
+   */
   activeStudents: number;
   /** The modules on besides CORE, in the modules' order. */
   modulesOn: LockableModule[];

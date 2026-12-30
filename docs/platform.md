@@ -139,7 +139,7 @@ enforced only by code).
     them through `PlatformSystemService` (`src/platform/platform-system.ts`), each in its own
     transaction on the platform login with no session set, READ COMMITTED and read back (any
     other level is refused before the function runs, MD-31); it logs counts only. Today there are
-    four:
+    five:
     - `platform_system_generate_invoices()`: this month's invoices, as the admin's button (below,
       "Subscriptions and billing"). Two differences: a voided invoice holds an institute off it
       until an admin's button bills that institute again, and it bills self-serve institutes only
@@ -154,6 +154,10 @@ enforced only by code).
     - `platform_system_lapse()` (self-serve step 4a): every self-serve trial that has ended gets a
       `TRIAL_LAPSED` exit, read-only from today. Its cause is `TRIAL_LAPSED`. The daily trial job
       calls it (below, "Self-serve trials: the lapse").
+    - `platform_system_record_student_days()` (self-serve step 5a-2): today's active students of
+      each covered self-serve institute, one sample a day (`tenant_student_days`). Its cause is
+      `STUDENT_DAYS`, its audit row `STUDENT_DAYS_RECORD` (only when it wrote). The daily
+      student-days job calls it (below, "Self-serve billing").
 
     The others come with the steps that define their rules (SS-3.7): `platform_system_lift` (step
     5b: lifting a lapsed trial needs a payment), `platform_system_register_institute` (step 6),
@@ -745,7 +749,7 @@ hand), no price in code.
 - **`GET /billing`** (OWNER, CORE; `apps/api/src/billing`): whether self-serve, the state
   (`trial`, `lapsed`, `waiting` for its first invoice's payment, `active`, `custom` (a platform
   admin's FLAT or yearly plan) or `closed`), the trial end and billing start, the active students
-  now, the modules on, the institute's own plan and prices, the offer (the list's module prices,
+  the next invoice would bill (self-serve step 5a-2: below), the modules on, the institute's own plan and prices, the offer (the list's module prices,
   minimum, packages on sale with their bands and `billing_models`, read on the platform login
   through `PlatformSystemService.billingOffer()`), the institute's version and the offer's, the
   next invoice's date and the last 12 invoices. The institute's own day is the database's.
@@ -789,7 +793,29 @@ hand), no price in code.
   lapse, the moves and the reminders; a failed run counts one failure. The monthly job
   (`src/platform/platform-invoices-job.ts`, queue `platform-billing`, kept at read-only;
   scheduler `monthly-invoices`, `0 6 1 * *` Asia/Dhaka, retried as the trial job) runs
-  `platform_system_generate_invoices()`; it logs counts only.
+  `platform_system_generate_invoices()`; it logs counts only. The student-days job (the same
+  queue and processor, scheduler `student-days`, `0 23 * * *` Asia/Dhaka, retried the same way)
+  runs `platform_system_record_student_days()` (5a-2, below); it logs counts only.
+- **The student count, a daily average** (self-serve step 5a-2; [plans/self-serve-saas.md](plans/self-serve-saas.md)
+  → "Part 4 as built: the student count, a daily average (5a-2)"; functions: [database.md](database.md)
+  → "The student count, a daily average (self-serve step 5a-2)"). A self-serve institute's
+  per-student lines bill its average daily active students, rounded up (the owner, 30 Dec 2026):
+  each day's count is the largest of its rows in `tenant_student_days`, added by triggers on
+  `students` at each change that raises the day (the larger count, before or after it; inserted
+  only, so no student write waits on another's) and by the daily job's one sample at 23:00 (a day
+  with no change); a missing day takes the day before's. An in-advance invoice bills the larger of the average over
+  the month before its period and the students active now; a setting catch-up line, the average
+  of its own days; and an ended month whose own average bills more than its invoice counted adds
+  the difference on the next invoice (`CATCH_UP_STUDENTS`, "Students above the billed count",
+  never a credit). `GET /billing`'s `activeStudents` is the count the next invoice would bill,
+  from the same SQL as the institute's login sees it (past days only, never when a count was
+  taken). Platform-made institutes are billed as before. The platform's invoice dialog names a
+  self-serve invoice's per-student and package counts by the rule kept with the invoice
+  (`studentsRule`): "average active students", or "active students when billed" when that count
+  was more (or no day was recorded); a catch-up line's count is its days' average ("students" on an
+  invoice with no rule). Its usage
+  counts stay the students active now. The audit page labels the job "Student counts recorded", cause "Daily
+  student count". Each scan-made rule is a default for the owner to confirm (the plan).
 - **Web:** `/billing` (bn and en; the sidebar's "Billing" for a self-serve institute's owners;
   `GET /me/context` has `selfServe`): where the institute stands, the packages on sale with
   their band prices and "Build your own" with each module's price per student (CORE on and

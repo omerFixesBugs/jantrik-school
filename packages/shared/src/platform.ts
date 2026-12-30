@@ -85,6 +85,8 @@ export const PLATFORM_SYSTEM_CAUSES = [
   'TRIAL_MODULES',
   'BILLING_SUBSCRIBE',
   'FIRST_INVOICE',
+  // Self-serve step 5a-2 (SS-5a2.2): the daily sample of each institute's active students.
+  'STUDENT_DAYS',
 ] as const;
 export type PlatformSystemCause = (typeof PLATFORM_SYSTEM_CAUSES)[number];
 
@@ -585,14 +587,16 @@ export interface PlatformInvoiceLine {
    * MODULE: one module per active student (`module`); MINIMUM: up to the monthly minimum (since
    * self-serve step 2b, SS-2b.5); PACKAGE: the package's band price (SS-2c.6); CATCH_UP: a past
    * month's days on which a dearer setting was in force, by days (`catchUp`; SS-5a.14, the owner's
-   * decisions of 29 Dec 2026). CORE, ATTENDANCE, FEES and EXAMS: the module lines of invoices
-   * issued before.
+   * decisions of 29 Dec 2026); CATCH_UP_STUDENTS: a past month's own average daily count above the
+   * count its invoice billed, at its paid setting, by its days (`catchUp`; self-serve step 5a-2,
+   * SS-5a2.9). CORE, ATTENDANCE, FEES and EXAMS: the module lines of invoices issued before.
    */
   kind:
     | 'MODULE'
     | 'MINIMUM'
     | 'PACKAGE'
     | 'CATCH_UP'
+    | 'CATCH_UP_STUDENTS'
     | 'CORE'
     | 'ATTENDANCE'
     | 'FEES'
@@ -614,7 +618,9 @@ export interface PlatformInvoiceLine {
   /**
    * CATCH_UP lines (SS-5a.14): the days (`from` to `to`, in one past month) and the dearer
    * setting's pricing and package names (null: not a package); null otherwise. `unitPaisa` is that
-   * setting's month less the paid one's, `amountPaisa` its share for the days.
+   * setting's month less the paid one's, `amountPaisa` its share for the days. CATCH_UP_STUDENTS
+   * lines (SS-5a2.9): the month's days and its paid setting; `unitPaisa` is that setting's month at
+   * the month's average (`activeStudents`) less at the count billed, `amountPaisa` its share.
    */
   catchUp: {
     from: IsoDate;
@@ -641,9 +647,21 @@ export interface PlatformPayment {
   createdAt: string;
 }
 
+/** platform_invoices.students_rule (self-serve step 5a-2, N5). */
+export type InvoiceStudentsRule = 'DAILY_AVERAGE' | 'INVOICE_DAY';
+
 export interface PlatformInvoiceDetail extends PlatformInvoiceListItem {
   voidReason: string | null;
   voidedAt: string | null;
+  /**
+   * Which rule set the count the invoice's own per-student and package lines bill (self-serve step
+   * 5a-2, SS-5a2.7; the review of #217, round 1, N5), kept with the invoice: DAILY_AVERAGE, a
+   * self-serve institute's average daily active students over the month before it; INVOICE_DAY,
+   * its students active on the day it was issued (more than the average, or none recorded); null,
+   * a platform-made institute's or an invoice before 5a-2 (the students counted at the run). A
+   * catch-up line's count is always the average of its own days.
+   */
+  studentsRule: InvoiceStudentsRule | null;
   lines: PlatformInvoiceLine[];
   payments: PlatformPayment[];
 }

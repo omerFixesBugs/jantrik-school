@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Injectable, Module, Put } from '@nestjs/common';
 import {
+  addDays,
   billingPaid,
   billingSubscriptionSchema,
   dateFromDb,
@@ -93,7 +94,6 @@ export class BillingService {
         today: IsoDate;
         version: string;
         exit_kind: string | null;
-        active: number;
         paid: { setting: unknown; backFree: boolean } | null;
       }[]
     >`
@@ -101,8 +101,6 @@ export class BillingService {
              to_char((now() AT TIME ZONE t.timezone)::date, 'YYYY-MM-DD') AS today,
              public.billing_version() AS version,
              (SELECT x.kind FROM public.auth_my_institute_exit() x LIMIT 1) AS exit_kind,
-             (SELECT count(*)::int FROM public.students st
-              WHERE st.status = 'ACTIVE' AND st.deleted_at IS NULL) AS active,
              public.billing_paid() AS paid
       FROM public.tenants t`;
     if (!head) throw apiError(403, 'NO_TENANT', 'Select an institute first');
@@ -196,31 +194,44 @@ export class BillingService {
     // yearly plan's year, or this month not billed yet. After a platform admin's change since the
     // month was settled the page offers no paid copy and promises nothing (round 2, S1).
     const paid = selfServe && head.paid ? billingPaid(head.paid.setting, head.paid.backFree) : null;
+    const trialEndsOn = sub?.trialEndsOn ? dateFromDb(sub.trialEndsOn) : null;
+    const next = nextInvoiceOn({
+      state,
+      billingStartsOn,
+      today: head.today,
+      // Only asked on the billing start's own day: is its first invoice (live or VOID) there?
+      firstInvoiced:
+        state === 'active' &&
+        billingStartsOn === head.today &&
+        (await tx.platformInvoice.count({
+          where: { periodEnd: { gte: dateToDb(billingStartsOn) } },
+        })) > 0,
+    });
+    // The students the page shows and estimates with (self-serve step 5a-2, SS-5a2.7): those the
+    // next invoice will bill, as the database counts them (billing_advance_students: the average
+    // daily count over the month before its first day, or the students active now if more; the
+    // days not recorded yet carry the last one's). A platform-made institute's: active now. Read
+    // under RLS: the app sees its own institute's days and students only.
+    const tenantId = this.context.requireTenantId();
+    const from = estimateStartsOn({ state, trialEndsOn, today: head.today, nextInvoiceOn: next });
+    const [count] = await tx.$queryRaw<{ n: number }[]>`
+      SELECT CASE WHEN ${selfServe}::boolean
+                  THEN (public.billing_advance_students(${tenantId}::uuid, ${from}::date)).students
+                  ELSE public.billing_active_students(${tenantId}::uuid) END AS n`;
     return {
       selfServe,
       state,
       status: head.status,
       today: head.today,
-      trialEndsOn: sub?.trialEndsOn ? dateFromDb(sub.trialEndsOn) : null,
+      trialEndsOn,
       billingStartsOn,
-      activeStudents: head.active,
+      activeStudents: count!.n,
       modulesOn: LOCKABLE_MODULES.filter((m): m is LockableModule => on.has(m)),
       plan,
       pricesFrom: state === 'active' && plan ? 'own' : 'list',
       offer,
       version: head.version,
-      nextInvoiceOn: nextInvoiceOn({
-        state,
-        billingStartsOn,
-        today: head.today,
-        // Only asked on the billing start's own day: is its first invoice (live or VOID) there?
-        firstInvoiced:
-          state === 'active' &&
-          billingStartsOn === head.today &&
-          (await tx.platformInvoice.count({
-            where: { periodEnd: { gte: dateToDb(billingStartsOn) } },
-          })) > 0,
-      }),
+      nextInvoiceOn: next,
       paid,
       invoices: invoices.map((i): BillingInvoice => ({
         id: i.id,
@@ -293,6 +304,27 @@ export function nextInvoiceOn(input: {
   if (state !== 'active' || billingStartsOn === null) return null;
   if (billingStartsOn > today) return billingStartsOn;
   if (billingStartsOn === today && !input.firstInvoiced) return today;
+  return firstOfNextMonth(today);
+}
+
+/**
+ * The first day of the invoice /billing estimates (self-serve step 5a-2, SS-5a2.7), whose window
+ * (the month before it) the count is averaged over, as the database will set it: a trial's billing
+ * starts the day after it ends, or today once it has ended (billing_apply_subscription); a lapsed
+ * trial's today; a subscriber's next invoice. Anything else, the next 1st.
+ */
+export function estimateStartsOn(input: {
+  state: BillingState;
+  trialEndsOn: IsoDate | null;
+  today: IsoDate;
+  nextInvoiceOn: IsoDate | null;
+}): IsoDate {
+  const { state, trialEndsOn, today } = input;
+  if (state === 'trial') {
+    return trialEndsOn !== null && trialEndsOn >= today ? addDays(trialEndsOn, 1) : today;
+  }
+  if (state === 'lapsed') return today;
+  if (state === 'active' && input.nextInvoiceOn !== null) return input.nextInvoiceOn;
   return firstOfNextMonth(today);
 }
 

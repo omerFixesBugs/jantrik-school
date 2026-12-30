@@ -62,6 +62,8 @@ const KNOWN_ACTIONS = new Set([
   'INSTITUTE_EXPORT_REQUESTED',
   // Self-serve step 4a: a self-serve trial's length and SMS a day.
   'SETTINGS_TRIAL',
+  // Self-serve 5a-2: the daily sample of the day's student counts (SYSTEM).
+  'STUDENT_DAYS_RECORD',
 ]);
 const MODULES = new Set<string>(PLATFORM_MODULES);
 const BILLING_MODELS = new Set<string>(BILLING_MODELS_VALUES);
@@ -126,6 +128,19 @@ export function AuditList({ entries }: { entries: PlatformAuditEntry[] }) {
           sms: formatCount(v.trialSmsDailyCap, locale),
         });
       return `${trial(d['from'])} → ${trial(d['to'])}`;
+    }
+    if (
+      e.action === 'STUDENT_DAYS_RECORD' &&
+      typeof d['day'] === 'string' &&
+      typeof d['institutes'] === 'number' &&
+      typeof d['written'] === 'number'
+    ) {
+      // {day, institutes, written}: "15 Jan 2027: 3 of 12 institutes' counts recorded".
+      return t('auditStudentDays', {
+        day: formatDate(d['day'], locale, 'medium'),
+        written: formatCount(d['written'], locale),
+        institutes: formatCount(d['institutes'], locale),
+      });
     }
     if (e.action === 'PACKAGE_CREATE' || e.action === 'PACKAGE_UPDATE') {
       // {after: {name_bn, name_en, …}}: the package's name as it is after the change.

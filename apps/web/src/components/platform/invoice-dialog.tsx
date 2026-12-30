@@ -7,6 +7,7 @@ import {
   formatTaka,
   type PaymentMethod,
   type PlatformInvoiceDetail,
+  type PlatformInvoiceLine,
 } from '@jantrik/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BanIcon, WalletIcon } from 'lucide-react';
@@ -118,7 +119,16 @@ export function InvoiceDialog({ id, onClose }: { id: string; onClose: () => void
   );
 }
 
-function InvoiceLines({
+/**
+ * An invoice's lines, the total and what is paid. Each detail names its count (`count`; self-serve
+ * 5a-2, SS-5a2.7; the review of #217, round 1, N5): a self-serve institute's per-student and
+ * package lines bill the count its invoice's rule set (`studentsRule`): the average daily active
+ * students (`average`), or the students active when it was billed (`invoiceDay`); a catch-up or
+ * true-up line, the average of its own days; a platform-made institute's or an earlier invoice's,
+ * the students counted at the run (`counted`), and on such an invoice a catch-up line just
+ * "students".
+ */
+export function InvoiceLines({
   invoice: inv,
   locale,
 }: {
@@ -128,6 +138,17 @@ function InvoiceLines({
   const t = useTranslations('platformBilling');
   const tModules = useTranslations('platformInstitutes.modules');
   const band = useBandText();
+  const own =
+    inv.studentsRule === 'DAILY_AVERAGE'
+      ? 'average'
+      : inv.studentsRule === 'INVOICE_DAY'
+        ? 'invoiceDay'
+        : 'counted';
+  // A true-up line is always its days' average (only 5a-2 makes one). A catch-up line is too,
+  // but on an invoice with no rule (a month first billed before 5a-2 and billed again after it)
+  // it may be either, so it says only "students" (the review of #217, round 2, nit 4).
+  const catchUp = (kind: PlatformInvoiceLine['kind']) =>
+    kind === 'CATCH_UP_STUDENTS' || inv.studentsRule !== null ? 'average' : 'counted';
   return (
     <dl className="flex flex-col divide-y rounded-lg border text-sm" data-testid="invoice-lines">
       {inv.lines.map((l, n) => (
@@ -136,26 +157,35 @@ function InvoiceLines({
             <span className="font-medium">
               {l.kind === 'PACKAGE' && l.package
                 ? t('linePackage', { name: packageName(l.package, locale) })
-                : l.kind === 'CATCH_UP' && l.catchUp
-                  ? // A past month's days at a dearer setting, by days (SS-5a.14).
-                    t('lineCatchUp', {
+                : l.kind === 'CATCH_UP_STUDENTS' && l.catchUp
+                  ? // A past month's own average above the count it billed (SS-5a2.9).
+                    t('lineCatchUpStudents', {
                       from: formatDate(l.catchUp.from, locale),
                       to: formatDate(l.catchUp.to, locale),
-                      setting:
-                        l.catchUp.pricing === 'PACKAGE' &&
-                        l.catchUp.packageNameBn !== null &&
-                        l.catchUp.packageNameEn !== null
-                          ? packageName(
-                              { nameBn: l.catchUp.packageNameBn, nameEn: l.catchUp.packageNameEn },
-                              locale,
-                            )
-                          : l.catchUp.pricing === 'FLAT'
-                            ? t('catchUp_FLAT')
-                            : t('catchUp_PER_STUDENT'),
                     })
-                  : l.kind === 'MODULE' && l.module
-                    ? tModules(l.module)
-                    : t(`line_${l.kind}`)}
+                  : l.kind === 'CATCH_UP' && l.catchUp
+                    ? // A past month's days at a dearer setting, by days (SS-5a.14).
+                      t('lineCatchUp', {
+                        from: formatDate(l.catchUp.from, locale),
+                        to: formatDate(l.catchUp.to, locale),
+                        setting:
+                          l.catchUp.pricing === 'PACKAGE' &&
+                          l.catchUp.packageNameBn !== null &&
+                          l.catchUp.packageNameEn !== null
+                            ? packageName(
+                                {
+                                  nameBn: l.catchUp.packageNameBn,
+                                  nameEn: l.catchUp.packageNameEn,
+                                },
+                                locale,
+                              )
+                            : l.catchUp.pricing === 'FLAT'
+                              ? t('catchUp_FLAT')
+                              : t('catchUp_PER_STUDENT'),
+                      })
+                    : l.kind === 'MODULE' && l.module
+                      ? tModules(l.module)
+                      : t(`line_${l.kind}`)}
             </span>
             {l.kind === 'PACKAGE' && l.package ? (
               // The band billed, the students counted when it was issued, the price × months.
@@ -165,13 +195,21 @@ function InvoiceLines({
                   students: formatCount(l.activeStudents ?? 0, locale),
                   unit: formatTaka(l.unitPaisa, locale),
                   months: l.months,
+                  count: own,
                 })}
               </span>
-            ) : l.kind === 'CATCH_UP' ? (
-              <span className="text-muted-foreground" data-testid="catch-up-line-detail">
+            ) : l.kind === 'CATCH_UP' || l.kind === 'CATCH_UP_STUDENTS' ? (
+              // The month more, by days, at the days' average (a true-up: the month's own).
+              <span
+                className="text-muted-foreground"
+                data-testid={
+                  l.kind === 'CATCH_UP' ? 'catch-up-line-detail' : 'catch-up-students-line-detail'
+                }
+              >
                 {t('lineDetailCatchUp', {
                   unit: formatTaka(l.unitPaisa, locale),
                   students: formatCount(l.activeStudents ?? 0, locale),
+                  count: catchUp(l.kind),
                 })}
               </span>
             ) : l.activeStudents !== null ? (
@@ -180,6 +218,7 @@ function InvoiceLines({
                   students: formatCount(l.activeStudents, locale),
                   unit: formatTaka(l.unitPaisa, locale),
                   months: l.months,
+                  count: own,
                 })}
               </span>
             ) : (

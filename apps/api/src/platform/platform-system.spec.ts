@@ -20,6 +20,9 @@ const lapse = {
 /** The offer as platform_system_billing_offer returns it (the tests' own prices). */
 const offer = { models: 'BOTH', minimumPaisa: 0, onSale: true, version: 'v' };
 
+/** What platform_system_record_student_days returns here (SS-5a2.2). */
+const studentDays = { day: '2027-01-15', institutes: 12, written: 11 };
+
 /** A platform client whose transaction reports `level` and whose system run returns `result`. */
 const service = (
   level: string,
@@ -36,6 +39,8 @@ const service = (
       if (sql.includes('platform_system_lapse')) return Promise.resolve([{ v: lapse }]);
       if (sql.includes('platform_system_first_invoices')) return Promise.resolve([{ v: result }]);
       if (sql.includes('platform_system_billing_offer')) return Promise.resolve([{ v: offer }]);
+      if (sql.includes('platform_system_record_student_days'))
+        return Promise.resolve([{ v: studentDays }]);
       return Promise.reject(new Error(`unexpected query: ${sql}`));
     }),
   };
@@ -67,6 +72,7 @@ describe('PlatformSystemService', () => {
       await expect(system.generateInvoices(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
       await expect(system.lapseTrials(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
       await expect(system.firstInvoices(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
+      await expect(system.recordStudentDays(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
       expect(queries.some((q) => q.includes('platform_system_'))).toBe(false);
     }
   });
@@ -100,5 +106,17 @@ describe('PlatformSystemService', () => {
     await expect(system.billingOffer()).resolves.toEqual(offer);
     expect(queries[3]).toContain('platform_system_billing_offer()');
     expect(log).not.toHaveBeenCalled();
+  });
+
+  // Self-serve step 5a-2 (SS-5a2.2): the day's student counts, in the same kind of transaction,
+  // logged as counts only (never an institute).
+  it('records the day’s student counts in a READ COMMITTED transaction and logs the counts only', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const { system, queries } = service('read committed');
+    await expect(system.recordStudentDays()).resolves.toEqual(studentDays);
+    expect(queries).toHaveLength(2);
+    expect(queries[0]).toContain("current_setting('transaction_isolation')");
+    expect(queries[1]).toContain('platform_system_record_student_days()');
+    expect(log).toHaveBeenCalledWith('Student days: 2027-01-15, 11 written of 12 institutes');
   });
 });

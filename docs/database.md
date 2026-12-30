@@ -3458,6 +3458,79 @@ p_offer_version text)`** (SS-5a.1 to SS-5a.5): the choice's writes, re-checked f
   `schema-safety.test.ts` (who may write the history and the ledger, and update which columns;
   the helpers' callers), `exit-classification.test.ts`.
 
+### The student count, a daily average (self-serve step 5a-2)
+
+Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built: the
+student count, a daily average (5a-2)" (SS-5a2.1 to SS-5a2.10; the owner's decision of 30 Dec
+2026, and four automated security scans' changes, each a default for the owner to confirm). A
+self-serve institute's per-student lines bill the average daily count of its active students,
+rounded up; platform-made institutes are billed as before. Three migrations; one new tenant table,
+one invoice line kind, one invoice column and three triggers on `students`; no new role, and no
+Docker or deploy change.
+
+- **`20261230115900_invoice_line_students`**: the invoice line kind `CATCH_UP_STUDENTS` (an enum
+  value needs its own migration).
+- **`20261230120000_billing_student_days`** (its header gives the `diff` commands that show what
+  changed in the moved SQL):
+  - **`tenant_student_days`** (id, `tenant_id`, `day` an Asia/Dhaka date, `kind` `CHANGE` or
+    `SAMPLE` (enum `student_day_kind`), `active_students` ≥ 0, `created_at`): one row per
+    observation, **inserted only** (the review of #217, round 1, S1: no student write waits on
+    another's row); a day's count is the largest of its rows. Indexes: (`tenant_id`, `day`,
+    `active_students`), one index step per day's count; a partial unique (`tenant_id`, `day`)
+    `WHERE kind = 'SAMPLE'` (`tenant_student_days_one_sample`: one sample a day). CHECKs: the count
+    ≥ 0; the id random (version 4, `tenant_student_days_random_id`), so the export's order by id
+    tells no time. Forced RLS, `tenant_isolation`. `jantrik_platform` reads every row and inserts
+    (`platform_read`, `platform_insert`); nobody updates or deletes. `jantrik_app` reads by column
+    only (`id`, `tenant_id`, `day`, `active_students`: never `kind` or `created_at`), and the
+    restrictive policy `app_past_days` hides today's rows (Asia/Dhaka) from it. Exit class
+    `JANTRIK_ACCOUNTS` (the export leaves out `kind` and `created_at`).
+  - **`platform_invoices.students_rule`** (enum `invoice_students_rule`: `DAILY_AVERAGE`,
+    `INVOICE_DAY`; nullable; the review of #217, round 1, N5): which rule set a self-serve
+    invoice's count; NULL for a platform-made institute's and every earlier invoice. The
+    invoices' grants are unchanged (the app reads every column; the export carries it).
+  - **The count's functions** (invokers, search_path pinned): `billing_active_students(tenant)`
+    (ACTIVE and not deleted: the one count every bill uses), `billing_student_days(tenant, from,
+to)` (each day's largest row, a missing day the latest earlier day's, NULL before the first),
+    `billing_average_students(tenant, from, to)` (ceil of the average; the live count with no
+    row), `billing_advance_students(tenant, start)` (an in-advance invoice's count, OUT
+    `students`, and its `rule`: the larger of the average over `[start − 1 month, start − 1]` and
+    the live count; `DAILY_AVERAGE` when a day is recorded and the average is not below the live
+    count). EXECUTE for `jantrik_platform` and `jantrik_app` (GET /billing's estimate, under its
+    RLS).
+  - **The days' writes** (EXECUTE for `jantrik_platform` only): `billing_student_days_covered(
+tenant)` (self-serve, in trial, active, suspended, or read-only under a lapse or UNPAID exit;
+    never deleted, closing by an admin, or purging) and `billing_add_student_day(tenant, day,
+kind, students)`, the one write of the table (a `SAMPLE`: `ON CONFLICT … WHERE kind =
+'SAMPLE' DO NOTHING`; a `CHANGE`: inserted only when no row of the day is as high).
+    `billing_record_student_days(at)` adds each covered institute's sample of its live count;
+    `platform_system_record_student_days()`, a system definer (`SYSTEM_PLATFORM`), runs it for
+    today as SYSTEM, cause `STUDENT_DAYS`, with an audit row `STUDENT_DAYS_RECORD` when it wrote.
+    READ COMMITTED only.
+  - **`generate_invoices`** (made again, same signature): a self-serve institute's count and rule
+    from `billing_advance_students`, the count kept as the ledger's baseline and the rule as the
+    invoice's `students_rule` (a month billed again at its baseline keeps its first invoice's);
+    the catch-up lines' kinds as each line says. **`billing_catch_up`**: each setting line at its
+    own days' average (a day before the first row at the period's baseline), and the count
+    true-up, one `CATCH_UP_STUDENTS` line when an ended month's own average bills more at its
+    paid setting than its baseline (by days, never a credit). `platform_invoice_lines_catch_up`
+    allows either catch-up kind. **`platform_get_invoice`**: `studentsRule` (the invoice's
+    `students_rule`), and `catchUp` for both kinds.
+- **`20261230120100_billing_student_days_trigger`**: `billing_students_changed()`, a trigger
+  function and definer owned by `jantrik_platform` (search_path pinned, EXECUTE for no one; the
+  triggers were made before its owner changed, as `CREATE TRIGGER` needs EXECUTE), on three
+  statement-level triggers of `students`, each enabled: `students_student_days_insert` (`AFTER
+INSERT`, `REFERENCING NEW TABLE`), `students_student_days_update` (`AFTER UPDATE`,
+  `REFERENCING OLD TABLE … NEW TABLE`) and `students_student_days_delete` (`AFTER DELETE`,
+  `REFERENCING OLD TABLE`; the review of #217, round 1, N6). For each covered institute whose
+  rows entered or left "ACTIVE and not deleted", it adds a `CHANGE` row of today at the larger
+  of the count before and after the statement, when that raises the day (after: the live count;
+  before: after − entered + left). It takes the institute from the rows, never the context; a
+  purging institute is not covered, so the purge's delete writes nothing.
+- Tests: `student-days.test.ts`, `schema-safety.test.ts` (the writers and callers, the grants
+  and the column grant, the restrictive policy, the indexes and CHECKs, `TRIGGER_DEFINERS`, the
+  three triggers enabled), `platform-institutes.test.ts`,
+  `exit-classification.test.ts`.
+
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
 One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and

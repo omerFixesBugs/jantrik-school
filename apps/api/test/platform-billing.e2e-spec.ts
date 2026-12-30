@@ -161,6 +161,8 @@ describe('platform: billing', () => {
       ['MODULE', 'CORE', 3, 3000],
       ['MODULE', 'ATTENDANCE', 3, 1500],
     ]);
+    // Platform-made: the students counted at the run, no rule of step 5a-2's (SS-5a2.6, N5).
+    expect(detail.studentsRule).toBeNull();
 
     const pay = (body: Record<string, unknown>) =>
       p()

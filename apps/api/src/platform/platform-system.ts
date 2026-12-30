@@ -13,6 +13,18 @@ const REMINDERS_TX_TIMEOUT_MS = 30_000;
 const FIRST_INVOICES_TX_TIMEOUT_MS = 60_000;
 /** The offer: a read of the list. */
 const OFFER_TX_TIMEOUT_MS = 10_000;
+/** A sample of the day's student counts: one insert of every covered institute's, none locked. */
+const STUDENT_DAYS_TX_TIMEOUT_MS = 60_000;
+
+/** What one sample of the day's student counts did (self-serve step 5a-2, SS-5a2.2). */
+export interface StudentDaysRecorded {
+  /** The Asia/Dhaka day sampled. */
+  day: IsoDate;
+  /** The institutes covered. */
+  institutes: number;
+  /** The rows written: a day's first sample, or one raised by a later sample. */
+  written: number;
+}
 
 /** A self-serve institute with an open TRIAL_LAPSED exit, and the day its access ends. */
 export interface LapsedTrial {
@@ -56,7 +68,9 @@ export interface TrialReminder {
  *
  * The trial lapse (step 4a, SS-4a.4), the trial reminders' claim (step 4b, SS-4b.3) and the first
  * invoices (step 5a, SS-5a.7) are run by the daily trial job (platform-trials.ts); the month's
- * invoices by the monthly job (platform-invoices-job.ts, SS-5a.8). The owner's /billing (src/billing)
+ * invoices by the monthly job (platform-invoices-job.ts, SS-5a.8), and the day's student counts
+ * (step 5a-2, SS-5a2.2) by the same queue's daily job (a trigger on students raises a day at
+ * each change between its samples, SS-5a2.10). The owner's /billing (src/billing)
  * reads the offer here and, after a subscription whose billing has started, runs the first
  * invoices. The other system functions (the lift, the self-serve sign-up, online payments) come
  * with steps 5b, 6 and 7 (SS-3.7).
@@ -147,6 +161,25 @@ export class PlatformSystemService {
         SELECT public.platform_system_trial_reminders() AS v`;
       return row!.v.reminders;
     }, REMINDERS_TX_TIMEOUT_MS);
+  }
+
+  /**
+   * A sample of the day's student counts (self-serve step 5a-2, SS-5a2.2): each self-serve
+   * institute's active students now, for today in Asia/Dhaka, one row a day keeping its highest
+   * sample, as SYSTEM with cause STUDENT_DAYS. Idempotent: a later sample only raises a day. It
+   * writes only its own table and locks no institute the month's run waits on. Logs the counts
+   * only, never an institute.
+   */
+  async recordStudentDays(): Promise<StudentDaysRecorded> {
+    const result = await this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: StudentDaysRecorded }[]>`
+        SELECT public.platform_system_record_student_days() AS v`;
+      return row!.v;
+    }, STUDENT_DAYS_TX_TIMEOUT_MS);
+    this.logger.log(
+      `Student days: ${result.day}, ${result.written} written of ${result.institutes} institutes`,
+    );
+    return result;
   }
 
   /** A system function's own transaction on the platform login: READ COMMITTED, checked first. */

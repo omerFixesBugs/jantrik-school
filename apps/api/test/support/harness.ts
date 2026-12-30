@@ -45,6 +45,11 @@ import { Clock } from '../../src/common/clock.js';
 import { DIARY_EVENING_JOB, DIARY_QUEUE } from '../../src/diary/diary-digest.service.js';
 import { PAYMENTS_CONFIG, type PaymentsConfig } from '../../src/payments/payments.config.js';
 import { PAYMENTS_QUEUE, PAYMENTS_SWEEP_JOB } from '../../src/payments/payments.constants.js';
+import {
+  MONTHLY_INVOICES_JOB,
+  PLATFORM_BILLING_QUEUE,
+  STUDENT_DAYS_JOB,
+} from '../../src/platform/platform-invoices-job.js';
 import { PLATFORM_TRIALS_QUEUE, TRIAL_DAILY_JOB } from '../../src/platform/platform-trials.js';
 import { TestController } from './test.controller.js';
 import { phoneSource } from './test-phones.js';
@@ -124,6 +129,11 @@ export async function createHarness(
   await app.get<Queue>(getQueueToken(DIARY_QUEUE)).removeJobScheduler(DIARY_EVENING_JOB);
   // Nor the platform's daily trial job (self-serve step 4a: tests call PlatformTrialsService.run).
   await app.get<Queue>(getQueueToken(PLATFORM_TRIALS_QUEUE)).removeJobScheduler(TRIAL_DAILY_JOB);
+  // Nor the billing queue's jobs (self-serve 5a, 5a-2: tests call PlatformSystemService): the
+  // day's student counts would write every self-serve institute's day while billing tests run.
+  const billingQueue = app.get<Queue>(getQueueToken(PLATFORM_BILLING_QUEUE));
+  await billingQueue.removeJobScheduler(MONTHLY_INVOICES_JOB);
+  await billingQueue.removeJobScheduler(STUDENT_DAYS_JOB);
   const prisma = createPrismaClient(process.env['DATABASE_URL']!);
   return {
     app,
