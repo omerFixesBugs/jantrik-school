@@ -33,9 +33,12 @@ import {
 // job) happens inside one owner transaction that is always rolled back, behind the db tests'
 // billing lock (serializeBillingRuns). The days are written as the owner role in the institute's
 // signed context (the job's own writes are tested apart), or by the job's SQL for a given moment.
-// Since the fourth security scan of 30 Dec 2026 a trigger on students also raises today's row at
-// each change (SS-5a2.10); it records the real today, so the scenarios on fixed dates change their
-// students out of its sight (`unseen`), and its own tests below change them in it (`live`).
+// Since the fourth security scan of 30 Dec 2026 a trigger on students also records today's count
+// at each change (SS-5a2.10); it records the real today, so the scenarios on fixed dates change
+// their students out of its sight (`unseen`), and its own tests below change them in it (`live`).
+// Since the review of #217 (round 1, S1) a day is one row per observation, never updated: each
+// change that raises the day adds a CHANGE row, the job one SAMPLE row, and a day's count is the
+// largest of its rows.
 
 const DENIED = /permission denied/i;
 const ROLLBACK = new Error('rolled back on purpose');
@@ -188,22 +191,37 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     };
     await (live ? update() : unseen(tx, t, update));
   };
-  /** Days recorded as the job would (the owner role, in the institute's context). */
+  /**
+   * Days recorded as the trigger and the job would leave them, one CHANGE row each (the owner
+   * role, in the institute's context): never the job's own SAMPLE, so a job run in a test still
+   * adds its sample.
+   */
   const daysIn = async (tx: TenantTx, t: School, rows: [string, number][]) => {
     await asOwnerRole(tx, t.id);
     await tx.$executeRaw`
-      INSERT INTO tenant_student_days (id, tenant_id, day, active_students)
-      SELECT gen_random_uuid(), ${t.id}::uuid, r.day, r.n
+      INSERT INTO tenant_student_days (id, tenant_id, day, kind, active_students)
+      SELECT gen_random_uuid(), ${t.id}::uuid, r.day, 'CHANGE', r.n
       FROM jsonb_to_recordset(${JSON.stringify(rows.map(([day, n]) => ({ day, n })))}::jsonb)
         AS r (day date, n int)`;
   };
-  /** The institute's recorded days, oldest first (the owner role, its context). */
+  /**
+   * The institute's recorded days, oldest first, each with its count: the largest of its rows
+   * (the owner role, its context).
+   */
   const recordedIn = async (tx: TenantTx, t: School) => {
     await asOwnerRole(tx, t.id);
     const rows = await tx.$queryRaw<{ day: string; n: number }[]>`
-      SELECT day::text, active_students AS n FROM tenant_student_days
-      WHERE tenant_id = ${t.id}::uuid ORDER BY day`;
+      SELECT day::text, max(active_students) AS n FROM tenant_student_days
+      WHERE tenant_id = ${t.id}::uuid GROUP BY day ORDER BY day`;
     return rows.map((r) => [r.day, r.n]);
+  };
+  /** The institute's rows themselves, as [day, kind, count], in that order (the owner role). */
+  const rowsIn = async (tx: TenantTx, t: School) => {
+    await asOwnerRole(tx, t.id);
+    const rows = await tx.$queryRaw<{ day: string; kind: string; n: number }[]>`
+      SELECT day::text, kind::text, active_students AS n FROM tenant_student_days
+      WHERE tenant_id = ${t.id}::uuid ORDER BY day, kind, active_students`;
+    return rows.map((r) => [r.day, r.kind, r.n]);
   };
   /** The daily job's SQL for the Asia/Dhaka day of `moment` (as SYSTEM). */
   const recordAt = async (tx: TenantTx, moment: string) => {
@@ -1273,11 +1291,12 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
 
   // ─────────────────────────── The daily job (SS-5a2.2) ───────────────────────────
 
-  // The job samples once a day (23:00 Dhaka, the API's scheduler; here fixed moments, several on
-  // one day as a rerun or a retry would make) and a day keeps its highest count, as a day's setting
-  // is its dearest. Between samples the
-  // trigger raises the day at each change (SS-5a2.10, below); these changes are out of its sight.
-  it('the job’s samples keep the day’s highest count: a drop seen by one sample but not another leaves the day at the higher; one row a day', async () => {
+  // The job samples once a day (23:00 Dhaka, the API's scheduler; here fixed moments): one SAMPLE
+  // row per institute and day, the level when it first runs; a rerun or a retry that day adds
+  // nothing (a partial unique index). A day's count is the largest of its rows, as a day's setting
+  // is its dearest: between samples the trigger adds a CHANGE row at each change that raises the
+  // day (SS-5a2.10, below); these changes are out of its sight.
+  it('the job records one sample a day, the level when it first runs; a rerun that day adds nothing; a day’s count is the largest of its rows', async () => {
     const t = await school();
     const u = await school();
     const seen = await rolledBack(async (tx) => {
@@ -1285,27 +1304,34 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         await selfServeIn(tx, s.id);
         await studentsIn(tx, s, 7);
       }
-      // u: four away before the 10:30 sample, back before 11:30's.
+      // u: four away before the 10:30 sample, back before the 11:30 rerun.
       await statusOf(tx, u, 'INACTIVE', 'N', 1, 4);
       const first = await recordAt(tx, at('2027-03-10', '10:30'));
-      const sampled = [await recordedIn(tx, t), await recordedIn(tx, u)];
-      // t: four away before the 11:30 sample; u's back.
-      await statusOf(tx, t, 'INACTIVE', 'N', 1, 4);
       await statusOf(tx, u, 'ACTIVE', 'N', 1, 4);
       await recordAt(tx, at('2027-03-10', '11:30'));
-      const after = [await recordedIn(tx, t), await recordedIn(tx, u)];
-      // t: six join (9, above the day's highest).
-      await studentsIn(tx, t, 6, 'M');
-      await recordAt(tx, at('2027-03-10', '12:30'));
-      return { first, sampled, after, raised: await recordedIn(tx, t) };
+      // t: two changes' rows that day, one above the sample and one below it.
+      await daysIn(tx, t, [
+        ['2027-03-10', 9],
+        ['2027-03-10', 2],
+      ]);
+      return {
+        first,
+        t: { days: await recordedIn(tx, t), rows: await rowsIn(tx, t) },
+        u: { days: await recordedIn(tx, u), rows: await rowsIn(tx, u) },
+      };
     });
     expect(seen.first.day).toBe('2027-03-10');
     expect(seen.first.institutes).toBeGreaterThanOrEqual(2);
     expect(seen.first.written).toBeGreaterThanOrEqual(2);
-    expect(seen.sampled).toEqual([[['2027-03-10', 7]], [['2027-03-10', 3]]]);
-    // t's drop, seen at 11:30 only, leaves 7; u's, seen at 10:30 only, is raised back to 7.
-    expect(seen.after).toEqual([[['2027-03-10', 7]], [['2027-03-10', 7]]]);
-    expect(seen.raised).toEqual([['2027-03-10', 9]]);
+    // One sample each: the rerun added none (in use, the trigger records u's return as a change).
+    expect(seen.u.rows).toEqual([['2027-03-10', 'SAMPLE', 3]]);
+    expect(seen.u.days).toEqual([['2027-03-10', 3]]);
+    expect(seen.t.rows).toEqual([
+      ['2027-03-10', 'CHANGE', 2],
+      ['2027-03-10', 'CHANGE', 9],
+      ['2027-03-10', 'SAMPLE', 7],
+    ]);
+    expect(seen.t.days).toEqual([['2027-03-10', 9]]);
   });
 
   // The security scan of 30 Dec 2026: the job must never hold up the 06:00 month's run,
@@ -1340,8 +1366,8 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         .$transaction(async (a) => {
           await setSignedContext(a as unknown as TenantTx, { tenantId: t.id });
           await a.$executeRaw`
-            INSERT INTO tenant_student_days (id, tenant_id, day, active_students)
-            VALUES (gen_random_uuid(), ${t.id}::uuid, '2027-03-11', 1)`;
+            INSERT INTO tenant_student_days (id, tenant_id, day, kind, active_students)
+            VALUES (gen_random_uuid(), ${t.id}::uuid, '2027-03-11', 'SAMPLE', 1)`;
           const lockFor = (mode: string) =>
             second
               .$transaction(async (b) => {
@@ -1546,8 +1572,8 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     const viaApp = (sql: string) =>
       withTenant(app, t.id, (tx) => tx.$executeRawUnsafe(sql.replaceAll('$T', t.id)));
     for (const sql of [
-      `INSERT INTO tenant_student_days (id, tenant_id, day, active_students)
-       VALUES (gen_random_uuid(), '$T', '2027-03-10', 1)`,
+      `INSERT INTO tenant_student_days (id, tenant_id, day, kind, active_students)
+       VALUES (gen_random_uuid(), '$T', '2027-03-10', 'CHANGE', 1)`,
       `UPDATE tenant_student_days SET active_students = 0 WHERE tenant_id = '$T'`,
       `DELETE FROM tenant_student_days WHERE tenant_id = '$T'`,
     ]) {
@@ -1555,15 +1581,17 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     }
     // The platform login: the system function only; no table right, nor the job's SQL.
     for (const sql of [
-      `INSERT INTO tenant_student_days (id, tenant_id, day, active_students)
-       VALUES (gen_random_uuid(), '${t.id}', '2027-03-10', 1)`,
+      `INSERT INTO tenant_student_days (id, tenant_id, day, kind, active_students)
+       VALUES (gen_random_uuid(), '${t.id}', '2027-03-10', 'CHANGE', 1)`,
       'SELECT count(*) FROM tenant_student_days',
       'SELECT billing_record_student_days(now())',
     ]) {
       await expect(platform.$queryRawUnsafe(sql), sql).rejects.toThrow(DENIED);
     }
-    // jantrik_platform (the definers) inserts and raises; it changes no institute or day, and
-    // deletes nothing.
+    // jantrik_platform (the definers) only inserts (the review of #217, round 1, S1: rows are never
+    // updated, so no student write waits on another's): it changes no row, and deletes nothing. A
+    // count is not negative, and an id is random (version 4): it never tells when a row was
+    // written, though the institute reads its ids (the export orders by them).
     const refused = await rolledBack(async (tx) => {
       await daysIn(tx, t, [['2027-03-10', 3]]);
       await asSystem(tx);
@@ -1571,19 +1599,27 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       for (const sql of [
         `UPDATE tenant_student_days SET day = '2027-03-11' WHERE tenant_id = '${t.id}'`,
         `UPDATE tenant_student_days SET tenant_id = '${other.id}' WHERE tenant_id = '${t.id}'`,
+        `UPDATE tenant_student_days SET active_students = 9 WHERE tenant_id = '${t.id}'`,
+        `UPDATE tenant_student_days SET kind = 'SAMPLE' WHERE tenant_id = '${t.id}'`,
         `DELETE FROM tenant_student_days WHERE tenant_id = '${t.id}'`,
-        `UPDATE tenant_student_days SET active_students = -1 WHERE tenant_id = '${t.id}'`,
+        `INSERT INTO tenant_student_days (id, tenant_id, day, kind, active_students)
+         VALUES (gen_random_uuid(), '${t.id}', '2027-03-10', 'CHANGE', -1)`,
+        `INSERT INTO tenant_student_days (id, tenant_id, day, kind, active_students)
+         VALUES ('01890a5d-ac96-774b-bcce-b302099a8057', '${t.id}', '2027-03-10', 'CHANGE', 1)`,
       ]) {
         out.push(await attempt(tx, () => tx.$executeRawUnsafe(sql)));
       }
       return out;
     });
-    expect(refused.slice(0, 3)).toEqual([
+    expect(refused).toEqual([
       expect.stringMatching(DENIED),
       expect.stringMatching(DENIED),
       expect.stringMatching(DENIED),
+      expect.stringMatching(DENIED),
+      expect.stringMatching(DENIED),
+      expect.stringMatching(/tenant_student_days_students/),
+      expect.stringMatching(/tenant_student_days_random_id/),
     ]);
-    expect(refused[3]).toMatch(/tenant_student_days_students/);
     // The institute reads its own past days only (the app login in its context, as GET /billing
     // and the export): one committed past day each for these two platform-made institutes, and
     // today for the first (harmless: no run bills a platform-made institute by its days, and
@@ -1597,8 +1633,8 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       await owner.$transaction(async (tx) => {
         await setSignedContext(tx as unknown as TenantTx, { tenantId: s.id });
         await tx.$executeRaw`
-          INSERT INTO tenant_student_days (id, tenant_id, day, active_students)
-          VALUES (gen_random_uuid(), ${s.id}::uuid, ${day}::date, ${n}::int)`;
+          INSERT INTO tenant_student_days (id, tenant_id, day, kind, active_students)
+          VALUES (gen_random_uuid(), ${s.id}::uuid, ${day}::date, 'CHANGE', ${n}::int)`;
       });
     }
     const byApp = await withTenant(app, t.id, async (tx) => {
@@ -1608,20 +1644,30 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       const [avg] = await tx.$queryRaw<{ mine: number; theirs: number }[]>`
         SELECT billing_average_students(${t.id}::uuid, '2026-03-10', '2026-03-10') AS mine,
                billing_average_students(${other.id}::uuid, '2026-03-10', '2026-03-10') AS theirs`;
-      // When a count was taken is not the institute's to see (the fourth security scan).
-      const times: (string | null)[] = [];
-      for (const col of ['recorded_at', 'created_at']) {
-        times.push(
+      // When a count was taken, and whether by a change or the job's sample, are not the
+      // institute's to see (the fourth security scan; the review of #217, round 1, S1); its ids
+      // are random (version 4), with no time in them.
+      const hidden: (string | null)[] = [];
+      for (const col of ['created_at', 'kind', 'recorded_at']) {
+        hidden.push(
           await attempt(tx, () => tx.$queryRawUnsafe(`SELECT ${col} FROM tenant_student_days`)),
         );
       }
-      return { own, avg: avg!, times };
+      const versions = await tx.$queryRaw<{ v: string }[]>`
+        SELECT DISTINCT substr(id::text, 15, 1) AS v FROM tenant_student_days`;
+      return { own, avg: avg!, hidden, versions: versions.map((r) => r.v) };
     });
     // Not today's row (still moving), nor another institute's.
     expect(byApp.own).toEqual([{ tenant_id: t.id, day: '2026-03-10', n: 3 }]);
     // Another institute's days and students are not the app's to see: its "average" is 0.
     expect(byApp.avg).toEqual({ mine: 3, theirs: 0 });
-    expect(byApp.times).toEqual([expect.stringMatching(DENIED), expect.stringMatching(DENIED)]);
+    expect(byApp.hidden).toEqual([
+      expect.stringMatching(DENIED),
+      expect.stringMatching(DENIED),
+      // No such column: a row is never rewritten, so its write time is created_at alone.
+      expect.stringMatching(/column "recorded_at" does not exist/),
+    ]);
+    expect(byApp.versions).toEqual(['4']);
     // The platform's definers see every day, today's too.
     const all = await rolledBack(async (tx) => {
       await asSystem(tx);
@@ -1631,14 +1677,14 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     expect(all.map((r) => r.day)).toEqual(['2026-03-10', today]);
   });
 
-  it('the days are Jantrik’s accounts of the institute in its exit (JANTRIK_ACCOUNTS), as the ledger, without the times a count was taken', () => {
+  it('the days are Jantrik’s accounts of the institute in its exit (JANTRIK_ACCOUNTS), as the ledger, without the times or the kind of a count', () => {
     expect(EXIT_TABLES['tenant_student_days']?.class).toBe(
       EXIT_TABLES['tenant_billing_periods']?.class,
     );
     expect(EXIT_TABLES['tenant_student_days']).toEqual({
       class: 'JANTRIK_ACCOUNTS',
       exclude: {
-        recorded_at: expect.any(String),
+        kind: expect.any(String),
         created_at: expect.any(String),
       },
     });
@@ -1761,9 +1807,9 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       const out: (string | null)[] = [];
       for (const sql of [
         'SELECT billing_students_changed()',
-        'SELECT billing_raise_student_day(gen_random_uuid(), current_date, 1)',
-        `INSERT INTO tenant_student_days (id, tenant_id, day, active_students)
-         VALUES (gen_random_uuid(), '${t.id}', current_date, 1)`,
+        `SELECT billing_add_student_day(gen_random_uuid(), current_date, 'CHANGE', 1)`,
+        `INSERT INTO tenant_student_days (id, tenant_id, day, kind, active_students)
+         VALUES (gen_random_uuid(), '${t.id}', current_date, 'CHANGE', 1)`,
         `UPDATE tenant_student_days SET active_students = 1000 WHERE tenant_id = '${t.id}'`,
       ]) {
         out.push(await attempt(tx, () => tx.$queryRawUnsafe(sql)));
@@ -1773,7 +1819,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     expect(byApp).toEqual(byApp.map(() => expect.stringMatching(DENIED)));
     for (const sql of [
       'SELECT billing_students_changed()',
-      'SELECT billing_raise_student_day(gen_random_uuid(), current_date, 1)',
+      `SELECT billing_add_student_day(gen_random_uuid(), current_date, 'CHANGE', 1)`,
     ]) {
       await expect(platform.$queryRawUnsafe(sql), sql).rejects.toThrow(DENIED);
     }
@@ -1857,6 +1903,135 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     ).rejects.toThrow(DENIED);
     expect(seen.t).toEqual([[seen.today, 4]]);
     expect(seen.u).toEqual([[seen.today, 9]]);
+  });
+
+  // The review of #217, round 1 (S1): a day was one row, which each raise updated and held until
+  // its commit. An import chunk (admit(): the section FOR UPDATE, then the student, which raised
+  // the day) and a recycle-bin restore (takeSeat: the section FOR UPDATE, then the student) then
+  // deadlocked: the import's first row held the day, the restore held the section and waited for
+  // the day, the import's next row waited for the section. Each change now inserts its own row,
+  // so a student write never waits on another's billing row. Two connections on a committed
+  // self-serve institute (its writes rolled back; the institute is made platform-made again
+  // after); the second's lock_timeout turns any wait into an error.
+  describe('two student writes at once (the review of #217, round 1, S1)', () => {
+    let t: School;
+    let sectionId: string;
+    let second: PrismaClient;
+
+    beforeAll(async () => {
+      t = await school();
+      sectionId = await withTenant(app, t.id, async (tx) => {
+        const year = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
+        const cls = await tx.classLevel.findFirstOrThrow({ orderBy: { sortOrder: 'asc' } });
+        const section = await tx.section.create({
+          data: { tenantId: t.id, academicYearId: year.id, classLevelId: cls.id, name: 'ক' },
+        });
+        return section.id;
+      });
+      await withTenant(
+        owner,
+        t.id,
+        (tx) => tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${t.id}::uuid`,
+      );
+      second = ownerClient();
+    });
+
+    afterAll(async () => {
+      await withTenant(
+        owner,
+        t.id,
+        (tx) => tx.$executeRaw`UPDATE tenants SET origin = 'PLATFORM' WHERE id = ${t.id}::uuid`,
+      );
+      await second.$disconnect();
+    });
+
+    /** One student, ACTIVE, in its own statement (the owner role in the institute's context). */
+    const admit = (tx: TenantTx, code: string) => tx.$executeRaw`
+      INSERT INTO students (id, tenant_id, student_code, name_en)
+      VALUES (gen_random_uuid(), ${t.id}::uuid, ${code}, ${code})`;
+    const lockSection = (tx: TenantTx, wait: 'WAIT' | 'NOWAIT') =>
+      tx.$queryRawUnsafe(
+        `SELECT 1 FROM sections WHERE id = '${sectionId}' FOR UPDATE${wait === 'NOWAIT' ? ' NOWAIT' : ''}`,
+      );
+    /**
+     * `first` in an open transaction, then `then` on a second connection (lock_timeout 2 s), then
+     * `after` back on the first; both rolled back. What each raised, or null.
+     */
+    const twoWriters = async (
+      first: (a: TenantTx) => Promise<unknown>,
+      then: (b: TenantTx) => Promise<unknown>,
+      after: (a: TenantTx) => Promise<unknown> = () => Promise.resolve(),
+    ) => {
+      const out: { second: string | null; after: string | null; rows: unknown[] } = {
+        second: null,
+        after: null,
+        rows: [],
+      };
+      await owner
+        .$transaction(
+          async (a) => {
+            const x = a as unknown as TenantTx;
+            await setSignedContext(x, { tenantId: t.id });
+            await first(x);
+            out.second = await second
+              .$transaction(async (b) => {
+                const y = b as unknown as TenantTx;
+                await setSignedContext(y, { tenantId: t.id });
+                await y.$executeRaw`SET LOCAL lock_timeout = '2s'`;
+                await then(y);
+                // Its own change's row (the first's is not committed, so not seen here).
+                out.rows = await y.$queryRaw`
+                  SELECT kind::text, active_students AS n FROM tenant_student_days
+                  WHERE tenant_id = ${t.id}::uuid AND kind = 'CHANGE'
+                    AND day = (now() AT TIME ZONE 'Asia/Dhaka')::date
+                  ORDER BY active_students`;
+                throw ROLLBACK;
+              })
+              .then(
+                () => null,
+                (error: unknown) => (error === ROLLBACK ? null : (error as Error).message),
+              );
+            out.after = await after(x).then(
+              () => null,
+              (error: Error) => error.message,
+            );
+            throw ROLLBACK;
+          },
+          { timeout: 30_000 },
+        )
+        .catch((error: unknown) => {
+          if (error !== ROLLBACK) throw error;
+        });
+      return out;
+    };
+
+    it('an import’s row and a restore that lock one section in turn: the restore records its change without waiting, and the import goes on (no deadlock)', async () => {
+      const seen = await twoWriters(
+        // The import's row 1, in another section (or none): the student, and the day it raises.
+        (x) => admit(x, 'S1-IMPORT-1'),
+        // The restore: takeSeat locks the section, then the student comes back (an insert here:
+        // the same trigger, the same day).
+        async (y) => {
+          await lockSection(y, 'WAIT');
+          await admit(y, 'S1-RESTORED');
+        },
+        // The import's row 2 locks the section (the restore is done).
+        (x) => lockSection(x, 'NOWAIT'),
+      );
+      expect(seen.second).toBeNull();
+      expect(seen.after).toBeNull();
+      // The restore's own change, recorded beside the import's.
+      expect(seen.rows).toEqual([{ kind: 'CHANGE', n: 1 }]);
+    });
+
+    it('two single-student inserts at once in one institute: neither waits on the other’s day', async () => {
+      const seen = await twoWriters(
+        (x) => admit(x, 'S1-A'),
+        (y) => admit(y, 'S1-B'),
+      );
+      expect(seen.second).toBeNull();
+      expect(seen.rows).toEqual([{ kind: 'CHANGE', n: 1 }]);
+    });
   });
 
   // The cost on the busiest writes: 2,000 students added, then switched off, one statement each,

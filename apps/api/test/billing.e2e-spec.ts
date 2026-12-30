@@ -519,8 +519,8 @@ describe('self-serve step 5a: /billing', () => {
     await asOwnerRole(
       t.id,
       (tx) => tx.$executeRaw`
-        INSERT INTO tenant_student_days (id, tenant_id, day, active_students)
-        SELECT gen_random_uuid(), ${t.id}::uuid, d::date, 20
+        INSERT INTO tenant_student_days (id, tenant_id, day, kind, active_students)
+        SELECT gen_random_uuid(), ${t.id}::uuid, d::date, 'SAMPLE', 20
         FROM generate_series(${addDays(today, -40)}::date, ${addDays(today, -1)}::date,
                              interval '1 day') AS d`,
     );

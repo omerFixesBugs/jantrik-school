@@ -1372,34 +1372,33 @@ describe('schema safety net', () => {
 
   // Self-serve step 5a-2 (SS-5a2.1 to SS-5a2.3, SS-5a2.10): each day's active students
   // (tenant_student_days) are what a self-serve institute's per-student bill is priced from, so
-  // only one function writes them, billing_raise_student_day (insert a day, or raise its count),
-  // and only the daily job (billing_record_student_days, run by
+  // only one function writes them, billing_add_student_day (one row per observation: the trigger's
+  // CHANGE, the daily job's SAMPLE), and only the daily job (billing_record_student_days, run by
   // platform_system_record_student_days alone) and the trigger on students
-  // (billing_students_changed) call it; nobody changes a day's institute or date, and nobody
-  // deletes one. The institute reads its own past days' counts only (GET /billing's estimate, the
-  // export): never when a count was taken. The count's functions are invokers read under the
-  // caller's RLS, pinned, their callers pinned too: a new caller fails here until a reviewed
-  // migration adds it.
-  it('the student days (5a-2): written by the daily job and the trigger alone, never deleted; the count’s functions and their callers are pinned', async () => {
-    const rows = await app.$queryRaw<{ col: string; updaters: string[] }[]>`
-      SELECT 'tenant_student_days.' || c.col AS col,
-             ARRAY(SELECT r.rolname::text FROM pg_roles r
-                   WHERE r.rolname LIKE 'jantrik%'
-                     AND r.oid <> (SELECT k.relowner FROM pg_class k
-                                   WHERE k.oid = 'tenant_student_days'::regclass)
-                     AND has_column_privilege(r.oid, 'tenant_student_days', c.col, 'UPDATE')
-                   ORDER BY 1) AS updaters
-      FROM unnest(ARRAY['id', 'tenant_id', 'day', 'active_students', 'recorded_at',
-                        'created_at']) AS c (col)
-      ORDER BY 1`;
-    const platformOnly = ['jantrik_platform'];
-    expect(rows).toEqual([
-      { col: 'tenant_student_days.active_students', updaters: platformOnly },
-      { col: 'tenant_student_days.created_at', updaters: [] },
-      { col: 'tenant_student_days.day', updaters: [] },
-      { col: 'tenant_student_days.id', updaters: [] },
-      { col: 'tenant_student_days.recorded_at', updaters: platformOnly },
-      { col: 'tenant_student_days.tenant_id', updaters: [] },
+  // (billing_students_changed) call it. Rows are never updated (the review of #217, round 1, S1: a
+  // day was one row every change updated, and two student writes deadlocked over it) and never
+  // deleted; a day's count is the largest of its rows. The institute reads its own past days'
+  // counts only (GET /billing's estimate, the export): never when a count was taken, nor its kind,
+  // nor today's rows, and its ids are random (version 4, no time in them). The count's functions
+  // are invokers read under the caller's RLS, pinned, their callers pinned too: a new caller fails
+  // here until a reviewed migration adds it.
+  it('the student days (5a-2): inserted by the daily job and the trigger alone, never updated or deleted; the count’s functions and their callers are pinned', async () => {
+    const columns = await app.$queryRaw<{ col: string; type: string; app: boolean }[]>`
+      SELECT a.attname::text AS col, format_type(a.atttypid, a.atttypmod) AS type,
+             has_column_privilege('jantrik_app', 'tenant_student_days', a.attname::text, 'SELECT')
+               AS app
+      FROM pg_attribute a
+      WHERE a.attrelid = 'tenant_student_days'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+      ORDER BY a.attnum`;
+    // Every column, and which the app login reads (by column: GET /billing's estimate and the
+    // export): never created_at (when a count was taken) or kind (a change's or the job's sample).
+    expect(columns).toEqual([
+      { col: 'id', type: 'uuid', app: true },
+      { col: 'tenant_id', type: 'uuid', app: true },
+      { col: 'day', type: 'date', app: true },
+      { col: 'kind', type: 'student_day_kind', app: false },
+      { col: 'active_students', type: 'integer', app: true },
+      { col: 'created_at', type: 'timestamp(3) with time zone', app: false },
     ]);
     const privileges = await app.$queryRaw<{ privilege: string; roles: string[] }[]>`
       SELECT p.p AS privilege,
@@ -1407,40 +1406,56 @@ describe('schema safety net', () => {
                    WHERE r.rolname LIKE 'jantrik%'
                      AND r.oid <> (SELECT k.relowner FROM pg_class k
                                    WHERE k.oid = 'tenant_student_days'::regclass)
-                     AND has_table_privilege(r.oid, 'tenant_student_days', p.p)
+                     AND (has_table_privilege(r.oid, 'tenant_student_days', p.p)
+                          OR CASE WHEN p.p IN ('INSERT', 'SELECT', 'UPDATE')
+                                  THEN has_any_column_privilege(r.oid, 'tenant_student_days', p.p)
+                                  ELSE false END)
                    ORDER BY 1) AS roles
-      FROM unnest(ARRAY['DELETE', 'INSERT', 'SELECT', 'TRUNCATE']) AS p (p)
+      FROM unnest(ARRAY['DELETE', 'INSERT', 'SELECT', 'TRUNCATE', 'UPDATE']) AS p (p)
       ORDER BY 1`;
+    const platformOnly = ['jantrik_platform'];
     expect(privileges).toEqual([
       { privilege: 'DELETE', roles: [] },
       { privilege: 'INSERT', roles: platformOnly },
-      { privilege: 'SELECT', roles: platformOnly },
+      // The app login's: by column (above).
+      { privilege: 'SELECT', roles: ['jantrik_app', 'jantrik_platform'] },
       { privilege: 'TRUNCATE', roles: [] },
+      { privilege: 'UPDATE', roles: [] },
     ]);
-    // The app login reads the counts by column: never recorded_at or created_at (the fourth
-    // security scan of 30 Dec 2026: no sample times), and a policy hides today's row from it.
-    const readers = await app.$queryRaw<{ col: string; app: boolean }[]>`
-      SELECT c.col, has_column_privilege('jantrik_app', 'tenant_student_days', c.col, 'SELECT')
-               AS app
-      FROM unnest(ARRAY['active_students', 'created_at', 'day', 'id', 'recorded_at',
-                        'tenant_id']) AS c (col)
-      ORDER BY 1`;
-    expect(readers).toEqual([
-      { col: 'active_students', app: true },
-      { col: 'created_at', app: false },
-      { col: 'day', app: true },
-      { col: 'id', app: true },
-      { col: 'recorded_at', app: false },
-      { col: 'tenant_id', app: true },
+    // A day's rows: no unique (tenant, day), so no change waits on another's row; one SAMPLE per
+    // institute and day (the job's rerun adds none); the reads' index, a day's largest count last.
+    // A random id, a count not negative.
+    const indexes = await app.$queryRaw<{ def: string }[]>`
+      SELECT pg_get_indexdef(i.indexrelid) AS def FROM pg_index i
+      WHERE i.indrelid = 'tenant_student_days'::regclass ORDER BY 1`;
+    expect(indexes.map((r) => r.def)).toEqual([
+      'CREATE INDEX tenant_student_days_tenant_id_day_active_students_idx ON public.tenant_student_days USING btree (tenant_id, day, active_students)',
+      "CREATE UNIQUE INDEX tenant_student_days_one_sample ON public.tenant_student_days USING btree (tenant_id, day) WHERE (kind = 'SAMPLE'::student_day_kind)",
+      'CREATE UNIQUE INDEX tenant_student_days_pkey ON public.tenant_student_days USING btree (id)',
+    ]);
+    const checks = await app.$queryRaw<{ name: string; def: string }[]>`
+      SELECT conname::text AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint
+      WHERE conrelid = 'tenant_student_days'::regclass AND contype = 'c' ORDER BY 1`;
+    expect(checks).toEqual([
+      { name: 'tenant_student_days_random_id', def: "CHECK ((substr((id)::text, 15, 1) = '4'::text))" },
+      { name: 'tenant_student_days_students', def: 'CHECK ((active_students >= 0))' },
     ]);
     const policies = await app.$queryRaw<
-      { name: string; permissive: string; cmd: string; roles: string[]; using: string | null }[]
+      {
+        name: string;
+        permissive: string;
+        cmd: string;
+        roles: string[];
+        using: string | null;
+        check: string | null;
+      }[]
     >`
-      SELECT policyname::text AS name, permissive, cmd, roles::text[] AS roles, qual AS using
+      SELECT policyname::text AS name, permissive, cmd, roles::text[] AS roles, qual AS using,
+             with_check AS check
       FROM pg_policies WHERE schemaname = 'public' AND tablename = 'tenant_student_days'
       ORDER BY 1`;
     expect(policies).toEqual([
-      // Today's row (Asia/Dhaka) is hidden from the app login, whatever else allows it.
+      // Today's rows (Asia/Dhaka) are hidden from the app login, whatever else allows them.
       {
         name: 'app_past_days',
         permissive: 'RESTRICTIVE',
@@ -1449,6 +1464,7 @@ describe('schema safety net', () => {
         using: expect.stringMatching(
           /^\(day < \( SELECT \(\(now\(\) AT TIME ZONE 'Asia\/Dhaka'::text\)\)::date/,
         ),
+        check: null,
       },
       {
         name: 'platform_insert',
@@ -1456,6 +1472,7 @@ describe('schema safety net', () => {
         cmd: 'INSERT',
         roles: platformOnly,
         using: null,
+        check: 'true',
       },
       {
         name: 'platform_read',
@@ -1463,13 +1480,7 @@ describe('schema safety net', () => {
         cmd: 'SELECT',
         roles: platformOnly,
         using: 'true',
-      },
-      {
-        name: 'platform_update',
-        permissive: 'PERMISSIVE',
-        cmd: 'UPDATE',
-        roles: platformOnly,
-        using: 'true',
+        check: null,
       },
       {
         name: 'tenant_isolation',
@@ -1477,16 +1488,17 @@ describe('schema safety net', () => {
         cmd: 'ALL',
         roles: ['public'],
         using: '(tenant_id = ( SELECT app_current_tenant_id() AS app_current_tenant_id))',
+        check: '(tenant_id = ( SELECT app_current_tenant_id() AS app_current_tenant_id))',
       },
     ]);
     const writers = await app.$queryRaw<{ fn: string }[]>`
       SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn
       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-        AND p.prosrc ~* '(insert\\s+into|update)\\s+(public\\.)?"?tenant_student_days\\M'
+        AND p.prosrc ~* '(insert\\s+into|update|delete\\s+from)\\s+(public\\.)?"?tenant_student_days\\M'
       ORDER BY 1`;
     expect(writers.map((r) => r.fn)).toEqual([
-      'function billing_raise_student_day(uuid,date,integer)',
+      'function billing_add_student_day(uuid,date,student_day_kind,integer)',
     ]);
     const bothWriters = [
       'function billing_record_student_days(timestamp with time zone)',
@@ -1495,10 +1507,19 @@ describe('schema safety net', () => {
     expect(
       await callersOf(
         app,
-        'billing_raise_student_day(uuid, date, integer)',
-        'billing_raise_student_day',
+        'billing_add_student_day(uuid, date, student_day_kind, integer)',
+        'billing_add_student_day',
       ),
     ).toEqual(bothWriters);
+    // No other function of that name (no overload left behind), nor the one it replaced.
+    const named = await app.$queryRaw<{ fn: string }[]>`
+      SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace
+        AND p.proname IN ('billing_add_student_day', 'billing_raise_student_day')
+      ORDER BY 1`;
+    expect(named.map((r) => r.fn)).toEqual([
+      'function billing_add_student_day(uuid,date,student_day_kind,integer)',
+    ]);
     expect(
       await callersOf(app, 'billing_student_days_covered(uuid)', 'billing_student_days_covered'),
     ).toEqual(bothWriters);
@@ -1548,7 +1569,7 @@ describe('schema safety net', () => {
       WHERE p.pronamespace = 'public'::regnamespace
         AND p.proname IN ('billing_active_students', 'billing_student_days',
                           'billing_average_students', 'billing_advance_students',
-                          'billing_record_student_days', 'billing_raise_student_day',
+                          'billing_record_student_days', 'billing_add_student_day',
                           'billing_student_days_covered')
       ORDER BY 1`;
     // GET /billing runs billing_advance_students as the app login (its own institute's days and
@@ -1557,9 +1578,9 @@ describe('schema safety net', () => {
     const write = { definer: false, temp_last: true, runners: [], platform: true };
     expect(fns).toEqual([
       { fn: 'billing_active_students', ...read },
+      { fn: 'billing_add_student_day', ...write },
       { fn: 'billing_advance_students', ...read },
       { fn: 'billing_average_students', ...read },
-      { fn: 'billing_raise_student_day', ...write },
       { fn: 'billing_record_student_days', ...write },
       { fn: 'billing_student_days', ...read },
       { fn: 'billing_student_days_covered', ...write },
