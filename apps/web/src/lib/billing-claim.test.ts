@@ -32,6 +32,8 @@ const invoice = (over: Partial<BillingInvoice> = {}): BillingInvoice => ({
   paidPaisa: 0,
   reference: 'JC3D2E1F0',
   topUps: [],
+  readOnlyFrom: null,
+  readOnlyDelayed: false,
   ...over,
 });
 const claim = (over: Partial<BillingClaim> = {}): BillingClaim => ({
@@ -55,6 +57,7 @@ const view = (over: Partial<BillingView> = {}): BillingView =>
     invoices: [invoice()],
     bkashNumber: '+8801811000005',
     claims: [],
+    readOnlyFrom: null,
     ...over,
   }) as BillingView;
 

@@ -68,6 +68,7 @@ const view = (over: Partial<BillingView> = {}): BillingView => ({
   invoices: [],
   bkashNumber: null,
   claims: [],
+  readOnlyFrom: null,
   ...over,
 });
 

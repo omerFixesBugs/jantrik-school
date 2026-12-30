@@ -334,6 +334,15 @@ function CancelExitDialog({
           {t('exitCancelTrialNote')}
         </p>
       )}
+      {/* SS-5c.6: the next daily run lapses it again while an invoice is open past its grace. */}
+      {kind === 'UNPAID' && (
+        <p
+          className="border-warning/40 bg-warning-soft rounded-lg border px-3 py-2 text-sm"
+          data-testid="exit-cancel-unpaid-note"
+        >
+          {t('exitCancelUnpaidNote')}
+        </p>
+      )}
       <Field
         id="exit-cancel-reason"
         label={t('reason')}

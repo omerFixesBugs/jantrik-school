@@ -1,6 +1,7 @@
 'use client';
 
 import type {
+  ExitKind,
   InstituteStatus,
   PlatformInstituteDetail,
   PlatformOwnerStatus,
@@ -43,14 +44,16 @@ export function InstituteStatusBadge({
 
 /**
  * Self-serve step 4a (SS-4a.8): an institute that signed itself up, and whether its free trial
- * lapsed (its open exit is the system's TRIAL_LAPSED). Nothing for a platform-made institute.
+ * lapsed or (step 5c, SS-5c.11) an invoice went unpaid: its open exit is the system's
+ * TRIAL_LAPSED or UNPAID. Nothing for a platform-made institute.
  */
 export function SelfServeBadge({
   origin,
-  lapsed = false,
+  exitKind = null,
 }: {
   origin: TenantOrigin;
-  lapsed?: boolean;
+  /** The open exit's kind, if any. */
+  exitKind?: ExitKind | null;
 }) {
   const t = useTranslations('platformInstitutes');
   if (origin !== 'SELF_SERVE') return null;
@@ -59,9 +62,14 @@ export function SelfServeBadge({
       <Badge variant="info" data-testid="self-serve-badge">
         {t('selfServe')}
       </Badge>
-      {lapsed && (
+      {exitKind === 'TRIAL_LAPSED' && (
         <Badge variant="warning" data-testid="trial-lapsed-badge">
           {t('exitKind_TRIAL_LAPSED')}
+        </Badge>
+      )}
+      {exitKind === 'UNPAID' && (
+        <Badge variant="warning" data-testid="unpaid-badge">
+          {t('exitKind_UNPAID')}
         </Badge>
       )}
     </span>

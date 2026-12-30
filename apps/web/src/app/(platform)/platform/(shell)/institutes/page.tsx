@@ -275,7 +275,7 @@ function InstituteCards({ items, locale, typeName }: ListProps) {
             </div>
             <span className="flex flex-col items-end gap-1">
               <InstituteStatusBadge status={i.status} trialEnded={i.trialEnded} />
-              <SelfServeBadge origin={i.origin} lapsed={i.openExit?.kind === 'TRIAL_LAPSED'} />
+              <SelfServeBadge origin={i.origin} exitKind={i.openExit?.kind} />
               <OverdueBadge item={i} />
             </span>
           </div>
@@ -361,7 +361,7 @@ function InstituteTable({ items, locale, typeName }: ListProps) {
               <td className="px-4 py-3">
                 <span className="flex flex-col items-start gap-1">
                   <InstituteStatusBadge status={i.status} trialEnded={i.trialEnded} />
-                  <SelfServeBadge origin={i.origin} lapsed={i.openExit?.kind === 'TRIAL_LAPSED'} />
+                  <SelfServeBadge origin={i.origin} exitKind={i.openExit?.kind} />
                   <OverdueBadge item={i} />
                 </span>
               </td>

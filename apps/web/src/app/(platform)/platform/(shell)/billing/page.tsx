@@ -48,6 +48,8 @@ const SKIP_REASONS = [
   'noPackage',
   // Self-serve step 5a-3 (SS-5a3.5): a month topped up on a live invoice, its year voided.
   'toppedUp',
+  // Self-serve step 5c (SS-5c.7): read-only for an unpaid invoice, billed from its lift.
+  'unpaid',
 ] as const;
 
 /** Billing: issue a month's invoices, then follow them up (payments, overdue, void). */
