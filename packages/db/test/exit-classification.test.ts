@@ -249,6 +249,16 @@ describe('the exit classification of every table', () => {
     });
   });
 
+  it("the invoice SMS claims are Jantrik's, kept with the tombstone and never exported (self-serve 5c)", () => {
+    // SS-5c.9: Jantrik's record that an invoice reminder went, as the trial reminders' claims.
+    expect(EXIT_TABLES['platform_invoice_reminders']?.class).toBe('JANTRIK');
+    expect(exportedTables()).not.toContain('platform_invoice_reminders');
+    expect(tables.find((t) => t.table === 'platform_invoice_reminders')).toEqual({
+      table: 'platform_invoice_reminders',
+      tenant: false,
+    });
+  });
+
   it('every exported table has a primary key, so the export reads it in a fixed order', async () => {
     const rows = await owner.$queryRaw<{ table: string }[]>`
       SELECT c.relname AS table FROM pg_class c
