@@ -724,6 +724,8 @@ model User {
   noticeReads      NoticeRead[]
   diaryReads       DiaryRead[]
 
+  paymentClaims PlatformPaymentClaim[] @relation("PaymentClaimCreatedBy")
+
   smsBroadcastsCreated   SmsBroadcast[] @relation("SmsBroadcastCreatedBy")
   smsBroadcastsScheduled SmsBroadcast[] @relation("SmsBroadcastScheduledBy")
   smsBroadcastsCancelled SmsBroadcast[] @relation("SmsBroadcastCancelledBy")
@@ -961,6 +963,7 @@ model Tenant {
   invoices            PlatformInvoice[]
   invoiceLines        PlatformInvoiceLine[]
   payments            PlatformPayment[]
+  paymentClaims       PlatformPaymentClaim[]
 
   feeSettings             FeeSettings?
   feeHeads                FeeHead[]
@@ -3130,6 +3133,7 @@ model PlatformAdmin {
   sessions         PlatformSession[]
   auditLogs        PlatformAuditLog[]
   payments         PlatformPayment[]
+  claimsDecided    PlatformPaymentClaim[]    @relation("PaymentClaimDecidedBy")
   settingsEdits    PlatformSettings[]
   priceEdits       PlatformModulePrice[]
   packageEdits     PlatformPackage[]
@@ -3668,12 +3672,13 @@ model PlatformInvoice {
   createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant        Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant        Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   /// Self-serve step 5a (SS-5a.14): the period it billed, and the periods whose catch-up it billed.
-  billedPeriods TenantBillingPeriod[] @relation("BillingPeriodInvoice")
-  caughtUp      TenantBillingPeriod[] @relation("BillingPeriodCatchUp")
+  billedPeriods TenantBillingPeriod[]  @relation("BillingPeriodInvoice")
+  caughtUp      TenantBillingPeriod[]  @relation("BillingPeriodCatchUp")
   lines         PlatformInvoiceLine[]
   payments      PlatformPayment[]
+  claims        PlatformPaymentClaim[]
 
   @@unique([tenantId, id])
   /// One live invoice per institute and period (a voided one can be issued again).
@@ -3728,12 +3733,64 @@ model PlatformPayment {
   recordedById String        @map("recorded_by_id") @db.Uuid
   createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  invoice    PlatformInvoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
-  recordedBy PlatformAdmin   @relation(fields: [recordedById], references: [id], onDelete: Restrict)
+  tenant     Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  invoice    PlatformInvoice        @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  recordedBy PlatformAdmin          @relation(fields: [recordedById], references: [id], onDelete: Restrict)
+  /// The owner's bKash claim this payment approved (self-serve step 5b), if any.
+  claims     PlatformPaymentClaim[]
 
+  /// So a claim can name its payment compositely (self-serve step 5b).
+  @@unique([tenantId, id])
   @@index([tenantId, invoiceId])
   @@map("platform_payments")
+}
+
+/// What an owner's bKash claim is at (self-serve step 5b, SS-5b.2): waiting for a platform
+/// admin's check, approved (a payment recorded), or rejected with a reason.
+enum PaymentClaimStatus {
+  PENDING
+  APPROVED
+  REJECTED
+
+  @@map("payment_claim_status")
+}
+
+/// An owner's claim to have paid an invoice by bKash Send Money to Jantrik's number (self-serve
+/// step 5b, SS-5b.2 to SS-5b.10): the TrxID, the sender's number and the amount, checked by hand
+/// by a platform admin against the bKash statement. Approving records a payment (the payment
+/// form's SQL); rejecting keeps a reason the owner sees. Inserted by the institute's OWNER only
+/// (a trigger and a restrictive policy check it), decided by the platform's definers only, never
+/// updated otherwise or deleted. CHECKs (SQL): the TrxID (8 to 12 capitals and digits), the
+/// sender (a mobile number), the amount (> 0), and each status with its own fields.
+model PlatformPaymentClaim {
+  id           String             @id @default(uuid(7)) @db.Uuid
+  tenantId     String             @map("tenant_id") @db.Uuid
+  invoiceId    String             @map("invoice_id") @db.Uuid
+  /// bKash's transaction id, trimmed and upper-cased (the trigger).
+  trxId        String             @map("trx_id")
+  senderNumber String             @map("sender_number")
+  amountPaisa  Int                @map("amount_paisa")
+  status       PaymentClaimStatus @default(PENDING)
+  /// Why it was rejected (3 to 500 characters), shown to the owner; only when REJECTED.
+  rejectReason String?            @map("reject_reason")
+  createdById  String             @map("created_by") @db.Uuid
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  decidedById  String?            @map("decided_by") @db.Uuid
+  decidedAt    DateTime?          @map("decided_at") @db.Timestamptz(3)
+  /// The payment an approval recorded; only when APPROVED.
+  paymentId    String?            @map("payment_id") @db.Uuid
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  invoice   PlatformInvoice  @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  createdBy User             @relation("PaymentClaimCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  decidedBy PlatformAdmin?   @relation("PaymentClaimDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+  payment   PlatformPayment? @relation(fields: [tenantId, paymentId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([trxId], map: "platform_payment_claims_trx_once", where: raw("status <> 'REJECTED'::payment_claim_status"))
+  @@unique([tenantId, invoiceId], map: "platform_payment_claims_one_waiting", where: raw("status = 'PENDING'::payment_claim_status"))
+  @@index([tenantId, invoiceId, createdAt])
+  @@index([status, createdAt])
+  @@map("platform_payment_claims")
 }
 
 /// Platform-wide settings: one row (id 1). Global on purpose (Jantrik's own costs, not an
@@ -3755,6 +3812,10 @@ model PlatformSettings {
   /// A self-serve trial's SMS a day (SS-4a.2; SS-8: 0 to 100), copied into the new institute's
   /// `sms_daily_cap` by step 6's sign-up. Nothing reads it before then.
   trialSmsDailyCap       Int           @default(30) @map("trial_sms_daily_cap")
+  /// Jantrik's bKash number an owner sends money to (self-serve step 5b, SS-5b.1; the owner, 29
+  /// Dec 2026: a setting, never in code). NULL until a platform admin sets it: no claim then. A
+  /// mobile number (CHECK in SQL). The app login reads it (the owner's page, the claim's check).
+  bkashNumber            String?       @map("bkash_number")
   updatedAt              DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   updatedById            String?       @map("updated_by_id") @db.Uuid
 
