@@ -92,11 +92,13 @@ export interface BillingClaim {
 }
 
 /**
- * An invoice's reference (SS-5b.15, default, owner to confirm): `J` and the first 8 characters of
- * its id, upper-cased. The owner writes it in bKash's reference; the platform's list shows it.
+ * An invoice's reference (SS-5b.15, default, owner to confirm): `J` and the last 8 characters of
+ * its id, upper-cased (the first 8 of a uuid v7 are its time, shared by invoices issued together;
+ * the review of #218, round 1, N7). The owner writes it in bKash's reference; the platform's list
+ * shows it.
  */
 export function invoiceReference(invoiceId: string): string {
-  return `J${invoiceId.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+  return `J${invoiceId.replace(/-/g, '').slice(-8).toUpperCase()}`;
 }
 
 /** A TrxID as stored (SS-5b.2): trimmed and upper-cased; null unless 8 to 12 letters and digits. */
