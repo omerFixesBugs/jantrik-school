@@ -1029,6 +1029,53 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     expect(seen.form).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
   });
 
+  // The review of #218, round 2 (N1): a stored reference holds a TrxID it carries as a whole word
+  // (`TrxID: ABC1234567`, `Trx abc1234567`), typed so on a platform-made institute or recorded
+  // before #218; one with a letter or digit joined to it (`ABC12345677`) is another reference.
+  it('a stored bKash reference holds a TrxID it carries as a whole word, for the form and the approval', async () => {
+    const made = await school();
+    const older = await school();
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const [x, y, z] = [trx(), trx(), trx()];
+      // On a platform-made institute, as typed.
+      const madeInvoice = await invoiceIn(tx, made.id);
+      await payIn(tx, madeInvoice, 100, { reference: `TrxID: ${x}` });
+      await payIn(tx, madeInvoice, 100, { reference: `${z}7` });
+      // On a self-serve institute, as a payment recorded before #218 stored it.
+      await selfServeIn(tx, older.id);
+      const olderInvoice = await invoiceIn(tx, older.id);
+      await asOwnerRole(tx, older.id);
+      await tx.$executeRaw`INSERT INTO platform_payments (id, tenant_id, invoice_id, amount_paisa,
+                                                          method, reference, paid_on,
+                                                          recorded_by_id)
+        VALUES (gen_random_uuid(), ${older.id}::uuid, ${olderInvoice}::uuid, 100, 'BKASH',
+                ${`Trx ${y.toLowerCase()}`}, ${today}::date, ${session.adminId}::uuid)`;
+      const first = await openInvoiceIn(tx, t);
+      const second = await invoiceIn(tx, t.id, { start: monthAgo(today, 1) });
+      const out: Record<string, unknown> = {
+        formX: await attempt(tx, () => payIn(tx, first, 100, { reference: x })),
+        formY: await attempt(tx, () => payIn(tx, first, 100, { reference: y })),
+      };
+      const claimX = await claimIn(tx, t, { invoiceId: first, trxId: x, amount: 100 });
+      const claimY = await claimIn(tx, t, { invoiceId: second, trxId: y, amount: 100 });
+      out['approveX'] = await attempt(tx, () => approveIn(tx, claimX, 100));
+      out['approveY'] = await attempt(tx, () => approveIn(tx, claimY, 100));
+      out['payments'] = [
+        ...(await paymentsOf(tx, t.id, first)),
+        ...(await paymentsOf(tx, t.id, second)),
+      ];
+      out['formZ'] = await attempt(tx, () => payIn(tx, second, 100, { reference: z }));
+      return out;
+    });
+    for (const name of ['formX', 'formY', 'approveX', 'approveY']) {
+      expect(seen[name], name).toMatch(/PLATFORM_BKASH_REFERENCE_USED/);
+    }
+    expect(seen['payments']).toEqual([]);
+    expect(seen['formZ']).toBeNull();
+  });
+
   it('a platform-made institute keeps the payment form as before #218: one bKash reference on two invoices or twice on one, words around it, placeholders or none, stored as typed; a self-serve institute may not reuse it', async () => {
     const made = await school();
     const t = await school();
