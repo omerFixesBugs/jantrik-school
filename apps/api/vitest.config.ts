@@ -12,11 +12,30 @@ const required = (name: string): string => {
 };
 
 /**
+ * The API tests' own database, when DATABASE_URL_API_TEST and DATABASE_MIGRATION_URL_API_TEST
+ * are set (both, on the same database): `pnpm test` runs these tests at the same time as the db
+ * package's, which use DATABASE_URL_TEST, so in CI the two never share a database. Unset (an
+ * older local volume has no jantrik_api_test), the API tests use DATABASE_URL_TEST, as before.
+ */
+const ownUrl = process.env['DATABASE_URL_API_TEST'];
+const ownMigrationUrl = process.env['DATABASE_MIGRATION_URL_API_TEST'];
+if (
+  Boolean(ownUrl) !== Boolean(ownMigrationUrl) ||
+  (ownUrl && ownMigrationUrl && new URL(ownUrl).pathname !== new URL(ownMigrationUrl).pathname)
+) {
+  throw new Error(
+    'Set DATABASE_URL_API_TEST and DATABASE_MIGRATION_URL_API_TEST together, on the same database',
+  );
+}
+const testUrl = (): string => ownUrl || required('DATABASE_URL_TEST');
+const testMigrationUrl = (): string => ownMigrationUrl || required('DATABASE_MIGRATION_URL_TEST');
+
+/**
  * The platform login (user and password of DATABASE_PLATFORM_URL) on the test database: server,
- * port and database always come from DATABASE_URL_TEST, so the tests never reach another one.
+ * port and database always come from the test database's URL, so the tests never reach another.
  */
 const platformUrl = (): string => {
-  const url = new URL(required('DATABASE_URL_TEST'));
+  const url = new URL(testUrl());
   const login = new URL(required('DATABASE_PLATFORM_URL'));
   url.username = login.username;
   url.password = login.password;
@@ -25,7 +44,7 @@ const platformUrl = (): string => {
 
 /** The password login's login (DATABASE_LOGIN_URL) on the test database, derived like the platform one. */
 const loginUrl = (): string => {
-  const url = new URL(required('DATABASE_URL_TEST'));
+  const url = new URL(testUrl());
   const login = new URL(required('DATABASE_LOGIN_URL'));
   url.username = login.username;
   url.password = login.password;
@@ -34,7 +53,7 @@ const loginUrl = (): string => {
 
 /** The device receiver's login (DATABASE_INGEST_URL) on the test database, derived like the platform one. */
 const ingestUrl = (): string => {
-  const url = new URL(required('DATABASE_URL_TEST'));
+  const url = new URL(testUrl());
   const login = new URL(required('DATABASE_INGEST_URL'));
   url.username = login.username;
   url.password = login.password;
@@ -53,11 +72,12 @@ export default defineConfig({
     hookTimeout: 60_000,
     env: {
       NODE_ENV: 'test',
-      DATABASE_URL: required('DATABASE_URL_TEST'),
+      DATABASE_URL: testUrl(),
       DATABASE_PLATFORM_URL: platformUrl(),
       DATABASE_LOGIN_URL: loginUrl(),
       DATABASE_INGEST_URL: ingestUrl(),
-      DATABASE_MIGRATION_URL_TEST: required('DATABASE_MIGRATION_URL_TEST'),
+      // The test files' owner client (test/support/platform.ts and others): the same database.
+      DATABASE_MIGRATION_URL_TEST: testMigrationUrl(),
       REDIS_URL: process.env['REDIS_URL_TEST'] ?? 'redis://localhost:6379/1',
       QUEUE_PREFIX: 'jantrik-test',
       JWT_ACCESS_SECRET: 'test-only-access-secret-0123456789abcdefghij',

@@ -75,11 +75,14 @@ CREATE ROLE jantrik_login_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATER
 
 CREATE DATABASE jantrik OWNER jantrik_owner;
 CREATE DATABASE jantrik_test OWNER jantrik_owner;
+-- The API tests' own database (apps/api/vitest.config.ts, DATABASE_URL_API_TEST): CI runs them
+-- at the same time as the db package's tests, which use jantrik_test.
+CREATE DATABASE jantrik_api_test OWNER jantrik_owner;
 -- Playwright end-to-end tests (seeded demo data).
 CREATE DATABASE jantrik_e2e OWNER jantrik_owner;
 SQL
 
-for db in jantrik jantrik_test jantrik_e2e; do
+for db in jantrik jantrik_test jantrik_api_test jantrik_e2e; do
   psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db" <<'SQL'
 ALTER SCHEMA public OWNER TO jantrik_owner;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
