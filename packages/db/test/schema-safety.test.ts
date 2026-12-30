@@ -1614,7 +1614,7 @@ describe('schema safety net', () => {
              has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec,
              p.prosrc ~* '\\mapp_(current_tenant_id|current_user_id|verified_context)\\M'
                AS context,
-             ARRAY(SELECT t.tgenabled || ' ' || pg_get_triggerdef(t.oid) FROM pg_trigger t
+             ARRAY(SELECT t.tgenabled::text || ' ' || pg_get_triggerdef(t.oid) FROM pg_trigger t
                    WHERE t.tgfoid = p.oid ORDER BY t.tgname) AS triggers
       FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
       WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef

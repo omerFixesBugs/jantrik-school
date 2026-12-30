@@ -13,18 +13,20 @@
 -- live count; before = after − the rows that became active + the rows that stopped being active.
 -- So students switched off and on within a day leave the day at its full count, and the day after
 -- a graduation is recorded by the daily job at the new level.
---   * One AFTER … FOR EACH STATEMENT trigger per event, INSERT and UPDATE: PostgreSQL allows
---     transition tables with one event and no column list only. Every UPDATE of students carries
---     its old and new rows to the function, which acts only when a row entered or left "ACTIVE
---     and not deleted" (a change of a name, a status between two inactive ones, writes nothing,
---     and counts nothing); then it counts each institute's students once.
---   * No DELETE trigger: students are never deleted in use (a student is deactivated, or
---     soft-deleted with deleted_at: the recycle bin's STUDENT item holds no rows; no code path
---     deletes one). Only the exit's purge will (X2b), and by then the institute is not covered:
---     billing_student_days_covered refuses one whose leaving has started (an admin's exit from
---     the day it is recorded, or any exit the purge has begun, deleted_at), so neither this
---     trigger nor the job can write a day, or re-create one, while the purge removes rows. The
---     days are kept with the ledger after it (JANTRIK_ACCOUNTS), so no tenants delete meets them.
+--   * One AFTER … FOR EACH STATEMENT trigger per event, INSERT, UPDATE and DELETE: PostgreSQL
+--     allows transition tables with one event and no column list only. Every UPDATE of students
+--     carries its old and new rows to the function, which acts only when a row entered or left
+--     "ACTIVE and not deleted" (a change of a name, a status between two inactive ones, writes
+--     nothing, and counts nothing); then it counts each institute's students once.
+--   * The DELETE trigger (the review of #217, round 1, N6): students are not deleted in use (a
+--     student is deactivated, or soft-deleted with deleted_at), but jantrik_app may delete them,
+--     and "no code path does" is no rule the database keeps. A delete of rows that were ACTIVE
+--     and not deleted records the count before it (after + those rows). The exit's purge (X2b)
+--     deletes them when the institute is no longer covered: billing_student_days_covered refuses
+--     one whose leaving has started (an admin's exit from the day it is recorded, or any exit the
+--     purge has begun, deleted_at), so neither the trigger nor the job writes a day, or re-creates
+--     one, while the purge removes rows. The days are kept with the ledger after it
+--     (JANTRIK_ACCOUNTS), so no tenants delete meets them.
 --   * The function is a definer owned by jantrik_platform, the role that writes the days (as the
 --     job's platform_system_record_student_days), search_path pinned, EXECUTE revoked from PUBLIC
 --     and granted to no login (a trigger function cannot be called directly anyway). It takes each
@@ -52,6 +54,20 @@ BEGIN
              WHERE n.status = 'ACTIVE' AND n.deleted_at IS NULL
              GROUP BY n.tenant_id
              ORDER BY n.tenant_id
+    LOOP
+      IF public.billing_student_days_covered(r.tenant_id) THEN
+        v_after := public.billing_active_students(r.tenant_id);
+        PERFORM public.billing_add_student_day(r.tenant_id, v_day, 'CHANGE',
+                                               greatest(v_after, v_after - r.entered + r.left_n));
+      END IF;
+    END LOOP;
+  ELSIF TG_OP = 'DELETE' THEN
+    -- Rows deleted while active only lower the count: before = after + left, the peak.
+    FOR r IN SELECT o.tenant_id, 0 AS entered, count(*)::int AS left_n
+             FROM old_rows o
+             WHERE o.status = 'ACTIVE' AND o.deleted_at IS NULL
+             GROUP BY o.tenant_id
+             ORDER BY o.tenant_id
     LOOP
       IF public.billing_student_days_covered(r.tenant_id) THEN
         v_after := public.billing_active_students(r.tenant_id);
@@ -100,6 +116,11 @@ CREATE TRIGGER students_student_days_insert
 CREATE TRIGGER students_student_days_update
   AFTER UPDATE ON students
   REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION billing_students_changed();
+
+CREATE TRIGGER students_student_days_delete
+  AFTER DELETE ON students
+  REFERENCING OLD TABLE AS old_rows
   FOR EACH STATEMENT EXECUTE FUNCTION billing_students_changed();
 
 ALTER FUNCTION billing_students_changed() OWNER TO jantrik_platform;
