@@ -1674,7 +1674,12 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
   // pay), and issued on the later of its issue day and the day written. billing_invoice_grace is
   // the one place that counts it; the lapse, the lift, the SMS and /billing read it.
   it('a back-dated invoice: its grace and SMS count from the day it was written (the issue SMS the next morning, the lapse at that due day + 15; a claim waits by that due day); the platform reads that day beside the printed one; an ordinary invoice’s days are its own', async () => {
-    const [late, plain, claimed] = await Promise.all([school(), school(), school()]);
+    const [late, plain, claimed, made] = await Promise.all([
+      school(),
+      school(),
+      school(),
+      school(),
+    ]);
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
       await selfServeIn(tx, late.id);
@@ -1698,12 +1703,19 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
         written: 'now',
       });
       await claimIn(tx, claimed, claimedInvoice);
+      // A platform-made institute's back-dated invoice: its printed days are its owner's (5c is
+      // for self-serve institutes only, SS-15).
+      const madeInvoice = await invoiceIn(tx, made.id, {
+        issued: plus(today, -40),
+        due: plus(today, -30),
+        written: 'now',
+      });
       return {
         today,
         claimed: await graceOf(tx, claimedInvoice),
         // N-b: the platform's read of the due day the grace counts from, where it is not the
         // printed one.
-        platformDue: await graceDueIn(tx, [lateInvoice, plainInvoice], 'platform'),
+        platformDue: await graceDueIn(tx, [lateInvoice, plainInvoice, madeInvoice], 'platform'),
         late: await graceOf(tx, lateInvoice),
         lateDay: await lapseDayOf(tx, lateInvoice),
         plain: await graceOf(tx, plainInvoice),

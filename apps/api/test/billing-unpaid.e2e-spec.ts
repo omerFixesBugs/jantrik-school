@@ -549,6 +549,26 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       const plain = (await p().get(`/platform/invoices/${older}`).expect(200))
         .body as PlatformInvoiceDetail;
       expect(plain).toMatchObject({ dueOn: addDays(today, -10), graceDueOn: null });
+      // A platform-made institute's: the printed days everywhere (5c is for self-serve only).
+      const made = await institute({ selfServe: false });
+      const madeInvoice = await invoiceFor(made.id, {
+        issuedOn: addDays(today, -40),
+        dueOn: addDays(today, -30),
+        totalPaisa: 50_000,
+        written: 'now',
+      });
+      const madeToken = await login(made.owners[0]!);
+      const [m] = (await view(madeToken)).invoices;
+      expect(m).toMatchObject({ id: madeInvoice, dueOn: addDays(today, -30) });
+      expect(await notice(madeToken)).toEqual({
+        overdue: { count: 1, duePaisa: 50_000, oldestDueOn: addDays(today, -30) },
+      });
+      expect(
+        (
+          (await p().get(`/platform/invoices/${madeInvoice}`).expect(200))
+            .body as PlatformInvoiceDetail
+        ).graceDueOn,
+      ).toBeNull();
     });
 
     // The review of #220, round 2, N-c: past its due day means after it, by the institute's day.
