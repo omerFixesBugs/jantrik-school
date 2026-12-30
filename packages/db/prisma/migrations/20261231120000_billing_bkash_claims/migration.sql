@@ -18,11 +18,11 @@
 --     platform_payments gains a unique (tenant_id, id) for the claim's composite foreign key.
 --   * billing_record_payment(invoice, amount, method, reference, paid on, ip, admin): the payment
 --     form's SQL (20261023010000's platform_record_payment), now shared with the approval, and
---     (SS-5b.9) for a self-serve institute only, a bKash reference whose letters and digits look
---     like a TrxID refused when a bKash payment of another institute, or of the same invoice,
---     holds them already (under an advisory lock on them; one Send Money may cover two of its
---     own invoices; a platform-made institute keeps the form as before), and (SS-5b.11) the lift
---     when the invoice becomes PAID. It now locks the institute first, then the invoice (as the
+--     (SS-5b.9) for a self-serve institute only, a bKash reference must be a TrxID (its letters
+--     and digits, 8 to 12) and is refused when a bKash payment of another institute, or of the
+--     same invoice, holds it already (under an advisory lock on it; one Send Money may cover two
+--     of its own invoices by the form; a platform-made institute keeps the form as before), and
+--     (SS-5b.11) the lift when the invoice becomes PAID. It now locks the institute first, then the invoice (as the
 --     billing does). An invoker, pinned, EXECUTE for jantrik_platform only; its callers pinned in
 --     schema-safety.test.ts. platform_record_payment (made again by its owner: same signature,
 --     grants and refusals) calls it with the session's admin.
@@ -223,7 +223,8 @@ GRANT UPDATE (status, reject_reason, decided_by, decided_at, payment_id)
 -- N5): a claim may be written PENDING on an invoice a payment made PAID meanwhile; the platform's
 -- list shows the invoice paid and offers only Reject. A TrxID already recorded by the payment
 -- form is not looked for here (N6): the app login reads its own institute's payments only, and
--- no right is added for it; the approval refuses it (PLATFORM_BKASH_REFERENCE_USED).
+-- no right is added for it. The approval refuses it (PLATFORM_BKASH_REFERENCE_USED) whatever
+-- institute or invoice holds it, the claim's own institute's other invoices included.
 CREATE FUNCTION payment_claim_guard() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
@@ -410,12 +411,14 @@ ALTER FUNCTION platform_system_lift() OWNER TO jantrik_platform;
 -- refusals: PLATFORM_NOT_FOUND, PLATFORM_INVOICE_CLOSED (not ISSUED), PLATFORM_BAD_AMOUNT (below
 -- 1 paisa or above what is left), PLATFORM_BAD_DATE (after the institute's today or more than
 -- 366 days before the issue). The reference is stored as typed, trimmed (as before). A bKash
--- reference of a self-serve institute (SS-5b.9; the review of #218, round 1, M1; default, owner
--- to confirm): its key is its letters and digits, upper-cased (`ABC 1234-567` and `abc1234567`
--- are one); a key of 8 to 12 of them (a TrxID's shape; `-`, `N/A` and the like are never
--- checked) is refused (PLATFORM_BKASH_REFERENCE_USED) when a bKash payment with the same key is
--- on another institute's invoice or on this invoice; another invoice of the same institute may
--- hold it (one Send Money over two invoices). Checked under a transaction advisory lock on the
+-- reference of a self-serve institute (SS-5b.9; the review of #218, round 1, M1, and the
+-- security review of b32a06a1; default, owner to confirm): its key is its letters and digits,
+-- upper-cased (`ABC 1234-567` and `abc1234567` are one). The key must be a TrxID, 8 to 12 of
+-- them, or the payment is refused (PLATFORM_BKASH_REFERENCE_SHAPE: every bKash transfer has a
+-- TrxID; words around one, a placeholder such as `-` or `N/A`, or none would skip the check). It
+-- is refused (PLATFORM_BKASH_REFERENCE_USED) when a bKash payment with the same key is on another
+-- institute's invoice or on this invoice; another invoice of the same institute may hold it (one
+-- Send Money over two invoices, by the form; an approval refuses any holder, below). Checked under a transaction advisory lock on the
 -- key, taken last, so two payments with it at once are one and a refusal: a function's check,
 -- not a unique index, since older payments may hold a reference twice. A platform-made
 -- institute's payment is not checked (every rule of this step is for self-serve institutes
@@ -456,7 +459,10 @@ BEGIN
     RAISE EXCEPTION 'PLATFORM_BAD_DATE';
   END IF;
   v_key := upper(regexp_replace(coalesce(v_reference, ''), '[^A-Za-z0-9]', '', 'g'));
-  IF p_method = 'BKASH' AND v_origin = 'SELF_SERVE' AND v_key ~ '^[A-Z0-9]{8,12}$' THEN
+  IF p_method = 'BKASH' AND v_origin = 'SELF_SERVE' THEN
+    IF v_key !~ '^[A-Z0-9]{8,12}$' THEN
+      RAISE EXCEPTION 'PLATFORM_BKASH_REFERENCE_SHAPE';
+    END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('platform_payments.bkash:' || v_key, 0));
     IF EXISTS (SELECT 1 FROM public.platform_payments p
                WHERE p.method = 'BKASH'
@@ -554,9 +560,12 @@ ALTER FUNCTION platform_list_payment_claims(text, int, int) OWNER TO jantrik_pla
 -- Approve a claim with the amount the admin confirms (prefilled with the claim's, editable). Lock,
 -- then read: the institute, the invoice, the claim, in that order (as the payment), each a
 -- statement of its own, then the claim read again. Refuses PLATFORM_NOT_FOUND (no such claim),
--- PLATFORM_CLAIM_DECIDED (not PENDING: two approvals at once are one payment and this), then the
--- payment's own refusals (billing_record_payment: the invoice not open, the amount, a bKash
--- reference used). The payment: bKash, the TrxID as its reference, paid on the day the owner
+-- PLATFORM_CLAIM_DECIDED (not PENDING: two approvals at once are one payment and this), then
+-- PLATFORM_BKASH_REFERENCE_USED when any bKash payment holds the TrxID, of any institute or
+-- invoice, its own institute's other invoices included (under the payment's advisory lock on the
+-- TrxID, taken after the claim's; the security review of b32a06a1: the claim's guard cannot see
+-- payments, and only the payment form splits one Send Money over two invoices), then the
+-- payment's own refusals (billing_record_payment: the invoice not open, the amount). The payment: bKash, the TrxID as its reference, paid on the day the owner
 -- claimed (the institute's own day; default, owner to confirm), recorded by the admin. The claim
 -- APPROVED with its payment, admin and time. Audited PAYMENT_CLAIM_APPROVE both sides (with the
 -- payment's PAYMENT_RECORD). Returns the payment's id.
@@ -580,6 +589,14 @@ BEGIN
   PERFORM 1 FROM public.platform_payment_claims WHERE id = p_claim_id FOR UPDATE;
   SELECT * INTO v_claim FROM public.platform_payment_claims WHERE id = p_claim_id;
   IF v_claim.status <> 'PENDING' THEN RAISE EXCEPTION 'PLATFORM_CLAIM_DECIDED'; END IF;
+  -- The TrxID is its own key (the CHECK: 8 to 12 capitals and digits), the payment's lock.
+  PERFORM pg_advisory_xact_lock(hashtextextended('platform_payments.bkash:' || v_claim.trx_id, 0));
+  IF EXISTS (SELECT 1 FROM public.platform_payments p
+             WHERE p.method = 'BKASH'
+               AND upper(regexp_replace(coalesce(p.reference, ''), '[^A-Za-z0-9]', '', 'g'))
+                   = v_claim.trx_id) THEN
+    RAISE EXCEPTION 'PLATFORM_BKASH_REFERENCE_USED';
+  END IF;
   SELECT timezone INTO v_tz FROM public.tenants WHERE id = v_claim.tenant_id;
   v_payment := public.billing_record_payment(v_claim.invoice_id, p_amount_paisa, 'BKASH',
                                              v_claim.trx_id,
