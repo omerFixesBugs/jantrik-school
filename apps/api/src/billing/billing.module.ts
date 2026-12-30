@@ -216,7 +216,7 @@ export class BillingService {
     const from = estimateStartsOn({ state, trialEndsOn, today: head.today, nextInvoiceOn: next });
     const [count] = await tx.$queryRaw<{ n: number }[]>`
       SELECT CASE WHEN ${selfServe}::boolean
-                  THEN public.billing_advance_students(${tenantId}::uuid, ${from}::date)
+                  THEN (public.billing_advance_students(${tenantId}::uuid, ${from}::date)).students
                   ELSE public.billing_active_students(${tenantId}::uuid) END AS n`;
     return {
       selfServe,

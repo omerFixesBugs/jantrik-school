@@ -119,9 +119,12 @@ export function InvoiceDialog({ id, onClose }: { id: string; onClose: () => void
 }
 
 /**
- * An invoice's lines, the total and what is paid. A self-serve institute's per-student lines bill
- * an average daily count of active students (`averageStudents`; self-serve 5a-2, SS-5a2.7), a
- * platform-made one's the students counted at the run: each detail says which (`average`).
+ * An invoice's lines, the total and what is paid. Each detail names its count (`count`; self-serve
+ * 5a-2, SS-5a2.7; the review of #217, round 1, N5): a self-serve institute's per-student and
+ * package lines bill the count its invoice's rule set (`studentsRule`): the average daily active
+ * students (`average`), or the students active on the invoice's day (`invoiceDay`); a catch-up
+ * line, the average of its own days; a platform-made institute's or an earlier invoice's, the
+ * students counted at the run (`counted`).
  */
 export function InvoiceLines({
   invoice: inv,
@@ -133,7 +136,13 @@ export function InvoiceLines({
   const t = useTranslations('platformBilling');
   const tModules = useTranslations('platformInstitutes.modules');
   const band = useBandText();
-  const average = inv.averageStudents ? 'yes' : 'no';
+  const own =
+    inv.studentsRule === 'DAILY_AVERAGE'
+      ? 'average'
+      : inv.studentsRule === 'INVOICE_DAY'
+        ? 'invoiceDay'
+        : 'counted';
+  const catchUp = inv.studentsRule === null ? 'counted' : 'average';
   return (
     <dl className="flex flex-col divide-y rounded-lg border text-sm" data-testid="invoice-lines">
       {inv.lines.map((l, n) => (
@@ -180,7 +189,7 @@ export function InvoiceLines({
                   students: formatCount(l.activeStudents ?? 0, locale),
                   unit: formatTaka(l.unitPaisa, locale),
                   months: l.months,
-                  average,
+                  count: own,
                 })}
               </span>
             ) : l.kind === 'CATCH_UP' || l.kind === 'CATCH_UP_STUDENTS' ? (
@@ -194,7 +203,7 @@ export function InvoiceLines({
                 {t('lineDetailCatchUp', {
                   unit: formatTaka(l.unitPaisa, locale),
                   students: formatCount(l.activeStudents ?? 0, locale),
-                  average,
+                  count: catchUp,
                 })}
               </span>
             ) : l.activeStudents !== null ? (
@@ -203,7 +212,7 @@ export function InvoiceLines({
                   students: formatCount(l.activeStudents, locale),
                   unit: formatTaka(l.unitPaisa, locale),
                   months: l.months,
-                  average,
+                  count: own,
                 })}
               </span>
             ) : (

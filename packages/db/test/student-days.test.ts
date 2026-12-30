@@ -240,7 +240,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
   const advanceIn = async (tx: TenantTx, t: School, start: string) => {
     await asSystem(tx);
     const [row] = await tx.$queryRaw<{ v: number }[]>`
-      SELECT billing_advance_students(${t.id}::uuid, ${start}::date) AS v`;
+      SELECT (billing_advance_students(${t.id}::uuid, ${start}::date)).students AS v`;
     return row!.v;
   };
   const studentDaysIn = async (tx: TenantTx, t: School, from: string, to: string) => {

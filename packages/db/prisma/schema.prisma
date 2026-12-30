@@ -3498,6 +3498,17 @@ enum StudentDayKind {
   @@map("student_day_kind")
 }
 
+/// Which rule set a self-serve invoice's count (`platform_invoices.students_rule`, the review of
+/// #217, round 1, N5; billing_advance_students).
+enum InvoiceStudentsRule {
+  /// The average daily active students over the month before the invoice's first day.
+  DAILY_AVERAGE
+  /// The students active on the day it was issued: more than the average, or no day recorded.
+  INVOICE_DAY
+
+  @@map("invoice_students_rule")
+}
+
 /// Why a self-serve period came to ৳0 (tenant_billing_periods.free_reason; the security review of
 /// #215).
 enum FreePeriodReason {
@@ -3635,22 +3646,27 @@ enum PaymentMethod {
 /// The institute may read its own; only the platform functions write. Overdue = ISSUED and past
 /// due_on (computed, not stored). History: no DELETE for anyone.
 model PlatformInvoice {
-  id          String        @id @default(uuid(7)) @db.Uuid
-  tenantId    String        @map("tenant_id") @db.Uuid
+  id           String               @id @default(uuid(7)) @db.Uuid
+  tenantId     String               @map("tenant_id") @db.Uuid
   /// The 1st of the month billed, or a self-serve subscriber's billing start for its first
   /// invoice, which ends with that month (self-serve step 5a, SS-5a.6).
-  periodStart DateTime      @map("period_start") @db.Date
-  periodEnd   DateTime      @map("period_end") @db.Date
-  cycle       BillingCycle
-  issuedOn    DateTime      @map("issued_on") @db.Date
-  dueOn       DateTime      @map("due_on") @db.Date
-  status      InvoiceStatus @default(ISSUED)
-  totalPaisa  Int           @map("total_paisa")
-  paidPaisa   Int           @default(0) @map("paid_paisa")
-  voidReason  String?       @map("void_reason")
-  voidedAt    DateTime?     @map("voided_at") @db.Timestamptz(3)
-  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  periodStart  DateTime             @map("period_start") @db.Date
+  periodEnd    DateTime             @map("period_end") @db.Date
+  cycle        BillingCycle
+  issuedOn     DateTime             @map("issued_on") @db.Date
+  dueOn        DateTime             @map("due_on") @db.Date
+  status       InvoiceStatus        @default(ISSUED)
+  totalPaisa   Int                  @map("total_paisa")
+  paidPaisa    Int                  @default(0) @map("paid_paisa")
+  voidReason   String?              @map("void_reason")
+  voidedAt     DateTime?            @map("voided_at") @db.Timestamptz(3)
+  /// Which rule set a self-serve institute's count (self-serve step 5a-2; the review of #217,
+  /// round 1, N5): the average over the month before it, or the students active on the day it was
+  /// issued (more, or nothing recorded). NULL: a platform-made institute's, or an invoice before
+  /// 5a-2 (the students counted at the run). A month billed again keeps its first settlement's.
+  studentsRule InvoiceStudentsRule? @map("students_rule")
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant        Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   /// Self-serve step 5a (SS-5a.14): the period it billed, and the periods whose catch-up it billed.

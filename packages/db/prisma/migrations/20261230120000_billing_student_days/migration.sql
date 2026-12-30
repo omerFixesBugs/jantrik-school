@@ -39,8 +39,9 @@
 --              20261229120100_billing_subscribe/migration.sql) \
 --            <(sed -n '/^CREATE OR REPLACE FUNCTION generate_invoices(/,/^END \$\$;/p' \
 --              20261230120000_billing_student_days/migration.sql)
---     shows only "OR REPLACE", the count, one comment's "counted above", and the catch-up lines'
---     kind, now each line's own (CATCH_UP or CATCH_UP_STUDENTS).
+--     shows only "OR REPLACE", the count, one comment's "counted above", the catch-up lines'
+--     kind, now each line's own (CATCH_UP or CATCH_UP_STUDENTS), and the rule that set the count
+--     (v_rule, v_row_rule), kept with the invoice (students_rule; the review of #217, round 1, N5).
 --   * billing_catch_up (made again, same signature): each line at the average of its own days
 --     (SS-5a2.5); p_active (the period's own count) now counts only the days with no row (before
 --     the institute's first). And the
@@ -48,7 +49,10 @@
 --     confirm): the period's own average above the count it billed, at its paid setting, by its
 --     days, one CATCH_UP_STUDENTS line (the enum value: 20261230115900_invoice_line_students);
 --     platform_invoice_lines_catch_up now allows either kind.
---   * platform_get_invoice (made again by its owner, jantrik_platform): `averageStudents`, and a
+--   * platform_invoices.students_rule (enum invoice_students_rule; the review of #217, round 1, N5):
+--     which rule set a self-serve invoice's count, the daily average or the students active on its
+--     day; NULL for a platform-made institute's and every earlier invoice.
+--   * platform_get_invoice (made again by its owner, jantrik_platform): `studentsRule`, and a
 --     true-up line's days and setting as a catch-up's (`catchUp`).
 -- Every definer pins search_path with pg_temp last, names its tables with `public.`, and is
 -- granted before OWNER TO (docs/database.md → definer rules). No new role, no new queue.
@@ -128,7 +132,21 @@ ALTER TABLE platform_invoice_lines
             OR (catch_up_to >= catch_up_from
                 AND date_trunc('month', catch_up_from) = date_trunc('month', catch_up_to))));
 
--- ─────────────────────────── The count (SS-5a2.2, SS-5a2.3) ───────────────────────────
+-- Which rule set a self-serve invoice's count (the review of #217, round 1, N5): DAILY_AVERAGE,
+-- the average over the month before it; INVOICE_DAY, the students active on the day it was
+-- issued (more than the average, or no day recorded). Set by generate_invoices, kept with the
+-- invoice (a month billed again at its ledger baseline keeps its first settlement's); NULL for a
+-- platform-made institute's invoice and for every invoice before 5a-2 (the students counted at the
+-- run). The platform's dialog names the count by it (SS-5a2.7). Nullable, no default: the
+-- invoices' grants (the app reads every column, the export too) are unchanged.
+
+-- CreateEnum
+CREATE TYPE "invoice_students_rule" AS ENUM ('DAILY_AVERAGE', 'INVOICE_DAY');
+
+-- AlterTable
+ALTER TABLE "platform_invoices" ADD COLUMN "students_rule" "invoice_students_rule";
+
+-- ─────────────────────────── The count (SS-5a2.2, SS-5a2.3)───────────────────────────
 -- Invokers owned by the migration's role (as generate_invoices), search_path pinned, read under
 -- the caller's RLS: jantrik_platform runs them inside the billing definers and the job (it reads
 -- students by column, and every institute's days); jantrik_app runs them in GET /billing, where
@@ -197,11 +215,21 @@ GRANT EXECUTE ON FUNCTION billing_average_students(uuid, date, date) TO jantrik_
 -- a month never settled (a settled one keeps its ledger baseline). The window is here alone; an
 -- ended month whose own average came out higher is trued up on the next invoice
 -- (billing_catch_up, SS-5a2.9).
-CREATE FUNCTION billing_advance_students(p_tenant uuid, p_start date) RETURNS integer
+-- And which of the two set it (`rule`, the review of #217, round 1, N5): DAILY_AVERAGE when a day
+-- is recorded on or before the window's last day and the average is not below the count now;
+-- else INVOICE_DAY (more now, or nothing recorded: the average falls back to the count now).
+CREATE FUNCTION billing_advance_students(p_tenant uuid, p_start date,
+                                         OUT students integer,
+                                         OUT rule public.invoice_students_rule)
 LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
-  SELECT greatest(public.billing_average_students(p_tenant, (p_start - interval '1 month')::date,
-                                                  p_start - 1),
-                  public.billing_active_students(p_tenant))
+  SELECT greatest(a.average, a.live),
+         CASE WHEN a.recorded AND a.average >= a.live THEN 'DAILY_AVERAGE'
+              ELSE 'INVOICE_DAY' END::public.invoice_students_rule
+  FROM (SELECT public.billing_average_students(p_tenant, (p_start - interval '1 month')::date,
+                                               p_start - 1) AS average,
+               public.billing_active_students(p_tenant) AS live,
+               EXISTS (SELECT 1 FROM public.tenant_student_days r
+                       WHERE r.tenant_id = p_tenant AND r.day <= p_start - 1) AS recorded) a
 $$;
 
 REVOKE ALL ON FUNCTION billing_advance_students(uuid, date) FROM PUBLIC;
@@ -376,6 +404,10 @@ DECLARE
   v_days int;
   v_month_days int;
   v_active bigint;
+  -- Which rule set v_active (the review of #217, round 1, N5): DAILY_AVERAGE or INVOICE_DAY for a
+  -- self-serve institute (billing_advance_students), NULL for a platform-made one; kept with the
+  -- invoice (students_rule).
+  v_rule public.invoice_students_rule;
   -- The setting billed (SS-5a.14), its lines, and the past periods' catch-up lines and the
   -- ledger rows (tenant_billing_periods) it settles, with their first days (for the audit row).
   v_setting jsonb;
@@ -389,6 +421,8 @@ DECLARE
   v_row_setting jsonb;
   v_row_count int;
   v_row_caught uuid;
+  -- The rule its first settlement's count came from (that invoice's students_rule; N5).
+  v_row_rule public.invoice_students_rule;
   -- SF4's exception (below): a lapsed trial's voided first invoice, settled anew by its owner.
   v_resettle boolean;
   -- The active students the invoice's own lines bill: those counted now, or the row's.
@@ -614,9 +648,13 @@ BEGIN
       -- invoice's first day, or its students active now if more (billing_advance_students:
       -- SS-5a2.4 and the security scan of 30 Dec 2026); a platform-made one's students active
       -- now, as before (SS-5a2.6). One count for both (billing_active_students), the job's too.
-      v_active := CASE WHEN c.origin = 'SELF_SERVE'
-                       THEN public.billing_advance_students(c.id, v_start)
-                       ELSE public.billing_active_students(c.id) END;
+      IF c.origin = 'SELF_SERVE' THEN
+        SELECT a.students, a.rule INTO v_active, v_rule
+        FROM public.billing_advance_students(c.id, v_start) a;
+      ELSE
+        v_active := public.billing_active_students(c.id);
+        v_rule := NULL;
+      END IF;
       -- The month's row in the ledger, if it was settled before (SS-5a.14): a voided month billed
       -- again (`exists` leaves no other). Its baseline is set once (the security review of #215,
       -- scans 4 and 5): it is billed at the row's stored setting, count and days. Else the
@@ -629,9 +667,12 @@ BEGIN
       v_row_setting := NULL;
       v_row_count := NULL;
       v_row_caught := NULL;
+      v_row_rule := NULL;
       IF c.origin = 'SELF_SERVE' AND v_months = 1 THEN
-        SELECT b.period_start, b.setting, b.active_students, b.caught_up_by
-        INTO v_row_start, v_row_setting, v_row_count, v_row_caught
+        SELECT b.period_start, b.setting, b.active_students, b.caught_up_by,
+               (SELECT i.students_rule FROM public.platform_invoices i
+                WHERE i.tenant_id = b.tenant_id AND i.id = b.invoice_id)
+        INTO v_row_start, v_row_setting, v_row_count, v_row_caught, v_row_rule
         FROM public.tenant_billing_periods b
         WHERE b.tenant_id = c.id AND b.period_start <= v_end AND b.period_end >= v_start;
       END IF;
@@ -639,6 +680,7 @@ BEGIN
       IF v_row_setting IS NOT NULL AND NOT v_resettle THEN
         v_setting := v_row_setting;
         v_billed := v_row_count;
+        v_rule := v_row_rule;
         IF v_row_start <> v_start THEN -- its billing start moved since: the row's days still
           v_start := v_row_start;
           v_by_days := v_start <> date_trunc('month', v_start)::date;
@@ -759,10 +801,10 @@ BEGIN
     v_issued := coalesce(p_issued_on, (now() AT TIME ZONE c.timezone)::date);
     v_invoice := NULL;
     INSERT INTO public.platform_invoices (id, tenant_id, period_start, period_end, cycle,
-                                          issued_on, due_on, total_paisa)
+                                          issued_on, due_on, total_paisa, students_rule)
     VALUES (gen_random_uuid(), c.id, v_start,
             v_end, CASE WHEN v_months = 12 THEN 'YEARLY' ELSE 'MONTHLY' END::public.billing_cycle,
-            v_issued, v_issued + c.due_days, v_total)
+            v_issued, v_issued + c.due_days, v_total, v_rule)
     ON CONFLICT (tenant_id, period_start) WHERE status <> 'VOID' DO NOTHING
     RETURNING id INTO v_invoice;
     IF v_invoice IS NULL THEN -- issued meanwhile by another admin
@@ -990,8 +1032,8 @@ BEGIN
 END $$;
 
 -- ─────────────────────────── The platform's invoice (SS-5a2.7) ───────────────────────────
--- platform_get_invoice: word for word 20261229120100's but `averageStudents` (a self-serve
--- institute's: its per-student and catch-up lines bill the average daily count) and a true-up
+-- platform_get_invoice: word for word 20261229120100's but `studentsRule` (which rule set the
+-- count its own lines bill: the invoice's students_rule, N5) and a true-up
 -- line's `catchUp` (its month's days and paid setting, SS-5a2.9). Replaced in place by its owner:
 -- the signature, grants and settings are kept.
 SET ROLE jantrik_platform;
@@ -1009,9 +1051,10 @@ BEGIN
     'totalPaisa', i.total_paisa, 'paidPaisa', i.paid_paisa,
     'overdue', (i.status = 'ISSUED' AND i.due_on < (now() AT TIME ZONE t.timezone)::date),
     'voidReason', i.void_reason, 'voidedAt', i.voided_at,
-    -- Self-serve step 5a-2 (SS-5a2.7): a self-serve institute's per-student lines bill its
-    -- average daily active students (the dialog says so); a platform-made one's, those counted.
-    'averageStudents', t.origin = 'SELF_SERVE',
+    -- Self-serve step 5a-2 (SS-5a2.7; the review of #217, round 1, N5): which rule set the
+    -- count its own lines bill, kept with the invoice: DAILY_AVERAGE, INVOICE_DAY, or NULL (a
+    -- platform-made institute's, or one before 5a-2: the students counted at the run).
+    'studentsRule', i.students_rule,
     'lines', (SELECT coalesce(jsonb_agg(jsonb_build_object(
                 'kind', l.kind, 'module', l.module_key, 'activeStudents', l.active_students,
                 'unitPaisa', l.unit_paisa, 'months', l.months, 'amountPaisa', l.amount_paisa,
