@@ -7,6 +7,7 @@ import {
   formatTaka,
   type PaymentMethod,
   type PlatformInvoiceDetail,
+  type PlatformInvoiceLine,
 } from '@jantrik/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BanIcon, WalletIcon } from 'lucide-react';
@@ -122,9 +123,10 @@ export function InvoiceDialog({ id, onClose }: { id: string; onClose: () => void
  * An invoice's lines, the total and what is paid. Each detail names its count (`count`; self-serve
  * 5a-2, SS-5a2.7; the review of #217, round 1, N5): a self-serve institute's per-student and
  * package lines bill the count its invoice's rule set (`studentsRule`): the average daily active
- * students (`average`), or the students active on the invoice's day (`invoiceDay`); a catch-up
- * line, the average of its own days; a platform-made institute's or an earlier invoice's, the
- * students counted at the run (`counted`).
+ * students (`average`), or the students active when it was billed (`invoiceDay`); a catch-up or
+ * true-up line, the average of its own days; a platform-made institute's or an earlier invoice's,
+ * the students counted at the run (`counted`), and on such an invoice a catch-up line just
+ * "students".
  */
 export function InvoiceLines({
   invoice: inv,
@@ -142,7 +144,11 @@ export function InvoiceLines({
       : inv.studentsRule === 'INVOICE_DAY'
         ? 'invoiceDay'
         : 'counted';
-  const catchUp = inv.studentsRule === null ? 'counted' : 'average';
+  // A true-up line is always its days' average (only 5a-2 makes one). A catch-up line is too,
+  // but on an invoice with no rule (a month first billed before 5a-2 and billed again after it)
+  // it may be either, so it says only "students" (the review of #217, round 2, nit 4).
+  const catchUp = (kind: PlatformInvoiceLine['kind']) =>
+    kind === 'CATCH_UP_STUDENTS' || inv.studentsRule !== null ? 'average' : 'counted';
   return (
     <dl className="flex flex-col divide-y rounded-lg border text-sm" data-testid="invoice-lines">
       {inv.lines.map((l, n) => (
@@ -203,7 +209,7 @@ export function InvoiceLines({
                 {t('lineDetailCatchUp', {
                   unit: formatTaka(l.unitPaisa, locale),
                   students: formatCount(l.activeStudents ?? 0, locale),
-                  count: catchUp,
+                  count: catchUp(l.kind),
                 })}
               </span>
             ) : l.activeStudents !== null ? (

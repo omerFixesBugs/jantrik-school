@@ -65,7 +65,8 @@
 -- row and never waits on another's: no unique (institute, day) but the job's one SAMPLE a day.
 -- A day's count is the largest of its rows (billing_student_days). Rows: one per statement that
 -- raises its day (a 2,000-student import, one row at a time, is up to 2,000 rows that day; a
--- statement that switches students off adds none, its count being the day's already), and one
+-- statement that switches students off adds none once its day already shows the count before it,
+-- and the day's first record when it does not: that "before" is what defeats the dodge), and one
 -- sample per institute a day.
 
 -- CreateEnum
@@ -272,9 +273,11 @@ GRANT EXECUTE ON FUNCTION billing_student_days_covered(uuid) TO jantrik_platform
 -- day's level), as a day's setting is its dearest at any moment (SS-5a.14). Not always a count that
 -- was ever committed (the review of #217, round 1, M1): two transactions at once each count
 -- "after" without the other's uncommitted rows, so one switching 100 off and one adding 100, from
--- N, record N and N + 100, though the committed states were N, N − 100, N. A small error, upward
--- only, for that one day, and only while two such changes overlap (owner to confirm, the plan's
--- open list). It never waits on another's row: a CHANGE row meets no unique index but its random
+-- N, record N and N + 100, though the committed states were N, N − 100, N; and two adding 100
+-- each, from N, both record N + 100 while the level becomes N + 200, which the next change's
+-- "before" or the 23:00 sample then records (lost only when they overlap after the sample and
+-- nothing changes before midnight). A small error either way, for that one day, and only while
+-- two such changes overlap (owner to confirm, the plan's open list). It never waits on another's row: a CHANGE row meets no unique index but its random
 -- id, and the foreign key takes the institute KEY SHARE, which another write's KEY SHARE and the
 -- billing's FOR NO KEY UPDATE (the month's run, a plan, module, status or exit change) never wait
 -- on. Only two samples of one day at once wait (two runs of the job). Pinned in

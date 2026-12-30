@@ -151,6 +151,28 @@ describe('the invoice dialog’s lines', () => {
     );
   });
 
+  it('on an invoice with no rule (a month first billed before 5a-2, billed again after it), a true-up line is still an average and a catch-up line says only “students”', () => {
+    const catchUp = {
+      from: '2027-03-10',
+      to: '2027-03-31',
+      pricing: 'FLAT' as const,
+      packageNameBn: null,
+      packageNameEn: null,
+    };
+    const html = render(
+      invoice(null, [
+        line({ kind: 'CATCH_UP_STUDENTS', module: null, catchUp, activeStudents: 131 }),
+        line({ kind: 'CATCH_UP', module: null, catchUp, activeStudents: 117 }),
+      ]),
+    );
+    expect(html).toContain(
+      'platformBilling.lineDetailCatchUp(unit=৳10,students=131,count=average)',
+    );
+    expect(html).toContain(
+      'platformBilling.lineDetailCatchUp(unit=৳10,students=117,count=counted)',
+    );
+  });
+
   it('a platform-made institute’s lines count the students at the run, as before', () => {
     const html = render(invoice(null, [line({})]));
     expect(html).toContain(

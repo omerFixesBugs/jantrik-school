@@ -1666,7 +1666,7 @@ today's count at the run. No price in code, no new role, no new queue, no Docker
 - **API:** the daily job (a second scheduler on the `platform-billing` queue), and `GET /billing`'s
   count from the same SQL.
 - **Web:** "average active students" on `/billing`; on the platform's invoice lines "average
-  active students" or "active students on the invoice day", by the rule that set the count; the
+  active students" or "active students when billed", by the rule that set the count; the
   count true-up's line ("Students above the billed count"), and the job's audit entry; bn and en.
 
 **The owner's decision (owner, 30 Dec 2026)**, word for word: "Student count (the open gaming
@@ -1697,7 +1697,9 @@ each hour: any sample can be planned around).
   index); an index on (institute, day, count) makes a day's count, and the write's "is the day
   already this high?", one index step (checked with `EXPLAIN`, tested). Rows: one per statement
   that raises its day (each one-row admission that raises it: 1,000 admissions in a day are 1,000
-  rows), and one sample per institute a day; a statement that switches students off adds none.
+  rows), and one sample per institute a day; a statement that switches students off adds none
+  once its day already shows the count before it (as the day's first record it adds that count,
+  which is what defeats the dodge).
   A tenant table (forced RLS, `tenant_isolation`). `jantrik_platform` reads and inserts only (no
   `UPDATE` or `DELETE` grant, no update policy); `jantrik_app` reads past days' counts only, by
   column (SS-5a2.7). The ids are random (version 4, a CHECK), never time-ordered: the export
@@ -1782,10 +1784,12 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
   its window, days not recorded yet taken as the latest row, and the students active now), and
   says so. The platform's invoice dialog names each count by the rule that set it, kept with the
   invoice (`platform_invoices.students_rule`, the review of #217, round 1, N5): a per-student or
-  package line "average active students" (`DAILY_AVERAGE`) or "active students on the invoice
-  day" (`INVOICE_DAY`: more than the average, or no day recorded); a catch-up line "average active
-  students" (its own days'); a true-up line "Students above the billed count". A platform-made
-  institute's invoice, and every invoice before 5a-2, has no rule: "students" as before.
+  package line "average active students" (`DAILY_AVERAGE`) or "active students when billed"
+  (`INVOICE_DAY`: more than the average, or no day recorded; counted at the run, which an admin may
+  date back, and a month billed again keeps its first count); a catch-up line "average active
+  students" (its own days'), or just "students" on an invoice with no rule (a month first billed
+  before 5a-2 and billed again after it); a true-up line's count is always its days' average. A
+  platform-made institute's invoice, and every invoice before 5a-2, has no rule: "students".
   The platform's usage counts ("Active students") stay the students active now: they are no
   estimate of an invoice. bn and en, Bangla digits. **The institute sees no sample times** (the
   fourth scan: default, owner to confirm (security scan, 30 Dec)), enforced in the database:
@@ -1860,10 +1864,13 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
   round 1, M1). Each statement on `students` counts the students "after" it as its own
   transaction sees them, without another transaction's uncommitted rows. So if one transaction
   switches 100 students off while another adds 100, both from N, the first records N and the
-  second N + 100, though the committed counts were only N, then N − 100, then N again. The error
-  is small, upward only, limited to that one day, and only while two such changes overlap (an
-  import beside a bulk status change); it moves the month's average by at most 100 ÷ the month's
-  days. Default, owner to confirm: accepted. Closing it would need every student write to wait for
+  second N + 100, though the committed counts were only N, then N − 100, then N again. The other
+  way too: two transactions each adding 100, from N, both record N + 100 while the level becomes
+  N + 200; the next change's "before" or the 23:00 sample records N + 200, so the day is short
+  only when the two overlap after the sample and nothing changes before midnight, and then by at
+  most the smaller change. The error is small, either way, limited to that one day, and only while
+  two such changes overlap (an import beside a bulk status change); it moves the month's average
+  by at most the change ÷ the month's days. Default, owner to confirm: accepted. Closing it would need every student write to wait for
   the others (a lock per institute), which is what the review's deadlock fix (SS-5a2.10, insert
   only) removes.
 

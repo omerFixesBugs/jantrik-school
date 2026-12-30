@@ -154,7 +154,8 @@ up to 4 MB; its content is already in the draft tables, P2-8c.34), and
 SHA-256, and its digest password, as its HA1: credentials, phase 2 item 10a; the user name and the
 dropped-event counts are exported), and `tenant_student_days.kind` and `created_at` (whether a
 change or the daily sample took a day's student count, and when, self-serve 5a-2: the institute's
-login cannot read them, and sees past days only, not today's rows). Never exported by class:
+login cannot read them, and sees past days only, not today's rows). The export keeps every row
+of a day, in no order; a day's count is the largest of its rows. Never exported by class:
 password hashes, sessions and refresh tokens (`PERSON`), the platform's secrets and the context
 key (`JANTRIK`).
 

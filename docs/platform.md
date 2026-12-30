@@ -811,8 +811,9 @@ hand), no price in code.
   from the same SQL as the institute's login sees it (past days only, never when a count was
   taken). Platform-made institutes are billed as before. The platform's invoice dialog names a
   self-serve invoice's per-student and package counts by the rule kept with the invoice
-  (`studentsRule`): "average active students", or "active students on the invoice day" when that
-  count was more (or no day was recorded); a catch-up line's count is its days' average. Its usage
+  (`studentsRule`): "average active students", or "active students when billed" when that count
+  was more (or no day was recorded); a catch-up line's count is its days' average ("students" on an
+  invoice with no rule). Its usage
   counts stay the students active now. The audit page labels the job "Student counts recorded", cause "Daily
   student count". Each scan-made rule is a default for the owner to confirm (the plan).
 - **Web:** `/billing` (bn and en; the sidebar's "Billing" for a self-serve institute's owners;

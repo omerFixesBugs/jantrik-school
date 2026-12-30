@@ -1759,9 +1759,15 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       });
     }
     const byApp = await withTenant(app, t.id, async (tx) => {
+      // "Today" as the read sees it (its transaction's Dhaka date, as the policy's): if Dhaka's
+      // midnight fell after the rows were written, the row written for "today" is yesterday's
+      // now, and the institute sees it (the review of #217, round 2, nit 6).
+      const [read] = await tx.$queryRaw<{ today: string }[]>`
+        SELECT ((now() AT TIME ZONE 'Asia/Dhaka')::date)::text AS today`;
+      const readToday = read!.today;
       const own = await tx.$queryRaw<{ tenant_id: string; day: string; n: number }[]>`
         SELECT tenant_id::text, day::text, active_students AS n FROM tenant_student_days
-        WHERE tenant_id IN (${t.id}::uuid, ${other.id}::uuid)`;
+        WHERE tenant_id IN (${t.id}::uuid, ${other.id}::uuid) ORDER BY day`;
       const [avg] = await tx.$queryRaw<{ mine: number; theirs: number }[]>`
         SELECT billing_average_students(${t.id}::uuid, '2026-03-10', '2026-03-10') AS mine,
                billing_average_students(${other.id}::uuid, '2026-03-10', '2026-03-10') AS theirs`;
@@ -1776,10 +1782,13 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       }
       const versions = await tx.$queryRaw<{ v: string }[]>`
         SELECT DISTINCT substr(id::text, 15, 1) AS v FROM tenant_student_days`;
-      return { own, avg: avg!, hidden, versions: versions.map((r) => r.v) };
+      return { own, avg: avg!, hidden, versions: versions.map((r) => r.v), readToday };
     });
     // Not today's row (still moving), nor another institute's.
-    expect(byApp.own).toEqual([{ tenant_id: t.id, day: '2026-03-10', n: 3 }]);
+    expect(byApp.own).toEqual([
+      { tenant_id: t.id, day: '2026-03-10', n: 3 },
+      ...(today < byApp.readToday ? [{ tenant_id: t.id, day: today, n: 5 }] : []),
+    ]);
     // Another institute's days and students are not the app's to see: its "average" is 0.
     expect(byApp.avg).toEqual({ mine: 3, theirs: 0 });
     expect(byApp.hidden).toEqual([
@@ -2233,8 +2242,12 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
                max(active_students) AS top
         FROM tenant_student_days WHERE tenant_id = ${t.id}::uuid`;
       // The two reads each write and each day of the billing make: one step of the days' index
-      // (tenant_id, day, active_students), never a scan of the institute's rows.
+      // (tenant_id, day, active_students), never a scan of the institute's rows. Whether the
+      // index can serve them, not what the planner picks on a table without statistics: scans of
+      // the table are switched off for this transaction (the review of #217, round 2, nit 5).
       await asSystem(tx);
+      await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
+      await tx.$executeRawUnsafe('SET LOCAL enable_bitmapscan = off');
       const plans: string[] = [];
       for (const q of [
         `SELECT r.active_students FROM tenant_student_days r
