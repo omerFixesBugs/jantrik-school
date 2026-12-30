@@ -438,7 +438,9 @@ before its waiting period ends either.
   without one, `EXIT_PURGED` after the purge. A `TRIAL_LAPSED` exit is also cancelled by the
   system when its first invoice is paid (the lift, self-serve step 5b): no `cancelled_by` (the
   CHECK `tenant_exits_cancelled` allows that for a system exit only), the reason "The first
-  invoice was paid.", and the institute ACTIVE (never TRIAL, which would lapse again).
+  invoice was paid.", and the institute's access back: from read-only, the status it had before
+  the exit, but ACTIVE for a TRIAL (a TRIAL would lapse again); a TRIAL not yet read-only,
+  ACTIVE; any other status kept (an admin's suspension stays).
 - **The platform's view** (`GET /platform/institutes/:id/exits`, `platform_institute_exits`): the
   last 10 exits with their kind, dates, state, who and why (`requestedBy` null: the system).
 - **Kinds** (`tenant_exits.kind`, self-serve step 4a, SS-4a.3): `ADMIN`, an admin's exit as
@@ -513,7 +515,8 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   invoice, `POST /billing/claims` (self-serve step 5b, SS-5b.3). Read-only stays until that
   first invoice is paid: the payment (a platform admin's approval of the claim, or the payment
   form) lifts it in its own transaction (`billing_lift`: the exit cancelled by the system, cause
-  `INVOICE_PAID`; the institute ACTIVE; [platform.md](platform.md) → "Paying by bKash"), and the
+  `INVOICE_PAID`; the institute back to the status it had, ACTIVE for a TRIAL;
+  [platform.md](platform.md) → "Paying by bKash"), and the
   daily trial job's `platform_system_lift()` catches any lift the payment's own missed. Under
   any other exit (an admin's, `UNPAID`) these routes are refused as every other write. Reading
   a ticket still marks Jantrik's replies seen (one column of the institute's own ticket). The download

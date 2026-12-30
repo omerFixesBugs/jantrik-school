@@ -3576,32 +3576,48 @@ created_by)`; the restrictive policy `app_claim_insert` (FOR INSERT TO `jantrik_
     number, then refuses, in order: `CLAIM_NOT_OWNER` (not the context's person, or not an ACTIVE
     OWNER), `CLAIM_NOT_OPEN` (no bKash number), `CLAIM_CLOSED` (not self-serve), `CLAIM_NOT_FOUND`,
     `CLAIM_INVOICE_CLOSED` (not `ISSUED`), `CLAIM_BAD_AMOUNT` (above what is due now). It reads
-    under the caller's RLS, so another institute's invoice is never found.
+    under the caller's RLS, so another institute's invoice is never found. It reads the invoice
+    without locking it (the review of #218, round 1, N5): a claim may be written `PENDING` on an
+    invoice a payment made `PAID` meanwhile, which the platform's list shows paid and offers only
+    to reject. It does not look for a TrxID the payment form already recorded (N6: the app login
+    reads its own institute's payments only, and no right is added for it); the approval refuses
+    it (`PLATFORM_BKASH_REFERENCE_USED`), whatever institute or invoice holds it.
   - Exit class `JANTRIK_ACCOUNTS` (as `platform_payments`); its audit entity
     `platform_payment_claim` is kept 7 years (`MONEY_MARKS`).
 - **`billing_record_payment(invoice, amount, method, reference, paid_on, ip, admin)`**: the
   payment form's SQL, now shared with the approval (invoker, pinned, EXECUTE for
   `jantrik_platform`; callers pinned in `schema-safety.test.ts`). Lock, then read: the institute
-  FOR NO KEY UPDATE, then the invoice FOR UPDATE. A bKash reference is stored trimmed and
-  upper-cased and refused (`PLATFORM_BKASH_REFERENCE_USED`) when any bKash payment already holds
-  it, checked under a transaction advisory lock on the reference (not a unique index: payments
-  before this step may share one). When the invoice becomes `PAID` it runs `billing_lift`.
+  FOR NO KEY UPDATE, then the invoice FOR UPDATE. The reference is stored as typed, trimmed (as
+  before). **A bKash reference, for a self-serve institute only** (SS-5b.9; the review of #218,
+  round 1, M1, and the security review of b32a06a1): its key is its letters and digits,
+  upper-cased (`ABC 1234-567` is `ABC1234567`). The key must be a TrxID, 8 to 12 of them, or the
+  payment is refused (`PLATFORM_BKASH_REFERENCE_SHAPE`: words around a TrxID, a placeholder such
+  as `-` or `N/A`, or none). It is refused (`PLATFORM_BKASH_REFERENCE_USED`) when a bKash payment
+  with the same key is on another institute's invoice or on this invoice; another invoice of the
+  same institute may hold it (one Send Money over two invoices, by the form). Checked under a
+  transaction advisory lock on the key, taken last (not a unique index: payments before this step
+  may share one). A platform-made institute's payment is not checked, as before. When the
+  invoice becomes `PAID` it runs `billing_lift`.
   `platform_record_payment` (made again by its owner, same signature) calls it with the session's
   admin.
 - **The platform's definers** (session definers of `jantrik_platform`, audited both sides):
   `platform_list_payment_claims(status, offset, limit)` (waiting first, oldest first; then the
   decided, newest decision first; with the invoice, the claimant's staff profile and the deciding
   admin), `platform_approve_payment_claim(claim, amount, ip)` (locks the institute, the invoice
-  and the claim in that order, then reads; `PLATFORM_CLAIM_DECIDED` once decided; the payment by
+  and the claim in that order, then reads; `PLATFORM_CLAIM_DECIDED` once decided; then, under the
+  payment's advisory lock on the TrxID, `PLATFORM_BKASH_REFERENCE_USED` when any bKash payment
+  holds it, of any institute or invoice (only the form splits a Send Money); the payment by
   `billing_record_payment`: bKash, the TrxID as reference, paid on the claim's day in the
   institute's time zone; `PAYMENT_CLAIM_APPROVE`) and `platform_reject_payment_claim(claim,
 reason, ip)` (a reason of 3 to 500 characters, else `PLATFORM_REASON_REQUIRED`;
-  `PAYMENT_CLAIM_REJECT`). READ COMMITTED only.
+  `PAYMENT_CLAIM_REJECT`). Both READ COMMITTED only (`PLATFORM_READ_COMMITTED`), as the payment
+  and the lift.
 - **The lift**, `billing_lift(institute)` (invoker, pinned, EXECUTE for `jantrik_platform`): a
   self-serve institute with an open `TRIAL_LAPSED` exit (not purged), whose owner chose after the
   lapse and with a `PAID` invoice issued since: the exit cancelled by the system (no admin, reason
-  "The first invoice was paid."), the institute ACTIVE (from read-only, its previous status, a
-  TRIAL becoming ACTIVE), and the billing start moved to the lift's day when that falls in a later
+  "The first invoice was paid."), the institute's access back (from read-only, the status it had
+  before the exit, ACTIVE for a TRIAL; a TRIAL the API had not moved yet, ACTIVE; any other status
+  kept, so an admin's suspension stays), and the billing start moved to the lift's day when that falls in a later
   month than the paid invoice's period (SS-5b.12); audited `INSTITUTE_EXIT_CANCELLED` with the
   cause `INVOICE_PAID` on both sides. Idempotent. **`platform_system_lift()`** (a system definer,
   `SYSTEM_PLATFORM`; no session) runs it for every institute it fits, for the daily trial job.
@@ -3610,8 +3626,11 @@ reason, ip)` (a reason of 3 to 500 characters, else `PLATFORM_REASON_REQUIRED`;
   **`generate_invoices`** (made again, same signature) moves to the first invoice's due date + 30
   days at least when it issues a lapsed trial's first invoice (`INSTITUTE_EXIT_DELETE_HELD`, both
   sides; a void does not move it back; SS-5b.13).
-- Tests: `payment-claims.test.ts`, `schema-safety.test.ts` (privileges, column grants, policies,
-  indexes, constraint names, the trigger, writers, callers, helper and definer owners,
+- Tests: `payment-claims.test.ts` (with two committed races: two approvals in part of one claim,
+  two institutes' payments with one reference), `schema-safety.test.ts` (privileges, column
+  grants, policies, indexes, constraint names and the definitions of the CHECKs that carry rules,
+  the trigger, writers of the claims, the payments and the exits, who cancels an exit naming no
+  admin, `jantrik_platform`'s exact rights on `tenant_exits`, callers, helper and definer owners,
   `platform_system_lift` in `SYSTEM_PLATFORM`), `exits.test.ts`, `platform-billing.test.ts`,
   `log-retention.test.ts`.
 

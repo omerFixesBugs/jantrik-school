@@ -513,9 +513,12 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
 - **Payments** (`POST /platform/invoices/:id/payments`): cash, bKash or bank, with an optional
   reference and the date paid (not in the future). Never more than is left; the invoice is PAID
   once payments reach its total. Recorded by the signed-in admin, append-only. Since self-serve
-  step 5b the SQL is `billing_record_payment`, shared with an approved bKash claim: a bKash
-  reference is kept trimmed and upper-cased and is refused when any bKash payment already holds
-  it (409 `BKASH_REFERENCE_USED`), and an invoice that becomes PAID lifts a lapsed trial (below,
+  step 5b the SQL is `billing_record_payment`, shared with an approved bKash claim. For a
+  self-serve institute only, a bKash payment's reference must be its TrxID (8 to 12 letters and
+  digits once spaces and punctuation are dropped, any case; else 422 `BKASH_REFERENCE_SHAPE`),
+  and is refused when another institute's bKash payment, or one on the same invoice, holds it
+  (409 `BKASH_REFERENCE_USED`); another invoice of the same institute may (one Send Money over
+  two invoices). A platform-made institute's form is as before (any reference or none). An invoice that becomes PAID lifts a lapsed trial (below,
   "Paying by bKash").
 - **Void** (`POST /platform/invoices/:id/void`, a reason required): only an unpaid invoice with
   no payments. The period can then be invoiced again by the admin's button. The system run
@@ -867,24 +870,36 @@ money with bKash's own app and tells Jantrik the TrxID; a platform admin checks 
   window in Redis, `billing-claim:<institute>`; each claim that passes the API's checks counts).
   The database checks it all again (its trigger) and the institute's own log records it
   (`platform_payment_claim`, CREATE). `GET /billing` adds `bkashNumber` (null for a platform-made
-  institute), each invoice's `reference` (`J` and the first 8 characters of its id, upper-cased)
-  and the claims of the invoices shown.
+  institute), each invoice's `reference` (`J` and the last 8 characters of its id, upper-cased)
+  and the claims of the invoices shown. A claim on an invoice paid meanwhile may still be written
+  (the guard reads the invoice without locking it); the list shows it paid and offers only
+  Reject. A TrxID the payment form recorded is refused at the approval, not at the claim.
 - **"Payments to check"** (`/platform/payment-claims`, its own page and nav entry):
   `GET /platform/payment-claims?status=PENDING|APPROVED|REJECTED|ALL&page&pageSize` (waiting first,
   oldest first; then the decided, newest first), `POST /platform/payment-claims/:id/approve
 {amountPaisa}` (the amount received, prefilled with the claim's: a bKash payment with the TrxID
   as its reference, paid on the day the owner claimed, recorded by the admin through the payment
-  form's SQL; 409 `CLAIM_DECIDED` once decided, so two approvals at once make one payment) and
+  form's SQL; 409 `CLAIM_DECIDED` once decided, so two approvals at once make one payment; 409
+  `BKASH_REFERENCE_USED` when any bKash payment holds the TrxID, even on another invoice of the
+  same institute) and
   `POST /platform/payment-claims/:id/reject {reason}` (3 to 500 characters, shown to the owner;
   the TrxID is free again). Any admin with a session (the platform has no finer permissions).
-  Audited `PAYMENT_CLAIM_APPROVE` / `PAYMENT_CLAIM_REJECT` on both sides.
+  Audited `PAYMENT_CLAIM_APPROVE` / `PAYMENT_CLAIM_REJECT` on both sides. The approve dialog asks
+  the admin to find the TrxID on Jantrik's bKash statement and match the sender's number, the
+  amount and the invoice's reference, and to reject when one differs: someone may have claimed
+  another person's TrxID first.
 - **The lift:** when an invoice becomes PAID, by either path, a self-serve institute whose lapsed
   trial's owner chose after the lapse and whose invoice issued since is now paid gets its exit
-  cancelled by the system (cause `INVOICE_PAID`, "The first invoice was paid.") and is ACTIVE at
-  once, in the payment's own transaction; when the payment comes in a later month than the
+  cancelled by the system (cause `INVOICE_PAID`, "The first invoice was paid.") and gets its
+  access back at once, in the payment's own transaction (the status it had before the exit:
+  ACTIVE for a TRIAL; an admin's suspension stays); when the payment comes in a later month than the
   invoice's period, its billing starts again on that day (the sweep bills the rest of that month
   by days). The daily trial job runs `platform_system_lift()` after the lapse and its moves, as a
-  safety net; its log line counts the lifted. A ৳0 choice issues no invoice, so it never lifts.
+  safety net; its log line counts the lifted. A ৳0 choice issues no invoice, so it never lifts
+  (SS-5b.14): the way out is a platform admin's, on the institute's page, "Cancel the exit" and
+  then "Activate" (cancelling alone puts the TRIAL back with its end past, and the next daily run
+  lapses it again). While no prices are set, every lapsed trial's choice comes to ৳0, so none can
+  pay its way out until prices are set.
   Issuing a lapsed trial's first invoice holds its deletion to the invoice's due date + 30 days at
   least (`INSTITUTE_EXIT_DELETE_HELD`).
 - **Web:** `/billing` shows, under each open invoice, the steps ("Send Money ৳… to …", the
