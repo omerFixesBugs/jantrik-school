@@ -3636,6 +3636,63 @@ reason, ip)` (a reason of 3 to 500 characters, else `PLATFORM_REASON_REQUIRED`;
   `platform_system_lift` in `SYSTEM_PLATFORM`), `exits.test.ts`, `platform-billing.test.ts`,
   `log-retention.test.ts`.
 
+### A yearly plan's monthly top-up (self-serve step 5a-3)
+
+Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built: a
+yearly plan's monthly top-up (5a-3)" (SS-5a3.1 to SS-5a3.9; the owner's decisions of 30 Dec
+2026). Each ended month of a self-serve institute's year is checked once against the count its
+yearly invoice billed; a month whose own average is above it adds a line at the yearly per-month
+rate, never a credit. Two migrations; one new tenant table, one invoice line kind, two plain
+columns; no new role, and no Docker or deploy change.
+
+- **`20261231125900_invoice_line_year_top_up`**: the invoice line kind `YEAR_TOP_UP` (an enum
+  value needs its own migration).
+- **`20261231130000_billing_yearly_topup`** (its header gives the `diff` command that shows what
+  changed in `generate_invoices`):
+  - **`tenant_billing_year_months`** (id, `tenant_id`, `month_start` a 1st, `invoice_id` the
+    yearly invoice or NULL with `free_reason` for a year at ৳0, `setting`, `active_students` and
+    `discount_percent` the year's baseline, `decided_at` and `average_students` once the month's
+    top-up is decided, `topped_up_by` the invoice holding its line or NULL, timestamps): one row
+    per institute and month (unique `(tenant_id, month_start)`), written with the yearly invoice
+    (twelve rows) or a year at ৳0. CHECKs: a 1st; the setting an object with its pricing; counts
+    ≥ 0; the discount 0–100; billed by an invoice or at ৳0, never both or neither; `NO_STUDENTS`
+    at 0 students; decided with its average, its line only once decided and never on its year's
+    own invoice. Both invoice keys `(tenant_id, …)` → `platform_invoices (tenant_id, id)`. Forced
+    RLS, `tenant_isolation`; `jantrik_app` reads its own (the export); `jantrik_platform` reads,
+    inserts and updates the baseline and the decision's columns only (never the institute or the
+    month: `platform_read`, `platform_insert`, `platform_update`); nobody deletes. Written by
+    `generate_invoices` and `billing_top_up_invoice` alone. Exit class `JANTRIK_ACCOUNTS`.
+  - **`platform_invoices.top_up`** (boolean, default false; never updated): a top-up invoice,
+    its lines the months' top-ups alone; CHECK `platform_invoices_top_up` (cycle `MONTHLY`, no
+    `students_rule`, from a 1st to a month's last day). The live unique
+    `platform_invoices_tenant_period` is now `(tenant_id, top_up, period_start) WHERE status <>
+'VOID'`, so a top-up invoice may share its first day with its year's invoice.
+  - **`platform_invoice_lines.year_students`** (never updated): a `YEAR_TOP_UP` line's count its
+    year billed (its `active_students` is the month's own average). CHECK
+    `platform_invoice_lines_year_top_up` (set exactly on that kind; one month, a whole month);
+    `platform_invoice_lines_catch_up` names the month and the year's setting for it too.
+  - **The functions** (invokers owned by the migration's role, search_path pinned, EXECUTE for
+    `jantrik_platform` only; their callers pinned in `schema-safety.test.ts`):
+    `billing_yearly_discount(own, percent)` (round half up: the yearly invoice's own discount,
+    moved out), `billing_year_month_price(setting, students, percent)` (one month of a year:
+    `billing_setting_month` less its discount), `billing_year_top_ups(tenant, rebill)` (the ended
+    months not decided yet of a live yearly invoice or a year at ৳0, and with `rebill`, the
+    admin's button, those whose line is on a voided invoice; each with its own average and its
+    line, never below 0) and `billing_top_up_invoice(tenant, issued on, ip, admin, actor, cause)`
+    (locks the institute, then its years' invoices; issues a `top_up` invoice of the lines above
+    ৳0, none at ৳0, marks every month read decided; audited `INVOICE_ISSUE` both sides). READ
+    COMMITTED only.
+  - **`generate_invoices`** (made again, same signature): the top-ups gathered beside the
+    catch-up (their years' invoices locked after the institute) and added to the invoice it
+    issues; for an institute it skips as `exists` or `old`, `billing_top_up_invoice`; a top-up
+    invoice never makes a period `exists`, nor holds or lifts a void; a year at ৳0 recorded and
+    final; the year's twelve rows written after its invoice. **`platform_get_invoice`** (made
+    again by its owner): `topUp`, and for a `YEAR_TOP_UP` line `catchUp` and `yearStudents`.
+- Tests: `yearly-top-up.test.ts` (with one committed race: two runs at once on two
+  connections), `schema-safety.test.ts` (the table's writers, updaters, privileges, RLS, uniques
+  and CHECKs, the functions' owner, settings and runners, their callers),
+  `exit-classification.test.ts`.
+
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
 One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and

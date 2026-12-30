@@ -832,6 +832,20 @@ next section).
   invoice with no rule). Its usage
   counts stay the students active now. The audit page labels the job "Student counts recorded", cause "Daily
   student count". Each scan-made rule is a default for the owner to confirm (the plan).
+- **A yearly plan's monthly top-up** (self-serve step 5a-3; [plans/self-serve-saas.md](plans/self-serve-saas.md)
+  → "Part 4 as built: a yearly plan's monthly top-up (5a-3)"; tables and functions:
+  [database.md](database.md) → "A yearly plan's monthly top-up (self-serve step 5a-3)"). The
+  owner, 30 Dec 2026: each ended month of a self-serve institute's year whose own average daily
+  count is above the count the yearly invoice billed adds the extra students for that month at
+  the yearly per-month rate, after the yearly discount (`YEAR_TOP_UP`, "Students above the yearly
+  count, March 2027: 520 instead of 465"); never a credit; each month checked once. It goes on the
+  invoice the 1st's run issues that institute (the year's last month: the next year's invoice, or
+  the monthly one), else on a top-up invoice of its own (issued, due, reminded and paid like any
+  invoice, bKash claims too); a ৳0 top-up makes none. The daily sweep and the admin's button follow
+  the same rule; a voided top-up is billed again once by the button only. The platform's invoice
+  dialog titles a top-up invoice "Students above the yearly count, October – December 2026" and
+  names each line's month and counts; `/billing` lists them under their invoice. Platform-made
+  institutes are billed as before.
 - **Web:** `/billing` (bn and en; the sidebar's "Billing" for a self-serve institute's owners;
   `GET /me/context` has `selfServe`): where the institute stands, the packages on sale with
   their band prices and "Build your own" with each module's price per student (CORE on and
