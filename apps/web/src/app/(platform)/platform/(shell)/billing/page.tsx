@@ -46,6 +46,8 @@ const SKIP_REASONS = [
   'tooLarge',
   // Self-serve step 2c: PACKAGE pricing without a band to bill by.
   'noPackage',
+  // Self-serve step 5a-3 (SS-5a3.5): a month topped up on a live invoice, its year voided.
+  'toppedUp',
 ] as const;
 
 /** Billing: issue a month's invoices, then follow them up (payments, overdue, void). */

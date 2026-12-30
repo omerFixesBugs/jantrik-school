@@ -154,6 +154,8 @@ describe('platform: billing', () => {
       totalPaisa: 3 * 1500,
       paidPaisa: 0,
       overdue: false,
+      // A month's invoice, not a yearly plan's top-up (5a-3; the review of #219, round 1, SF2).
+      topUp: false,
     });
     const detail = (await p().get(`/platform/invoices/${listed!.id}`).expect(200))
       .body as PlatformInvoiceDetail;

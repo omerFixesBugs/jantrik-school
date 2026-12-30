@@ -39,6 +39,8 @@ describe('schema safety net', () => {
         'tenant_billing_periods',
         // Self-serve step 5a-2 (SS-5a2.1): each day's active students (the daily average).
         'tenant_student_days',
+        // Self-serve step 5a-3 (SS-5a3.4): a yearly plan's months, each topped up once.
+        'tenant_billing_year_months',
         'platform_invoices',
         'platform_invoice_lines',
         'platform_payments',
@@ -1355,7 +1357,12 @@ describe('schema safety net', () => {
     ).toEqual(['function billing_setting_month(jsonb,bigint)', billingHelper]);
     expect(
       await callersOf(app, 'billing_setting_month(jsonb, bigint)', 'billing_setting_month'),
-    ).toEqual(['function billing_catch_up(uuid,jsonb,date,date,bigint)', billingHelper]);
+    ).toEqual([
+      'function billing_catch_up(uuid,jsonb,date,date,bigint)',
+      // Self-serve step 5a-3 (SS-5a3.2): a month of a year at the yearly rate.
+      'function billing_year_month_price(jsonb,bigint,integer)',
+      billingHelper,
+    ]);
     expect(await writersOf('tenant_billing_periods')).toEqual([billingHelper]);
     expect(await writersOf('tenant_billing_settings')).toEqual([
       'function billing_record_setting(uuid,boolean,billing_setting_actor)',
@@ -1559,6 +1566,8 @@ describe('schema safety net', () => {
     ).toEqual([
       'function billing_average_students(uuid,date,date)',
       'function billing_catch_up(uuid,jsonb,date,date,bigint)',
+      // Self-serve step 5a-3 (SS-5a3.1): a yearly month's own average.
+      'function billing_year_top_ups(uuid)',
     ]);
     expect(
       await callersOf(app, 'billing_active_students(uuid)', 'billing_active_students'),
@@ -1596,6 +1605,207 @@ describe('schema safety net', () => {
       { fn: 'billing_record_student_days', ...write },
       { fn: 'billing_student_days', ...read },
       { fn: 'billing_student_days_covered', ...write },
+    ]);
+  });
+
+  // Self-serve step 5a-3 (SS-5a3.1 to SS-5a3.7): a yearly plan's months (tenant_billing_year_months:
+  // each month's baseline, set with the yearly invoice that billed it or at ৳0; its decision, once)
+  // decide what a month is topped up by, so only generate_invoices and billing_top_up_invoice
+  // write them; jantrik_platform inserts them and updates the baseline and the decision only (never
+  // the institute or the month), nobody deletes one, and the app login reads its own (the
+  // export). A top-up invoice's mark and a top-up line's year count are written with them, never
+  // changed. The new functions are invokers (the caller's rights and RLS), pinned, run by
+  // jantrik_platform's functions alone (no login), and their callers are pinned: a new caller fails
+  // here until a reviewed migration adds it.
+  it('a yearly plan’s months (5a-3): written by the billing helper and the top-up invoice alone, never deleted; the top-up’s functions and their callers are pinned', async () => {
+    const updaters = await app.$queryRaw<{ col: string; updaters: string[] }[]>`
+      SELECT c.tbl || '.' || c.col AS col,
+             ARRAY(SELECT r.rolname::text FROM pg_roles r
+                   WHERE r.rolname LIKE 'jantrik%'
+                     AND r.oid <> (SELECT k.relowner FROM pg_class k
+                                   WHERE k.oid = c.tbl::regclass)
+                     AND has_column_privilege(r.oid, c.tbl, c.col, 'UPDATE')
+                   ORDER BY 1) AS updaters
+      FROM (SELECT 'tenant_billing_year_months' AS tbl, a.attname::text AS col
+            FROM pg_attribute a
+            WHERE a.attrelid = 'tenant_billing_year_months'::regclass AND a.attnum > 0
+              AND NOT a.attisdropped
+            UNION ALL VALUES ('platform_invoices', 'top_up'),
+                             ('platform_invoice_lines', 'year_students')) AS c (tbl, col)
+      ORDER BY 1`;
+    const platformOnly = ['jantrik_platform'];
+    expect(updaters).toEqual([
+      { col: 'platform_invoice_lines.year_students', updaters: [] },
+      { col: 'platform_invoices.top_up', updaters: [] },
+      { col: 'tenant_billing_year_months.active_students', updaters: platformOnly },
+      { col: 'tenant_billing_year_months.average_students', updaters: platformOnly },
+      { col: 'tenant_billing_year_months.created_at', updaters: [] },
+      { col: 'tenant_billing_year_months.decided_at', updaters: platformOnly },
+      { col: 'tenant_billing_year_months.discount_percent', updaters: platformOnly },
+      { col: 'tenant_billing_year_months.free_reason', updaters: platformOnly },
+      { col: 'tenant_billing_year_months.id', updaters: [] },
+      { col: 'tenant_billing_year_months.invoice_id', updaters: platformOnly },
+      { col: 'tenant_billing_year_months.month_start', updaters: [] },
+      { col: 'tenant_billing_year_months.setting', updaters: platformOnly },
+      { col: 'tenant_billing_year_months.tenant_id', updaters: [] },
+      { col: 'tenant_billing_year_months.topped_up_by', updaters: platformOnly },
+      { col: 'tenant_billing_year_months.updated_at', updaters: platformOnly },
+    ]);
+    const privileges = await app.$queryRaw<{ privilege: string; roles: string[] }[]>`
+      SELECT p.p AS privilege,
+             ARRAY(SELECT r.rolname::text FROM pg_roles r
+                   WHERE r.rolname LIKE 'jantrik%'
+                     AND r.oid <> (SELECT k.relowner FROM pg_class k
+                                   WHERE k.oid = 'tenant_billing_year_months'::regclass)
+                     AND has_table_privilege(r.oid, 'tenant_billing_year_months', p.p)
+                   ORDER BY 1) AS roles
+      FROM unnest(ARRAY['DELETE', 'INSERT', 'SELECT', 'TRUNCATE']) AS p (p)
+      ORDER BY 1`;
+    expect(privileges).toEqual([
+      { privilege: 'DELETE', roles: [] },
+      { privilege: 'INSERT', roles: platformOnly },
+      { privilege: 'SELECT', roles: ['jantrik_app', 'jantrik_platform'] },
+      { privilege: 'TRUNCATE', roles: [] },
+    ]);
+    const [rls] = await app.$queryRaw<{ on: boolean }[]>`
+      SELECT relrowsecurity AND relforcerowsecurity AS on FROM pg_class
+      WHERE oid = 'tenant_billing_year_months'::regclass`;
+    expect(rls!.on).toBe(true);
+    const policies = await app.$queryRaw<
+      { name: string; cmd: string; roles: string[]; using: string | null; check: string | null }[]
+    >`
+      SELECT policyname::text AS name, cmd, roles::text[] AS roles, qual AS using,
+             with_check AS check
+      FROM pg_policies WHERE schemaname = 'public' AND tablename = 'tenant_billing_year_months'
+      ORDER BY 1`;
+    const own = '(tenant_id = ( SELECT app_current_tenant_id() AS app_current_tenant_id))';
+    expect(policies).toEqual([
+      { name: 'platform_insert', cmd: 'INSERT', roles: platformOnly, using: null, check: 'true' },
+      { name: 'platform_read', cmd: 'SELECT', roles: platformOnly, using: 'true', check: null },
+      {
+        name: 'platform_update',
+        cmd: 'UPDATE',
+        roles: platformOnly,
+        using: 'true',
+        check: 'true',
+      },
+      { name: 'tenant_isolation', cmd: 'ALL', roles: ['public'], using: own, check: own },
+    ]);
+    // One row per institute and month; one live invoice per institute, period and kind (a top-up
+    // invoice may share its first day with its year's invoice).
+    const indexes = await app.$queryRaw<{ def: string }[]>`
+      SELECT pg_get_indexdef(i.indexrelid) AS def FROM pg_index i
+      WHERE i.indrelid IN ('tenant_billing_year_months'::regclass, 'platform_invoices'::regclass)
+        AND i.indisunique
+      ORDER BY 1`;
+    expect(indexes.map((r) => r.def)).toEqual([
+      'CREATE UNIQUE INDEX platform_invoices_pkey ON public.platform_invoices USING btree (id)',
+      'CREATE UNIQUE INDEX platform_invoices_tenant_id_id_key ON public.platform_invoices USING btree (tenant_id, id)',
+      "CREATE UNIQUE INDEX platform_invoices_tenant_period ON public.platform_invoices USING btree (tenant_id, top_up, period_start) WHERE (status <> 'VOID'::invoice_status)",
+      'CREATE UNIQUE INDEX tenant_billing_year_months_pkey ON public.tenant_billing_year_months USING btree (id)',
+      'CREATE UNIQUE INDEX tenant_billing_year_months_tenant_id_month_start_key ON public.tenant_billing_year_months USING btree (tenant_id, month_start)',
+    ]);
+    const checks = await app.$queryRaw<{ name: string }[]>`
+      SELECT conname::text AS name FROM pg_constraint
+      WHERE conrelid IN ('tenant_billing_year_months'::regclass, 'platform_invoices'::regclass,
+                         'platform_invoice_lines'::regclass)
+        AND contype = 'c'
+        AND conname::text ~ '^(tenant_billing_year_months_|platform_invoices_top_up$|platform_invoice_lines_(catch_up|year_top_up)$)'
+      ORDER BY 1`;
+    expect(checks.map((r) => r.name)).toEqual([
+      'platform_invoice_lines_catch_up',
+      'platform_invoice_lines_year_top_up',
+      'platform_invoices_top_up',
+      'tenant_billing_year_months_billed',
+      'tenant_billing_year_months_decided',
+      'tenant_billing_year_months_discount',
+      'tenant_billing_year_months_month',
+      'tenant_billing_year_months_no_students',
+      'tenant_billing_year_months_setting',
+      'tenant_billing_year_months_students',
+      'tenant_billing_year_months_topped_up',
+    ]);
+    // Its writers (INSERT INTO, UPDATE or DELETE FROM, by the body's text).
+    const writers = await app.$queryRaw<{ fn: string }[]>`
+      SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+        AND p.prosrc ~* '(insert\\s+into|update|delete\\s+from)\\s+(public\\.)?"?tenant_billing_year_months\\M'
+      ORDER BY 1`;
+    const billingHelper =
+      'function generate_invoices(date,date,text,uuid,platform_actor,text,boolean,uuid)';
+    const topUpInvoice = 'function billing_top_up_invoice(uuid,date,text,uuid,platform_actor,text)';
+    expect(writers.map((r) => r.fn)).toEqual([topUpInvoice, billingHelper]);
+    expect(
+      await callersOf(
+        app,
+        'billing_top_up_invoice(uuid, date, text, uuid, platform_actor, text)',
+        'billing_top_up_invoice',
+      ),
+    ).toEqual([billingHelper]);
+    expect(await callersOf(app, 'billing_year_top_ups(uuid)', 'billing_year_top_ups')).toEqual([
+      topUpInvoice,
+      billingHelper,
+    ]);
+    expect(
+      await callersOf(
+        app,
+        'billing_year_month_price(jsonb, bigint, integer)',
+        'billing_year_month_price',
+      ),
+    ).toEqual(['function billing_year_top_ups(uuid)']);
+    // The review of #219, round 1, M2: a yearly plan's first year from the 1st after its ৳0 months.
+    expect(await callersOf(app, 'billing_year_start(uuid, date)', 'billing_year_start')).toEqual([
+      billingHelper,
+    ]);
+    expect(
+      await callersOf(app, 'billing_yearly_discount(bigint, integer)', 'billing_yearly_discount'),
+    ).toEqual(['function billing_year_month_price(jsonb,bigint,integer)', billingHelper]);
+    const fns = await app.$queryRaw<
+      {
+        fn: string;
+        definer: boolean;
+        owner: string;
+        temp_last: boolean;
+        runners: string[];
+        public_exec: boolean;
+        platform: boolean;
+      }[]
+    >`
+      SELECT p.oid::regprocedure::text AS fn, p.prosecdef AS definer,
+             p.proowner = (SELECT k.relowner FROM pg_class k
+                           WHERE k.oid = 'tenant_billing_year_months'::regclass) AS owner,
+             'search_path=pg_catalog, public, pg_temp' = ANY(p.proconfig) AS temp_last,
+             ARRAY(SELECT l FROM unnest(${RUNTIME_LOGINS}::text[]) AS l
+                   WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners,
+             COALESCE(EXISTS (SELECT 1 FROM aclexplode(p.proacl) a
+                              WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'), true)
+               AS public_exec,
+             has_function_privilege('jantrik_platform', p.oid, 'EXECUTE') AS platform
+      FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace
+        AND p.proname IN ('billing_yearly_discount', 'billing_year_month_price',
+                          'billing_year_top_ups', 'billing_top_up_invoice',
+                          'billing_year_start')
+      ORDER BY 1`;
+    // Owned by the migration's role (the table's owner), as generate_invoices.
+    const invoker = {
+      definer: false,
+      owner: true,
+      temp_last: true,
+      runners: [],
+      public_exec: false,
+      platform: true,
+    };
+    expect(fns).toEqual([
+      {
+        fn: 'billing_top_up_invoice(uuid,date,text,uuid,platform_actor,text)',
+        ...invoker,
+      },
+      { fn: 'billing_year_month_price(jsonb,bigint,integer)', ...invoker },
+      { fn: 'billing_year_start(uuid,date)', ...invoker },
+      { fn: 'billing_year_top_ups(uuid)', ...invoker },
+      { fn: 'billing_yearly_discount(bigint,integer)', ...invoker },
     ]);
   });
 

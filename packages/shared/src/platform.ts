@@ -516,6 +516,7 @@ export const GENERATE_SKIP_REASONS = [
   'voided',
   'platformMade',
   'old',
+  'toppedUp',
 ] as const;
 export type GenerateSkipReason = (typeof GENERATE_SKIP_REASONS)[number];
 
@@ -527,8 +528,10 @@ export interface PlatformGenerateResult {
    * noPackage (PACKAGE pricing without a band to bill by), voided (the system run only: a month
    * an admin voided, with no live invoice; only the admin's button bills it again, SS-3.3),
    * platformMade (the system's runs only: a platform-made institute is the button's, SS-5a.8), old
-   * (the first invoices only: a billing start before last month, SS-5a.7). A yearly plan starting
-   * after the 1st gets its part month by days at the monthly rate (the owner, 29 Dec 2026).
+   * (the first invoices only: a billing start before last month, SS-5a.7), toppedUp (a self-serve
+   * yearly plan's month over those days is topped up on a live invoice, its year voided since: void
+   * that invoice first; SS-5a3.5). A yearly plan starting after the 1st gets its part month by days
+   * at the monthly rate (the owner, 29 Dec 2026).
    */
   skipped: Partial<Record<GenerateSkipReason, number>>;
 }
@@ -575,6 +578,11 @@ export interface PlatformInvoiceListItem {
   paidPaisa: number;
   /** ISSUED and past its due date (computed). */
   overdue: boolean;
+  /**
+   * A top-up invoice (self-serve step 5a-3, SS-5a3.3): its lines a yearly plan's months' top-ups
+   * alone, from the first month's 1st to the last one's end (cycle MONTHLY).
+   */
+  topUp: boolean;
 }
 
 export interface PlatformInvoicePage {
@@ -591,7 +599,11 @@ export interface PlatformInvoiceLine {
    * month's days on which a dearer setting was in force, by days (`catchUp`; SS-5a.14, the owner's
    * decisions of 29 Dec 2026); CATCH_UP_STUDENTS: a past month's own average daily count above the
    * count its invoice billed, at its paid setting, by its days (`catchUp`; self-serve step 5a-2,
-   * SS-5a2.9). CORE, ATTENDANCE, FEES and EXAMS: the module lines of invoices issued before.
+   * SS-5a2.9); YEAR_TOP_UP: a self-serve yearly plan's ended month whose own average daily count
+   * (`activeStudents`) was above the count its year billed (`yearStudents`), at the yearly
+   * per-month rate after the yearly discount (`catchUp`: the month and the year's setting;
+   * self-serve step 5a-3, SS-5a3.1). CORE, ATTENDANCE, FEES and EXAMS: the module lines of
+   * invoices issued before.
    */
   kind:
     | 'MODULE'
@@ -599,6 +611,7 @@ export interface PlatformInvoiceLine {
     | 'PACKAGE'
     | 'CATCH_UP'
     | 'CATCH_UP_STUDENTS'
+    | 'YEAR_TOP_UP'
     | 'CORE'
     | 'ATTENDANCE'
     | 'FEES'
@@ -623,6 +636,8 @@ export interface PlatformInvoiceLine {
    * setting's month less the paid one's, `amountPaisa` its share for the days. CATCH_UP_STUDENTS
    * lines (SS-5a2.9): the month's days and its paid setting; `unitPaisa` is that setting's month at
    * the month's average (`activeStudents`) less at the count billed, `amountPaisa` its share.
+   * YEAR_TOP_UP lines (SS-5a3.1): the whole month and its year's setting; `unitPaisa` (=
+   * `amountPaisa`) is a month of that year at the average less at the year's count.
    */
   catchUp: {
     from: IsoDate;
@@ -633,6 +648,8 @@ export interface PlatformInvoiceLine {
   } | null;
   /** Per-student lines: the active students counted when the invoice was made. */
   activeStudents: number | null;
+  /** YEAR_TOP_UP lines: the count the month's year billed (SS-5a3.1); null otherwise. */
+  yearStudents: number | null;
   unitPaisa: number;
   months: number;
   /** Negative for the yearly discount. */

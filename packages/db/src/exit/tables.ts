@@ -709,6 +709,10 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // Its billing ledger: each monthly period billed (by an invoice, or at ৳0), its paid setting and
   // count, and the invoice that billed its catch-up. Kept with the invoices: the same.
   tenant_billing_periods: accounts,
+  // Self-serve step 5a-3 (SS-5a3.4): a yearly plan's months, each with the count and setting its
+  // year billed, and once decided its own average and the invoice that topped it up. Kept with the
+  // ledger: the same.
+  tenant_billing_year_months: accounts,
   // Self-serve step 5a-2 (SS-5a2.1): its active students on each day, what its per-student lines
   // and catch-up lines are priced from (the daily average; a day's count is the largest of its
   // rows). Kept with the ledger: the same. Past days' counts only: the app login sees neither

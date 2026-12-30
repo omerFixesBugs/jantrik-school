@@ -4,6 +4,7 @@ import { formatDate, formatTaka, type BillingInvoice, type IsoDate } from '@jant
 import { useLocale, useTranslations } from 'next-intl';
 import { Pill } from '@/components/kit/pill';
 import type { Locale } from '@/i18n/config';
+import { yearTopUpValues } from './year-top-up';
 
 const TONE = { ISSUED: 'warning', PAID: 'success', VOID: 'neutral' } as const;
 
@@ -14,7 +15,8 @@ export const dayText = (day: IsoDate, locale: Locale) =>
 /**
  * Jantrik's invoices to the institute, newest first (self-serve step 5a, SS-5a.12): the period (a
  * first invoice's starts on the billing start, SS-5a.6), the status, the total, what is paid and
- * the due day. Paying by bKash is below them (billing-pay.tsx, step 5b).
+ * the due day, and a yearly plan's months topped up on it (self-serve step 5a-3, SS-5a3.1). Paying
+ * by bKash is below them (billing-pay.tsx, step 5b).
  */
 export function BillingInvoices({ invoices }: { invoices: BillingInvoice[] }) {
   const t = useTranslations('billing');
@@ -39,6 +41,16 @@ export function BillingInvoices({ invoices }: { invoices: BillingInvoice[] }) {
                 i.status !== 'PAID' &&
                 ` · ${t('invoicePaid', { paid: formatTaka(i.paidPaisa, locale) })}`}
             </span>
+            {i.topUps.map((top) => (
+              <span
+                key={top.month}
+                className="text-muted-foreground"
+                data-testid="billing-invoice-top-up"
+              >
+                {t('invoiceTopUp', yearTopUpValues(top, locale))} ·{' '}
+                {formatTaka(top.amountPaisa, locale)}
+              </span>
+            ))}
           </span>
           <Pill tone={TONE[i.status]}>{t(`status_${i.status}`)}</Pill>
           <span className="font-semibold tabular-nums">{formatTaka(i.totalPaisa, locale)}</span>

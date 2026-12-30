@@ -31,6 +31,7 @@ const invoice = (over: Partial<BillingInvoice> = {}): BillingInvoice => ({
   totalPaisa: 77_450,
   paidPaisa: 0,
   reference: 'JC3D2E1F0',
+  topUps: [],
   ...over,
 });
 const claim = (over: Partial<BillingClaim> = {}): BillingClaim => ({

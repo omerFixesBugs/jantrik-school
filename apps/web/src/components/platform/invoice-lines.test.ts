@@ -25,6 +25,7 @@ const line = (over: Partial<PlatformInvoiceLine>): PlatformInvoiceLine => ({
   package: null,
   catchUp: null,
   activeStudents: 128,
+  yearStudents: null,
   unitPaisa: 1000,
   months: 1,
   amountPaisa: 128_000,
@@ -46,6 +47,34 @@ const render = (inv: PlatformInvoiceDetail) =>
   renderToStaticMarkup(createElement(InvoiceLines, { invoice: inv, locale: 'en' }));
 
 describe('the invoice dialog’s lines', () => {
+  // Self-serve step 5a-3 (SS-5a3.1): a yearly month's top-up names its month, its own average and
+  // the year's count; its detail, one month at the yearly rate after the discount.
+  it('a yearly month’s top-up: its month, the average instead of the year’s count, at the yearly rate', () => {
+    const html = render(
+      invoice(null, [
+        line({
+          kind: 'YEAR_TOP_UP',
+          module: null,
+          catchUp: {
+            from: '2027-03-01',
+            to: '2027-03-31',
+            pricing: 'PER_STUDENT',
+            packageNameBn: null,
+            packageNameEn: null,
+          },
+          activeStudents: 520,
+          yearStudents: 465,
+          unitPaisa: 49_500,
+          amountPaisa: 49_500,
+        }),
+      ]),
+    );
+    expect(html).toContain('platformBilling.lineYearTopUp(month=March 2027,students=520,year=465)');
+    expect(html).toContain('data-testid="year-top-up-line-detail"');
+    expect(html).toContain('platformBilling.lineDetailYearTopUp()');
+    expect(html).not.toContain('lineCatchUp');
+  });
+
   it('a month’s students above its billed count: its own title, its days, the average and the unit', () => {
     const html = render(
       invoice('DAILY_AVERAGE', [

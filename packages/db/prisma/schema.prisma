@@ -958,6 +958,7 @@ model Tenant {
   packageBands        TenantPackageBand[]
   billingSettings     TenantBillingSetting[]
   billingPeriods      TenantBillingPeriod[]
+  billingYearMonths   TenantBillingYearMonth[]
   studentDays         TenantStudentDay[]
   onboarding          OnboardingProgress?
   invoices            PlatformInvoice[]
@@ -3467,6 +3468,45 @@ model TenantBillingPeriod {
   @@map("tenant_billing_periods")
 }
 
+/// A month of a self-serve institute's year (self-serve step 5a-3, SS-5a3.4; the owner's decision
+/// of 30 Dec 2026: a yearly plan's monthly top-up): one row per institute and calendar month, written
+/// with the yearly invoice that billed it (or at ৳0 for a reason, SS-5a3.6: the year is final), with
+/// that invoice's baseline: its setting, count and yearly discount. Once the month is over, its own
+/// average daily count is weighed against the baseline, once (`decidedAt`): a top-up line on the
+/// next invoice when it bills more, none otherwise. A year billed again after a void takes the new
+/// invoice's baseline; a decided month stays decided. Written only by generate_invoices and its
+/// top-up invoice.
+model TenantBillingYearMonth {
+  id              String            @id @default(uuid(7)) @db.Uuid
+  tenantId        String            @map("tenant_id") @db.Uuid
+  /// The month's 1st.
+  monthStart      DateTime          @map("month_start") @db.Date
+  /// The yearly invoice that billed it. NULL: its year came to ৳0, and `freeReason` says why.
+  invoiceId       String?           @map("invoice_id") @db.Uuid
+  freeReason      FreePeriodReason? @map("free_reason")
+  /// The setting the year billed (as `tenant_billing_settings.setting`).
+  setting         Json
+  /// The count the year billed (billing_advance_students when it was issued).
+  activeStudents  Int               @map("active_students")
+  /// The yearly discount the year was billed with (percent).
+  discountPercent Int               @map("discount_percent")
+  /// When its top-up was decided (a line, or none due). NULL: not yet.
+  decidedAt       DateTime?         @map("decided_at") @db.Timestamptz(3)
+  /// The month's own average daily count, when decided.
+  averageStudents Int?              @map("average_students")
+  /// The invoice holding its top-up line. NULL: none was due (or not decided yet).
+  toppedUpBy      String?           @map("topped_up_by") @db.Uuid
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  invoice         PlatformInvoice? @relation("YearMonthInvoice", fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  toppedUpInvoice PlatformInvoice? @relation("YearMonthTopUp", fields: [tenantId, toppedUpBy], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, monthStart])
+  @@map("tenant_billing_year_months")
+}
+
 /// One observation of a self-serve institute's active students (ACTIVE and not deleted,
 /// billing_active_students) on an Asia/Dhaka day (self-serve step 5a-2; the owner's decision of 30
 /// Dec 2026: bill per student on the average daily active count). Inserted only, never updated or
@@ -3634,6 +3674,10 @@ enum InvoiceLineKind {
   /// Self-serve step 5a-2 (SS-5a2.9): a past month's own average daily count above the count its
   /// invoice billed, the difference at its paid setting, by its days (the count's true-up).
   CATCH_UP_STUDENTS
+  /// Self-serve step 5a-3 (SS-5a3.1): an ended month of a yearly plan's year whose own average daily
+  /// count rose above the count its yearly invoice billed, the difference at the yearly rate of one
+  /// month (with the yearly discount), whole.
+  YEAR_TOP_UP
 
   @@map("invoice_line_kind")
 }
@@ -3669,20 +3713,29 @@ model PlatformInvoice {
   /// issued (more, or nothing recorded). NULL: a platform-made institute's, or an invoice before
   /// 5a-2 (the students counted at the run). A month billed again keeps its first settlement's.
   studentsRule InvoiceStudentsRule? @map("students_rule")
+  /// A yearly plan's top-up invoice (self-serve step 5a-3, SS-5a3.7): its lines are the top-ups of
+  /// ended months alone, and its period runs from the first of them to the last. It never makes a
+  /// period billed, holds or lifts a void; it has its own live unique by its first day.
+  topUp        Boolean              @default(false) @map("top_up")
   createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant        Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant        Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   /// Self-serve step 5a (SS-5a.14): the period it billed, and the periods whose catch-up it billed.
-  billedPeriods TenantBillingPeriod[]  @relation("BillingPeriodInvoice")
-  caughtUp      TenantBillingPeriod[]  @relation("BillingPeriodCatchUp")
+  billedPeriods TenantBillingPeriod[]    @relation("BillingPeriodInvoice")
+  caughtUp      TenantBillingPeriod[]    @relation("BillingPeriodCatchUp")
+  /// Self-serve step 5a-3 (SS-5a3.4): the months of the year it billed, and the months whose
+  /// top-up it holds.
+  yearMonths    TenantBillingYearMonth[] @relation("YearMonthInvoice")
+  toppedUp      TenantBillingYearMonth[] @relation("YearMonthTopUp")
   lines         PlatformInvoiceLine[]
   payments      PlatformPayment[]
   claims        PlatformPaymentClaim[]
 
   @@unique([tenantId, id])
-  /// One live invoice per institute and period (a voided one can be issued again).
-  @@unique([tenantId, periodStart], map: "platform_invoices_tenant_period", where: raw("status <> 'VOID'"))
+  /// One live invoice per institute and period (a voided one can be issued again), and one live
+  /// top-up invoice per institute and first day apart (self-serve step 5a-3, SS-5a3.7).
+  @@unique([tenantId, topUp, periodStart], map: "platform_invoices_tenant_period", where: raw("status <> 'VOID'"))
   @@index([tenantId, dueOn])
   @@map("platform_invoices")
 }
@@ -3713,6 +3766,9 @@ model PlatformInvoiceLine {
   catchUpFrom      DateTime?       @map("catch_up_from") @db.Date
   catchUpTo        DateTime?       @map("catch_up_to") @db.Date
   catchUpSetting   Json?           @map("catch_up_setting")
+  /// YEAR_TOP_UP lines only (self-serve step 5a-3, SS-5a3.1): the count the yearly invoice billed
+  /// (`active_students` is the month's own average).
+  yearStudents     Int?            @map("year_students")
 
   tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   invoice PlatformInvoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)

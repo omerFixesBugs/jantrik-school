@@ -255,6 +255,9 @@ describe('platform institute functions', () => {
       // by the billing definers (generate_invoices, billing_record_setting).
       'tenant_billing_periods',
       'tenant_billing_settings',
+      // Self-serve step 5a-3 (SS-5a3.4): a yearly plan's months, written only by the billing
+      // helper and the top-up invoice (generate_invoices, billing_top_up_invoice).
+      'tenant_billing_year_months',
       // Self-serve step 2b (SS-2b.3): the institute's own prices, written by the plan functions.
       'tenant_module_prices',
       'tenant_modules',

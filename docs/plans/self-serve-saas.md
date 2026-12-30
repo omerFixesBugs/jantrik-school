@@ -1880,11 +1880,11 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
   S3): 300 students to the 10th, 200 from the 11th of a 30-day month bills the next month at 234
   for 200 students. Owner, 30 Dec 2026: as built, upward only, no credit.
 - **Students added after an invoice** are billed for that month by the next invoice's count
-  true-up (SS-5a2.9), monthly plans only. **A yearly plan has no true-up inside its year** (no
-  ledger rows for a year): students it adds are billed from the next year's invoice. This was so
-  before 5a-2 too; 5a-3 adds the owner's monthly top-up (below).
-- **A yearly plan is set by one month's average, with no true-up either way** (the review of
-  #217, round 1, S2). Two cases:
+  true-up (SS-5a2.9), monthly plans only. A yearly plan has no ledger rows, so no such true-up:
+  since 5a-3 each ended month of a self-serve year is topped up instead when its own average is
+  above the year's count (SS-5a3.1, "Part 4 as built: a yearly plan's monthly top-up (5a-3)").
+- **A yearly plan is set by one month's average; since 5a-3 each month is topped up upward, never
+  credited** (the review of #217, round 1, S2). Two cases:
   - An honest owner: a yearly plan from 1 January; a graduation takes 500 students to 400 on 20
     December. December's average is 465 (the 20th counts 500), so the year bills 465 × 12: 780
     student-months above the 400 they will have, never credited.
@@ -1896,8 +1896,10 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
   average is above the count the yearly invoice billed, the extra students for that month are
   added to the next invoice at the yearly per-month rate (with the yearly discount). No credit
   when the count falls." Tests the owner asked for: the December-drop dodge is closed; an honest
-  shrinking school pays the yearly count and nothing more; no month is topped up twice. Not built
-  yet: step 5a-3, its own PR after #218.
+  shrinking school pays the yearly count and nothing more; no month is topped up twice. Built in
+  5a-3 (SS-5a3.1 to SS-5a3.9): the dodge's year still bills 10, and each month after it is topped
+  up to its own average at the yearly rate; the honest school's year bills 465 and nothing more
+  (400 a month is below it: no line, no credit).
 
 **Tests:** `student-days.test.ts` (the owner's three: a one-day drop, a mid-month swap through the
 trigger in both orders, a missed day; rounding up; an institute created inside the window; no
@@ -2138,6 +2140,158 @@ another institute's invoice; the platform's list, approve and reject, an institu
 session refused; the lift end to end), and the web's unit tests (the claim form's checks, the claim
 states, the platform list's actions).
 
+### Part 4 as built: a yearly plan's monthly top-up (5a-3)
+
+**Tier C draft (the owner merges), after 5b (#218, merged 30 Dec 2026). Built 30 Dec 2026.** A
+yearly invoice is priced in advance at one count (SS-5a2.4: the month before the year, or the
+students active then if more), so students who come back after it were never billed inside the
+year (the December dodge: 10 students billed, 500 back at 06:01 on 1 January). Each ended month
+of a self-serve institute's year is now checked once against the count its yearly invoice billed.
+Self-serve institutes only (`tenants.origin = SELF_SERVE`); yearly plans are set by a platform
+admin (SS-19). No price in code, no new role, no new queue, no Docker or deploy change.
+
+- **Database:** two migrations. `20261231125900_invoice_line_year_top_up`: the invoice line kind
+  `YEAR_TOP_UP` (a new enum value needs its own migration). `20261231130000_billing_yearly_topup`:
+  the table `tenant_billing_year_months`, `platform_invoices.top_up` and its own live-period
+  unique, `platform_invoice_lines.year_students`, the price and top-up helpers, the top-up
+  invoice, and `generate_invoices` and `platform_get_invoice` made again (`CREATE OR REPLACE`,
+  signatures kept); `platform_list_invoices` dropped and made again with `top_up` (same
+  arguments, owner and grants).
+- **API:** `GET /billing`'s invoices carry their top-up lines; the platform's invoice and its list
+  carry `topUp`, and each top-up line its yearly count; the button's result may hold `toppedUp`.
+- **Web:** the top-up line on the platform's invoice dialog and under each invoice on `/billing`
+  ("Students above the yearly count, March 2027: 520 instead of 465"), a "Top-up" label on the
+  platform's invoice list, and the button's `toppedUp` count, bn and en.
+
+**The owner's decision (owner, 30 Dec 2026)**, word for word: "Yearly plans: change it to a
+monthly top-up. When a month's daily average is above the count the yearly invoice billed, the
+extra students for that month are added to the next invoice at the yearly per-month rate (with
+the yearly discount). No credit when the count falls. Tests: the December-drop dodge is closed;
+an honest shrinking school pays the yearly count and nothing more; no month is topped up twice."
+
+**Decisions** (anything not in the owner's words is a default, marked):
+
+- **SS-5a3.1 A month's top-up** (owner, 30 Dec 2026). For each whole calendar month M of a
+  self-serve institute's year, once M has ended (Asia/Dhaka): A_M, M's own daily average as
+  SS-5a2.5 computes it (rounded up; a day before any recorded day counts the year's count), B, the
+  count the yearly invoice billed, and P, the setting it billed. When P's yearly price of one
+  month at A_M is above it at B, one line for M (`YEAR_TOP_UP`): the difference. Never a credit
+  when A_M is at or below B.
+- **SS-5a3.2 The price** (default, owner to confirm). One month at the yearly rate is priced
+  exactly as the yearly invoice prices its months: the setting's month for the count
+  (`billing_setting_month`), less the yearly discount on it, rounded half up
+  (`billing_yearly_discount`, now the yearly invoice's own discount SQL too, and the discount
+  percent the yearly invoice used). The line is the price at A_M less the price at B. A FLAT plan
+  never gets one (its month does not depend on the count). When the setting cannot price either
+  count (a package with no band for it: not possible through the plan's functions), the month is
+  left undecided, with no line, and decided once it can be priced (default, owner to confirm; the
+  review of #219, round 1: fail closed).
+- **SS-5a3.3 Which invoice carries it** (owner, 30 Dec 2026: "its own small invoice on the 1st
+  when no other invoice goes out; the last month on the next year's invoice; no ৳0 invoice"). The
+  1st's run puts every ended month's top-up on the invoice it issues to that institute that day
+  (for the year's last month, the next yearly or monthly invoice). When it issues none (mid-year,
+  the year's invoice covers the month: `exists`), it issues a top-up invoice holding the top-up
+  lines alone, issued, due (the plan's days to pay), reminded and paid like any invoice (5b's bKash
+  claim too). A ৳0 top-up never makes an invoice. The daily sweep (09:00) and the admin's button
+  follow the same rule, idempotently (default, owner to confirm: so a missed or failed 1st's run is
+  caught the same day). When the 06:00 run is missed and the sweep comes first on the 1st after a
+  year's last month, the sweep finds the year billed and puts that month's top-up on an invoice of
+  its own; the next year's invoice, issued later, does not carry it. The money is the same, on two
+  invoices instead of one. A year at ৳0 (SS-5a3.6) issues no invoice, so the top-ups it finds go on
+  a top-up invoice too. A suspended or plan-less institute's undecided months wait until it is
+  billed again: then decided once, never doubled, never lost. A converted (platform-made)
+  institute's billing never gathers top-ups (self-serve only, SS-5a3.8), so its undecided months
+  wait until it is self-serve again, and are never billed while it is platform-made (default,
+  owner to confirm; the review of #219, round 2).
+- **SS-5a3.4 Once per month** (owner, 30 Dec 2026: "each month checked once"). Each month of a
+  year has a row in `tenant_billing_year_months` (one per institute and month, unique), and is
+  marked when its top-up is decided (`decided_at`, its average, and `topped_up_by`, the invoice
+  holding its line, or none at ৳0), under the institute's lock, read after it (READ COMMITTED
+  only, as 5a). So the run, the sweep and the button, in any order or at once, decide each month
+  once (a year billed again over it after a void decides it anew: SS-5a3.5).
+- **SS-5a3.5 Voids** (default, owner to confirm; the review of #219, round 1). A top-up line on a
+  voided invoice (a top-up invoice, or the next year's) is not billed again: the void waives it,
+  and the month stays decided, as a voided invoice's catch-up lines are not billed again (SS-5a.7,
+  5a's "once"). A voided yearly invoice's months get no top-up while it is void. A year (or a
+  month) is never billed over a month whose top-up line is on a live invoice: the run, the sweep
+  and the button skip it (`toppedUp`, shown in the button's result) until the admin voids that
+  invoice. A year billed again over a voided year's months gives them its own count and setting
+  and decides them anew (their marks cleared), so each ended month is decided once against the
+  new year; none of them has a live line then. A top-up on a paid or partly paid invoice blocks
+  billing its months again for good, as a void refuses such an invoice (default, owner to confirm;
+  the review of #219, round 2: the block, not a double bill). The admin's way out is to bill from
+  the month after the topped-up ones (the button for that month); those months then stay at the
+  voided year's old count plus their top-ups. The button's result says so: void that invoice
+  first; if it has a payment, invoice from the month after.
+- **SS-5a3.6 A ৳0 year** (default, owner to confirm; as SS-5a.14's ৳0 month; the review of #219,
+  round 1). A self-serve ACTIVE institute's year that comes to ৳0 (`NO_STUDENTS` or
+  `SETTING_FREE`) is a ৳0 month: it issues no invoice, and only its first month is recorded in
+  `tenant_billing_year_months` (final, no invoice, the reason, the count it was priced at). That
+  month still gets its top-up (so the December dodge stays closed for it), and the year is tried
+  again from the next 1st, at that day's price and count: by the 1st's run and the button (their
+  month), and by the daily sweep (a yearly plan from a 1st: its first year from the 1st after its
+  ৳0 months). So a free setting (prices are not decided yet) does not hold billing for a year
+  once the admin sets a price. A year is at ৳0 by its own lines less its discount, whatever
+  top-ups or catch-up it gathers (the review of #219, round 2, M-1): its top-ups go on a top-up
+  invoice (SS-5a3.3), decided before its ৳0 month is recorded; a catch-up waits for the next
+  invoice written (default, owner to confirm). Before, a year whose own lines were ৳0 but whose
+  last month had a top-up was billed as a year for the top-up alone, twelve months at ৳0, and a
+  price set on the 3rd billed nothing for a year. If neither the run nor the sweep runs during the
+  whole month after a ৳0 month, that month is never billed: the next 1st bills a year from then,
+  and the button for the missed month says `exists` (a first year behaves the same today).
+- **SS-5a3.7 The top-up invoice** (default, owner to confirm). `platform_invoices.top_up`: its
+  period runs from the first topped-up month's 1st to the last one's last day, cycle MONTHLY, no
+  student rule. It never makes a period `exists`, holds or lifts a void (SS-3.3), and has its own
+  live unique (an institute, `top_up`, the first day), so it can share its first day with the
+  year's invoice. Counted in a run's `created`. The platform's invoice list labels it "Top-up"
+  (the review of #219, round 1).
+- **SS-5a3.8 Self-serve only** (default, owner to confirm, as SS-5a2.6). A platform-made
+  institute's yearly invoice gets no rows and no top-up; a monthly plan keeps SS-5a2.9's true-up; a
+  yearly plan starting after the 1st bills its part month by days at the monthly rate (SS-5a.7),
+  a ledger month with SS-5a2.9's true-up, and its year's months from the next 1st get this one.
+- **SS-5a3.9 Deploy** (default, owner to confirm). `migrate` needs no API stop: the functions
+  keep their signatures, the new columns have defaults, the new table starts empty. A yearly
+  invoice issued before the migration has no rows, so no top-up: no institute is self-serve
+  before step 6. `platform_list_invoices` changes its result type (a new last column, `top_up`:
+  dropped and made again, same arguments, owner and grants); harmless, as the API reads its
+  columns by name (the review of #219, round 2). No deploy.md paragraph.
+
+**Tests:** `yearly-top-up.test.ts` (the owner's three: the December-drop dodge closed, each ended
+month topped up from 10 to 500 at the yearly per-month rate on an invoice of its own; an honest
+school shrinking from 500 to 400 on the 20th pays its year at 465 and nothing more, no line, no
+credit; no month topped up twice, the run twice, the run then the sweep and the button, the sweep
+first, the button first, and two runs at once on two connections, the second waiting for the
+first and finding the month decided; and, when the second path issues an invoice of another
+period, the plan turned monthly with every month pending (this month's run, next month's run and
+the button) and the sweep before the year-end run: each month's line once. The price: one month
+at 1 student of ৳10.05 with 10% off is 904, the discount rounded half up, and at 2 students
+1809, one twelfth of the yearly invoice's own 21708; a month its setting cannot price waits
+undecided. ৳0: no invoice; a year at ৳0 is a ৳0 month (`SETTING_FREE`: the price set meanwhile
+bills a year from the next 1st, by the run, the sweep or the button; `NO_STUDENTS`: its top-up
+on the next year's invoice); a year whose own lines are ৳0 though its ended months have top-ups
+(free, or no students) is a ৳0 month, its top-ups on their own invoice once, a year from the next
+1st; a voided year's month taken by a ৳0 year decided anew; no recorded day counts the year's
+count. Which invoice: its own
+mid-year; the last month on the next year's invoice after its discount, or on the monthly
+invoice when the plan turned monthly, or on its own after a missed 06:00 run. Voids: a voided
+year's months wait (the system holds, the sweep finds none, the button's new year leaves them); a
+year billed again gets them; a year voided after its months were topped up is refused
+(`toppedUp`) until their top-up invoice is voided, then billed at its new count and decided
+anew (a month at or below the old count but above the new one topped up once); a voided top-up
+line is not billed again; `toppedUp` refuses a month too (the year voided, the plan turned
+monthly); a top-up on a paid invoice: its void refused, its months refused for good, the month
+after them billed. Unchanged: a platform-made yearly plan, a monthly plan's true-up, a
+yearly plan from the 15th. A leap February's 29 days. The top-up invoice's helper checks its
+actor and issue date). Mutants (the reviews of #219, rounds 1 and 2): with the once-per-month
+mark ignored, the discount dropped from a month's price, `toppedUp` for a year only, a ৳0
+month's old mark kept, or a year's ৳0 decided from its whole total again, tests fail. `schema-safety.test.ts` (the
+table's writers, updaters, privileges, RLS, uniques and checks; the five functions invokers,
+pinned, run by no login, and their callers; `billing_setting_month`'s and
+`billing_student_days`' callers). `billing.e2e-spec.ts` (a top-up invoice and its line on `GET
+/billing`, the platform's invoice and its list). Web: `year-top-up.test.ts` (the label in bn and
+en, Bangla digits), `invoice-lines.test.ts` (the dialog's line and detail) and
+`billing-kit.test.ts` (the list's "Top-up" label).
+
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 
 - **What the owner sees:** the packages on sale with their band prices, and "build your own": each
@@ -2236,9 +2390,10 @@ states, the platform list's actions).
 "Owner" marks the owner's own answer; "default" marks a default the owner accepted. "Open" marks a
 default that waits for the owner's answer: the four of 28 Dec 2026 were accepted the same day;
 SS-5a2.4, SS-5a2.9, SS-5a2.10 and SS-5a2.11 (the yearly top-up, 5a-3) are the owner's since 30
-Dec 2026; 5a-2's other defaults ("Part 4 as built: the student count, a daily average (5a-2)")
-wait; so do 5b's (31 Dec 2026, "Part 4 as built:
-paying by bKash, checked by hand (5b)"), the main ones below, but SS-5b.12 and SS-5b.13, the
+Dec 2026, and so are SS-5a3.1, SS-5a3.3 (but the sweep and the button) and SS-5a3.4; 5a-3's other
+defaults ("Part 4 as built: a yearly plan's monthly top-up (5a-3)") wait; 5a-2's other defaults
+("Part 4 as built: the student count, a daily average (5a-2)") wait; so do 5b's (31 Dec 2026,
+"Part 4 as built: paying by bKash, checked by hand (5b)"), the main ones below, but SS-5b.12 and SS-5b.13, the
 owner's since 30 Dec 2026.
 
 | #         | Decision                        | Settled                                                                                                                                                                                                                                                                                                                                            | By            |
@@ -2277,7 +2432,8 @@ owner's since 30 Dec 2026.
 | SS-5a2.4  | The count's window              | An in-advance invoice bills the larger of the average over the month before its period starts and the students active now (security scan, 30 Dec)                                                                                                                                                                                                  | owner, 30 Dec |
 | SS-5a2.9  | The count true-up               | An ended month whose own average rose above its billed count adds the difference at its paid setting to the next invoice; never a credit (security scan, 30 Dec)                                                                                                                                                                                   | owner, 30 Dec |
 | SS-5a2.10 | Recording the count             | Triggers on students add a row at each change that raises the day (the larger count, before or after), insert-only; one daily sample at 23:00; the institute sees no sample times (security scan, 30 Dec)                                                                                                                                          | owner, 30 Dec |
-| SS-5a2.11 | A yearly plan's count           | A month whose daily average is above the count the yearly invoice billed adds its extra students to the next invoice at the yearly per-month rate (with the yearly discount); no credit when the count falls; to be built in 5a-3                                                                                                                  | owner, 30 Dec |
+| SS-5a2.11 | A yearly plan's count           | A month whose daily average is above the count the yearly invoice billed adds its extra students to the next invoice at the yearly per-month rate (with the yearly discount); no credit when the count falls; built in 5a-3 (SS-5a3.1 to SS-5a3.9)                                                                                                 | owner, 30 Dec |
+| SS-5a3.3  | Where a top-up goes             | On the invoice the 1st's run issues to the institute (the year's last month: the next year's, or the monthly one); else on a small invoice of its own; a ৳0 top-up makes none; each month checked once (SS-5a3.4)                                                                                                                                  | owner, 30 Dec |
 | SS-5b.1   | Jantrik's bKash number          | A platform setting, NULL until an admin sets it; while NULL, no claim (owner, 29 Dec: in the settings)                                                                                                                                                                                                                                             | owner, 29 Dec |
 | SS-5b.8   | Checking a bKash claim          | By hand, by a platform admin: approve (a payment by the form's SQL) or reject with a reason                                                                                                                                                                                                                                                        | owner, 29 Dec |
 | SS-5b.2   | The TrxID and the amount        | 8 to 12 letters and digits; at most what is due when claimed                                                                                                                                                                                                                                                                                       | open          |

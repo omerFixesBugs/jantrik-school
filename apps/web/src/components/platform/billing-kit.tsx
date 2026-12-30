@@ -44,13 +44,25 @@ export function InvoiceStatusBadge({
 
 /** "October 2026", or "October 2026 – September 2027" for a year. */
 export function periodLabel(
-  i: Pick<PlatformInvoiceListItem, 'periodStart' | 'cycle'>,
+  i: Pick<PlatformInvoiceListItem, 'periodStart' | 'periodEnd' | 'cycle'>,
   locale: Locale,
 ): string {
   const start = i.periodStart.slice(0, 7);
-  return i.cycle === 'YEARLY'
-    ? `${formatMonth(start, locale)} – ${formatMonth(addMonths(start, 11), locale)}`
-    : formatMonth(start, locale);
+  // A top-up invoice (self-serve step 5a-3, SS-5a3.3) may span months: its first to its last.
+  const end = i.cycle === 'YEARLY' ? addMonths(start, 11) : i.periodEnd.slice(0, 7);
+  return end === start
+    ? formatMonth(start, locale)
+    : `${formatMonth(start, locale)} – ${formatMonth(end, locale)}`;
+}
+
+/** A yearly plan's top-up invoice (self-serve step 5a-3, SS-5a3.7), beside its months. */
+function TopUpBadge() {
+  const t = useTranslations('platformBilling');
+  return (
+    <Badge variant="info" data-testid="invoice-top-up">
+      {t('topUp')}
+    </Badge>
+  );
 }
 
 const dateOf = calendarDate;
@@ -87,6 +99,7 @@ export function InvoiceList({
                 <span className={cn(!showInstitute && 'font-semibold')}>
                   {periodLabel(i, locale)}
                 </span>
+                {i.topUp && <TopUpBadge />}
               </div>
               <InvoiceStatusBadge status={i.status} overdue={i.overdue} />
             </div>
@@ -148,7 +161,10 @@ export function InvoiceList({
                   </td>
                 )}
                 <td className={cn('px-4 py-3', !showInstitute && 'pl-5')}>
-                  {periodLabel(i, locale)}
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    {periodLabel(i, locale)}
+                    {i.topUp && <TopUpBadge />}
+                  </span>
                 </td>
                 <td className="px-4 py-3">
                   <InvoiceStatusBadge status={i.status} overdue={i.overdue} />

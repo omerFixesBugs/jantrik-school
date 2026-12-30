@@ -78,6 +78,7 @@ describe('the invoices', () => {
     totalPaisa: 7742,
     paidPaisa: 0,
     reference: 'JINV1',
+    topUps: [],
     ...over,
   });
 
@@ -102,5 +103,30 @@ describe('the invoices', () => {
       createElement(BillingInvoices, { invoices: [invoice({ paidPaisa: 5000 })] }),
     );
     expect(part).toContain('billing.invoicePaid(paid=৳50)');
+  });
+
+  // Self-serve step 5a-3 (SS-5a3.1): a yearly plan's months topped up, under their invoice, each
+  // with its month, its average instead of the year's count, and its amount.
+  it('a top-up invoice: each month topped up, its counts and amount', () => {
+    const html = renderToStaticMarkup(
+      createElement(BillingInvoices, {
+        invoices: [
+          invoice({
+            periodStart: '2027-02-01',
+            periodEnd: '2027-03-31',
+            topUps: [
+              { month: '2027-02-01', students: 510, yearStudents: 465, amountPaisa: 40_500 },
+              { month: '2027-03-01', students: 520, yearStudents: 465, amountPaisa: 49_500 },
+            ],
+          }),
+        ],
+      }),
+    );
+    const out = text(html);
+    expect(out).toContain(
+      'billing.invoiceTopUp(month=February 2027,students=510,year=465) · ৳405|',
+    );
+    expect(out).toContain('billing.invoiceTopUp(month=March 2027,students=520,year=465) · ৳495|');
+    expect(html.match(/data-testid="billing-invoice-top-up"/g)).toHaveLength(2);
   });
 });
