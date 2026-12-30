@@ -3414,8 +3414,9 @@ p_offer_version text)`** (SS-5a.1 to SS-5a.5): the choice's writes, re-checked f
     that is not a uuid), an ACTIVE OWNER (`BILLING_NOT_OWNER`), then the institute's row locked
     `FOR NO KEY UPDATE` and its state (`BILLING_CLOSED`: not self-serve, another exit open, not
     TRIAL or ACTIVE (TRIAL or ARCHIVED while lapsed), a lapsed trial whose first invoice is
-    issued, an ACTIVE FLAT or yearly plan, or nothing on sale), both versions
-    (`BILLING_CHANGED`), the models and the package (`BILLING_BAD_CHOICE`; the list package held
+    issued, an ACTIVE FLAT or yearly plan, or nothing on sale), a `TRIAL_LAPSED` exit written
+    after the choice's transaction began (`BILLING_CHANGED`; step 5c, the owner, 31 Dec 2026), both
+    versions (`BILLING_CHANGED`), the models and the package (`BILLING_BAD_CHOICE`; the list package held
     `FOR SHARE` while it is copied). Then the plan through `set_plan` (a first subscription copies
     the list's prices; an ACTIVE subscriber keeps its own; MONTHLY, due in 10 days on a first;
     the package this month's invoice paid for, chosen again within the month, is restored from
@@ -3467,7 +3468,10 @@ p_offer_version text)`** (SS-5a.1 to SS-5a.5): the choice's writes, re-checked f
 
 Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built: the
 student count, a daily average (5a-2)" (SS-5a2.1 to SS-5a2.10; the owner's decision of 30 Dec
-2026, and four automated security scans' changes, each a default for the owner to confirm). A
+2026, and four automated security scans' changes, each a default, confirmed as built by the
+owner on 31 Dec 2026 where it meets the condition "no honest owner pays for something they did
+not have and nothing is charged twice"; one stays open, and SS-5a2.4's fall billed a month late,
+the owner's own of 30 Dec, does not meet it, as the plan says). A
 self-serve institute's per-student lines bill the average daily count of its active students,
 rounded up; platform-made institutes are billed as before. Three migrations; one new tenant table,
 one invoice line kind, one invoice column and three triggers on `students`; no new role, and no
@@ -3540,7 +3544,7 @@ INSERT`, `REFERENCING NEW TABLE`), `students_student_days_update` (`AFTER UPDATE
 
 Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built:
 paying by bKash, checked by hand (5b)" (SS-5b.1 to SS-5b.15; the owner's decisions of 29 Dec
-2026, the rest defaults for the owner to confirm). One migration,
+2026; the rest defaults, confirmed as built by the owner on 31 Dec 2026). One migration,
 **`20261231120000_billing_bkash_claims`** (its header gives the `diff` command that shows what
 changed in `generate_invoices`). No new role, no queue, no network call: there is no bKash API in
 this step. Every rule is for self-serve institutes only (`tenants.origin = SELF_SERVE`).
@@ -3680,7 +3684,8 @@ columns; no new role, and no Docker or deploy change.
     `billing_setting_month` less its discount), `billing_year_top_ups(tenant)` (the ended months
     not decided yet of a live yearly invoice or a ৳0 month, each with its own average and its
     line, never below 0; a decided month stays decided, a void waiving its line; a month its
-    setting cannot price at either count is left out, undecided),
+    setting cannot price at either count is left out, undecided; since step 5c, a month spent
+    wholly read-only has a line of 0, the owner, 31 Dec 2026),
     `billing_year_start(tenant, start)` (the daily sweep's first year of a yearly plan from a
     1st: past its ৳0 months) and
     `billing_top_up_invoice(tenant, issued on, ip, admin, actor, cause)` (checks its actor and
@@ -3781,15 +3786,31 @@ changed function keeps its signature (`CREATE OR REPLACE`).
     (a live invoice that is not a top-up invoice, a ৳0 ledger month, a ৳0 yearly month), unless a
     month of a `VOID` invoice (not a top-up invoice), on or after the billing start, has no live
     invoice (not a top-up invoice), ৳0 ledger month or ৳0 yearly month over it: then it is kept, so
-    the admin's button bills that month again (round 2, M-A; default, owner to confirm). The
+    the admin's button bills that month again (round 2, M-A; the owner, 31 Dec 2026). The
     `TRIAL_LAPSED` path is unchanged. **`platform_system_lift()`** (made again by its owner) finds
     `UNPAID` exits too (no `ISSUED` invoice past its lapse day: a void lifts here, at the next
     run).
   - **`generate_invoices`** (made again): an institute with an open `UNPAID` exit is skipped as
     `unpaid` (the run, the sweep and the button alike). **`platform_list_institutes`** (made
     again by its owner): the `UNPAID` filter, and `PAST_DELETE` over `UNPAID` exits too.
+  - **`billing_year_top_ups`** (made again: same signature, owner, settings and grants; the owner,
+    31 Dec 2026): a yearly month the institute spent read-only on every one of its days (its time
+    zone) gets amount 0, so it is decided with no line and no later invoice adds it. A day is
+    read-only under an exit of any kind whose `access_ends_on` is on or before it and that is not
+    cancelled, or was cancelled on a later day (the lift's own day is not read-only). A month
+    read-only on only some days is topped up as before. The run and the top-up invoice both read
+    it, so the rule is in one place.
+  - **`billing_apply_subscription`** (made again by its owner, `jantrik_platform`: same
+    signature, settings and grants; the owner, 31 Dec 2026): after its lock and read, it refuses
+    with `BILLING_CHANGED` when the institute's open `TRIAL_LAPSED` exit was written later than
+    the choice's transaction began (`created_at > now()::timestamptz(3)`, the precision both
+    columns keep). Before, such a choice saved a `subscribed_at` before the exit, so
+    `generate_invoices` skipped it as `trial` and the choice did nothing; now the owner chooses
+    again and that choice counts. Nothing else in it changed.
 - Tests: `unpaid-grace.test.ts` (with committed races on two connections: two lapses at once; a
-  payment and the lapse at once, both orders), `schema-safety.test.ts` (the helpers' owner, settings, runners and callers, the
+  payment and the lapse at once, both orders; a yearly month spent wholly read-only),
+  `billing-subscribe.test.ts` (a choice begun before the trial lapse committed, on two
+  connections), `schema-safety.test.ts` (the helpers' owner, settings, runners and callers, the
   claims table's writer, privileges, RLS and unique), `exit-classification.test.ts`.
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)

@@ -790,7 +790,9 @@ next section).
   after its trial; a lapsed trial (read-only) is billed from today, stays read-only until that
   first invoice is paid (5b) and cannot choose again meanwhile; an ACTIVE subscriber's change
   keeps its own prices and its billing start. Answers 403 for staff and `BILLING_NOT_OWNER`, 409
-  `BILLING_CHANGED` (either version moved: the page reloads) and `BILLING_CLOSED`, 400 for a bad
+  `BILLING_CHANGED` (either version moved, or, since step 5c, the 09:00 trial lapse committed
+  after the choice's transaction began: the page reloads and the owner, now lapsed, chooses
+  again; the owner, 31 Dec 2026) and `BILLING_CLOSED`, 400 for a bad
   choice. A first invoice due at once (a lapsed trial, a trial past its end) is issued by the
   database in the same transaction, as the daily sweep issues it, and the answer says so
   (`firstInvoiceIssued`); a lapsed trial is billed only for its owner's own choice, never for a
@@ -845,7 +847,10 @@ next section).
   was more (or no day was recorded); a catch-up line's count is its days' average ("students" on an
   invoice with no rule). Its usage
   counts stay the students active now. The audit page labels the job "Student counts recorded", cause "Daily
-  student count". Each scan-made rule is a default for the owner to confirm (the plan).
+  student count". Each scan-made rule was a default; the owner confirmed them as built on 31 Dec
+  2026 where they meet the condition "no honest owner pays for something they did not have and
+  nothing is charged twice"; two changes at the same moment stay open, and SS-5a2.4's fall billed
+  a month late, the owner's own of 30 Dec, does not meet that condition (the plan).
 - **A yearly plan's monthly top-up** (self-serve step 5a-3; [plans/self-serve-saas.md](plans/self-serve-saas.md)
   → "Part 4 as built: a yearly plan's monthly top-up (5a-3)"; tables and functions:
   [database.md](database.md) → "A yearly plan's monthly top-up (self-serve step 5a-3)"). The
@@ -885,7 +890,8 @@ next section).
 
 Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built:
 paying by bKash, checked by hand (5b)" (SS-5b.1 to SS-5b.15; the owner's decisions of 29 Dec
-2026, the rest defaults for the owner to confirm). Tier C. Tables and functions:
+2026; the rest defaults, confirmed as built by the owner on 31 Dec 2026, platform-made
+institutes' references and the `TXABC1234567` typing case included). Tier C. Tables and functions:
 [database.md](database.md) → "Paying by bKash, checked by hand (self-serve step 5b)". Only
 self-serve institutes. No bKash API, no network call, no price or number in code: the owner sends
 money with bKash's own app and tells Jantrik the TrxID; a platform admin checks it by hand.
@@ -949,7 +955,7 @@ money with bKash's own app and tells Jantrik the TrxID; a platform admin checks 
 
 Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built: the
 unpaid grace and the invoice SMS (5c)" (SS-5c.1 to SS-5c.12; the owner's SS-16, SS-9, SS-10 and
-4c/4d decisions, the rest defaults for the owner to confirm). Tier C. Tables and functions:
+4c/4d decisions and those of 31 Dec 2026, the rest defaults for the owner to confirm). Tier C. Tables and functions:
 [database.md](database.md) → "The unpaid grace and the invoice SMS (self-serve step 5c)". Only
 self-serve institutes: a platform-made one is never made read-only by the system and gets no
 invoice SMS.
@@ -961,12 +967,13 @@ invoice SMS.
   invoice's reference and due day). A bKash claim waiting on that invoice, made before the lapse
   day, moves it to the due day + 18; one made later adds nothing, and once rejected (or approved
   in part) it no longer waits. The due day is the invoice's effective one
-  (`billing_invoice_grace`, the review of #220, round 1, S2): its due date, unless it was written
+  (`billing_invoice_grace`, the review of #220, round 1, S2; the owner, 31 Dec 2026: "grace and
+  SMS count from the day the invoice was created"): its due date, unless it was written
   after its issue date (the button allows one up to 400 days back): then the day written + its
   days to pay, so its grace and its SMS count from when it reached the owner. The owner sees that
   due day everywhere (`/billing`, the billing notice, the SMS); the platform's invoice list and
   invoice show the printed due date and, beside it, "Owner's due date" when the two differ
-  (`platform_invoice_grace_due`; the review of #220, round 2, N-b; default, owner to confirm). A
+  (`platform_invoice_grace_due`; the review of #220, round 2, N-b; the owner, 31 Dec 2026). A
   platform-made institute's invoices keep their printed days everywhere.
   Access ends the day after the run (read-only from the 00:05 sweep
   of the next day), export 60 days after it, delete after the same day; never deleted by itself.
@@ -978,7 +985,7 @@ invoice SMS.
   the payment's own transaction (the payment form, a claim's approval), cancels it as the system
   (cause `INVOICE_PAID`, "The unpaid invoices were paid."); the institute is ACTIVE again at once.
   A part payment does not lift. **A void lifts at the next 09:00 run** (`platform_system_lift()`;
-  cause `INVOICE_VOIDED`, "The unpaid invoice was voided."; default, owner to confirm: before, a
+  cause `INVOICE_VOIDED`, "The unpaid invoice was voided."; the owner, 31 Dec 2026: before, a
   void never lifted): the void locks only the invoice, so it does not lift in its own
   transaction. An admin who wants it lifted at once cancels the exit by hand on the exit card
   (the cancel dialog says that the next run lapses it again while an invoice is open past its
@@ -989,12 +996,17 @@ invoice SMS.
   unpaid invoice"). The lift moves the billing start to the lift's day when that day is in a later
   month than the last period billed, so the sweep bills the rest of that month by days; the months
   between were read-only and are never billed (a monthly plan's; a yearly plan's months were paid
-  in its year, and their top-ups are decided after the lift: SS-5c.7, default, owner to
-  confirm). **Not moved while a voided month waits to be billed again** (a month of a `VOID`
+  in its year). **A yearly month spent wholly read-only gets no top-up** (the owner, 31 Dec 2026;
+  `billing_year_top_ups`): a month read-only on every one of its days (an exit of any kind whose
+  access ended by that day and that was not cancelled, or was cancelled on a later day; the lift's
+  own day is not read-only) is checked and marked with no line, so no later invoice adds it; a
+  month read-only on only some days is topped up as before. A suspension is not read-only here.
+  **Not moved while a voided month waits to be billed again** (a month of a `VOID`
   invoice, not a top-up invoice, on or after the billing start, with no live invoice or ৳0 month
-  over it; the review of #220, round 2, M-A; default, owner to confirm): the lift then keeps the
+  over it; the review of #220, round 2, M-A; the owner, 31 Dec 2026): the lift then keeps the
   start, as a cancel by hand does, and the admin's button bills the voided month and any month
-  since, the months spent read-only included (the owner's call).
+  since, the months spent read-only included (the owner's call). When every overdue invoice was
+  paid, billing restarts by days from the lift day.
 - **The owner, read-only** (SS-5c.8): reads `/billing` and pays: `POST /billing/claims` is allowed
   under `UNPAID` (`@AllowedWhenBillingLocked`), `PUT /billing/subscription` is not (the owner pays
   first and changes the plan after the lift; the database refuses it anyway), and every other
