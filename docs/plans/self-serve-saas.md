@@ -1999,22 +1999,22 @@ this step's.)
   ones, newest decision first. Each row: the institute, the invoice (its reference, period, amount
   due and paid so far), the amount claimed, the TrxID, the sender's number, when and who claimed;
   a decided one its decision, admin, time and reason. A filter by status (waiting by default).
-- **SS-5b.8 Approving.** The admins who record payments today: any active platform admin with
-  a session (the platform has no finer permissions, and none is added). The admin confirms the
-  amount (prefilled with the claim's, editable). `platform_approve_payment_claim(claim, amount, ip)`, one
+- **SS-5b.8 Approving.** The admins who record payments today: any active platform admin with a
+  session (the platform has no finer permissions, and none is added). The admin confirms the amount
+  (prefilled with the claim's, editable). `platform_approve_payment_claim(claim, amount, ip)`, one
   transaction: it locks the institute, the invoice and the claim, in that order, then reads them
   (lock, then read); it refuses a claim that is not `PENDING` (409 `CLAIM_DECIDED`) and an invoice
   that is not open (409 `INVOICE_CLOSED`), and the payment form's own refusals (an amount below
-  ৳0.01 or above what is due); it records the payment through `billing_record_payment`, the same
-  SQL as `POST /platform/invoices/:id/payments` now (bKash, the TrxID as the reference, the admin
-  as recorder), **paid on the day the owner claimed** (in the institute's time zone; default, owner
-  to confirm); marks the claim `APPROVED` with the payment, the admin and the time; and writes
+  ৳0.01 or above what is due); it records the payment through `billing_record_payment`, the same SQL
+  as `POST /platform/invoices/:id/payments` now (bKash, the TrxID as the reference, the admin as
+  recorder), **paid on the day the owner claimed** (in the institute's time zone; default, owner to
+  confirm); marks the claim `APPROVED` with the payment, the admin and the time; and writes
   `PAYMENT_CLAIM_APPROVE` to the platform's log and the institute's own (with the payment's own
   `PAYMENT_RECORD`). Two approvals at once: one payment, the other 409 (tested in part too, where
   only the claim's own lock stops the second). **The approve dialog** asks the admin to find the
   TrxID on Jantrik's bKash statement and match the sender's number, the amount and the invoice's
-  reference, and to reject when one differs (the review of #218, round 1, N11): the defence
-  against someone claiming another person's TrxID first.
+  reference, and to reject when one differs (the review of #218, round 1, N11): the defence against
+  someone claiming another person's TrxID first.
 - **SS-5b.9 A bKash reference once, for self-serve institutes** (default, owner to confirm; as
   rebuilt after the review of #218, round 1, M1, and the security reviews of b32a06a1 and of its
   follow-up). A platform-made institute's reference is stored as typed, trimmed, as before this
