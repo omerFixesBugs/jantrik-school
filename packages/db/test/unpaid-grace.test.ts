@@ -430,6 +430,59 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       FROM platform_invoices WHERE tenant_id = ${tenantId}::uuid AND status <> 'VOID'
       ORDER BY period_start, top_up, created_at`;
   };
+  /** Days recorded as the trigger would leave them, one CHANGE row each (the owner role). */
+  const daysIn = async (tx: TenantTx, tenantId: string, rows: [string, number][]) => {
+    await asOwnerRole(tx, tenantId);
+    await tx.$executeRaw`
+      INSERT INTO tenant_student_days (id, tenant_id, day, kind, active_students)
+      SELECT gen_random_uuid(), ${tenantId}::uuid, r.day, 'CHANGE', r.n
+      FROM jsonb_to_recordset(${JSON.stringify(rows.map(([day, n]) => ({ day, n })))}::jsonb)
+        AS r (day date, n int)`;
+  };
+  /** The institute's yearly months: whether each is decided, and whether a line tops it up. */
+  const yearMonthsIn = async (tx: TenantTx, tenantId: string) => {
+    await asOwnerRole(tx, tenantId);
+    return tx.$queryRaw<{ month: string; decided: boolean; toppedUp: boolean }[]>`
+      SELECT month_start::text AS month, decided_at IS NOT NULL AS decided,
+             topped_up_by IS NOT NULL AS "toppedUp"
+      FROM tenant_billing_year_months WHERE tenant_id = ${tenantId}::uuid ORDER BY month_start`;
+  };
+  /** The top-up lines on the institute's live invoices: each month's, with its amount. */
+  const topUpLinesIn = async (tx: TenantTx, tenantId: string) => {
+    await asOwnerRole(tx, tenantId);
+    const rows = await tx.$queryRaw<{ month: string; amount: number }[]>`
+      SELECT l.catch_up_from::text AS month, l.amount_paisa AS amount
+      FROM platform_invoice_lines l
+      JOIN platform_invoices i ON i.id = l.invoice_id
+      WHERE l.tenant_id = ${tenantId}::uuid AND l.kind = 'YEAR_TOP_UP' AND i.status <> 'VOID'
+      ORDER BY l.catch_up_from, i.created_at`;
+    return rows.map((r) => [r.month, r.amount] as const);
+  };
+  /**
+   * An exit of the past, as it stands once over: read-only from `from` (its access_ends_on),
+   * recorded the day before, cancelled at 10:00 on `liftedOn` (the lift, or an admin's cancel by
+   * hand). Its dates are set by hand: the database's clock cannot be moved, a cancel always
+   * carries the present time and an access date is never in the past.
+   */
+  const pastExitIn = async (
+    tx: TenantTx,
+    tenantId: string,
+    kind: 'UNPAID' | 'ADMIN',
+    from: string,
+    liftedOn: string,
+  ) => {
+    await asOwnerRole(tx, tenantId);
+    const admin = kind === 'ADMIN' ? session.adminId : null;
+    await tx.$executeRaw`
+      INSERT INTO tenant_exits (id, institute_id, requested_at, requested_by, kind, reason,
+                                access_ends_on, export_until, delete_after, cancelled_at,
+                                cancelled_by, cancel_reason, created_at, updated_at)
+      VALUES (gen_random_uuid(), ${tenantId}::uuid, ${at(plus(from, -1))}::timestamptz,
+              ${admin}::uuid, ${kind}::exit_kind, 'Closed by the test.', ${from}::date,
+              ${plus(from, 60)}::date, ${plus(from, 60)}::date,
+              ${at(liftedOn, '10:00')}::timestamptz, ${admin}::uuid, 'Lifted by the test.',
+              ${at(plus(from, -1))}::timestamptz, ${at(liftedOn, '10:00')}::timestamptz)`;
+  };
   /** Moves an invoice's issue and due dates, as if written on that issue day (the run issues it today). */
   const datedIn = async (
     tx: TenantTx,
@@ -1354,12 +1407,20 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
     ]);
   });
 
-  it('lifted in the month its invoice billed, nothing moves; a yearly plan’s year billed: nothing moves, its months’ top-ups wait while UNPAID and are decided once after', async () => {
+  // A yearly plan's months spent read-only were paid in its year (no refund, no credit). Their
+  // top-ups wait while UNPAID and are decided once after the lift; since the owner's decision of
+  // 31 Dec 2026, a month spent wholly read-only gets none ("A month spent wholly read-only gets no
+  // extra-student top-up"), one partly read-only is topped up as before. Here the year's invoice
+  // lapsed on its lapse day, two months back (the 26th of the year's first month: read-only from
+  // the 27th), and is paid today: its first month is partly read-only, the month before this one
+  // wholly. Both had 15 students a day against the year's 10.
+  it('lifted in the month its invoice billed, nothing moves; a yearly plan’s year billed: nothing moves, its months’ top-ups wait while UNPAID and are decided once after, a month spent wholly read-only with none (the owner, 31 Dec 2026)', async () => {
     const [same, yearly] = await Promise.all([school(), school()]);
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
       const thisMonth = monthStart(today);
       const m2 = addMonths(thisMonth, -2);
+      const m1 = addMonths(thisMonth, -1);
       await listIn(tx, { CORE: 1000 });
       // The month's own invoice, its due date moved back so it lapses this month.
       await subscriberIn(tx, same, { start: thisMonth, students: 10, cycle: 'MONTHLY' });
@@ -1371,9 +1432,10 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       // A year from two months back.
       await subscriberIn(tx, yearly, { start: m2, students: 10, cycle: 'YEARLY' });
       await runFor(tx, m2);
+      await daysIn(tx, yearly.id, range(m2, monthEnd(m1), 15));
       const [year] = await invoicesIn(tx, yearly.id);
       await datedIn(tx, yearly.id, year!.id, m2, plus(m2, 10));
-      await lapseAt(tx, null, yearly.id);
+      const lapse = await lapseAt(tx, at(plus(m2, 25)), yearly.id);
       const run = await runFor(tx, thisMonth);
       await asOwnerRole(tx, yearly.id);
       const decidedDuring = await tx.$queryRaw<{ n: number }[]>`
@@ -1389,25 +1451,114 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       return {
         thisMonth,
         m2,
+        m1,
         same: await standingOf(tx, same.id),
         sameInvoices: await invoicesIn(tx, same.id),
+        lapse,
         run,
         decidedDuring: decidedDuring[0]!.n,
         yearlyLifted,
         decided: decided.map((d) => d.month),
+        months: (await yearMonthsIn(tx, yearly.id)).filter((m) => m.decided),
+        lines: await topUpLinesIn(tx, yearly.id),
         yearlyInvoices: (await invoicesIn(tx, yearly.id)).filter((i) => !i.topUp),
       };
     });
     expect(seen.same).toMatchObject({ status: 'ACTIVE', billingStartsOn: seen.thisMonth });
     expect(seen.same.exits[0]!.cancelled_at).not.toBeNull();
     expect(seen.sameInvoices).toHaveLength(1);
+    expect(seen.lapse.lapsed).toEqual([{ tenantId: yearly.id, accessEndsOn: plus(seen.m2, 26) }]);
     expect(seen.run.skipped['unpaid']).toBeGreaterThanOrEqual(1);
     expect(seen.decidedDuring).toBe(0);
     expect(seen.yearlyLifted).toMatchObject({ status: 'ACTIVE', billingStartsOn: seen.m2 });
-    expect(seen.decided).toEqual([seen.m2, addMonths(seen.m2, 1)]);
+    expect(seen.decided).toEqual([seen.m2, seen.m1]);
+    // Each decided once: the first month (read-only from the 27th) topped up from 10 to 15 at the
+    // yearly rate less 10% (13,500 − 9,000), the month spent wholly read-only with no line.
+    expect(seen.months).toEqual([
+      { month: seen.m2, decided: true, toppedUp: true },
+      { month: seen.m1, decided: true, toppedUp: false },
+    ]);
+    expect(seen.lines).toEqual([[seen.m2, 4500]]);
     expect(seen.yearlyInvoices.map((i) => [i.start, i.cycle, i.status])).toEqual([
       [seen.m2, 'YEARLY', 'PAID'],
     ]);
+  });
+
+  // The owner, 31 Dec 2026 (decision 3): "Yearly plans: change it. A month spent wholly read-only
+  // gets no extra-student top-up." Wholly read-only: read-only on every day of the month, the
+  // institute's day, under an exit of any kind (UNPAID, ADMIN, …) whose access ended on or before
+  // that day and that was not cancelled, or cancelled on a later day; the lift's own day is the
+  // owner's again. Day by day, so two exits back to back count. Such a month is still checked once
+  // (decided, with no line), so no later invoice tops it up; one partly read-only is topped up as
+  // before. Each institute's year is from three months back, billed at 10, with 15 students a day
+  // in its three ended months: a month topped up is 13,500 − 9,000 at the yearly rate less 10%.
+  it('a yearly month spent wholly read-only gets no top-up, under an UNPAID exit, an ADMIN exit or two back to back, and no later invoice adds it; lifted on its last day, or read-only from its 2nd, it is topped up (the owner, 31 Dec 2026)', async () => {
+    const [whole, lastDay, fromSecond, admin, backToBack] = await Promise.all([
+      school(),
+      school(),
+      school(),
+      school(),
+      school(),
+    ]);
+    const all = { whole, lastDay, fromSecond, admin, backToBack };
+    type Name = keyof typeof all;
+    const seen = await rolledBack(async (tx) => {
+      const thisMonth = monthStart(await todayOf(tx));
+      const a = addMonths(thisMonth, -3);
+      const b = addMonths(thisMonth, -2);
+      const c = addMonths(thisMonth, -1);
+      await listIn(tx, { CORE: 1000 });
+      for (const t of Object.values(all)) {
+        await subscriberIn(tx, t, { start: a, students: 10, cycle: 'YEARLY' });
+      }
+      await runFor(tx, a);
+      for (const t of Object.values(all)) await daysIn(tx, t.id, range(a, monthEnd(c), 15));
+      // Read-only from b's 1st, lifted on c's 1st (its payment).
+      await pastExitIn(tx, whole.id, 'UNPAID', b, c);
+      // Lifted on b's last day: that day the institute was its owner's again.
+      await pastExitIn(tx, lastDay.id, 'UNPAID', b, monthEnd(b));
+      // Read-only from b's 2nd.
+      await pastExitIn(tx, fromSecond.id, 'UNPAID', plus(b, 1), c);
+      // An admin's exit, read-only from a's 20th, cancelled on c's 1st.
+      await pastExitIn(tx, admin.id, 'ADMIN', plus(a, 19), c);
+      // An UNPAID exit lifted on b's 10th, and an admin's exit read-only from that same day.
+      await pastExitIn(tx, backToBack.id, 'UNPAID', plus(a, 19), plus(b, 9));
+      await pastExitIn(tx, backToBack.id, 'ADMIN', plus(b, 9), c);
+      const linesOf = async () => {
+        const out = {} as Record<Name, (readonly [string, number])[]>;
+        for (const [name, t] of Object.entries(all)) {
+          out[name as Name] = await topUpLinesIn(tx, t.id);
+        }
+        return out;
+      };
+      await runFor(tx, thisMonth);
+      const months = {} as Record<Name, { month: string; decided: boolean; toppedUp: boolean }[]>;
+      for (const [name, t] of Object.entries(all)) {
+        months[name as Name] = (await yearMonthsIn(tx, t.id)).filter((m) => m.month < thisMonth);
+      }
+      const first = await linesOf();
+      // Every later path: the run again, the sweep and the admin's button add nothing.
+      await runFor(tx, thisMonth);
+      await sweepIn(tx);
+      await buttonIn(tx, thisMonth);
+      return { a, b, c, months, first, again: await linesOf() };
+    });
+    const { a, b, c } = seen;
+    const topped = (...months: string[]) => months.map((m) => [m, 4500] as const);
+    expect(seen.first).toEqual({
+      whole: topped(a, c),
+      lastDay: topped(a, b, c),
+      fromSecond: topped(a, b, c),
+      admin: topped(a, c),
+      backToBack: topped(a, c),
+    });
+    expect(seen.again).toEqual(seen.first);
+    for (const [name, months] of Object.entries(seen.months)) {
+      const lines = seen.first[name as Name].map(([m]) => m);
+      expect(months, name).toEqual(
+        [a, b, c].map((month) => ({ month, decided: true, toppedUp: lines.includes(month) })),
+      );
+    }
   });
 
   // The review of #220, round 2, M-A (default, owner to confirm): an UNPAID lift leaves the billing
