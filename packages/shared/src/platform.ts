@@ -87,6 +87,8 @@ export const PLATFORM_SYSTEM_CAUSES = [
   'FIRST_INVOICE',
   // Self-serve step 5a-2 (SS-5a2.2): the daily sample of each institute's active students.
   'STUDENT_DAYS',
+  // Self-serve step 5b (SS-5b.11): a lapsed trial's first invoice paid, its exit cancelled.
+  'INVOICE_PAID',
 ] as const;
 export type PlatformSystemCause = (typeof PLATFORM_SYSTEM_CAUSES)[number];
 
@@ -703,6 +705,71 @@ export interface PlatformSettings {
   /** A self-serve trial's length and SMS a day (SS-4a.2); nothing reads them before step 6. */
   trialDays: number;
   trialSmsDailyCap: number;
+  /** Jantrik's bKash number (self-serve step 5b, SS-5b.1): null until set; no claim then. */
+  bkashNumber: string | null;
+}
+
+/** PUT /platform/settings/bkash-number (SS-5b.1): a mobile number, or null (claims close). */
+export const platformBkashNumberSchema = z.strictObject({
+  bkashNumber: z.union([bdPhoneSchema, z.null()]),
+});
+export type PlatformBkashNumberInput = z.input<typeof platformBkashNumberSchema>;
+
+export const PAYMENT_CLAIM_STATUS_VALUES = ['PENDING', 'APPROVED', 'REJECTED'] as const;
+export type PaymentClaimStatus = (typeof PAYMENT_CLAIM_STATUS_VALUES)[number];
+
+/** GET /platform/payment-claims (SS-5b.7): waiting ones by default; ALL for every status. */
+export const platformPaymentClaimQuerySchema = z.object({
+  status: z.enum([...PAYMENT_CLAIM_STATUS_VALUES, 'ALL']).default('PENDING'),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+export type PlatformPaymentClaimQuery = z.input<typeof platformPaymentClaimQuerySchema>;
+
+/** POST /platform/payment-claims/:id/approve (SS-5b.8): the amount the admin confirms. */
+export const platformApproveClaimSchema = z.strictObject({
+  amountPaisa: z.number().int().min(1).max(2_147_483_647),
+});
+export type PlatformApproveClaimInput = z.input<typeof platformApproveClaimSchema>;
+
+/** POST /platform/payment-claims/:id/reject (SS-5b.10): a reason the owner sees. */
+export const platformRejectClaimSchema = z.strictObject({
+  reason: z.string().trim().min(3).max(500),
+});
+export type PlatformRejectClaimInput = z.input<typeof platformRejectClaimSchema>;
+
+/** One row of "Payments to check" (SS-5b.7). */
+export interface PlatformPaymentClaim {
+  id: string;
+  tenant: { id: string; name: string; slug: string };
+  invoice: {
+    id: string;
+    /** invoiceReference(id): what the owner wrote in bKash's reference. */
+    reference: string;
+    periodStart: IsoDate;
+    periodEnd: IsoDate;
+    status: 'ISSUED' | 'PAID' | 'VOID';
+    totalPaisa: number;
+    paidPaisa: number;
+  };
+  amountPaisa: number;
+  trxId: string;
+  senderNumber: string;
+  status: PaymentClaimStatus;
+  rejectReason: string | null;
+  createdAt: string;
+  /** Who claimed: the owner's staff profile (null: none). */
+  claimedBy: { name: string; nameBn: string | null; phone: string | null } | null;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  paymentId: string | null;
+}
+
+export interface PlatformPaymentClaimPage {
+  items: PlatformPaymentClaim[];
+  total: number;
+  page: number;
+  pageSize: number;
 }
 
 /** A self-serve trial's length (SS-7): 7 to 60 days. */

@@ -67,6 +67,42 @@ export interface BillingInvoice {
   status: InvoiceStatus;
   totalPaisa: number;
   paidPaisa: number;
+  /**
+   * What the owner writes as bKash's reference when paying it (self-serve step 5b, SS-5b.15):
+   * invoiceReference(id), as the platform's list shows it.
+   */
+  reference: string;
+}
+
+/** An owner's bKash claim (self-serve step 5b, SS-5b.2), as checked by hand. */
+export type BillingClaimStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+/** An owner's bKash claim of one of its invoices (GET /billing, POST /billing/claims). */
+export interface BillingClaim {
+  id: string;
+  invoiceId: string;
+  trxId: string;
+  senderNumber: string;
+  amountPaisa: number;
+  status: BillingClaimStatus;
+  /** Why a platform admin rejected it (REJECTED only). */
+  rejectReason: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+}
+
+/**
+ * An invoice's reference (SS-5b.15, default, owner to confirm): `J` and the first 8 characters of
+ * its id, upper-cased. The owner writes it in bKash's reference; the platform's list shows it.
+ */
+export function invoiceReference(invoiceId: string): string {
+  return `J${invoiceId.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+}
+
+/** A TrxID as stored (SS-5b.2): trimmed and upper-cased; null unless 8 to 12 letters and digits. */
+export function normalizeClaimTrxId(value: string): string | null {
+  const id = value.trim().toUpperCase();
+  return /^[A-Z0-9]{8,12}$/.test(id) ? id : null;
 }
 
 /** The institute's own plan (null: none chosen yet). */
@@ -118,6 +154,14 @@ export interface BillingView {
   paid: BillingPaid | null;
   /** The latest invoices, newest first. */
   invoices: BillingInvoice[];
+  /**
+   * Jantrik's bKash number (self-serve step 5b, SS-5b.1): null until a platform admin sets it,
+   * and always for a platform-made institute (it pays by the platform's form only). While null,
+   * no claim.
+   */
+  bkashNumber: string | null;
+  /** The bKash claims of the invoices listed, newest first (SS-5b.15). */
+  claims: BillingClaim[];
 }
 
 /** What a month's invoice paid for (BillingView.paid). */
