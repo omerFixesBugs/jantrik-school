@@ -20,7 +20,7 @@ const claim = (over: Partial<PlatformPaymentClaim> = {}): PlatformPaymentClaim =
   tenant: { id: 't-1', name: 'Shapla School', slug: 'shapla' },
   invoice: {
     id: 'inv-1',
-    reference: 'J0F1E2D3C',
+    reference: 'JC3D2E1F0',
     periodStart: '2027-01-20',
     periodEnd: '2027-01-31',
     status: 'ISSUED',
@@ -102,7 +102,7 @@ describe('what the admin checks on the bKash statement before approving', () => 
     expect(approveChecks(claim(), 'en')).toEqual({
       number: '01711-000001',
       amount: '৳500',
-      reference: 'J0F1E2D3C',
+      reference: 'JC3D2E1F0',
     });
     expect(approveChecks(claim(), 'bn').amount).toBe('৳৫০০');
   });

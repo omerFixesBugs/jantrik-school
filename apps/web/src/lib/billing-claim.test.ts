@@ -17,8 +17,9 @@ import {
 // shows (the form, a claim waiting, or "not open yet"), what the form sends and refuses first, and
 // the API's refusals in plain words. The amounts are the tests' own.
 
+// An invoice's reference is J and the last 8 of its id (invoiceReference): INV's is JC3D2E1F0.
 const INV = '0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0';
-const OTHER = '1f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0';
+const OTHER = '0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f1';
 
 const invoice = (over: Partial<BillingInvoice> = {}): BillingInvoice => ({
   id: INV,
@@ -29,7 +30,7 @@ const invoice = (over: Partial<BillingInvoice> = {}): BillingInvoice => ({
   status: 'ISSUED',
   totalPaisa: 77_450,
   paidPaisa: 0,
-  reference: 'J0F1E2D3C',
+  reference: 'JC3D2E1F0',
   ...over,
 });
 const claim = (over: Partial<BillingClaim> = {}): BillingClaim => ({

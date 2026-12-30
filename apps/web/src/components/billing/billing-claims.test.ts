@@ -77,13 +77,13 @@ describe('the steps to pay', () => {
         createElement(BillingPaySteps, {
           amountPaisa: 77_450,
           bkashNumber: '+8801811000005',
-          reference: 'J0F1E2D3C',
+          reference: 'JC3D2E1F0',
         }),
       ),
     );
     expect(out).toContain('billing.payStep1()');
     expect(out).toContain('billing.payStep2(amount=৳774.50,number=01811-000005)');
-    expect(out).toContain('billing.payStep3(reference=J0F1E2D3C)');
+    expect(out).toContain('billing.payStep3(reference=JC3D2E1F0)');
     expect(out).toContain('billing.payStep4()');
   });
 });
