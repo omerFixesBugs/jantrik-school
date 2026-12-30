@@ -605,71 +605,153 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     ]);
   }, 60_000);
 
-  it('the owner’s mid-month swap: 20 leave and 20 join on the 15th; the month bills 300, never 320, and its catch-up line counts one group', async () => {
-    const t = await school();
+  // The owner's swap, made through the trigger (SS-5a2.10; the review of #217, round 1, M1): 20
+  // leave and 20 join on one day, two statements, in either order, with the trigger on. The
+  // trigger records the real today; its record is then moved to the 15th of a month two months
+  // back (as changeAt moves a setting), so that month can be billed in advance, ended, and trued
+  // up by the next month's run, all by the SQL the system runs.
+  it('the owner’s mid-month swap through the trigger: leaving first records 300 and bills 300; joining first records the peak 320, and the month is never billed at 320: its own average 301 adds a one-student true-up', async () => {
+    const leaveFirst = await school();
+    const joinFirst = await school();
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
       const m0 = addMonths(monthStart(today), -2);
       const m1 = addMonths(m0, 1);
       const end = monthEnd(m0);
+      const swapDay = plus(m0, 14);
       await listIn(tx, { CORE: 1000 });
-      await studentsIn(tx, t, 300);
-      await billedFromIn(tx, t, m0, { CORE: 1000, FEES: 5000 });
-      await runFor(tx, m0); // 300 (no day recorded before it: the students active now)
-      await chooseAt(tx, t, at(plus(m0, 9)), ['FEES']); // FEES from the 10th
-      await daysIn(
-        tx,
-        t,
-        range(m0, plus(m0, 13), () => 300),
-      );
-      // The 15th: 20 join, 20 leave; the job's record that night.
-      await studentsIn(tx, t, 20, 'J');
-      await statusOf(tx, t, 'INACTIVE', 'N', 1, 20);
-      const swap = await recordAt(tx, at(plus(m0, 14), '23:00'));
-      await daysIn(
-        tx,
-        t,
-        range(plus(m0, 15), end, () => 300),
-      );
+      const out: Record<string, unknown> = { m0, m1, end, swapDay };
+      for (const [name, t] of [
+        ['leaveFirst', leaveFirst],
+        ['joinFirst', joinFirst],
+      ] as const) {
+        await studentsIn(tx, t, 300);
+        await billedFromIn(tx, t, m0, { CORE: 1000, FEES: 5000 });
+        await runFor(tx, m0); // 300 (no day recorded before it: the students active now)
+        await chooseAt(tx, t, at(plus(m0, 9)), ['FEES']); // FEES from the 10th
+        await daysIn(
+          tx,
+          t,
+          range(m0, plus(m0, 13), () => 300),
+        );
+        // The swap, live: an admission clerk's 20 joiners and 20 transfer certificates, one
+        // statement each, in this institute's order.
+        const join = () => studentsIn(tx, t, 20, 'J', true);
+        const leave = () => statusOf(tx, t, 'INACTIVE', 'N', 1, 20, true);
+        if (name === 'leaveFirst') {
+          await leave();
+          await join();
+        } else {
+          await join();
+          await leave();
+        }
+        const recorded = (await recordedIn(tx, t)).filter(([day]) => day === today);
+        // The trigger's record of the day, moved to the 15th; the job's 300 after it.
+        await asOwnerRole(tx, t.id);
+        await tx.$executeRaw`
+          UPDATE tenant_student_days SET day = ${swapDay}::date
+          WHERE tenant_id = ${t.id}::uuid AND day = ${today}::date`;
+        await daysIn(
+          tx,
+          t,
+          range(plus(m0, 15), end, () => 300),
+        );
+        out[name] = { recorded, average: await averageIn(tx, t, m0, end) };
+      }
       await runFor(tx, m1);
-      return {
-        m0,
-        m1,
-        end,
-        swap,
-        days: await recordedIn(tx, t),
-        invoices: await invoicesIn(tx, t),
-        catchUps: await catchUpsIn(tx, t),
-        trueUps: await trueUpsIn(tx, t),
-      };
+      for (const [name, t] of [
+        ['leaveFirst', leaveFirst],
+        ['joinFirst', joinFirst],
+      ] as const) {
+        out[name] = {
+          ...(out[name] as object),
+          today,
+          invoices: await invoicesIn(tx, t),
+          catchUps: await catchUpsIn(tx, t),
+          trueUps: await trueUpsIn(tx, t),
+        };
+      }
+      return out as {
+        m0: string;
+        m1: string;
+        end: string;
+        swapDay: string;
+      } & Record<
+        'leaveFirst' | 'joinFirst',
+        {
+          today: string;
+          recorded: (string | number)[][];
+          average: number;
+          invoices: Awaited<ReturnType<typeof invoicesIn>>;
+          catchUps: unknown[];
+          trueUps: unknown[];
+        }
+      >;
     });
-    const n = daysOf(seen.m0);
-    // No count true-up either: the month's own average is the 300 it billed.
-    expect(seen.trueUps).toEqual([]);
-    expect(seen.days).toHaveLength(n);
-    expect(seen.days.every(([, count]) => count === 300)).toBe(true);
-    expect(seen.catchUps).toEqual([
-      [seen.m1, plus(seen.m0, 9), seen.end, 300, 300 * 5000, byDaysOf(300 * 5000, n - 9, n)],
-    ]);
-    expect(seen.invoices).toEqual([
+    const { m0, m1, end } = seen;
+    const n = daysOf(m0);
+    const fees = (count: number, days: number) => byDaysOf(count * 5000, days, n);
+    const billedM0 = {
+      start: m0,
+      cycle: 'MONTHLY',
+      total: 300 * 1000,
+      lines: [['MODULE', 'CORE', 300, 300 * 1000]],
+    };
+
+    // Leaving first: the day never rose above 300, so the month bills 300 and needs no true-up;
+    // its catch-up line (FEES from the 10th) counts one group.
+    const l = seen.leaveFirst;
+    expect(l.recorded).toEqual([[l.today, 300]]);
+    expect(l.average).toBe(300);
+    expect(l.trueUps).toEqual([]);
+    expect(l.catchUps).toEqual([[m1, plus(m0, 9), end, 300, 300 * 5000, fees(300, n - 9)]]);
+    expect(l.invoices).toEqual([
+      billedM0,
       {
-        start: seen.m0,
+        start: m1,
         cycle: 'MONTHLY',
-        total: 300 * 1000,
-        lines: [['MODULE', 'CORE', 300, 300 * 1000]],
-      },
-      {
-        start: seen.m1,
-        cycle: 'MONTHLY',
-        total: 300 * 6000 + byDaysOf(300 * 5000, n - 9, n),
+        total: 300 * 6000 + fees(300, n - 9),
         lines: [
           ['MODULE', 'CORE', 300, 300 * 1000],
           ['MODULE', 'FEES', 300, 300 * 5000],
-          ['CATCH_UP', null, 300, byDaysOf(300 * 5000, n - 9, n)],
+          ['CATCH_UP', null, 300, fees(300, n - 9)],
         ],
       },
     ]);
-  }, 60_000);
+
+    // Joining first: the day records its true peak, 320 (both groups at once, for a moment).
+    // The month's own average is ceil((300 × (n − 1) + 320) ÷ n) = 301; it was billed 300 in
+    // advance, so the next invoice adds a one-student true-up on the paid setting (CORE), and
+    // bills its own month at the 301 average. The month is never billed at 320 (the owner: not
+    // double-charged), and the FEES catch-up prices FEES only, at its own days' average.
+    const j = seen.joinFirst;
+    expect(j.recorded).toEqual([[j.today, 320]]);
+    const month = Math.ceil((300 * (n - 1) + 320) / n);
+    expect(month).toBe(301);
+    expect(j.average).toBe(month);
+    const k = n - 9;
+    const line = Math.ceil((300 * (k - 1) + 320) / k);
+    expect(j.trueUps).toEqual([[m1, m0, end, 301, 1000, 1000]]);
+    expect(j.catchUps).toEqual([[m1, plus(m0, 9), end, line, line * 5000, fees(line, k)]]);
+    expect(j.invoices).toEqual([
+      billedM0,
+      {
+        start: m1,
+        cycle: 'MONTHLY',
+        total: 301 * 6000 + fees(line, k) + 1000,
+        lines: [
+          ['MODULE', 'CORE', 301, 301 * 1000],
+          ['MODULE', 'FEES', 301, 301 * 5000],
+          ['CATCH_UP', null, line, fees(line, k)],
+          ['CATCH_UP_STUDENTS', null, 301, 1000],
+        ],
+      },
+    ]);
+    // Never 320 on any line, nor 320 students' worth of the month.
+    for (const i of j.invoices) {
+      for (const [, , students] of i.lines) expect(students).not.toBe(320);
+    }
+  }, 120_000);
 
   it('the owner’s missed day: billed as if it had the day before’s count', async () => {
     const missed = await school();
