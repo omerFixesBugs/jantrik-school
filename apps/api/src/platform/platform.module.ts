@@ -28,6 +28,10 @@ import {
   PlatformInvoicesProcessor,
 } from './platform-invoices-job.js';
 import { PlatformPackagesController, PlatformPackagesService } from './platform-packages.js';
+import {
+  PlatformPaymentClaimsController,
+  PlatformPaymentClaimsService,
+} from './platform-payment-claims.js';
 import { PlatformPrismaService } from './platform-prisma.service.js';
 import { PlatformSupportController, PlatformSupportService } from './platform-support.js';
 import { PlatformSystemService } from './platform-system.js';
@@ -134,6 +138,8 @@ export class PlatformController {
     PlatformController,
     PlatformInstitutesController,
     PlatformBillingController,
+    // "Payments to check": the owners' bKash claims (self-serve step 5b, SS-5b.7).
+    PlatformPaymentClaimsController,
     PlatformPackagesController,
     PlatformUsageController,
     PlatformSupportController,
@@ -144,11 +150,13 @@ export class PlatformController {
     PlatformPrismaService,
     PlatformInstitutesService,
     PlatformBillingService,
+    PlatformPaymentClaimsService,
     PlatformPackagesService,
     PlatformUsageService,
     PlatformSupportService,
     // The system functions (self-serve step 3): no route. The daily trial job (step 4a) runs the
-    // lapse, the reminders and the first invoices; the monthly job (step 5a) the month's invoices.
+    // lapse, the lift's safety run (step 5b), the reminders and the first invoices; the monthly
+    // job (step 5a) the month's invoices.
     PlatformSystemService,
     PlatformTrialsService,
     PlatformTrialsProcessor,

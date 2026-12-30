@@ -24,7 +24,11 @@ const inPlatform = (rel: string) => rel.startsWith('platform/');
 export function platformReach(code: string): string[] {
   const found: string[] = [];
   if (/platform-prisma\.service/.test(code)) found.push('imports PlatformPrismaService');
-  if (/\b(platform_[a-z_]+|app_current_platform_admin_id)\s*\(/.test(code)) {
+  // A function call, not a tenant table's column list (`INSERT INTO platform_payment_claims (…)`,
+  // the owner's bKash claim, self-serve step 5b: the app's own insert under row-level security).
+  if (
+    /(?<!INTO\s+(?:public\.)?)\b(platform_[a-z_]+|app_current_platform_admin_id)\s*\(/.test(code)
+  ) {
     found.push('calls a platform_* function');
   }
   return found;
@@ -52,6 +56,10 @@ describe('platform isolation (code scan)', () => {
       'calls a platform_* function',
     ]);
     expect(platformReach("const platform_sms_logs = 'x'; tx.platformSmsLog.create()")).toEqual([]);
+    expect(platformReach('INSERT INTO public.platform_payment_claims\n  (id) VALUES')).toEqual([]);
+    expect(platformReach('INSERT INTO t (a) SELECT platform_me()')).toEqual([
+      'calls a platform_* function',
+    ]);
     expect(tenantReach('withTenant(prisma, id, fn)')).toEqual(['opens a tenant context']);
     expect(tenantReach("set_config('app.tenant_id', id, true)")).toEqual([
       'sets an institute context',

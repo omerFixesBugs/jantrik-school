@@ -233,16 +233,15 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       expect((await view(t.owner)).claims).toEqual([first]);
       // OWNER only, as /billing.
       await claim(t.admin, { invoiceId: t.invoiceId }).expect(403);
-      // In the institute's own log too.
-      const owner = ownerClient();
-      try {
-        const logs = await owner.auditLog.findMany({
-          where: { tenantId: t.id, entity: 'platform_payment_claim', entityId: first.id },
+      // In the institute's own log too (read in its context: the log's row-level security).
+      let actions: string[] = [];
+      await asOwnerRole(t.id, async (tx) => {
+        const logs = await tx.auditLog.findMany({
+          where: { entity: 'platform_payment_claim', entityId: first.id },
         });
-        expect(logs.map((l) => l.action)).toEqual(['CREATE']);
-      } finally {
-        await owner.$disconnect();
-      }
+        actions = logs.map((l) => l.action);
+      });
+      expect(actions).toEqual(['CREATE']);
     });
 
     it('refuses a second claim on a waiting invoice, a TrxID claimed anywhere, more than is due, another institute’s invoice, a bad body', async () => {

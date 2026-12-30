@@ -772,6 +772,14 @@ export interface PlatformPaymentClaimPage {
   pageSize: number;
 }
 
+/** What approving or rejecting a claim answers (SS-5b.8, SS-5b.10): the list is read again. */
+export interface PlatformPaymentClaimDecision {
+  id: string;
+  status: 'APPROVED' | 'REJECTED';
+  /** The payment an approval recorded (null: rejected). */
+  paymentId: string | null;
+}
+
 /** A self-serve trial's length (SS-7): 7 to 60 days. */
 export const TRIAL_DAYS_MIN = 7;
 export const TRIAL_DAYS_MAX = 60;

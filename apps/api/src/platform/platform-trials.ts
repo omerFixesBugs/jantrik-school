@@ -36,6 +36,11 @@ export interface TrialRunResult {
   redriven: number;
   /** Moved to read-only by this run. */
   readOnly: number;
+  /**
+   * Lifted by the lift's safety run (self-serve step 5b, SS-5b.11): a lapsed trial whose first
+   * invoice is paid, the payment's own lift missed.
+   */
+  lifted: number;
   /** Institutes whose trial reminder this run claimed (self-serve step 4b, SS-4b.3). */
   reminded: number;
   /** Reminder SMS queued, one per owner's phone. */
@@ -44,8 +49,8 @@ export interface TrialRunResult {
   firstInvoices: number;
   /**
    * What failed, each counted once: the lapse's transaction, an institute's listing for the sweep
-   * or move, the reminders' claim, a reminder SMS that could not be queued (SS-4b.4), the first
-   * invoices' transaction (SS-5a.7).
+   * or move, the lift's transaction (SS-5b.11), the reminders' claim, a reminder SMS that could
+   * not be queued (SS-4b.4), the first invoices' transaction (SS-5a.7).
    */
   failures: number;
 }
@@ -78,6 +83,11 @@ export interface TrialRunResult {
  * stops the reminders, and no institute's failure stops another's; each is counted, and any
  * failure fails the job for its retry.
  *
+ * After the lapse and its moves, the lift's safety run (self-serve step 5b, "Part 4 as built:
+ * paying by bKash, checked by hand (5b)", SS-5b.11): `platform_system_lift` lifts any lapsed trial
+ * whose first invoice is paid and whose payment's own lift did not run (a payment recorded while
+ * the previous release ran); a failure counts one and stops nothing after it.
+ *
  * Last, the first invoices (self-serve step 5a, "Part 4 as built: subscribing and the monthly
  * invoices (5a)", SS-5a.7): `platform_system_first_invoices` issues each subscriber's first
  * invoice by days once its billing has started. After the lapse, the moves and the reminders, so
@@ -97,21 +107,34 @@ export class PlatformTrialsService {
 
   async run(): Promise<TrialRunResult> {
     const lapse = await this.lapse();
+    const lift = await this.lift();
     const reminders = await this.remind();
     const first = await this.firstInvoices();
     const result = {
       ...lapse,
+      ...lift,
       ...reminders,
       ...first,
-      failures: lapse.failures + reminders.failures + first.failures,
+      failures: lapse.failures + lift.failures + reminders.failures + first.failures,
     };
     this.logger.log(
       `Trial job: ${result.lapsed} lapsed, ${result.redriven} re-driven, ` +
-        `${result.readOnly} read-only, ${result.reminded} reminded, ` +
+        `${result.readOnly} read-only, ${result.lifted} lifted, ${result.reminded} reminded, ` +
         `${result.smsQueued} SMS queued, ${result.firstInvoices} first invoices, ` +
         `${result.failures} failures`,
     );
     return result;
+  }
+
+  /** The lift's safety run (SS-5b.11); a failed run counts one failure. */
+  private async lift(): Promise<Pick<TrialRunResult, 'lifted' | 'failures'>> {
+    try {
+      return { lifted: (await this.system.lift()).lifted.length, failures: 0 };
+    } catch (error) {
+      // Not the message: database errors can contain row values.
+      this.logger.error(`Lift: the run failed: ${(error as Error).name}`);
+      return { lifted: 0, failures: 1 };
+    }
   }
 
   /** The first invoices (SS-5a.7); a failed run counts one failure. */

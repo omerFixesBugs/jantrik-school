@@ -58,8 +58,9 @@ export interface RequestAccess {
    */
   allowedWhenReadOnly: boolean;
   /**
-   * `@AllowedWhenTrialLapsed()`: choosing the plan (PUT /billing/subscription), while the
-   * read-only comes from a lapsed trial only (self-serve step 5a, SS-5a.11).
+   * `@AllowedWhenTrialLapsed()`: choosing the plan (PUT /billing/subscription) and claiming a
+   * bKash payment (POST /billing/claims, step 5b), while the read-only comes from a lapsed trial
+   * only (self-serve step 5a, SS-5a.11).
    */
   allowedWhenTrialLapsed: boolean;
 }

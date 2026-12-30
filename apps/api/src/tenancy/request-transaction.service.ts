@@ -125,10 +125,10 @@ export class RequestTransaction {
  * A read-only institute (ARCHIVED: its exit's access has ended, docs/exit.md → Read-only) is open
  * to its owners only, and only to read: a write answers 403 INSTITUTE_READ_ONLY unless its route
  * is `@AllowedWhenReadOnly()` (the export, the person's own password, and opening a support ticket
- * or replying to one, P2-7b.7), or is `@AllowedWhenTrialLapsed()` (choosing the plan) while the
- * open exit is the lapsed trial's (self-serve step 5a, SS-5a.11; the exit is read only then). This
- * is the one place every institute request passes, the upload routes included
- * (RequestTransaction.run).
+ * or replying to one, P2-7b.7), or is `@AllowedWhenTrialLapsed()` (choosing the plan, and claiming
+ * a bKash payment, self-serve step 5b) while the open exit is the lapsed trial's (self-serve step
+ * 5a, SS-5a.11; the exit is read only then). This is the one place every institute request passes,
+ * the upload routes included (RequestTransaction.run).
  */
 async function assertTenantAccess(tx: TenantTx, access: RequestAccess): Promise<void> {
   const [row] = await tx.$queryRaw<{ status: string; member: boolean; owner: boolean }[]>`

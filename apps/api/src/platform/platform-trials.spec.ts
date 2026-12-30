@@ -222,6 +222,7 @@ describe('PlatformTrialsService', () => {
     expect(calls).toEqual([
       'lapse',
       ...lapsed.flatMap((l) => [`track ${l.tenantId}`, `move ${l.tenantId}`]),
+      'lift',
       'claim',
       ...reminder(1).phones.map((p) => `sms ${p} TRIAL_REMINDER`),
       'sms +8801800000021 TRIAL_REMINDER',
@@ -238,7 +239,7 @@ describe('PlatformTrialsService', () => {
     );
     expect(sms.send.mock.calls[2]![1]).toContain(link);
     expect(log).toHaveBeenCalledWith(
-      'Trial job: 3 lapsed, 0 re-driven, 3 read-only, 2 reminded, 3 SMS queued, 0 first invoices, 0 failures',
+      'Trial job: 3 lapsed, 0 re-driven, 3 read-only, 0 lifted, 2 reminded, 3 SMS queued, 0 first invoices, 0 failures',
     );
     for (const [line] of log.mock.calls) expect(String(line)).not.toMatch(/0190|\+880|Shapla/);
   });
