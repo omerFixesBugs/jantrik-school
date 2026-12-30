@@ -304,14 +304,12 @@ export class BillingService {
         reference: invoiceReference(i.id),
         topUps: topUps
           .filter((l) => l.invoiceId === i.id)
-          .map(
-            (l): BillingTopUp => ({
-              month: dateFromDb(l.catchUpFrom!),
-              students: l.activeStudents ?? 0,
-              yearStudents: l.yearStudents ?? 0,
-              amountPaisa: l.amountPaisa,
-            }),
-          ),
+          .map((l): BillingTopUp => ({
+            month: dateFromDb(l.catchUpFrom!),
+            students: l.activeStudents ?? 0,
+            yearStudents: l.yearStudents ?? 0,
+            amountPaisa: l.amountPaisa,
+          })),
       })),
       // Jantrik's bKash number (SS-5b.1): a self-serve owner's to pay to; null closes claims.
       bkashNumber: selfServe ? head.bkash : null,

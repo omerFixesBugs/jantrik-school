@@ -178,35 +178,35 @@ export function InvoiceLines({
                         locale,
                       ),
                     )
-                : l.kind === 'CATCH_UP_STUDENTS' && l.catchUp
-                  ? // A past month's own average above the count it billed (SS-5a2.9).
-                    t('lineCatchUpStudents', {
-                      from: formatDate(l.catchUp.from, locale),
-                      to: formatDate(l.catchUp.to, locale),
-                    })
-                  : l.kind === 'CATCH_UP' && l.catchUp
-                    ? // A past month's days at a dearer setting, by days (SS-5a.14).
-                      t('lineCatchUp', {
+                  : l.kind === 'CATCH_UP_STUDENTS' && l.catchUp
+                    ? // A past month's own average above the count it billed (SS-5a2.9).
+                      t('lineCatchUpStudents', {
                         from: formatDate(l.catchUp.from, locale),
                         to: formatDate(l.catchUp.to, locale),
-                        setting:
-                          l.catchUp.pricing === 'PACKAGE' &&
-                          l.catchUp.packageNameBn !== null &&
-                          l.catchUp.packageNameEn !== null
-                            ? packageName(
-                                {
-                                  nameBn: l.catchUp.packageNameBn,
-                                  nameEn: l.catchUp.packageNameEn,
-                                },
-                                locale,
-                              )
-                            : l.catchUp.pricing === 'FLAT'
-                              ? t('catchUp_FLAT')
-                              : t('catchUp_PER_STUDENT'),
                       })
-                    : l.kind === 'MODULE' && l.module
-                      ? tModules(l.module)
-                      : t(`line_${l.kind}`)}
+                    : l.kind === 'CATCH_UP' && l.catchUp
+                      ? // A past month's days at a dearer setting, by days (SS-5a.14).
+                        t('lineCatchUp', {
+                          from: formatDate(l.catchUp.from, locale),
+                          to: formatDate(l.catchUp.to, locale),
+                          setting:
+                            l.catchUp.pricing === 'PACKAGE' &&
+                            l.catchUp.packageNameBn !== null &&
+                            l.catchUp.packageNameEn !== null
+                              ? packageName(
+                                  {
+                                    nameBn: l.catchUp.packageNameBn,
+                                    nameEn: l.catchUp.packageNameEn,
+                                  },
+                                  locale,
+                                )
+                              : l.catchUp.pricing === 'FLAT'
+                                ? t('catchUp_FLAT')
+                                : t('catchUp_PER_STUDENT'),
+                        })
+                      : l.kind === 'MODULE' && l.module
+                        ? tModules(l.module)
+                        : t(`line_${l.kind}`)}
             </span>
             {l.kind === 'PACKAGE' && l.package ? (
               // The band billed, the students counted when it was issued, the price × months.
