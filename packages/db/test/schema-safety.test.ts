@@ -564,14 +564,18 @@ describe('schema safety net', () => {
     let found: unknown;
     try {
       await owner.$transaction(async (tx) => {
+        // Its own table, never a real one: a policy or ALTER TABLE on a real table takes ACCESS
+        // EXCLUSIVE on it, queues behind a parallel file's open writer and holds that writer's
+        // next statement past its lock_timeout (student-days' twoWriters, review of #218, round 2).
         for (const sql of [
+          'CREATE TABLE p1j8_probe_t (tenant_id uuid)',
           `CREATE FUNCTION p1j8_probe() RETURNS uuid LANGUAGE sql AS 'SELECT app_current_tenant_id()'`,
-          'CREATE POLICY p1j8_probe ON students FOR SELECT USING (tenant_id = app_current_tenant_id())',
+          'CREATE POLICY p1j8_probe ON p1j8_probe_t FOR SELECT USING (tenant_id = app_current_tenant_id())',
           `CREATE FUNCTION p1j8_probe_space() RETURNS uuid LANGUAGE sql AS 'SELECT "app_current_user_id" ( )'`,
           `CREATE FUNCTION p1j8_probe_direct() RETURNS uuid LANGUAGE sql AS 'SELECT (public.app_verified_context()).tenant_id'`,
-          'CREATE VIEW p1j8_probe_view AS SELECT id FROM students WHERE tenant_id = app_current_tenant_id()',
-          'ALTER TABLE grade_bands ADD COLUMN p1j8_probe uuid DEFAULT app_current_tenant_id()',
-          'ALTER TABLE grade_bands ADD CONSTRAINT p1j8_probe CHECK (tenant_id = app_current_tenant_id()) NOT VALID',
+          'CREATE VIEW p1j8_probe_view AS SELECT tenant_id FROM p1j8_probe_t WHERE tenant_id = app_current_tenant_id()',
+          'ALTER TABLE p1j8_probe_t ADD COLUMN p1j8_probe uuid DEFAULT app_current_tenant_id()',
+          'ALTER TABLE p1j8_probe_t ADD CONSTRAINT p1j8_probe CHECK (tenant_id = app_current_tenant_id()) NOT VALID',
         ]) {
           await tx.$executeRawUnsafe(sql);
         }
@@ -584,12 +588,12 @@ describe('schema safety net', () => {
       await owner.$disconnect();
     }
     expect(found).toEqual([
-      { what: 'constraint grade_bands.p1j8_probe' },
-      { what: 'default grade_bands.p1j8_probe' },
+      { what: 'constraint p1j8_probe_t.p1j8_probe' },
+      { what: 'default p1j8_probe_t.p1j8_probe' },
       { what: 'function p1j8_probe' },
       { what: 'function p1j8_probe_direct' },
       { what: 'function p1j8_probe_space' },
-      { what: 'policy students.p1j8_probe' },
+      { what: 'policy p1j8_probe_t.p1j8_probe' },
       { what: 'view p1j8_probe_view' },
     ]);
   });
