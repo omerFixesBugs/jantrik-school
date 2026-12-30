@@ -8,14 +8,15 @@
 -- year's last month on the next year's invoice; no ৳0 invoice; each month checked once. Every rule
 -- is for self-serve institutes only (tenants.origin = SELF_SERVE).
 --   * tenant_billing_year_months (SS-5a3.4): one row per self-serve institute and calendar month
---     of a year, written with the yearly invoice that billed it (or with no invoice and the
---     reason, for a year at ৳0: SS-5a3.6), at that invoice's baseline: its setting, count and
---     yearly discount. `decided_at` (with the month's own average, `average_students`) marks the
---     month's top-up decided, once; `topped_up_by` is the invoice holding its line (NULL: none
---     due). A tenant table: forced RLS, tenant_isolation; jantrik_app reads its own (the export);
---     jantrik_platform reads, inserts and updates the baseline and the decision's columns (never
---     the institute or the month), inside generate_invoices and billing_top_up_invoice only;
---     nobody deletes. One row per (institute, month): unique.
+--     of a year, written with the yearly invoice that billed it (or, for a year at ৳0, its first
+--     month alone with no invoice and the reason: a ৳0 month, SS-5a3.6), at that invoice's
+--     baseline: its setting, count and yearly discount. `decided_at` (with the month's own
+--     average, `average_students`) marks the month's top-up decided, once; `topped_up_by` is the
+--     invoice holding its line (NULL: none due). A tenant table: forced RLS, tenant_isolation;
+--     jantrik_app reads its own (the export); jantrik_platform reads, inserts and updates the
+--     baseline and the decision's columns (never the institute or the month), inside
+--     generate_invoices and billing_top_up_invoice only; nobody deletes. One row per (institute,
+--     month): unique.
 --   * platform_invoices.top_up (SS-5a3.7): a top-up invoice, its lines the months' top-ups alone,
 --     its period from the first month topped up to the last (cycle MONTHLY, no student rule:
 --     CHECK). The live unique platform_invoices_tenant_period gains top_up, so a top-up invoice
@@ -28,16 +29,20 @@
 --     up, the yearly invoice's own SQL moved out (generate_invoices uses it), so a month at the
 --     yearly rate is priced by it too: billing_year_month_price(setting, students, percent), the
 --     setting's month for that count less its discount (SS-5a3.2).
---   * billing_year_top_ups(institute, rebill): the ended months (Asia/Dhaka) of its years (a live
---     yearly invoice's, or a year at ৳0) not decided yet, and with `rebill` (the admin's button)
---     those whose line is on a voided invoice (SS-5a3.5); each with its own average daily count,
---     as SS-5a2.5 (rounded up; a day before any recorded day counts the year's count), and its
---     line: the year's price of one month at that average less at the year's count, never below 0.
+--   * billing_year_top_ups(institute): the ended months (Asia/Dhaka) of its years (a live yearly
+--     invoice's, or a ৳0 month) not decided yet (a decided month stays decided: a void waives its
+--     line, SS-5a3.5), each with its own average daily count, as SS-5a2.5 (rounded up; a day
+--     before any recorded day counts the year's count), and its line: the year's price of one
+--     month at that average less at the year's count, never below 0; a month its setting cannot
+--     price is left out (it waits undecided).
+--   * billing_year_start(institute, start) (SS-5a3.6): a yearly plan's first year's 1st for the
+--     daily sweep: its billing start, or the 1st after the ৳0 months that follow it.
 --   * billing_top_up_invoice(institute, issued on, ip, admin, actor, cause) (SS-5a3.3): an invoice
 --     holding the top-ups alone, for an institute the run issues no other invoice to (its period
 --     billed already, or its first invoice long past); a ৳0 top-up makes none, and its months are
---     decided. It locks the institute, then its years' invoices, and reads after the locks, as
---     generate_invoices does; audited INVOICE_ISSUE (topUp) both sides.
+--     decided. Its actor and issue date checked as generate_invoices checks its own; it locks the
+--     institute, then its years' invoices, and reads after the locks, as generate_invoices does;
+--     audited INVOICE_ISSUE (topUp) both sides.
 --   * generate_invoices (made again: CREATE OR REPLACE, same signature, owner and grants): word
 --     for word 20261231120000's but the top-ups. To check, from packages/db/prisma/migrations:
 --       diff <(sed -n '/^CREATE OR REPLACE FUNCTION generate_invoices(/,/^END \$\$;/p' \
@@ -45,15 +50,21 @@
 --            <(sed -n '/^CREATE OR REPLACE FUNCTION generate_invoices(/,/^END \$\$;/p' \
 --              20261231130000_billing_yearly_topup/migration.sql)
 --     shows only: two declarations (v_top, v_top_up) and v_top's reset for each institute; a
---     top-up invoice left out of `exists` (both looks) and of the void's hold and its lift; a year
---     at ৳0 counted in `exists` (both looks); the discount through billing_yearly_discount; the
---     top-ups gathered beside the catch-up (their years' invoices locked first) and added to its
---     lines; a year at ৳0 recorded, and its gathered top-ups decided, at ৳0; the top-up invoice
---     for an institute skipped as `exists` or `old`; the live unique's new column in ON CONFLICT;
---     a line's year_students; the months decided and the year's months written after the
---     invoice; and the audit row's topUps (catchUpPaisa without them).
+--     first invoice's first day (`first_start`, both reads: a yearly plan's from a 1st past its
+--     ৳0 months), used for `old`, for a yearly first invoice's period and for `exists`; a top-up
+--     invoice left out of `exists` (both looks) and of the void's hold and its lift; a ৳0 month
+--     counted in `exists` (both looks); a month topped up on a live invoice skipped as
+--     `toppedUp`; the discount through billing_yearly_discount; the top-ups gathered beside the
+--     catch-up (their years' invoices locked first) and added to its lines; a year at ৳0
+--     recorded as its first month, and its gathered top-ups decided, at ৳0; the top-up invoice
+--     for an institute skipped as `exists` or `old`; the live unique's new column in ON
+--     CONFLICT; a line's year_students; the months decided and the year's months written after
+--     the invoice (a voided year's months given to it decided anew); and the audit row's topUps
+--     (catchUpPaisa without them).
 --   * platform_get_invoice (made again by its owner: same signature, grants and settings):
 --     20261230120000's but `topUp` and, for a YEAR_TOP_UP line, `catchUp` and `yearStudents`.
+--   * platform_list_invoices (dropped and made again: a new column; same arguments, settings,
+--     owner and grants): 20261229120100's but `top_up`.
 -- The new functions are invokers owned by the migration's role (as generate_invoices),
 -- search_path pinned with pg_temp last, EXECUTE for jantrik_platform only; their callers pinned
 -- in schema-safety.test.ts. No new role, no new queue, no network call.
@@ -196,20 +207,24 @@ GRANT EXECUTE ON FUNCTION billing_year_month_price(jsonb, bigint, integer) TO ja
 
 -- ─────────────────────────── The top-ups (SS-5a3.1, SS-5a3.4, SS-5a3.5) ───────────────────────────
 -- The months of an institute's years to top up now, oldest first: each over (its last day before
--- today, Asia/Dhaka), of a live yearly invoice or a year at ৳0 (a voided year's months get none
--- while it is void), and not decided yet; with `p_rebill` (the admin's button) also a month whose
--- line is on a voided invoice (SS-3.3: what an admin voided is billed again when an admin bills).
--- Each as an invoice line: YEAR_TOP_UP, the month's own average daily count (`students`: each day's
--- count, a day before any recorded day at the year's count, rounded up, as billing_catch_up's
--- true-up), the year's count (`yearStudents`), the month and the year's setting, and `unit` =
--- `amount`: the year's price of the month at the average less at its count, never below 0 (no
--- credit). `row` names the month's row. Read under the caller's locks (the institute, then its
--- years' invoices).
-CREATE FUNCTION billing_year_top_ups(p_tenant uuid, p_rebill boolean) RETURNS jsonb
+-- today, Asia/Dhaka), of a live yearly invoice or a ৳0 month (SS-5a3.6; a voided year's months get
+-- none while it is void), and not decided yet. A month decided stays decided: a line on a voided
+-- invoice is not billed again (the void waives it, as a catch-up line's: SS-5a3.5); only a year
+-- billed again over the month decides it anew (generate_invoices clears its mark). Each as an
+-- invoice line: YEAR_TOP_UP, the month's own average daily count (`students`: each day's count, a
+-- day before any recorded day at the year's count, rounded up, as billing_catch_up's true-up), the
+-- year's count (`yearStudents`), the month and the year's setting, and `unit` = `amount`: the
+-- year's price of the month at the average less at its count, never below 0 (no credit). A month
+-- its setting cannot price at either count (a package with no band for it: not possible through
+-- the plan's functions) is left out, so it waits undecided until it can be priced (the review of
+-- #219, round 1: fail closed). `row` names the month's row. Read under the caller's locks (the
+-- institute, then its years' invoices).
+CREATE FUNCTION billing_year_top_ups(p_tenant uuid) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT coalesce(jsonb_agg(jsonb_build_object(
            'row', y.id, 'kind', 'YEAR_TOP_UP', 'students', a.students,
-           'yearStudents', y.active_students, 'unit', u.unit, 'amount', u.unit,
+           'yearStudents', y.active_students, 'unit', greatest(p.above - p.billed, 0),
+           'amount', greatest(p.above - p.billed, 0),
            'catchUpFrom', y.month_start, 'catchUpTo', e.month_end, 'catchUpSetting', y.setting)
          ORDER BY y.month_start), '[]'::jsonb)
   FROM public.tenant_billing_year_months y
@@ -218,30 +233,49 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
     SELECT ceil(sum(coalesce(d.students, y.active_students))::numeric / count(*))::int AS students
     FROM public.billing_student_days(p_tenant, y.month_start, e.month_end) d) a
   CROSS JOIN LATERAL (
-    SELECT greatest(coalesce(
-             public.billing_year_month_price(y.setting, a.students, y.discount_percent)
-             - public.billing_year_month_price(y.setting, y.active_students, y.discount_percent),
-             0), 0) AS unit) u
+    SELECT public.billing_year_month_price(y.setting, a.students, y.discount_percent) AS above,
+           public.billing_year_month_price(y.setting, y.active_students, y.discount_percent)
+             AS billed) p
   WHERE y.tenant_id = p_tenant
     AND e.month_end < (now() AT TIME ZONE 'Asia/Dhaka')::date
     AND (y.invoice_id IS NULL
          OR EXISTS (SELECT 1 FROM public.platform_invoices i
                     WHERE i.tenant_id = y.tenant_id AND i.id = y.invoice_id
                       AND i.status <> 'VOID'))
-    AND (y.decided_at IS NULL
-         OR (p_rebill AND y.topped_up_by IS NOT NULL
-             AND EXISTS (SELECT 1 FROM public.platform_invoices i
-                         WHERE i.tenant_id = y.tenant_id AND i.id = y.topped_up_by
-                           AND i.status = 'VOID')))
+    AND y.decided_at IS NULL
+    AND p.above IS NOT NULL AND p.billed IS NOT NULL
 $$;
 
-REVOKE ALL ON FUNCTION billing_year_top_ups(uuid, boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION billing_year_top_ups(uuid, boolean) TO jantrik_platform;
+REVOKE ALL ON FUNCTION billing_year_top_ups(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION billing_year_top_ups(uuid) TO jantrik_platform;
+
+-- The 1st a self-serve yearly plan's first year is billed from (SS-5a3.6), for the first invoices'
+-- run (the daily sweep): its billing start (a 1st), or past the ৳0 months that follow it one after
+-- another, the 1st after the last. A year at ৳0 records its first month alone, and the year is tried
+-- again from the next 1st, at that day's price and count: by the month's run and the button
+-- (their month), and by the sweep from here. Read under the caller's lock (the institute).
+CREATE FUNCTION billing_year_start(p_tenant uuid, p_start date) RETURNS date
+LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
+  WITH RECURSIVE f (m) AS (
+    SELECT p_start
+    UNION ALL
+    SELECT (f.m + interval '1 month')::date FROM f
+    WHERE EXISTS (SELECT 1 FROM public.tenant_billing_year_months y
+                  WHERE y.tenant_id = p_tenant AND y.free_reason IS NOT NULL
+                    AND y.month_start = f.m))
+  SELECT max(f.m) FROM f
+$$;
+
+REVOKE ALL ON FUNCTION billing_year_start(uuid, date) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION billing_year_start(uuid, date) TO jantrik_platform;
 
 -- A top-up invoice (SS-5a3.3): for an institute a run issues no other invoice to, its months'
--- top-ups alone (generate_invoices calls it for one skipped as `exists` or `old`). The institute
--- locked, then read: a self-serve ACTIVE institute with a plan, else nothing; its years' invoices
--- locked, then the top-ups read (billing_year_top_ups, `rebill` for the admin's button). At ৳0 in
+-- top-ups alone (generate_invoices calls it for one skipped as `exists` or `old`). Its actor and
+-- issue date checked first, as generate_invoices checks its own (the review of #219, round 1): ADMIN
+-- with an admin and no cause, SYSTEM with neither an admin nor an ip and with a cause, else
+-- PLATFORM_BAD_ACTOR; an issue date after today or more than 400 days before it (Asia/Dhaka),
+-- PLATFORM_BAD_DATE. The institute locked, then read: a self-serve ACTIVE institute with a plan,
+-- else nothing; its years' invoices locked, then the top-ups read (billing_year_top_ups). At ৳0 in
 -- all, no invoice (SS-5a.5): its months decided, none due. A total or line beyond an int
 -- (`tooLarge`, a mistyped price): nothing, its months wait. Else one invoice, `top_up`, from the
 -- first month with a line to the last one's last day, cycle MONTHLY, issued `p_issued_on` or the
@@ -264,8 +298,18 @@ DECLARE
   v_issued date;
   v_invoice uuid;
 BEGIN
+  IF NOT coalesce((p_actor = 'ADMIN' AND p_admin IS NOT NULL AND p_cause IS NULL)
+                  OR (p_actor = 'SYSTEM' AND p_admin IS NULL AND p_ip IS NULL
+                      AND p_cause IS NOT NULL), false) THEN
+    RAISE EXCEPTION 'PLATFORM_BAD_ACTOR';
+  END IF;
   IF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: invoices are generated under READ COMMITTED only';
+  END IF;
+  IF p_issued_on IS NOT NULL
+     AND (p_issued_on > (now() AT TIME ZONE 'Asia/Dhaka')::date
+          OR p_issued_on < (now() AT TIME ZONE 'Asia/Dhaka')::date - 400) THEN
+    RAISE EXCEPTION 'PLATFORM_BAD_DATE';
   END IF;
   PERFORM 1 FROM public.tenants t WHERE t.id = p_tenant FOR NO KEY UPDATE;
   SELECT t.id, t.status, t.origin, t.timezone, s.plan_name, s.due_days INTO c
@@ -278,11 +322,10 @@ BEGIN
   END IF;
   PERFORM 1 FROM public.platform_invoices i
   JOIN public.tenant_billing_year_months y ON y.tenant_id = i.tenant_id AND y.invoice_id = i.id
-  WHERE y.tenant_id = p_tenant
-    AND (y.decided_at IS NULL OR (p_actor = 'ADMIN' AND y.topped_up_by IS NOT NULL))
+  WHERE y.tenant_id = p_tenant AND y.decided_at IS NULL
   ORDER BY i.period_start, i.id
   FOR UPDATE OF i;
-  v_top := public.billing_year_top_ups(p_tenant, p_actor = 'ADMIN');
+  v_top := public.billing_year_top_ups(p_tenant);
   IF jsonb_array_length(v_top) = 0 THEN
     RETURN NULL;
   END IF;
@@ -469,7 +512,14 @@ BEGIN
            p_first AND EXISTS (SELECT 1 FROM public.tenant_exits e
                                WHERE e.institute_id = t.id AND e.cancelled_at IS NULL
                                  AND e.kind = 'TRIAL_LAPSED'
-                                 AND s.subscribed_at >= e.created_at) AS lapsed
+                                 AND s.subscribed_at >= e.created_at) AS lapsed,
+           -- Self-serve step 5a-3 (SS-5a3.6; the review of #219, round 1, M2): a first invoice's
+           -- first day, its billing start; a yearly plan's from a 1st, past its ৳0 months (a year
+           -- at ৳0 is a ৳0 month, and the year is tried again from the next 1st).
+           CASE WHEN p_first AND s.cycle = 'YEARLY'
+                     AND s.billing_starts_on = date_trunc('month', s.billing_starts_on)::date
+                THEN public.billing_year_start(t.id, s.billing_starts_on)
+                ELSE s.billing_starts_on END AS first_start
     FROM public.tenants t
     LEFT JOIN public.tenant_subscriptions s ON s.tenant_id = t.id
     WHERE p_tenant IS NULL OR t.id = p_tenant
@@ -490,7 +540,7 @@ BEGIN
       WHEN p_first THEN CASE
         WHEN r.plan_name IS NULL THEN 'noPlan'
         WHEN r.billing_starts_on IS NULL OR r.billing_starts_on > r.today THEN 'notStarted'
-        WHEN r.billing_starts_on < (date_trunc('month', r.today) - interval '1 month')::date
+        WHEN r.first_start < (date_trunc('month', r.today) - interval '1 month')::date
           THEN 'old'
         WHEN r.lapsed AND r.status IN ('TRIAL', 'ARCHIVED') THEN NULL
         WHEN r.status = 'TRIAL' THEN 'trial'
@@ -502,18 +552,17 @@ BEGIN
                        AND i.period_start <= CASE
                              WHEN r.cycle = 'YEARLY'
                                   AND r.billing_starts_on = date_trunc('month', r.billing_starts_on)::date
-                               THEN (r.billing_starts_on + interval '12 months - 1 day')::date
+                               THEN (r.first_start + interval '12 months - 1 day')::date
                              ELSE (date_trunc('month', r.billing_starts_on)
                                    + interval '1 month - 1 day')::date END
-                       AND i.period_end >= r.billing_starts_on)
+                       AND i.period_end >= r.first_start)
              OR EXISTS (SELECT 1 FROM public.tenant_billing_periods b
                         WHERE b.tenant_id = r.id AND b.free_reason IS NOT NULL
                           AND b.period_end = (date_trunc('month', r.billing_starts_on)
                                               + interval '1 month - 1 day')::date)
-             -- Self-serve step 5a-3 (SS-5a3.6): a year at ৳0 is final, its months billed.
-             OR EXISTS (SELECT 1 FROM public.tenant_billing_year_months y
-                        WHERE y.tenant_id = r.id AND y.free_reason IS NOT NULL
-                          AND y.month_start = date_trunc('month', r.billing_starts_on)::date)
+             -- Self-serve step 5a-3 (SS-5a3.6): a yearly plan's months at ৳0 up to today's (its
+             -- year at ৳0 this month; tried again from the next 1st).
+             OR r.first_start > r.today
           THEN 'exists'
       END
       WHEN r.status = 'TRIAL' THEN 'trial'
@@ -534,18 +583,23 @@ BEGIN
              p_first AND EXISTS (SELECT 1 FROM public.tenant_exits e
                                  WHERE e.institute_id = t.id AND e.cancelled_at IS NULL
                                    AND e.kind = 'TRIAL_LAPSED'
-                                   AND s.subscribed_at >= e.created_at) AS lapsed
+                                   AND s.subscribed_at >= e.created_at) AS lapsed,
+             CASE WHEN p_first AND s.cycle = 'YEARLY'
+                       AND s.billing_starts_on = date_trunc('month', s.billing_starts_on)::date
+                  THEN public.billing_year_start(t.id, s.billing_starts_on)
+                  ELSE s.billing_starts_on END AS first_start
       INTO c
       FROM public.tenants t
       LEFT JOIN public.tenant_subscriptions s ON s.tenant_id = t.id
       WHERE t.id = r.id;
       IF p_first AND c.cycle = 'YEARLY'
          AND c.billing_starts_on = date_trunc('month', c.billing_starts_on)::date THEN
-        -- A yearly plan from a 1st: its year at once, as the month's run bills it (no part month).
+        -- A yearly plan from a 1st: its year at once, as the month's run bills it (no part month);
+        -- since 5a-3 from the 1st after its ৳0 months (SS-5a3.6).
         v_months := 12;
         v_held := false;
         v_by_days := false;
-        v_start := c.billing_starts_on;
+        v_start := c.first_start;
         v_end := (v_start + interval '12 months - 1 day')::date;
       ELSIF p_first THEN
         -- The rest of the month billing starts in, one month on each line, by days (SS-5a.6); a
@@ -580,8 +634,10 @@ BEGIN
         WHEN p_first THEN CASE
           WHEN c.plan_name IS NULL THEN 'noPlan'
           WHEN c.billing_starts_on IS NULL OR c.billing_starts_on > c.today THEN 'notStarted'
-          WHEN c.billing_starts_on < (date_trunc('month', c.today) - interval '1 month')::date
+          WHEN c.first_start < (date_trunc('month', c.today) - interval '1 month')::date
             THEN 'old'
+          -- A yearly plan's months at ৳0 up to today's (SS-5a3.6): tried again from the next 1st.
+          WHEN c.first_start > c.today THEN 'exists'
           WHEN c.lapsed AND c.status IN ('TRIAL', 'ARCHIVED') THEN NULL
           WHEN c.status = 'TRIAL' THEN 'trial'
           WHEN c.status <> 'ACTIVE' THEN 'suspended'
@@ -609,13 +665,23 @@ BEGIN
              OR EXISTS (SELECT 1 FROM public.tenant_billing_periods b
                         WHERE b.tenant_id = c.id AND (b.free_reason IS NOT NULL OR v_months = 12)
                           AND b.period_start <= v_end AND b.period_end >= v_start)
-             -- Self-serve step 5a-3 (SS-5a3.6): so is a year at ৳0 (its months), and final. A
+             -- Self-serve step 5a-3 (SS-5a3.6): so is a ৳0 month (a year at ৳0), and final. A
              -- top-up invoice (SS-5a3.7, above) bills no period of its own.
              OR EXISTS (SELECT 1 FROM public.tenant_billing_year_months y
                         WHERE y.tenant_id = c.id AND y.free_reason IS NOT NULL
                           AND y.month_start <= v_end
                           AND (y.month_start + interval '1 month - 1 day')::date >= v_start)
           THEN 'exists'
+        -- Self-serve step 5a-3 (SS-5a3.5; the review of #219, round 1, M1): a month over these
+        -- days whose top-up line is on a live invoice (its year voided since) is never billed
+        -- again, by a year or a month: the admin voids that invoice first.
+        WHEN EXISTS (SELECT 1 FROM public.tenant_billing_year_months y
+                     JOIN public.platform_invoices i
+                       ON i.tenant_id = y.tenant_id AND i.id = y.topped_up_by
+                     WHERE y.tenant_id = c.id AND i.status <> 'VOID'
+                       AND y.month_start <= v_end
+                       AND (y.month_start + interval '1 month - 1 day')::date >= v_start)
+          THEN 'toppedUp'
         -- SYSTEM only (SS-3.3): a VOID invoice over these months holds the institute until an
         -- admin bills it again: until a live invoice of it is created after the void by an
         -- admin's run (its INVOICE_ISSUE row, written with it, says ADMIN), never by a system
@@ -754,18 +820,16 @@ BEGIN
                           '[]'::jsonb)
           INTO v_catch FROM jsonb_array_elements(v_catch) WITH ORDINALITY AS l (v, n);
           -- Self-serve step 5a-3 (SS-5a3.1, SS-5a3.3): the ended months of its years (a live
-          -- yearly invoice's, or a year at ৳0) not topped up yet, and with the admin's button those
-          -- whose line is on a voided invoice (SS-5a3.5), each at the yearly rate of one month;
+          -- yearly invoice's, or a ৳0 month) not decided yet, each at the yearly rate of one month;
           -- this invoice carries the lines above ৳0. Their years' invoices locked after the
           -- institute, as the periods' above (a void waits, or is seen).
           PERFORM 1 FROM public.platform_invoices i
           JOIN public.tenant_billing_year_months y
             ON y.tenant_id = i.tenant_id AND y.invoice_id = i.id
-          WHERE y.tenant_id = c.id
-            AND (y.decided_at IS NULL OR (p_actor = 'ADMIN' AND y.topped_up_by IS NOT NULL))
+          WHERE y.tenant_id = c.id AND y.decided_at IS NULL
           ORDER BY i.period_start, i.id
           FOR UPDATE OF i;
-          v_top := public.billing_year_top_ups(c.id, p_actor = 'ADMIN');
+          v_top := public.billing_year_top_ups(c.id);
           SELECT v_catch || coalesce(jsonb_agg(l.v || jsonb_build_object('sort', 1000 + l.n)
                                                ORDER BY l.n)
                                        FILTER (WHERE (l.v ->> 'amount')::bigint > 0),
@@ -809,24 +873,26 @@ BEGIN
                           WHERE i.tenant_id = b.tenant_id AND i.id = b.invoice_id
                             AND i.status = 'VOID');
         END IF;
-        -- Self-serve step 5a-3 (SS-5a3.6): a self-serve ACTIVE institute's year at ৳0 is recorded,
-        -- its twelve months with no invoice and the reason, at its setting and count: final, and
-        -- topped up month by month. A year voided before over them takes it (a decided month stays
-        -- decided).
+        -- Self-serve step 5a-3 (SS-5a3.6; the review of #219, round 1, M2): a self-serve ACTIVE
+        -- institute's year at ৳0 is a ৳0 month: its first month alone is recorded, with no
+        -- invoice and the reason, at its setting and count: final, and topped up once it is over.
+        -- The year is tried again from the next 1st, at that day's price and count. A month of a
+        -- year voided before takes it, and is decided anew (its mark cleared; `toppedUp` above
+        -- leaves none with a live line).
         IF c.origin = 'SELF_SERVE' AND c.status = 'ACTIVE' AND v_months = 12 THEN
           INSERT INTO public.tenant_billing_year_months AS y (id, tenant_id, month_start, setting,
                                                               active_students, discount_percent,
                                                               free_reason)
-          SELECT gen_random_uuid(), c.id, (v_start + make_interval(months => k))::date, v_setting,
-                 v_billed, c.yearly_discount_percent,
-                 CASE WHEN v_billed = 0
-                           AND coalesce(public.billing_setting_month(v_setting, 1), 0) > 0
-                      THEN 'NO_STUDENTS' ELSE 'SETTING_FREE' END::public.free_period_reason
-          FROM generate_series(0, 11) AS k
+          VALUES (gen_random_uuid(), c.id, v_start, v_setting, v_billed,
+                  c.yearly_discount_percent,
+                  CASE WHEN v_billed = 0
+                            AND coalesce(public.billing_setting_month(v_setting, 1), 0) > 0
+                       THEN 'NO_STUDENTS' ELSE 'SETTING_FREE' END::public.free_period_reason)
           ON CONFLICT (tenant_id, month_start) DO UPDATE
             SET invoice_id = NULL, free_reason = excluded.free_reason, setting = excluded.setting,
                 active_students = excluded.active_students,
-                discount_percent = excluded.discount_percent, updated_at = now()
+                discount_percent = excluded.discount_percent, decided_at = NULL,
+                average_students = NULL, topped_up_by = NULL, updated_at = now()
             WHERE y.invoice_id IS NOT NULL
               AND EXISTS (SELECT 1 FROM public.platform_invoices i
                           WHERE i.tenant_id = y.tenant_id AND i.id = y.invoice_id
@@ -846,11 +912,9 @@ BEGIN
       -- first, with no lock. Counted as created.
       IF v_reason IN ('exists', 'old')
          AND EXISTS (SELECT 1 FROM public.tenant_billing_year_months y
-                     WHERE y.tenant_id = r.id
+                     WHERE y.tenant_id = r.id AND y.decided_at IS NULL
                        AND (y.month_start + interval '1 month - 1 day')::date
-                           < (now() AT TIME ZONE 'Asia/Dhaka')::date
-                       AND (y.decided_at IS NULL
-                            OR (p_actor = 'ADMIN' AND y.topped_up_by IS NOT NULL))) THEN
+                           < (now() AT TIME ZONE 'Asia/Dhaka')::date) THEN
         v_top_up := public.billing_top_up_invoice(r.id, p_issued_on, p_ip, v_admin, p_actor,
                                                   p_cause);
         IF v_top_up IS NOT NULL THEN
@@ -969,8 +1033,8 @@ BEGIN
     UPDATE public.tenant_billing_periods SET caught_up_by = v_invoice, updated_at = now()
     WHERE tenant_id = c.id AND id = ANY (v_settled) AND caught_up_by IS NULL;
     -- Self-serve step 5a-3 (SS-5a3.4): every yearly month gathered is decided now, its line on
-    -- this invoice, or none due: never again (but by the button, a line its invoice's void
-    -- dropped: SS-5a3.5). Under the institute's lock and its years' invoices' locks, taken above.
+    -- this invoice, or none due: never again (a void waives its line: SS-5a3.5). Under the
+    -- institute's lock and its years' invoices' locks, taken above.
     UPDATE public.tenant_billing_year_months y
     SET decided_at = now(), average_students = (t.v ->> 'students')::int,
         topped_up_by = CASE WHEN (t.v ->> 'amount')::bigint > 0 THEN v_invoice END,
@@ -979,7 +1043,9 @@ BEGIN
     WHERE y.tenant_id = c.id AND y.id = (t.v ->> 'row')::uuid;
     -- And a self-serve institute's year: its twelve months, at this invoice's baseline (its
     -- setting, count and discount), each topped up once it is over. A year voided before over them
-    -- gives its months to this one (a decided month stays decided: SS-5a3.5).
+    -- gives its months to this one, and they are decided anew against it (SS-5a3.5; the review of
+    -- #219, round 1, M1): their marks cleared. None has a live line (`toppedUp` above), and none
+    -- was gathered above (a voided year's months are not).
     IF c.origin = 'SELF_SERVE' AND v_months = 12 THEN
       INSERT INTO public.tenant_billing_year_months AS y (id, tenant_id, month_start, invoice_id,
                                                           setting, active_students,
@@ -990,7 +1056,8 @@ BEGIN
       ON CONFLICT (tenant_id, month_start) DO UPDATE
         SET invoice_id = excluded.invoice_id, free_reason = NULL, setting = excluded.setting,
             active_students = excluded.active_students,
-            discount_percent = excluded.discount_percent, updated_at = now()
+            discount_percent = excluded.discount_percent, decided_at = NULL,
+            average_students = NULL, topped_up_by = NULL, updated_at = now()
         WHERE y.invoice_id IS NOT NULL
           AND EXISTS (SELECT 1 FROM public.platform_invoices i
                       WHERE i.tenant_id = y.tenant_id AND i.id = y.invoice_id
@@ -1115,3 +1182,48 @@ BEGIN
 END $$;
 
 RESET ROLE;
+
+-- ─────────────────────────── The platform's invoice list (SS-5a3.7) ───────────────────────────
+-- platform_list_invoices: word for word 20261229120100's but `top_up`, last (the review of #219,
+-- round 1, SF2: the list labels a top-up invoice). A new column changes its rows' type, which
+-- CREATE OR REPLACE cannot, so it is dropped and made again with the same arguments, settings,
+-- owner and grants (20261023000000's: no PUBLIC, the platform's app login, owned by
+-- jantrik_platform); no view or function depends on it. To check, from
+-- packages/db/prisma/migrations:
+--   diff <(sed -n '/^CREATE OR REPLACE FUNCTION platform_list_invoices(/,/^\$\$;/p' \
+--          20261229120100_billing_subscribe/migration.sql) \
+--        <(sed -n '/^CREATE FUNCTION platform_list_invoices(/,/^\$\$;/p' \
+--          20261231130000_billing_yearly_topup/migration.sql)
+DROP FUNCTION platform_list_invoices(uuid, text, boolean, date, integer, integer);
+
+CREATE FUNCTION platform_list_invoices(p_tenant_id uuid, p_status text, p_overdue boolean,
+                                       p_period date, p_offset int, p_limit int)
+RETURNS TABLE (id uuid, tenant_id uuid, tenant_name text, tenant_slug text, period_start date,
+               period_end date, cycle text, issued_on date, due_on date, status text,
+               total_paisa int, paid_paisa int, overdue boolean, total bigint, top_up boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT i.id, i.tenant_id, t.name, t.slug, i.period_start, i.period_end, i.cycle::text,
+         i.issued_on, i.due_on, i.status::text, i.total_paisa, i.paid_paisa,
+         (i.status = 'ISSUED' AND i.due_on < (now() AT TIME ZONE t.timezone)::date),
+         count(*) OVER (), i.top_up
+  FROM public.platform_invoices i
+  JOIN public.tenants t ON t.id = i.tenant_id
+  WHERE public.app_current_platform_admin_id() IS NOT NULL
+    AND (p_tenant_id IS NULL OR i.tenant_id = p_tenant_id)
+    AND (p_status IS NULL OR i.status::text = p_status)
+    AND (p_period IS NULL
+         OR (i.period_start >= date_trunc('month', p_period)::date
+             AND i.period_start < (date_trunc('month', p_period) + interval '1 month')::date))
+    AND (NOT coalesce(p_overdue, false)
+         OR (i.status = 'ISSUED' AND i.due_on < (now() AT TIME ZONE t.timezone)::date))
+  ORDER BY i.issued_on DESC, i.created_at DESC, i.id DESC
+  OFFSET greatest(coalesce(p_offset, 0), 0)
+  LIMIT least(greatest(coalesce(p_limit, 25), 1), 100)
+$$;
+
+REVOKE ALL ON FUNCTION platform_list_invoices(uuid, text, boolean, date, integer, integer)
+  FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_list_invoices(uuid, text, boolean, date, integer, integer)
+  TO jantrik_platform_app;
+ALTER FUNCTION platform_list_invoices(uuid, text, boolean, date, integer, integer)
+  OWNER TO jantrik_platform;

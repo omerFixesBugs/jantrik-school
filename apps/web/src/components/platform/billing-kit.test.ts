@@ -48,9 +48,10 @@ describe('the platform’s invoice list: a top-up invoice', () => {
   const labelled = (rows: string[]) => rows.map((r) => r.includes('data-testid="invoice-top-up"'));
 
   it('is labelled in its card and its row, beside its months; the others are not', () => {
-    expect(labelled(html.split('<li').slice(1))).toEqual([true, false, false]);
+    const [cards, table] = html.split('data-testid="invoice-table"') as [string, string];
+    expect(labelled(cards.split('<li').slice(1))).toEqual([true, false, false]);
     // The table's rows after its head's.
-    expect(labelled(html.split('<tr').slice(2))).toEqual([true, false, false]);
+    expect(labelled(table.split('<tr').slice(2))).toEqual([true, false, false]);
     expect(html.match(/platformBilling\.topUp</g)).toHaveLength(2);
   });
 

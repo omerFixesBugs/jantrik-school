@@ -1243,7 +1243,6 @@ describe('self-serve step 5a-3: a yearly plan’s monthly top-up', () => {
       const button = await buttonIn(tx, y0);
       const run = await runFor(tx, y0);
       await sweepIn(tx);
-      await buttonIn(tx, thisMonth);
       const whileLive = await invoicesIn(tx, dodge);
       // The top-up invoice voided too: the button bills the year again, at the 500 active now.
       await voidIn(tx, topUps!.id);

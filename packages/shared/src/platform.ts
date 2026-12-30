@@ -516,6 +516,7 @@ export const GENERATE_SKIP_REASONS = [
   'voided',
   'platformMade',
   'old',
+  'toppedUp',
 ] as const;
 export type GenerateSkipReason = (typeof GENERATE_SKIP_REASONS)[number];
 
@@ -527,8 +528,10 @@ export interface PlatformGenerateResult {
    * noPackage (PACKAGE pricing without a band to bill by), voided (the system run only: a month
    * an admin voided, with no live invoice; only the admin's button bills it again, SS-3.3),
    * platformMade (the system's runs only: a platform-made institute is the button's, SS-5a.8), old
-   * (the first invoices only: a billing start before last month, SS-5a.7). A yearly plan starting
-   * after the 1st gets its part month by days at the monthly rate (the owner, 29 Dec 2026).
+   * (the first invoices only: a billing start before last month, SS-5a.7), toppedUp (a self-serve
+   * yearly plan's month over those days is topped up on a live invoice, its year voided since: void
+   * that invoice first; SS-5a3.5). A yearly plan starting after the 1st gets its part month by days
+   * at the monthly rate (the owner, 29 Dec 2026).
    */
   skipped: Partial<Record<GenerateSkipReason, number>>;
 }
@@ -575,6 +578,11 @@ export interface PlatformInvoiceListItem {
   paidPaisa: number;
   /** ISSUED and past its due date (computed). */
   overdue: boolean;
+  /**
+   * A top-up invoice (self-serve step 5a-3, SS-5a3.3): its lines a yearly plan's months' top-ups
+   * alone, from the first month's 1st to the last one's end (cycle MONTHLY).
+   */
+  topUp: boolean;
 }
 
 export interface PlatformInvoicePage {
@@ -673,11 +681,6 @@ export interface PlatformInvoiceDetail extends PlatformInvoiceListItem {
    * catch-up line's count is always the average of its own days.
    */
   studentsRule: InvoiceStudentsRule | null;
-  /**
-   * A top-up invoice (self-serve step 5a-3, SS-5a3.3): its lines a yearly plan's months' top-ups
-   * alone, from the first month's 1st to the last one's end (cycle MONTHLY).
-   */
-  topUp: boolean;
   lines: PlatformInvoiceLine[];
   payments: PlatformPayment[];
 }

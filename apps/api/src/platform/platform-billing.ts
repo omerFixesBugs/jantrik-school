@@ -48,6 +48,7 @@ interface InvoiceRow {
   paid_paisa: number;
   overdue: boolean;
   total: bigint;
+  top_up: boolean;
 }
 
 const isoDate = (d: Date): IsoDate => d.toISOString().slice(0, 10) as IsoDate;
@@ -83,6 +84,7 @@ export class PlatformBillingService {
         totalPaisa: r.total_paisa,
         paidPaisa: r.paid_paisa,
         overdue: r.overdue,
+        topUp: r.top_up,
       })),
       total: Number(total),
       page: q.page,
