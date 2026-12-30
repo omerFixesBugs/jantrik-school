@@ -1680,7 +1680,7 @@ the bill; a mid-month swap of leaving and joining students is not double-charged
 It replaces 5a's open item "must be decided before step 6" (the count at the run).
 
 **Automated security scans (30 Dec 2026).** Four scans of the branch changed it while it was
-built; each change is a default, owner to confirm (security scan, 30 Dec): SS-5a2.4's larger of
+built; each change was a default, confirmed by the owner on 30 Dec 2026: SS-5a2.4's larger of
 the average and the live count (first scan), SS-5a2.9's count true-up (second scan), and
 SS-5a2.10's trigger with SS-5a2.2's one daily sample and SS-5a2.7's hidden times (the fourth,
 after the first and third had moved the sample to every hour at :30, then to a random moment of
@@ -1741,14 +1741,14 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
   or before the window's end, the students active now** (every institute until the job first runs
   after the deploy).
 - **SS-5a2.4 In-advance invoices.** The owner said "over the billed period", but an invoice is
-  issued in advance, before its period's days have happened. Default, owner to confirm: **every
+  issued in advance, before its period's days have happened. Owner, 30 Dec 2026: **every
   in-advance invoice of a self-serve institute (the monthly run, the first invoice, a yearly
   invoice, the button's reissue of a month never settled) bills the larger of the average over the
   month-length window that ends the day before its period starts**, `[start − 1 month, start −
 1]` (1 to 31 January for a run on 1 February; 15 January to 14 February, the trial's days, for a
   first part month from 15 February), **and the students active now**. The window makes a one-day
-  drop before the run barely change the bill; the live count (the first scan: default, owner to
-  confirm (security scan, 30 Dec)) stops a trial that recorded few or no students and imports
+  drop before the run barely change the bill; the live count (the first scan; the owner's since
+  30 Dec 2026) stops a trial that recorded few or no students and imports
   them after subscribing from getting a cheap, or a ৳0-and-final, first month, and a yearly plan
   from paying 12 months at that low average. An institute that grows pays its count now, and a
   `NO_STUDENTS` ৳0 period needs both at 0. One small function,
@@ -1805,8 +1805,8 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
   live one, as before. The trigger starts with the migration; the previous release runs beside
   it unchanged (it never runs the new job, and the trigger only writes the new table). No
   deploy.md paragraph.
-- **SS-5a2.9 The count true-up** (the second scan: default, owner to confirm (security scan, 30
-  Dec)). The count an in-advance invoice bills is fixed when it is issued, so students added after
+- **SS-5a2.9 The count true-up** (the second scan; owner, 30 Dec 2026: "End-of-month correction
+  upward only, no credit"). The count an in-advance invoice bills is fixed when it is issued, so students added after
   it would never be billed for that month. Each ended MONTHLY period not caught up yet gets, in
   the same catch-up step as the settings and marked once by the same `caught_up_by`: A_M, the
   average over the period's own days (as SS-5a2.5: days before any row count the baseline), B,
@@ -1817,8 +1817,8 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
   true-up is a line on the next invoice). A month voided and never reissued gets none. It does not
   overlap a setting catch-up: that one is the setting's difference at its days' average, this one
   the count's difference at the paid setting.
-- **SS-5a2.10 The trigger on students** (the fourth scan: default, owner to confirm (security scan,
-  30 Dec)). Any sample can be planned around: a fixed time, or a random one an owner can see has
+- **SS-5a2.10 The trigger on students** (the fourth scan; owner, 30 Dec 2026: "Recording at every change
+  plus 23:00 Dhaka"). Any sample can be planned around: a fixed time, or a random one an owner can see has
   run. So each change of an institute's active students records today's count as it happens:
   statement-level `AFTER` triggers on `students`, one each for `INSERT`, `UPDATE` and `DELETE`
   (transition tables allow one event and no column list). For each institute the statement
@@ -1878,12 +1878,11 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
 
 - **A fall is billed a month late and never credited** (SS-5a2.4, the review of #217, round 1,
   S3): 300 students to the 10th, 200 from the 11th of a 30-day month bills the next month at 234
-  for 200 students. Default, owner to confirm: as built. The alternative: true up each ended month
-  to its own average both ways, with credits.
+  for 200 students. Owner, 30 Dec 2026: as built, upward only, no credit.
 - **Students added after an invoice** are billed for that month by the next invoice's count
   true-up (SS-5a2.9), monthly plans only. **A yearly plan has no true-up inside its year** (no
   ledger rows for a year): students it adds are billed from the next year's invoice. This was so
-  before 5a-2 too.
+  before 5a-2 too; 5a-3 adds the owner's monthly top-up (below).
 - **A yearly plan is set by one month's average, with no true-up either way** (the review of
   #217, round 1, S2). Two cases:
   - An honest owner: a yearly plan from 1 January; a graduation takes 500 students to 400 on 20
@@ -1893,8 +1892,12 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
     06:01 on 1 January, after the run. The year bills at 10.
 
   Yearly plans are set by platform admins only (SS-19), so an admin sees the count before choosing
-  yearly. Default, owner to confirm: as built. Options: a trailing 12-month window; a monthly
-  upward true-up inside the year; or a yearly true-up at its end.
+  yearly. Owner, 30 Dec 2026: "Yearly plans: change it to a monthly top-up. When a month's daily
+  average is above the count the yearly invoice billed, the extra students for that month are
+  added to the next invoice at the yearly per-month rate (with the yearly discount). No credit
+  when the count falls." Tests the owner asked for: the December-drop dodge is closed; an honest
+  shrinking school pays the yearly count and nothing more; no month is topped up twice. Not built
+  yet: step 5a-3, its own PR after #218.
 
 **Tests:** `student-days.test.ts` (the owner's three: a one-day drop, a mid-month swap through the
 trigger in both orders, a missed day; rounding up; an institute created inside the window; no
@@ -2232,8 +2235,9 @@ states, the platform list's actions).
 
 "Owner" marks the owner's own answer; "default" marks a default the owner accepted. "Open" marks a
 default that waits for the owner's answer: the four of 28 Dec 2026 were accepted the same day;
-SS-5a2.4, SS-5a2.9 and SS-5a2.10 (30 Dec 2026, 5a-2) wait, with 5a-2's other defaults ("Part 4
-as built: the student count, a daily average (5a-2)"); so do 5b's (31 Dec 2026, "Part 4 as built:
+SS-5a2.4, SS-5a2.9, SS-5a2.10 and SS-5a2.11 (the yearly top-up, 5a-3) are the owner's since 30
+Dec 2026; 5a-2's other defaults ("Part 4 as built: the student count, a daily average (5a-2)")
+wait; so do 5b's (31 Dec 2026, "Part 4 as built:
 paying by bKash, checked by hand (5b)"), the main ones below, but SS-5b.12 and SS-5b.13, the
 owner's since 30 Dec 2026.
 
@@ -2270,9 +2274,10 @@ owner's since 30 Dec 2026.
 | SS-5a.14  | The package notice              | Reuses the module wording                                                                                                                                                                                                                                                                                                                          | owner, 30 Dec |
 | SS-5a.14  | Where the promise shows         | Only where it is true (not for a module that was in the paid package after a move to a dearer package without it); otherwise only "No refund for this month."                                                                                                                                                                                      | owner, 30 Dec |
 | SS-5a.14  | The student count               | PER_STUDENT billed on the average daily active student count over the billed period, rounded up, from a daily system job's records; catch-up lines too (built in 5a-2)                                                                                                                                                                             | owner, 30 Dec |
-| SS-5a2.4  | The count's window              | An in-advance invoice bills the larger of the average over the month before its period starts and the students active now (security scan, 30 Dec)                                                                                                                                                                                                  | open          |
-| SS-5a2.9  | The count true-up               | An ended month whose own average rose above its billed count adds the difference at its paid setting to the next invoice; never a credit (security scan, 30 Dec)                                                                                                                                                                                   | open          |
-| SS-5a2.10 | Recording the count             | Triggers on students add a row at each change that raises the day (the larger count, before or after), insert-only; one daily sample at 23:00; the institute sees no sample times (security scan, 30 Dec)                                                                                                                                          | open          |
+| SS-5a2.4  | The count's window              | An in-advance invoice bills the larger of the average over the month before its period starts and the students active now (security scan, 30 Dec)                                                                                                                                                                                                  | owner, 30 Dec |
+| SS-5a2.9  | The count true-up               | An ended month whose own average rose above its billed count adds the difference at its paid setting to the next invoice; never a credit (security scan, 30 Dec)                                                                                                                                                                                   | owner, 30 Dec |
+| SS-5a2.10 | Recording the count             | Triggers on students add a row at each change that raises the day (the larger count, before or after), insert-only; one daily sample at 23:00; the institute sees no sample times (security scan, 30 Dec)                                                                                                                                          | owner, 30 Dec |
+| SS-5a2.11 | A yearly plan's count           | A month whose daily average is above the count the yearly invoice billed adds its extra students to the next invoice at the yearly per-month rate (with the yearly discount); no credit when the count falls; to be built in 5a-3                                                                                                                  | owner, 30 Dec |
 | SS-5b.1   | Jantrik's bKash number          | A platform setting, NULL until an admin sets it; while NULL, no claim (owner, 29 Dec: in the settings)                                                                                                                                                                                                                                             | owner, 29 Dec |
 | SS-5b.8   | Checking a bKash claim          | By hand, by a platform admin: approve (a payment by the form's SQL) or reject with a reason                                                                                                                                                                                                                                                        | owner, 29 Dec |
 | SS-5b.2   | The TrxID and the amount        | 8 to 12 letters and digits; at most what is due when claimed                                                                                                                                                                                                                                                                                       | open          |
