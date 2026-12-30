@@ -116,6 +116,13 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
     'A bKash payment with this TrxID is already recorded',
     'reference',
   ],
+  // The security review of b32a06a1: a self-serve institute's bKash payment needs its TrxID.
+  PLATFORM_BKASH_REFERENCE_SHAPE: [
+    422,
+    'BKASH_REFERENCE_SHAPE',
+    'A bKash payment of a self-serve institute needs its TrxID (8 to 12 letters and digits) as the reference',
+    'reference',
+  ],
 };
 
 export function platformDbError(error: unknown): never {
