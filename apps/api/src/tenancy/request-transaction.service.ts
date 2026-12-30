@@ -9,6 +9,7 @@ import { withContext, type Role, type TenantTx } from '@jantrik/db';
 import { INSTITUTE_READ_ONLY } from '@jantrik/shared';
 import type { Redis } from 'ioredis';
 import { apiError } from '../common/api-error.js';
+import { billingLockAllows } from '../common/decorators.js';
 import { RequestContext, type Principal, type RequestAccess } from '../common/request-context.js';
 import { revokedSessionKey } from '../common/revocation.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -125,9 +126,9 @@ export class RequestTransaction {
  * A read-only institute (ARCHIVED: its exit's access has ended, docs/exit.md → Read-only) is open
  * to its owners only, and only to read: a write answers 403 INSTITUTE_READ_ONLY unless its route
  * is `@AllowedWhenReadOnly()` (the export, the person's own password, and opening a support ticket
- * or replying to one, P2-7b.7), or is `@AllowedWhenTrialLapsed()` (choosing the plan, and claiming
- * a bKash payment, self-serve step 5b) while the open exit is the lapsed trial's (self-serve step
- * 5a, SS-5a.11; the exit is read only then). This is the one place every institute request passes,
+ * or replying to one, P2-7b.7), or is `@AllowedWhenBillingLocked(kinds)` while the open exit is one
+ * of its kinds (self-serve step 5c, SS-5c.8: choosing the plan under a lapsed trial, claiming a
+ * bKash payment under a lapsed trial or an unpaid invoice; the exit is read only then). This is the one place every institute request passes,
  * the upload routes included (RequestTransaction.run).
  */
 async function assertTenantAccess(tx: TenantTx, access: RequestAccess): Promise<void> {
@@ -143,10 +144,10 @@ async function assertTenantAccess(tx: TenantTx, access: RequestAccess): Promise<
   if (row?.member && ['ACTIVE', 'TRIAL'].includes(row.status)) return;
   if (row?.status === 'ARCHIVED' && row.owner) {
     if (!access.write || access.allowedWhenReadOnly) return;
-    if (access.allowedWhenTrialLapsed) {
+    if (access.allowedWhenBillingLocked.length > 0) {
       const [exit] = await tx.$queryRaw<{ kind: string }[]>`
         SELECT kind FROM public.auth_my_institute_exit()`;
-      if (exit?.kind === 'TRIAL_LAPSED') return;
+      if (billingLockAllows(access.allowedWhenBillingLocked, exit?.kind)) return;
     }
     throw apiError(
       403,

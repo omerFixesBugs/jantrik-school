@@ -1,5 +1,6 @@
 import type { BillingSubscriptionInput } from './billing-schema.js';
 import type { IsoDate } from './dates.js';
+import { formatDayMonth, formatTaka, type UiLocale } from './format.js';
 import type {
   BillingModels,
   InstituteStatus,
@@ -10,6 +11,7 @@ import type {
   PricedModule,
 } from './platform.js';
 import { LOCKABLE_MODULES, modulesNotBilled, type LockableModule } from './self-serve.js';
+import { smsLength } from './sms.js';
 
 // ─────────────────────────── The owner's /billing (self-serve step 5a) ───────────────────────────
 // docs/plans/self-serve-saas.md → "Part 4 as built: subscribing and the monthly invoices (5a)".
@@ -50,10 +52,20 @@ export interface BillingOffer {
 /**
  * Where the institute stands (SS-5a.3): `trial` (may subscribe), `lapsed` (read-only, may
  * subscribe), `waiting` (lapsed and subscribed: its first invoice waits for the payment),
- * `active` (a subscriber: may change), `custom` (a platform admin's FLAT or yearly plan: only
- * they change it), `closed` (suspended, an exit, or not self-serve: nothing to choose here).
+ * `unpaid` (an invoice not paid in time: read-only from `BillingView.readOnlyFrom` until it is
+ * paid; self-serve step 5c, SS-5c.11), `active` (a subscriber: may change), `custom` (a platform
+ * admin's FLAT or yearly plan: only they change it), `closed` (suspended, an admin's exit, or not
+ * self-serve: nothing to choose here).
  */
-export const BILLING_STATES = ['trial', 'lapsed', 'waiting', 'active', 'custom', 'closed'] as const;
+export const BILLING_STATES = [
+  'trial',
+  'lapsed',
+  'waiting',
+  'unpaid',
+  'active',
+  'custom',
+  'closed',
+] as const;
 export type BillingState = (typeof BILLING_STATES)[number];
 
 /** One of the institute's invoices from Jantrik. */
@@ -77,6 +89,14 @@ export interface BillingInvoice {
    * top-up invoice's every line, or the last month's on the next year's invoice; none otherwise.
    */
   topUps: BillingTopUp[];
+  /**
+   * An open (ISSUED) invoice of a self-serve ACTIVE institute with no open exit: the day the
+   * institute becomes read-only if it is still unpaid by then (self-serve step 5c, SS-5c.1,
+   * SS-5c.4: the day after its due date + 15). Null otherwise.
+   */
+  readOnlyFrom: IsoDate | null;
+  /** A claim waiting, made in time, moved that day 3 days later (SS-5c.2). */
+  readOnlyDelayed: boolean;
 }
 
 /**
@@ -117,6 +137,62 @@ export interface BillingClaim {
  */
 export function invoiceReference(invoiceId: string): string {
   return `J${invoiceId.replace(/-/g, '').slice(-8).toUpperCase()}`;
+}
+
+// ─────────────────────────── The invoice SMS (self-serve step 5c) ───────────────────────────
+
+/**
+ * The SMS a self-serve institute's owners get about an open invoice (SS-5c.9): on its issue day,
+ * its due day and 7 days after it, each once (`invoice_reminder_kind`).
+ */
+export const INVOICE_REMINDER_KINDS = ['ISSUE', 'DUE', 'OVERDUE'] as const;
+export type InvoiceReminderKind = (typeof INVOICE_REMINDER_KINDS)[number];
+
+/**
+ * The invoice SMS to an owner (SS-5c.10), in the institute's language: what is left to pay (the
+ * invoice's own amount: no price in code), the due date, the reference to pay with (ASCII), and in
+ * the last one the day read-only starts. Bangla digits in bn. The dates are day and month only:
+ * the SMS goes within weeks of them (default, owner to confirm). As short as it can be, since
+ * Jantrik pays for each segment: en in one ("Tk", not "৳", which would make it Unicode), bn in
+ * two. The institute's name goes in only if it adds no segment.
+ */
+export function invoiceSmsText(input: {
+  locale: UiLocale;
+  kind: InvoiceReminderKind;
+  duePaisa: number;
+  dueOn: IsoDate;
+  reference: string;
+  readOnlyOn: IsoDate;
+  name?: string | null;
+}): string {
+  const name = (input.name ?? '').replace(/\s+/g, ' ').trim();
+  const plain = invoiceText(input, null);
+  if (!name) return plain;
+  const named = invoiceText(input, name);
+  return smsLength(named).segments <= smsLength(plain).segments ? named : plain;
+}
+
+function invoiceText(input: Parameters<typeof invoiceSmsText>[0], name: string | null): string {
+  const { locale, kind, reference } = input;
+  // UTC noon: the same calendar day in Dhaka.
+  const day = (d: IsoDate) => formatDayMonth(new Date(`${d}T12:00:00Z`), locale);
+  const due = day(input.dueOn);
+  if (locale === 'en') {
+    const amount = `Tk ${formatTaka(input.duePaisa, 'en').slice(1)}`;
+    const whose = name ? `${name}'s` : 'your';
+    const what = `Jantrik: ${whose} invoice of ${amount}`;
+    if (kind === 'ISSUE') return `${what} is due on ${due}. Pay with reference ${reference}.`;
+    if (kind === 'DUE') return `${what} is due today, ${due}. Pay with reference ${reference}.`;
+    return (
+      `${what} was due on ${due}. Pay with reference ${reference}, ` +
+      `or the institute is read-only from ${day(input.readOnlyOn)}.`
+    );
+  }
+  const what = `জান্ত্রিক: ${name ? `${name}-এর` : 'আপনার'} ${formatTaka(input.duePaisa, 'bn')} বিলের`;
+  const pay = `রেফারেন্স ${reference} দিয়ে পরিশোধ করুন`;
+  if (kind === 'ISSUE') return `${what} শেষ তারিখ ${due}। ${pay}।`;
+  if (kind === 'DUE') return `${what} শেষ তারিখ আজ, ${due}। ${pay}।`;
+  return `${what} শেষ তারিখ ছিল ${due}। ${pay}, নইলে ${day(input.readOnlyOn)} থেকে শুধু দেখা যাবে।`;
 }
 
 /** A TrxID as stored (SS-5b.2): trimmed and upper-cased; null unless 8 to 12 letters and digits. */
@@ -182,6 +258,11 @@ export interface BillingView {
   bkashNumber: string | null;
   /** The bKash claims of the invoices listed, newest first (SS-5b.15). */
   claims: BillingClaim[];
+  /**
+   * The `unpaid` state's first read-only day (its exit's access end, SS-5c.4): today or later
+   * while still ACTIVE, before it once read-only. Null in every other state.
+   */
+  readOnlyFrom: IsoDate | null;
 }
 
 /** What a month's invoice paid for (BillingView.paid). */

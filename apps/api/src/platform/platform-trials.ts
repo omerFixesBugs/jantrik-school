@@ -1,7 +1,7 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { trialReminderSmsText } from '@jantrik/shared';
+import { invoiceReference, invoiceSmsText, trialReminderSmsText } from '@jantrik/shared';
 import type { Job, Queue } from 'bullmq';
 import type { Env } from '../config/env.js';
 import { InstituteExitService } from '../exits/institute-exit.service.js';
@@ -30,11 +30,19 @@ export const TRIAL_DAILY_JOB_OPTS = {
 
 /** What one run did, as counts (its log line). */
 export interface TrialRunResult {
-  /** Institutes lapsed by this run. */
+  /** Institutes whose trial this run lapsed. */
   lapsed: number;
-  /** Lapsed by an earlier run but not yet read-only: their move made again (SF1). */
+  /**
+   * Institutes this run lapsed for an unpaid invoice (self-serve step 5c, SS-5c.1): read-only from
+   * tomorrow.
+   */
+  unpaid: number;
+  /**
+   * Lapsed by an earlier run (a trial, or an unpaid invoice) whose access has ended, not yet
+   * read-only: their move made again (SF1).
+   */
   redriven: number;
-  /** Moved to read-only by this run. */
+  /** Moved to read-only by this run (both lapses). */
   readOnly: number;
   /**
    * Lifted by the lift's safety run (self-serve step 5b, SS-5b.11): a lapsed trial whose first
@@ -43,14 +51,17 @@ export interface TrialRunResult {
   lifted: number;
   /** Institutes whose trial reminder this run claimed (self-serve step 4b, SS-4b.3). */
   reminded: number;
-  /** Reminder SMS queued, one per owner's phone. */
+  /** Invoice SMS this run claimed, one per open invoice and kind (self-serve step 5c, SS-5c.9). */
+  invoiceReminded: number;
+  /** SMS queued, one per owner's phone: the trial reminders' and the invoice SMS'. */
   smsQueued: number;
   /** First invoices issued (self-serve step 5a, SS-5a.7). */
   firstInvoices: number;
   /**
-   * What failed, each counted once: the lapse's transaction, an institute's listing for the sweep
-   * or move, the lift's transaction (SS-5b.11), the reminders' claim, a reminder SMS that could
-   * not be queued (SS-4b.4), the first invoices' transaction (SS-5a.7).
+   * What failed, each counted once: either lapse's transaction, an institute's listing for the
+   * sweep or move, the lift's transaction (SS-5b.11), the reminders' claim, a reminder SMS that
+   * could not be queued (SS-4b.4), the first invoices' transaction (SS-5a.7), the invoice SMS'
+   * claim, an invoice SMS that could not be queued (SS-5c.9).
    */
   failures: number;
 }
@@ -88,11 +99,22 @@ export interface TrialRunResult {
  * whose first invoice is paid and whose payment's own lift did not run (a payment recorded while
  * the previous release ran); a failure counts one and stops nothing after it.
  *
- * Last, the first invoices (self-serve step 5a, "Part 4 as built: subscribing and the monthly
+ * Then the first invoices (self-serve step 5a, "Part 4 as built: subscribing and the monthly
  * invoices (5a)", SS-5a.7): `platform_system_first_invoices` issues each subscriber's first
  * invoice by days once its billing has started. After the lapse, the moves and the reminders, so
  * nothing before it waits on its locks; a failure counts one (it is idempotent: the retry issues
  * what this one did not).
+ *
+ * Self-serve step 5c ("Part 4 as built: the unpaid grace and the invoice SMS (5c)"): right after
+ * the trial lapse, the unpaid lapse (`platform_system_unpaid_lapse`, SS-5c.1 to SS-5c.4) records
+ * an UNPAID exit for each self-serve institute whose invoice is still open on its lapse day; its
+ * access ends tomorrow, so the run lists it for the 00:05 sweep at once, and moves (as the
+ * trial's) any whose access has ended and that is not read-only yet. Before the lift, so a
+ * payment the lift missed is still found the same morning. Last, the invoice SMS
+ * (`platform_system_invoice_reminders`, SS-5c.9): after the first invoices, so an invoice issued
+ * this morning gets its issue-day SMS today; claimed first, then one SMS per owner's phone
+ * (purpose INVOICE_REMINDER, one attempt), as the trial reminders. Each failure counts one and
+ * stops nothing else.
  */
 @Injectable()
 export class PlatformTrialsService {
@@ -106,22 +128,35 @@ export class PlatformTrialsService {
   ) {}
 
   async run(): Promise<TrialRunResult> {
-    const lapse = await this.lapse();
+    const trial = await this.lapse('Trial lapse', () => this.system.lapseTrials());
+    const unpaid = await this.lapse('Unpaid lapse', () => this.system.lapseUnpaid());
     const lift = await this.lift();
     const reminders = await this.remind();
     const first = await this.firstInvoices();
-    const result = {
-      ...lapse,
-      ...lift,
-      ...reminders,
-      ...first,
-      failures: lapse.failures + lift.failures + reminders.failures + first.failures,
+    const invoices = await this.remindInvoices();
+    const result: TrialRunResult = {
+      lapsed: trial.lapsed,
+      unpaid: unpaid.lapsed,
+      redriven: trial.redriven + unpaid.redriven,
+      readOnly: trial.readOnly + unpaid.readOnly,
+      lifted: lift.lifted,
+      reminded: reminders.reminded,
+      invoiceReminded: invoices.invoiceReminded,
+      smsQueued: reminders.smsQueued + invoices.smsQueued,
+      firstInvoices: first.firstInvoices,
+      failures:
+        trial.failures +
+        unpaid.failures +
+        lift.failures +
+        reminders.failures +
+        first.failures +
+        invoices.failures,
     };
     this.logger.log(
-      `Trial job: ${result.lapsed} lapsed, ${result.redriven} re-driven, ` +
+      `Trial job: ${result.lapsed} lapsed, ${result.unpaid} unpaid, ${result.redriven} re-driven, ` +
         `${result.readOnly} read-only, ${result.lifted} lifted, ${result.reminded} reminded, ` +
-        `${result.smsQueued} SMS queued, ${result.firstInvoices} first invoices, ` +
-        `${result.failures} failures`,
+        `${result.invoiceReminded} invoice reminders, ${result.smsQueued} SMS queued, ` +
+        `${result.firstInvoices} first invoices, ${result.failures} failures`,
     );
     return result;
   }
@@ -148,36 +183,43 @@ export class PlatformTrialsService {
     }
   }
 
-  /** The lapse and the moves (SS-4a.4, SS-4a.5); a failed lapse counts one failure. */
-  private async lapse(): Promise<
-    Pick<TrialRunResult, 'lapsed' | 'redriven' | 'readOnly' | 'failures'>
-  > {
-    let trial: TrialLapse;
+  /**
+   * A lapse and its moves (SS-4a.4, SS-4a.5; the unpaid one, SS-5c.4); a failed lapse counts one
+   * failure. Each institute still to move (an earlier run's whose access has ended) and each
+   * lapsed now is listed for the sweep, then moved if its access has ended (a trial's ends today;
+   * an unpaid invoice's tomorrow, so the sweep or the next run moves it).
+   */
+  private async lapse(
+    label: 'Trial lapse' | 'Unpaid lapse',
+    record: () => Promise<TrialLapse>,
+  ): Promise<{ lapsed: number; redriven: number; readOnly: number; failures: number }> {
+    let run: TrialLapse;
     try {
-      trial = await this.system.lapseTrials();
+      run = await record();
     } catch (error) {
       // Not the message: database errors can contain row values.
-      this.logger.error(`Trial lapse: the lapse failed: ${(error as Error).name}`);
+      this.logger.error(`${label}: the lapse failed: ${(error as Error).name}`);
       return { lapsed: 0, redriven: 0, readOnly: 0, failures: 1 };
     }
-    const { lapsed, pending } = trial;
+    const { lapsed, pending } = run;
     const lapsedNow = new Set(lapsed.map((l) => l.tenantId));
+    const pendingIds = new Set(pending.map((p) => p.tenantId));
     let readOnly = 0;
     let failures = 0;
-    for (const trial of pending) {
+    for (const one of [...pending, ...lapsed.filter((l) => !pendingIds.has(l.tenantId))]) {
       let failed = false;
       // Not the messages: database errors can contain row values. No id either (counts only).
       try {
-        await this.exits.track(trial.tenantId);
+        await this.exits.track(one.tenantId);
       } catch (error) {
         failed = true;
-        this.logger.error(`Trial lapse: a listing for the sweep failed: ${(error as Error).name}`);
+        this.logger.error(`${label}: a listing for the sweep failed: ${(error as Error).name}`);
       }
       try {
-        if ((await this.exits.archiveIfDue(trial.tenantId)) === 'ARCHIVED') readOnly++;
+        if ((await this.exits.archiveIfDue(one.tenantId)) === 'ARCHIVED') readOnly++;
       } catch (error) {
         failed = true;
-        this.logger.error(`Trial lapse: a move to read-only failed: ${(error as Error).name}`);
+        this.logger.error(`${label}: a move to read-only failed: ${(error as Error).name}`);
       }
       if (failed) failures++;
     }
@@ -224,6 +266,49 @@ export class PlatformTrialsService {
       }
     }
     return { reminded: reminders.length, smsQueued, failures };
+  }
+
+  /**
+   * The day's invoice SMS (SS-5c.9, SS-5c.10): claimed first, then queued, one SMS per owner's
+   * phone, in the institute's language. A failed claim counts one failure (nothing was claimed,
+   * so the retry sends them); each SMS that cannot be queued counts one, and stays claimed.
+   */
+  private async remindInvoices(): Promise<{
+    invoiceReminded: number;
+    smsQueued: number;
+    failures: number;
+  }> {
+    let reminders;
+    try {
+      reminders = await this.system.invoiceReminders();
+    } catch (error) {
+      this.logger.error(`Invoice SMS: the claim failed: ${(error as Error).name}`);
+      return { invoiceReminded: 0, smsQueued: 0, failures: 1 };
+    }
+    let smsQueued = 0;
+    let failures = 0;
+    for (const reminder of reminders) {
+      const text = invoiceSmsText({
+        locale: reminder.locale === 'en' ? 'en' : 'bn',
+        kind: reminder.kind,
+        duePaisa: reminder.duePaisa,
+        dueOn: reminder.dueOn,
+        reference: invoiceReference(reminder.invoiceId),
+        readOnlyOn: reminder.readOnlyOn,
+        name: reminder.name,
+      });
+      for (const phone of reminder.phones) {
+        try {
+          await this.sms.send(phone, text, 'INVOICE_REMINDER');
+          smsQueued++;
+        } catch (error) {
+          failures++;
+          // Counts only: no phone, no institute.
+          this.logger.error(`Invoice SMS: an SMS could not be queued: ${(error as Error).name}`);
+        }
+      }
+    }
+    return { invoiceReminded: reminders.length, smsQueued, failures };
   }
 }
 

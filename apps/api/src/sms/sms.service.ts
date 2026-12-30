@@ -11,11 +11,12 @@ import { EXPIRE_HELD_JOB, TenantSmsService, type TenantSmsJob } from './tenant-s
 export const SMS_QUEUE = 'sms';
 
 /** What a platform SMS is for (`platform_sms_logs.purpose`). */
-export type PlatformSmsPurpose = 'OTP' | 'TRIAL_REMINDER';
+export type PlatformSmsPurpose = 'OTP' | 'TRIAL_REMINDER' | 'INVOICE_REMINDER';
 
 /**
- * Platform SMS, Jantrik's own (not an institute's, never on its cap): login OTP, and a
- * self-serve trial's reminders to its owners (self-serve step 4b, SS-4b.2).
+ * Platform SMS, Jantrik's own (not an institute's, never on its cap): login OTP, a self-serve
+ * trial's reminders to its owners (self-serve step 4b, SS-4b.2), and the invoice SMS to a
+ * self-serve institute's owners (step 5c, SS-5c.9).
  */
 interface PlatformSmsJob {
   to: string;
@@ -28,11 +29,12 @@ export type SmsJob = PlatformSmsJob | TenantSmsJob;
 
 const isTenantJob = (job: Job<SmsJob>): job is Job<TenantSmsJob> => job.name === 'tenant';
 
-/** Retries for every SMS job (exponential from 2 s), but a trial reminder's. */
+/** Retries for every SMS job (exponential from 2 s), but a reminder's. */
 export const SMS_ATTEMPTS = 3;
 /**
- * A trial reminder is sent in one attempt (SS-4b.3): its claim is made before it is queued, so a
- * gateway error logs it FAILED and it is not sent again that day. Missing one is safer than two.
+ * A trial reminder (SS-4b.3) or an invoice SMS (SS-5c.9) is sent in one attempt: its claim is made
+ * before it is queued, so a gateway error logs it FAILED and it is not sent again. Missing one is
+ * safer than two.
  */
 export const TRIAL_REMINDER_SMS_ATTEMPTS = 1;
 

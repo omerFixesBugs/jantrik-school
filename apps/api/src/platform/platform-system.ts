@@ -1,6 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { TenantTx } from '@jantrik/db';
-import type { BillingOffer, IsoDate, PlatformGenerateResult } from '@jantrik/shared';
+import type {
+  BillingOffer,
+  InvoiceReminderKind,
+  IsoDate,
+  PlatformGenerateResult,
+} from '@jantrik/shared';
 import { PlatformPrismaService } from './platform-prisma.service.js';
 
 /** As the admin's button (`POST /platform/invoices/generate`): every institute in one transaction. */
@@ -17,6 +22,10 @@ const OFFER_TX_TIMEOUT_MS = 10_000;
 const STUDENT_DAYS_TX_TIMEOUT_MS = 60_000;
 /** The lift's safety run: each institute it fits locked and lifted, as the lapse. */
 const LIFT_TX_TIMEOUT_MS = 60_000;
+/** The unpaid lapse: every lapsing institute locked and recorded in one transaction, as the trial's. */
+const UNPAID_LAPSE_TX_TIMEOUT_MS = 60_000;
+/** The invoice SMS' claim: one insert of the day's claims, no institute locked. */
+const INVOICE_REMINDERS_TX_TIMEOUT_MS = 30_000;
 
 /** What one lift's safety run did (self-serve step 5b, SS-5b.11): the institutes it lifted. */
 export interface LiftRun {
@@ -33,7 +42,10 @@ export interface StudentDaysRecorded {
   written: number;
 }
 
-/** A self-serve institute with an open TRIAL_LAPSED exit, and the day its access ends. */
+/**
+ * A self-serve institute with an open TRIAL_LAPSED exit (or, from step 5c, an UNPAID one), and the
+ * day its access ends.
+ */
 export interface LapsedTrial {
   tenantId: string;
   accessEndsOn: IsoDate;
@@ -66,6 +78,24 @@ export interface TrialReminder {
 }
 
 /**
+ * An invoice SMS claimed by this run (self-serve step 5c, SS-5c.9): the open invoice, the kind,
+ * what is left to pay, its due date and the day read-only starts if it stays unpaid; the
+ * institute's name and language for the text, and its ACTIVE owners' phones (Bangladeshi
+ * mobiles, as their staff profiles hold them).
+ */
+export interface InvoiceReminder {
+  tenantId: string;
+  invoiceId: string;
+  kind: InvoiceReminderKind;
+  name: string;
+  locale: 'bn' | 'en';
+  duePaisa: number;
+  dueOn: IsoDate;
+  readOnlyOn: IsoDate;
+  phones: string[];
+}
+
+/**
  * The platform's system functions (self-serve step 3, SS-3.5; docs/platform.md → Database
  * access): platform actions no admin takes, recorded in the platform audit log as
  * `actor = SYSTEM` with their cause. Each runs one `platform_system_*` function in its own
@@ -74,7 +104,8 @@ export interface TrialReminder {
  * checks it (MD-31), as withPlatformSession's do.
  *
  * The trial lapse (step 4a, SS-4a.4), the trial reminders' claim (step 4b, SS-4b.3) and the first
- * invoices (step 5a, SS-5a.7) are run by the daily trial job (platform-trials.ts); the month's
+ * invoices (step 5a, SS-5a.7) are run by the daily trial job (platform-trials.ts), and so are the
+ * unpaid lapse and the invoice SMS' claim (step 5c, SS-5c.1, SS-5c.9); the month's
  * invoices by the monthly job (platform-invoices-job.ts, SS-5a.8), and the day's student counts
  * (step 5a-2, SS-5a2.2) by the same queue's daily job (a trigger on students raises a day at
  * each change between its samples, SS-5a2.10). The owner's /billing (src/billing)
@@ -194,9 +225,10 @@ export class PlatformSystemService {
 
   /**
    * The lift's safety run (self-serve step 5b, SS-5b.11): every self-serve institute with an open
-   * TRIAL_LAPSED exit whose owner chose after the lapse and whose invoice issued after it is paid
-   * gets its exit cancelled and is ACTIVE again, as SYSTEM with the cause INVOICE_PAID: the same
-   * `billing_lift` the payment runs. Idempotent: a second run finds no open exit. Returns the
+   * TRIAL_LAPSED exit whose owner chose after the lapse and whose invoice issued after it is paid,
+   * or an open UNPAID exit with nothing left past its grace and a payment since (step 5c,
+   * SS-5c.6), gets its exit cancelled and is ACTIVE again, as SYSTEM with the cause INVOICE_PAID:
+   * the same `billing_lift` the payment runs. Idempotent: a second run finds no open exit. Returns the
    * institutes it lifted; logs nothing of them (the job logs its count).
    */
   async lift(): Promise<LiftRun> {
@@ -205,6 +237,37 @@ export class PlatformSystemService {
         SELECT public.platform_system_lift() AS v`;
       return row!.v;
     }, LIFT_TX_TIMEOUT_MS);
+  }
+
+  /**
+   * The unpaid lapse (self-serve step 5c, SS-5c.1 to SS-5c.5): every self-serve ACTIVE institute
+   * with no open exit and an invoice still open on its lapse day (its due date + 15, + 18 with a
+   * claim waiting) gets an UNPAID exit, read-only from the next day, audited as SYSTEM (cause
+   * INVOICE_UNPAID). Idempotent: a second run lapses nothing new. Returns the institutes it
+   * lapsed (listed for the sweep by the caller) and every UNPAID one whose access has ended and
+   * that is not yet read-only (moved by the caller, as the trial's); logs nothing of them.
+   */
+  async lapseUnpaid(): Promise<TrialLapse> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: TrialLapse }[]>`
+        SELECT public.platform_system_unpaid_lapse() AS v`;
+      return row!.v;
+    }, UNPAID_LAPSE_TX_TIMEOUT_MS);
+  }
+
+  /**
+   * The day's invoice SMS (self-serve step 5c, SS-5c.9): claims, for each open invoice of a
+   * self-serve ACTIVE institute with no open exit and no claim waiting on it, the kind whose days
+   * hold today (its issue, due or overdue SMS), and returns only those claimed now, so a second
+   * run, a retry or another instance gets none. The caller sends them after this commit; logs
+   * nothing of them.
+   */
+  async invoiceReminders(): Promise<InvoiceReminder[]> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: { reminders: InvoiceReminder[] } }[]>`
+        SELECT public.platform_system_invoice_reminders() AS v`;
+      return row!.v.reminders;
+    }, INVOICE_REMINDERS_TX_TIMEOUT_MS);
   }
 
   /** A system function's own transaction on the platform login: READ COMMITTED, checked first. */

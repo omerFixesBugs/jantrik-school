@@ -87,8 +87,12 @@ export const PLATFORM_SYSTEM_CAUSES = [
   'FIRST_INVOICE',
   // Self-serve step 5a-2 (SS-5a2.2): the daily sample of each institute's active students.
   'STUDENT_DAYS',
-  // Self-serve step 5b (SS-5b.11): a lapsed trial's first invoice paid, its exit cancelled.
+  // Self-serve step 5b (SS-5b.11): a lapsed trial's first invoice paid, its exit cancelled; from
+  // step 5c (SS-5c.6) also an UNPAID exit's, once nothing is left past its grace.
   'INVOICE_PAID',
+  // Self-serve step 5c (SS-5c.5): an invoice still unpaid 15 days after its due date (18 with a
+  // claim waiting), an UNPAID exit recorded by `platform_system_unpaid_lapse`.
+  'INVOICE_UNPAID',
 ] as const;
 export type PlatformSystemCause = (typeof PLATFORM_SYSTEM_CAUSES)[number];
 
@@ -324,10 +328,11 @@ export type TenantOrigin = (typeof TENANT_ORIGINS)[number];
 
 /**
  * The list's self-serve filter (SS-4a.8): every self-serve institute; those in trial; those whose
- * trial lapsed (an open TRIAL_LAPSED exit); those lapsed and past the exit's delete date (the
- * purge may run, by an admin's command only).
+ * trial lapsed (an open TRIAL_LAPSED exit); those read-only for an unpaid invoice (an open UNPAID
+ * exit, self-serve step 5c, SS-5c.11); those lapsed either way and past the exit's delete date
+ * (the purge may run, by an admin's command only).
  */
-export const SELF_SERVE_FILTERS = ['ALL', 'TRIAL', 'LAPSED', 'PAST_DELETE'] as const;
+export const SELF_SERVE_FILTERS = ['ALL', 'TRIAL', 'LAPSED', 'UNPAID', 'PAST_DELETE'] as const;
 export type SelfServeFilter = (typeof SELF_SERVE_FILTERS)[number];
 
 /** GET /platform/institutes. */
@@ -517,6 +522,7 @@ export const GENERATE_SKIP_REASONS = [
   'platformMade',
   'old',
   'toppedUp',
+  'unpaid',
 ] as const;
 export type GenerateSkipReason = (typeof GENERATE_SKIP_REASONS)[number];
 
@@ -530,7 +536,8 @@ export interface PlatformGenerateResult {
    * platformMade (the system's runs only: a platform-made institute is the button's, SS-5a.8), old
    * (the first invoices only: a billing start before last month, SS-5a.7), toppedUp (a self-serve
    * yearly plan's month over those days is topped up on a live invoice, its year voided since: void
-   * that invoice first; SS-5a3.5). A yearly plan starting after the 1st gets its part month by days
+   * that invoice first; SS-5a3.5), unpaid (a self-serve institute read-only for an unpaid invoice,
+   * an open UNPAID exit: billed by days from the day it is lifted; SS-5c.7). A yearly plan starting after the 1st gets its part month by days
    * at the monthly rate (the owner, 29 Dec 2026).
    */
   skipped: Partial<Record<GenerateSkipReason, number>>;
