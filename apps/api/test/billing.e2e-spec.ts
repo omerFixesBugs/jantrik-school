@@ -417,6 +417,8 @@ describe('self-serve step 5a: /billing', () => {
           paidPaisa: 0,
           // What the owner writes as bKash's reference (self-serve step 5b, SS-5b.15).
           reference: expect.stringMatching(/^J[0-9A-F]{8}$/),
+          // A yearly plan's months topped up on it (self-serve step 5a-3): none.
+          topUps: [],
         },
       ]);
     });
