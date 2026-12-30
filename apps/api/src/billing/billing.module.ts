@@ -221,23 +221,33 @@ export class BillingService {
       firstInvoiced,
       plan: sub && { named: sub.planName !== null, pricing: sub.pricing, cycle: sub.cycle },
     });
-    // Each open invoice's lapse day (self-serve step 5c, SS-5c.1, SS-5c.2), as the daily run counts
-    // it (billing_unpaid_lapse_day, under RLS): only where the run would lapse the institute, a
-    // self-serve ACTIVE one with no open exit (the `active` and `custom` states).
-    const open =
+    // The institute's read-only day (self-serve step 5c, SS-5c.1, SS-5c.2), as the daily run counts
+    // it, only where the run would lapse the institute: a self-serve ACTIVE one with no open exit
+    // (the `active` and `custom` states). Each open invoice's grace is the database's
+    // (billing_invoice_grace, under RLS: its effective due day, from the day a back-dated invoice
+    // was written, and its lapse day; the review of #220, round 1, S2): the day is the one after
+    // the earliest lapse day of all its open invoices (N1), shown under each one past its own due
+    // day; later by a claim only if every invoice lapsing that day waits on one.
+    const grace =
       state === 'active' || state === 'custom'
-        ? invoices.filter((i) => i.status === 'ISSUED').map((i) => i.id)
+        ? await tx.$queryRaw<
+            { id: string; past_due: boolean; read_only_from: IsoDate; delayed: boolean }[]
+          >`
+            SELECT i.id::text AS id, (now() AT TIME ZONE t.timezone)::date > g.due_on AS past_due,
+                   to_char(g.lapse_on + 1, 'YYYY-MM-DD') AS read_only_from, g.delayed
+            FROM public.platform_invoices i
+            JOIN public.tenants t ON t.id = i.tenant_id
+            CROSS JOIN LATERAL public.billing_invoice_grace(i.id) g
+            WHERE i.status = 'ISSUED'`
         : [];
-    const lapseDays = new Map(
-      open.length === 0
-        ? []
-        : (
-            await tx.$queryRaw<{ id: string; lapse_on: IsoDate | null }[]>`
-              SELECT o.id::text AS id,
-                     to_char(public.billing_unpaid_lapse_day(o.id), 'YYYY-MM-DD') AS lapse_on
-              FROM unnest(${open}::uuid[]) AS o(id)`
-          ).map((r) => [r.id, r.lapse_on]),
+    const readOnlyOn = grace.reduce<IsoDate | null>(
+      (first, g) => (first === null || g.read_only_from < first ? g.read_only_from : first),
+      null,
     );
+    const readOnlyDelayed = grace
+      .filter((g) => g.read_only_from === readOnlyOn)
+      .every((g) => g.delayed);
+    const pastDue = new Set(grace.filter((g) => g.past_due).map((g) => g.id));
     const offer: BillingOffer | null =
       state === 'trial' || state === 'lapsed' || state === 'active'
         ? await this.system.billingOffer()
@@ -316,14 +326,12 @@ export class BillingService {
       nextInvoiceOn: next,
       paid,
       invoices: invoices.map((i): BillingInvoice => {
-        const lapseOn = lapseDays.get(i.id) ?? null;
-        const dueOn = dateFromDb(i.dueOn);
         return {
           id: i.id,
           periodStart: dateFromDb(i.periodStart),
           periodEnd: dateFromDb(i.periodEnd),
           issuedOn: dateFromDb(i.issuedOn),
-          dueOn,
+          dueOn: dateFromDb(i.dueOn),
           status: i.status,
           totalPaisa: i.totalPaisa,
           paidPaisa: i.paidPaisa,
@@ -336,8 +344,8 @@ export class BillingService {
               yearStudents: l.yearStudents ?? 0,
               amountPaisa: l.amountPaisa,
             })),
-          readOnlyFrom: lapseOn === null ? null : addDays(lapseOn, 1),
-          readOnlyDelayed: lapseOn !== null && lapseOn > addDays(dueOn, 15),
+          readOnlyFrom: pastDue.has(i.id) ? readOnlyOn : null,
+          readOnlyDelayed: pastDue.has(i.id) && readOnlyDelayed,
         };
       }),
       // Jantrik's bKash number (SS-5b.1): a self-serve owner's to pay to; null closes claims.

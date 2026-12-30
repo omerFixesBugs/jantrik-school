@@ -5,11 +5,17 @@
 -- deleted automatically; paying lifts it at once. SS-10: a paying customer's export window is 60
 -- days. Every rule is for self-serve institutes only (SS-15). The SMS purpose INVOICE_REMINDER is
 -- 20261231135900_invoice_reminder_sms_purpose, applied first.
---   * billing_unpaid_lapse_day(invoice) (SS-5c.1, SS-5c.2): new. The day an invoice's lapse comes:
---     its due date + 15, or + 18 with a PENDING claim on it made before that day (the claim's own
---     day in the institute's time zone). An invoker, read-only (STABLE), pinned; EXECUTE for
---     jantrik_platform (the helpers below) and jantrik_app (the owner's /billing, under its
---     row-level security: its own institute's invoice and claims only).
+--   * billing_invoice_grace(invoice) (SS-5c.1, SS-5c.2; the review of #220, round 1, S2): new. An
+--     invoice's grace, counted in this one place: its effective issue day (the later of its issue
+--     date and the day it was written, in the institute's time zone), its effective due day (the
+--     later of its due date and the day written + its days to pay), its lapse day (that due day +
+--     15, or + 18 with a PENDING claim on it made before that day: the claim's own day) and whether
+--     a claim moved it. An invoker, read-only (STABLE), pinned; EXECUTE for jantrik_platform (the
+--     helpers below) and jantrik_app (the owner's /billing, under its row-level security: its own
+--     institute's invoices and claims only).
+--   * billing_unpaid_lapse_day(invoice) (SS-5c.1): new. Its lapse day, as billing_invoice_grace
+--     counts it, for the lapse and the lift. The same kind of function; EXECUTE for
+--     jantrik_platform only.
 --   * billing_unpaid_lapse(at, institute) (SS-5c.1 to SS-5c.5): new. The lapse at a moment, for
 --     every institute (NULL) or one. An invoker, pinned, EXECUTE for jantrik_platform only; its
 --     only caller is platform_system_unpaid_lapse() (schema-safety.test.ts). The moment and the
@@ -18,9 +24,11 @@
 --     for every institute. A definer owned by jantrik_platform, EXECUTE for jantrik_platform_app
 --     only, granted before OWNER TO, pinned; READ COMMITTED only; in SYSTEM_PLATFORM.
 --   * billing_lift(institute) (SS-5c.6): made again in place (the signature, owner and grant are
---     kept): + the UNPAID exit, and the kind in its audit rows; the TRIAL_LAPSED path word for
---     word 20261231120000's. platform_system_lift() (SS-5c.6): made again by its owner, + the
---     UNPAID candidates. Diff each against 20261231120000's:
+--     kept): + the UNPAID exit (lifted once no ISSUED invoice is past its lapse day, whatever
+--     closed it: no rule compares two transactions' times; the review of #220, round 1, M1), and
+--     the kind and cause in its audit rows; the TRIAL_LAPSED path as 20261231120000's.
+--     platform_system_lift() (SS-5c.6): made again by its owner, + the UNPAID candidates. Diff
+--     each against 20261231120000's:
 --       diff <(sed -n '/^CREATE FUNCTION billing_lift(/,/^END \$\$;/p' \
 --                20261231120000_billing_bkash_claims/migration.sql) \
 --            <(sed -n '/^CREATE OR REPLACE FUNCTION billing_lift(/,/^END \$\$;/p' \
@@ -72,45 +80,70 @@ CREATE UNIQUE INDEX "platform_invoice_reminders_once" ON "platform_invoice_remin
 REVOKE ALL ON "platform_invoice_reminders" FROM PUBLIC;
 GRANT SELECT, INSERT ON "platform_invoice_reminders" TO jantrik_platform;
 
--- ─────────────────────────── The lapse day (SS-5c.1, SS-5c.2) ───────────────────────────
--- The day an invoice's lapse comes, whatever its state (the callers read only open invoices): its
--- due date + 15 (the owner's SS-16); + 18 while a PENDING claim on it, made before that day (the
--- claim's own day in the institute's time zone), waits (the owner's "a bKash claim waiting adds 3
--- days"; the rest default, owner to confirm). A claim made on or after it adds nothing; a rejected
--- or approved one no longer waits. NULL for an invoice the caller cannot read.
-CREATE FUNCTION billing_unpaid_lapse_day(p_invoice uuid) RETURNS date
+-- ─────────────────────────── The grace (SS-5c.1, SS-5c.2) ───────────────────────────
+-- An invoice's grace, whatever its state (the callers read only open invoices), counted here only
+-- (the review of #220, round 1, S2; default, owner to confirm): from when the invoice reached its
+-- owner. The day it was written is its created_at in the institute's time zone; an invoice
+-- written after its issue date (the button allows an issue date up to 400 days back) is
+--   issue_on  the later of its issue date and the day written;
+--   due_on    the later of its due date and the day written + (due date - issue date): as many
+--             days to pay as its own dates give, no new constant;
+--   lapse_on  due_on + 15 (the owner's SS-16); + 18 while a PENDING claim on it, made before that
+--             day (the claim's own day in the institute's time zone), waits (the owner's "a bKash
+--             claim waiting adds 3 days"; the rest default, owner to confirm). A claim made on or
+--             after it adds nothing; a rejected or approved one no longer waits;
+--   delayed   whether such a claim moved it.
+-- An invoice written on its issue date (every run, the sweep, an owner's first invoice) keeps its
+-- own dates. No row for an invoice the caller cannot read.
+CREATE FUNCTION billing_invoice_grace(p_invoice uuid, OUT issue_on date, OUT due_on date,
+                                      OUT lapse_on date, OUT delayed boolean)
 LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
-  SELECT i.due_on + CASE WHEN EXISTS (
-                           SELECT 1
-                           FROM public.platform_payment_claims pc
-                           JOIN public.tenants t ON t.id = pc.tenant_id
-                           WHERE pc.tenant_id = i.tenant_id AND pc.invoice_id = i.id
-                             AND pc.status = 'PENDING'
-                             AND (pc.created_at AT TIME ZONE t.timezone)::date < i.due_on + 15)
-                         THEN 18 ELSE 15 END
+  SELECT d.issue_on, d.due_on, d.due_on + CASE WHEN w.waiting THEN 18 ELSE 15 END, w.waiting
   FROM public.platform_invoices i
+  JOIN public.tenants t ON t.id = i.tenant_id
+  CROSS JOIN LATERAL (SELECT (i.created_at AT TIME ZONE t.timezone)::date AS written) m
+  CROSS JOIN LATERAL (SELECT greatest(i.issued_on, m.written) AS issue_on,
+                             greatest(i.due_on, m.written + (i.due_on - i.issued_on)) AS due_on) d
+  CROSS JOIN LATERAL (SELECT EXISTS (
+                        SELECT 1 FROM public.platform_payment_claims pc
+                        WHERE pc.tenant_id = i.tenant_id AND pc.invoice_id = i.id
+                          AND pc.status = 'PENDING'
+                          AND (pc.created_at AT TIME ZONE t.timezone)::date < d.due_on + 15)
+                        AS waiting) w
   WHERE i.id = p_invoice
 $$;
 
+REVOKE ALL ON FUNCTION billing_invoice_grace(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION billing_invoice_grace(uuid) TO jantrik_platform, jantrik_app;
+
+-- The day an invoice's lapse comes, as billing_invoice_grace counts it (NULL for an invoice the
+-- caller cannot read): for the lapse and the lift.
+CREATE FUNCTION billing_unpaid_lapse_day(p_invoice uuid) RETURNS date
+LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT g.lapse_on FROM public.billing_invoice_grace(p_invoice) g
+$$;
+
 REVOKE ALL ON FUNCTION billing_unpaid_lapse_day(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION billing_unpaid_lapse_day(uuid) TO jantrik_platform, jantrik_app;
+GRANT EXECUTE ON FUNCTION billing_unpaid_lapse_day(uuid) TO jantrik_platform;
 
 -- ─────────────────────────── The lapse (SS-5c.1 to SS-5c.5) ───────────────────────────
 -- At `p_at`, for every institute (p_tenant NULL) or one. As platform_system_lapse: a quick look
 -- first, with no lock: only a self-serve ACTIVE institute with no open exit and an invoice open
--- (ISSUED: not PAID, not VOID; any kind, a part payment's too) whose lapse day has come by its
--- own day of `p_at` is a candidate, so no other institute is ever locked (a platform-made one, a
--- TRIAL, SUSPENDED or read-only one, one with an exit of any kind: an admin's, a lapsed trial's,
--- an earlier UNPAID). Each candidate's row is locked as the payment, the lift and the billing lock
--- it, then read again in a separate statement (at READ COMMITTED that read sees what was committed
--- while it waited: a payment, an exit, a status change). The invoice named is the one whose lapse
--- day came first (then the oldest due date). The exit: kind UNPAID, no requester; access ends the
--- day after the run's day (read-only from the next day, as the plan says: SS-5c.4), never in the
--- past; export 60 days after access (SS-10; tenant_exits_export_window); delete_after that last
--- export day (tenant_exits_delete_after; nothing deletes by itself, SS-9). Audited as an admin's
--- exit is, with the actor SYSTEM and the cause INVOICE_UNPAID, in the platform log and in the
--- institute's own. Idempotent: the exit is open, so a second run (or a second at once, after the
--- lock) lapses nothing new.
+-- (ISSUED: not PAID, not VOID; any kind, a part payment's too) whose lapse day
+-- (billing_invoice_grace) has come by its own day of `p_at` is a candidate, so no other institute
+-- is ever locked (a platform-made one, a TRIAL, SUSPENDED or read-only one, one with an exit of
+-- any kind: an admin's, a lapsed trial's, an earlier UNPAID). Each candidate's row is locked as
+-- the payment, the lift and the billing lock it, then read again in a separate statement (at READ
+-- COMMITTED that read sees what was committed while it waited: a payment, an exit, a status
+-- change). The invoice named is the one whose lapse day came first (then the oldest due day),
+-- with the due day its grace counted from (its effective due day: its own due date unless it was
+-- written later). The exit: kind UNPAID, no requester; access ends the day after the run's day
+-- (read-only from the next day, as the plan says: SS-5c.4), never in the past; export 60 days
+-- after access (SS-10; tenant_exits_export_window); delete_after that last export day
+-- (tenant_exits_delete_after; nothing deletes by itself, SS-9). Audited as an admin's exit is,
+-- with the actor SYSTEM and the cause INVOICE_UNPAID, in the platform log and in the institute's
+-- own. Idempotent: the exit is open, so a second run (or a second at once, after the lock) lapses
+-- nothing new.
 -- Then every open UNPAID exit whose move to read-only has not happened and whose access has ended
 -- by the institute's day of `p_at` (as platform_system_lapse lists its own, SF1): the move is the
 -- API's, after this commits, and a later run lists it again until it is made.
@@ -158,12 +191,12 @@ BEGIN
                   WHERE e.institute_id = c.id AND e.cancelled_at IS NULL) THEN
       CONTINUE; -- changed while it waited for the lock
     END IF;
-    SELECT i.id, i.due_on, public.billing_unpaid_lapse_day(i.id) AS lapse_on
+    SELECT i.id, g.due_on, g.lapse_on
     INTO v
     FROM public.platform_invoices i
-    WHERE i.tenant_id = c.id AND i.status = 'ISSUED'
-      AND public.billing_unpaid_lapse_day(i.id) <= v_today
-    ORDER BY 3, i.due_on, i.created_at, i.id
+    CROSS JOIN LATERAL public.billing_invoice_grace(i.id) g
+    WHERE i.tenant_id = c.id AND i.status = 'ISSUED' AND g.lapse_on <= v_today
+    ORDER BY g.lapse_on, g.due_on, i.created_at, i.id
     LIMIT 1;
     IF NOT FOUND THEN
       CONTINUE; -- paid, voided or claimed while it waited
@@ -231,10 +264,20 @@ ALTER FUNCTION platform_system_unpaid_lapse() OWNER TO jantrik_platform;
 -- institute whose open exit is
 --   * TRIAL_LAPSED: as before (its owner chose after the lapse and an invoice issued since the
 --     lapse is PAID; the billing start moved past the paid invoice's month); or
---   * UNPAID: no invoice is left open past its lapse day (billing_unpaid_lapse_day: with a
---     waiting claim's 3 days), and a payment recorded since the lapse made an invoice PAID (so a
---     void alone never lifts: the admin cancels the exit, SS-5b.14's way out; a part payment
---     leaves its invoice open). Reason "The unpaid invoices were paid." The billing start
+--   * UNPAID: no ISSUED invoice is past its lapse day (billing_unpaid_lapse_day: with a waiting
+--     claim's 3 days), whatever closed the last one: the exact negation of the lapse's rule, with
+--     no time compared (the review of #220, round 1, M1: a payment whose transaction started
+--     before the lapse's but locked after it found "no payment since the exit" and left a paid
+--     institute read-only for good). A payment lifts in its own transaction (billing_record_payment
+--     calls this once its invoice is PAID); a void at the next run's safety net (default, owner to
+--     confirm; before, a void never lifted: platform_void_invoice locks only the invoice, and
+--     taking the institute's lock after it would reverse the payment's order); a part payment
+--     leaves its invoice ISSUED, and a claim made on or after the lapse day moves nothing
+--     (SS-5c.2), so neither lifts. Reason and cause by what closed an invoice past its lapse day
+--     last (the audit only: no rule reads it): "The unpaid invoices were paid." (INVOICE_PAID)
+--     or "The unpaid invoice was voided." (INVOICE_VOIDED), with that invoice; none found (a
+--     lapse day moved, a fault), "No invoice is left unpaid past its day." (INVOICE_PAID, no
+--     invoice). The billing start
 --     (SS-5c.7, by SS-5b.12's rule): moved to the lift's day when that day is in a later month
 --     than the last period billed (a live invoice that is not a top-up invoice, a ৳0 ledger month,
 --     a ৳0 yearly month) and later than the billing start, so the daily sweep bills the rest of
@@ -243,7 +286,8 @@ ALTER FUNCTION platform_system_unpaid_lapse() OWNER TO jantrik_platform;
 -- The rest as before, for both: the institute locked, then read; as SYSTEM (no admin, no ip); the
 -- exit cancelled with no cancelled_by; the status back (from read-only, the status it had, ACTIVE
 -- for a TRIAL; a TRIAL not moved yet, ACTIVE; any other kept); audited INSTITUTE_EXIT_CANCELLED
--- with the cause INVOICE_PAID and now the kind, both sides. Idempotent. READ COMMITTED only.
+-- with its cause (INVOICE_PAID; INVOICE_VOIDED for an UNPAID exit a void closed) and now the
+-- kind, both sides. Idempotent. READ COMMITTED only.
 CREATE OR REPLACE FUNCTION billing_lift(p_tenant uuid) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
@@ -255,6 +299,8 @@ DECLARE
   v_new public.tenant_status;
   v_moved jsonb := '{}'::jsonb;
   v_reason text := 'The first invoice was paid.';
+  v_cause text := 'INVOICE_PAID';
+  v_closed public.invoice_status;
 BEGIN
   IF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'BILLING_READ_COMMITTED: a lift is made under READ COMMITTED only';
@@ -286,17 +332,24 @@ BEGIN
     ORDER BY i.period_end DESC, i.created_at DESC
     LIMIT 1;
   ELSE
-    -- Self-serve step 5c (SS-5c.6): every open invoice within its grace, and one paid since.
+    -- Self-serve step 5c (SS-5c.6): no ISSUED invoice past its lapse day (the review of #220,
+    -- round 1, M1: whatever closed it, no time compared).
     IF EXISTS (SELECT 1 FROM public.platform_invoices i
                WHERE i.tenant_id = p_tenant AND i.status = 'ISSUED'
                  AND public.billing_unpaid_lapse_day(i.id) <= v_today) THEN
       RETURN false;
     END IF;
-    SELECT i.id INTO v_invoice
-    FROM public.platform_payments p
-    JOIN public.platform_invoices i ON i.tenant_id = p.tenant_id AND i.id = p.invoice_id
-    WHERE p.tenant_id = p_tenant AND p.created_at >= v_exit.created_at AND i.status = 'PAID'
-    ORDER BY p.created_at DESC, p.id DESC
+    -- What closed one past its lapse day last, for the audit only: its last payment's time, or
+    -- its void's (a void first at the same moment).
+    SELECT i.id, i.status INTO v_invoice, v_closed
+    FROM public.platform_invoices i
+    CROSS JOIN LATERAL (SELECT CASE WHEN i.status = 'VOID' THEN i.voided_at
+                                    ELSE (SELECT max(p.created_at) FROM public.platform_payments p
+                                          WHERE p.tenant_id = i.tenant_id
+                                            AND p.invoice_id = i.id) END AS at) x
+    WHERE i.tenant_id = p_tenant AND i.status IN ('PAID', 'VOID')
+      AND public.billing_unpaid_lapse_day(i.id) <= v_today
+    ORDER BY x.at DESC NULLS LAST, i.status = 'VOID' DESC, i.id
     LIMIT 1;
     -- The last period billed (SS-5c.7): a live invoice that is not a top-up invoice, a ৳0 ledger
     -- month, a ৳0 yearly month.
@@ -310,9 +363,12 @@ BEGIN
           SELECT (y.month_start + interval '1 month - 1 day')::date
           FROM public.tenant_billing_year_months y
           WHERE y.tenant_id = p_tenant AND y.free_reason IS NOT NULL) AS x;
-    v_reason := 'The unpaid invoices were paid.';
+    v_reason := CASE v_closed WHEN 'PAID' THEN 'The unpaid invoices were paid.'
+                              WHEN 'VOID' THEN 'The unpaid invoice was voided.'
+                              ELSE 'No invoice is left unpaid past its day.' END;
+    v_cause := CASE WHEN v_closed = 'VOID' THEN 'INVOICE_VOIDED' ELSE 'INVOICE_PAID' END;
   END IF;
-  IF v_invoice IS NULL THEN
+  IF v_invoice IS NULL AND v_exit.kind = 'TRIAL_LAPSED' THEN
     RETURN false;
   END IF;
   v_new := c.status;
@@ -344,7 +400,7 @@ BEGIN
                                           entity_id, details, ip)
   VALUES (gen_random_uuid(), NULL, 'SYSTEM', 'INSTITUTE_EXIT_CANCELLED', p_tenant, 'tenant_exit',
           v_exit.id::text,
-          jsonb_build_object('cause', 'INVOICE_PAID', 'kind', v_exit.kind, 'reason', v_reason,
+          jsonb_build_object('cause', v_cause, 'kind', v_exit.kind, 'reason', v_reason,
                              'from', c.status, 'to', v_new, 'invoiceId', v_invoice) || v_moved,
           NULL);
   INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, entity, entity_id, action,
@@ -357,11 +413,11 @@ BEGIN
   RETURN true;
 END $$;
 
--- The safety net (SS-5b.11, SS-5c.6): 20261231120000's, + an UNPAID exit with a payment recorded
--- since it that made an invoice PAID (a payment while the previous release ran, during the
--- deploy, or one whose invoice was the last but another, voided since, held it). A quick look with
--- no lock; billing_lift locks each and checks it all again. Made again by its owner: the grant
--- and the owner are kept.
+-- The safety net (SS-5b.11, SS-5c.6): 20261231120000's, + an UNPAID exit with no ISSUED invoice
+-- past its lapse day (a payment while the previous release ran, during the deploy; a void, which
+-- does not lift by itself; the review of #220, round 1, M1). A quick look with no lock;
+-- billing_lift locks each and checks it all again. Made again by its owner: the grant and the
+-- owner are kept.
 SET ROLE jantrik_platform;
 CREATE OR REPLACE FUNCTION platform_system_lift() RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -383,11 +439,10 @@ BEGIN
                         WHERE i.tenant_id = t.id AND i.status = 'PAID'
                           AND i.created_at >= e.created_at))
            OR (e.kind = 'UNPAID'
-               AND EXISTS (SELECT 1 FROM public.platform_payments p
-                           JOIN public.platform_invoices i
-                             ON i.tenant_id = p.tenant_id AND i.id = p.invoice_id
-                           WHERE p.tenant_id = t.id AND p.created_at >= e.created_at
-                             AND i.status = 'PAID')))
+               AND NOT EXISTS (SELECT 1 FROM public.platform_invoices i
+                               WHERE i.tenant_id = t.id AND i.status = 'ISSUED'
+                                 AND public.billing_unpaid_lapse_day(i.id)
+                                     <= (now() AT TIME ZONE t.timezone)::date)))
     ORDER BY t.created_at, t.id
   LOOP
     IF public.billing_lift(r.id) THEN
@@ -1163,10 +1218,11 @@ END $$;
 -- At `p_at`, for every institute (p_tenant NULL) or one. Due: each open invoice (ISSUED: not PAID,
 -- not VOID; what is left of a part payment) of a self-serve ACTIVE institute with no open exit,
 -- with no PENDING claim on it, whose kind's days hold the institute's day of `p_at` (its time
--- zone):
---   ISSUE    from the issue day to the day before the due date;
---   DUE      from the due date to the 6th day after it;
---   OVERDUE  from the 7th day after the due date to the day before the lapse day.
+-- zone), counted from its grace (billing_invoice_grace: from the day a back-dated invoice was
+-- written, the review of #220, round 1, S2):
+--   ISSUE    from the issue day to the day before the due day;
+--   DUE      from the due day to the 6th day after it;
+--   OVERDUE  from the 7th day after the due day to the day before the lapse day.
 -- So each goes on its own day, or the next morning (an invoice issued after the day's run, a run
 -- missed), but never on or after the next kind's day: a missed one is not caught up then. Each
 -- due invoice's claim (invoice, kind) is inserted with ON CONFLICT DO NOTHING, and only the
@@ -1177,8 +1233,10 @@ END $$;
 -- locks no institute and no invoice (a plain read, and no foreign key). No audit row: the claims
 -- are the record; the job logs the counts. The phones: every ACTIVE OWNER's, as their staff
 -- profile holds it, a Bangladeshi mobile only (as the trial reminders). The name and the language
--- are the institute's; the amount is what is left on the invoice; the read-only day is the day
--- after the lapse day (the last SMS says it).
+-- are the institute's; the amount is what is left on the invoice; the due day is the one its grace
+-- counts from; the read-only day is the institute's (the last SMS says it): the day after the
+-- earliest lapse day of its ISSUED invoices, a waiting claim's among them (N1 of the same review:
+-- an older invoice may lapse first).
 -- Returns {"reminders": [{"tenantId", "invoiceId", "kind", "name", "locale", "duePaisa", "dueOn",
 -- "readOnlyOn", "phones"}]}.
 CREATE FUNCTION billing_invoice_reminders(p_at timestamptz, p_tenant uuid) RETURNS jsonb
@@ -1195,25 +1253,27 @@ BEGIN
   WITH unpaid AS (
     SELECT t.id AS tenant_id, t.name, t.default_locale::text AS locale,
            t.created_at AS tenant_created, i.id AS invoice_id, i.created_at AS invoice_created,
-           i.issued_on, i.due_on, i.total_paisa - i.paid_paisa AS due_paisa,
-           public.billing_unpaid_lapse_day(i.id) AS lapse_on,
+           g.issue_on, g.due_on, g.lapse_on, i.total_paisa - i.paid_paisa AS due_paisa,
+           min(g.lapse_on) OVER (PARTITION BY t.id) AS first_lapse_on,
+           EXISTS (SELECT 1 FROM public.platform_payment_claims pc
+                   WHERE pc.tenant_id = t.id AND pc.invoice_id = i.id
+                     AND pc.status = 'PENDING') AS waiting,
            (p_at AT TIME ZONE t.timezone)::date AS today
     FROM public.tenants t
     JOIN public.platform_invoices i ON i.tenant_id = t.id AND i.status = 'ISSUED'
+    CROSS JOIN LATERAL public.billing_invoice_grace(i.id) g
     WHERE t.origin = 'SELF_SERVE' AND t.status = 'ACTIVE'
       AND (p_tenant IS NULL OR t.id = p_tenant)
       AND NOT EXISTS (SELECT 1 FROM public.tenant_exits e
                       WHERE e.institute_id = t.id AND e.cancelled_at IS NULL)
-      AND NOT EXISTS (SELECT 1 FROM public.platform_payment_claims pc
-                      WHERE pc.tenant_id = t.id AND pc.invoice_id = i.id
-                        AND pc.status = 'PENDING')
   ), due AS (
     SELECT u.*,
-           CASE WHEN u.today >= u.issued_on AND u.today < u.due_on THEN 'ISSUE'
+           CASE WHEN u.today >= u.issue_on AND u.today < u.due_on THEN 'ISSUE'
                 WHEN u.today >= u.due_on AND u.today < u.due_on + 7 THEN 'DUE'
                 WHEN u.today >= u.due_on + 7 AND u.today < u.lapse_on THEN 'OVERDUE'
            END AS kind
     FROM unpaid u
+    WHERE NOT u.waiting
   ), claimed AS (
     INSERT INTO public.platform_invoice_reminders (id, institute_id, invoice_id, kind)
     SELECT gen_random_uuid(), d.tenant_id, d.invoice_id, d.kind::public.invoice_reminder_kind
@@ -1226,7 +1286,7 @@ BEGIN
   SELECT coalesce(jsonb_agg(jsonb_build_object(
            'tenantId', d.tenant_id, 'invoiceId', d.invoice_id, 'kind', d.kind, 'name', d.name,
            'locale', d.locale, 'duePaisa', d.due_paisa, 'dueOn', d.due_on,
-           'readOnlyOn', d.lapse_on + 1,
+           'readOnlyOn', d.first_lapse_on + 1,
            'phones', (SELECT coalesce(jsonb_agg(DISTINCT sp.phone ORDER BY sp.phone), '[]'::jsonb)
                       FROM public.memberships m
                       JOIN public.staff_profiles sp

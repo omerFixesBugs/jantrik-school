@@ -151,7 +151,7 @@ function Invoices({ view }: { view: BillingView }) {
   if (!view.selfServe && view.invoices.length === 0) return null;
   return (
     <SectionCard id="billing-invoices-card" title={t('invoicesTitle')}>
-      <BillingInvoices invoices={view.invoices} today={view.today} />
+      <BillingInvoices invoices={view.invoices} />
       {/* Until Jantrik's bKash number is set, no claim (SS-5b.1): the owner contacts Jantrik. */}
       {view.selfServe &&
         view.bkashNumber === null &&

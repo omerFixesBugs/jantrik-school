@@ -93,6 +93,9 @@ export const PLATFORM_SYSTEM_CAUSES = [
   // Self-serve step 5c (SS-5c.5): an invoice still unpaid 15 days after its due date (18 with a
   // claim waiting), an UNPAID exit recorded by `platform_system_unpaid_lapse`.
   'INVOICE_UNPAID',
+  // Self-serve step 5c (SS-5c.6; the review of #220, round 1, M1): an UNPAID exit lifted by the
+  // daily run once a void left no invoice unpaid past its grace.
+  'INVOICE_VOIDED',
 ] as const;
 export type PlatformSystemCause = (typeof PLATFORM_SYSTEM_CAUSES)[number];
 

@@ -90,9 +90,12 @@ export interface BillingInvoice {
    */
   topUps: BillingTopUp[];
   /**
-   * An open (ISSUED) invoice of a self-serve ACTIVE institute with no open exit: the day the
-   * institute becomes read-only if it is still unpaid by then (self-serve step 5c, SS-5c.1,
-   * SS-5c.4: the day after its due date + 15). Null otherwise.
+   * An open (ISSUED) invoice past its due date, of a self-serve ACTIVE institute with no open exit:
+   * the day the institute becomes read-only unless every overdue invoice is paid by then
+   * (self-serve step 5c, SS-5c.1, SS-5c.4). The institute's day, not the invoice's: the day after
+   * the earliest lapse day of its open invoices (the review of #220, round 1, N1). The database
+   * counts each invoice's grace (`billing_invoice_grace`: its due date + 15, from the day a
+   * back-dated invoice was written, S2) and whether it is past its due date. Null otherwise.
    */
   readOnlyFrom: IsoDate | null;
   /** A claim waiting, made in time, moved that day 3 days later (SS-5c.2). */

@@ -20,14 +20,7 @@ export const dayText = (day: IsoDate, locale: Locale) =>
  * its due date, an open one's read-only day (self-serve step 5c, SS-5c.11). Paying by bKash is
  * below them (billing-pay.tsx, step 5b).
  */
-export function BillingInvoices({
-  invoices,
-  today,
-}: {
-  invoices: BillingInvoice[];
-  /** The institute's own today (GET /billing). */
-  today: IsoDate;
-}) {
+export function BillingInvoices({ invoices }: { invoices: BillingInvoice[] }) {
   const t = useTranslations('billing');
   const locale = useLocale() as Locale;
   if (invoices.length === 0) {
@@ -36,7 +29,7 @@ export function BillingInvoices({
   return (
     <ul className="flex flex-col divide-y rounded-lg border" data-testid="billing-invoices">
       {invoices.map((i) => {
-        const readOnly = invoiceReadOnlyNote(i, today);
+        const readOnly = invoiceReadOnlyNote(i);
         return (
           <li key={i.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-3 text-sm">
             <span className="flex min-w-0 flex-1 basis-56 flex-col gap-0.5">
