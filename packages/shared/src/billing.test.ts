@@ -5,18 +5,24 @@ import {
   billingMonthly,
   billingPaid,
   billingSubscriptionPayload,
+  INVOICE_REMINDER_KINDS,
   invoiceReference,
+  invoiceSmsText,
   normalizeClaimTrxId,
 } from './billing.js';
 import { billingClaimSchema, billingSubscriptionSchema } from './billing-schema.js';
 import {
+  GENERATE_SKIP_REASONS,
+  PLATFORM_SYSTEM_CAUSES,
   platformApproveClaimSchema,
+  platformInstituteListQuerySchema,
   platformBkashNumberSchema,
   platformPaymentClaimQuerySchema,
   platformRejectClaimSchema,
   PRICED_MODULES,
   zeroModulePrices,
 } from './platform.js';
+import { smsLength } from './sms.js';
 
 // Self-serve step 5a (SS-5a.12): the live total on /billing works a month out as the monthly
 // invoice does (generate_invoices; platform-billing.test.ts pins the database's own amounts).
@@ -363,5 +369,81 @@ describe('the platform’s side of a claim', () => {
     });
     expect(platformRejectClaimSchema.safeParse({ reason: ' ab ' }).success).toBe(false);
     expect(platformRejectClaimSchema.safeParse({ reason: 'x'.repeat(501) }).success).toBe(false);
+  });
+});
+
+// Self-serve step 5c (SS-5c.9, SS-5c.10): the invoice SMS on its issue day, its due day and 7 days
+// after it, in the institute's language. The amount is the invoice's own (no price in code), in
+// Bangla digits in bn; the reference stays ASCII; the dates are day and month (the SMS goes within
+// weeks of them). en in one segment ("Tk", not "৳"), bn in two.
+describe('the invoice SMS', () => {
+  const base = {
+    duePaisa: 125_000,
+    dueOn: '2027-01-10',
+    reference: 'J1A2B3C4D',
+    readOnlyOn: '2027-01-26',
+  } as const;
+
+  it('says the amount, the due date and the reference; the last one, the day read-only starts', () => {
+    expect(INVOICE_REMINDER_KINDS).toEqual(['ISSUE', 'DUE', 'OVERDUE']);
+    expect(invoiceSmsText({ ...base, locale: 'en', kind: 'ISSUE' })).toBe(
+      'Jantrik: your invoice of Tk 1,250 is due on 10 Jan. Pay with reference J1A2B3C4D.',
+    );
+    expect(invoiceSmsText({ ...base, locale: 'en', kind: 'DUE' })).toBe(
+      'Jantrik: your invoice of Tk 1,250 is due today, 10 Jan. Pay with reference J1A2B3C4D.',
+    );
+    expect(invoiceSmsText({ ...base, locale: 'en', kind: 'OVERDUE' })).toBe(
+      'Jantrik: your invoice of Tk 1,250 was due on 10 Jan. Pay with reference J1A2B3C4D, ' +
+        'or the institute is read-only from 26 Jan.',
+    );
+    expect(invoiceSmsText({ ...base, locale: 'bn', kind: 'ISSUE' })).toBe(
+      'জান্ত্রিক: আপনার ৳১,২৫০ বিলের শেষ তারিখ ১০ জানু। রেফারেন্স J1A2B3C4D দিয়ে পরিশোধ করুন।',
+    );
+    expect(invoiceSmsText({ ...base, locale: 'bn', kind: 'DUE' })).toBe(
+      'জান্ত্রিক: আপনার ৳১,২৫০ বিলের শেষ তারিখ আজ, ১০ জানু। রেফারেন্স J1A2B3C4D দিয়ে পরিশোধ করুন।',
+    );
+    expect(invoiceSmsText({ ...base, locale: 'bn', kind: 'OVERDUE' })).toBe(
+      'জান্ত্রিক: আপনার ৳১,২৫০ বিলের শেষ তারিখ ছিল ১০ জানু। রেফারেন্স J1A2B3C4D দিয়ে পরিশোধ ' +
+        'করুন, নইলে ২৬ জানু থেকে শুধু দেখা যাবে।',
+    );
+    // What is left of a part payment, with its paisa.
+    expect(invoiceSmsText({ ...base, duePaisa: 30_050, locale: 'en', kind: 'ISSUE' })).toContain(
+      'Tk 300.50',
+    );
+    expect(invoiceSmsText({ ...base, duePaisa: 30_050, locale: 'bn', kind: 'ISSUE' })).toContain(
+      '৳৩০০.৫০',
+    );
+  });
+
+  it('stays short: en in one segment, bn in two, even for a large yearly invoice', () => {
+    for (const duePaisa of [50, 125_000, 123_456_750]) {
+      for (const kind of INVOICE_REMINDER_KINDS) {
+        const en = smsLength(invoiceSmsText({ ...base, duePaisa, locale: 'en', kind }));
+        expect(en, `${kind} ${duePaisa}`).toMatchObject({ encoding: 'GSM7', segments: 1 });
+        const bn = smsLength(invoiceSmsText({ ...base, duePaisa, locale: 'bn', kind }));
+        expect(bn.segments, `${kind} ${duePaisa}`).toBeLessThanOrEqual(2);
+      }
+    }
+  });
+
+  it('names the institute only if that adds no segment', () => {
+    expect(invoiceSmsText({ ...base, locale: 'en', kind: 'ISSUE', name: 'Shapla School' })).toBe(
+      "Jantrik: Shapla School's invoice of Tk 1,250 is due on 10 Jan. Pay with reference J1A2B3C4D.",
+    );
+    expect(invoiceSmsText({ ...base, locale: 'bn', kind: 'DUE', name: 'শাপলা স্কুল' })).toBe(
+      'জান্ত্রিক: শাপলা স্কুল-এর ৳১,২৫০ বিলের শেষ তারিখ আজ, ১০ জানু। রেফারেন্স J1A2B3C4D দিয়ে পরিশোধ করুন।',
+    );
+    const long = 'Shapla Model High School and College of Science and Commerce';
+    expect(invoiceSmsText({ ...base, locale: 'en', kind: 'OVERDUE', name: long })).toBe(
+      invoiceSmsText({ ...base, locale: 'en', kind: 'OVERDUE' }),
+    );
+  });
+
+  it('knows the unpaid exit’s cause, the list’s filter and the run’s skip', () => {
+    expect(PLATFORM_SYSTEM_CAUSES).toContain('INVOICE_UNPAID');
+    expect(GENERATE_SKIP_REASONS).toContain('unpaid');
+    expect(platformInstituteListQuerySchema.parse({ selfServe: 'UNPAID' }).selfServe).toBe(
+      'UNPAID',
+    );
   });
 });
