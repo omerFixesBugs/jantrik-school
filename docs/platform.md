@@ -844,8 +844,10 @@ next section).
   invoice, bKash claims too); a ৳0 top-up makes none. The daily sweep and the admin's button follow
   the same rule. A voided top-up is not billed again (the void waives it); a year voided after
   its months were topped up is not billed again until their top-up invoice is voided (the
-  button's result counts it as `toppedUp`). A year at ৳0 records its first month alone and is
-  tried again from the next 1st. The platform's invoice dialog titles a top-up invoice "Students
+  button's result counts it as `toppedUp`; a top-up invoice with a payment cannot be voided, so
+  the admin bills from the month after its months). A year at ৳0 (by its own lines, whatever
+  top-ups it finds: those go on a top-up invoice) records its first month alone and is tried
+  again from the next 1st. The platform's invoice dialog titles a top-up invoice "Students
   above the yearly count, October – December 2026" and names each line's month and counts; its
   list labels it "Top-up"; `/billing` lists them under their invoice. Platform-made institutes
   are billed as before.

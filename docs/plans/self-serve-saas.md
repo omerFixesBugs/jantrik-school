@@ -2197,8 +2197,12 @@ an honest shrinking school pays the yearly count and nothing more; no month is t
   caught the same day). When the 06:00 run is missed and the sweep comes first on the 1st after a
   year's last month, the sweep finds the year billed and puts that month's top-up on an invoice of
   its own; the next year's invoice, issued later, does not carry it. The money is the same, on two
-  invoices instead of one. A suspended, plan-less or converted (platform-made) institute's
-  undecided months wait until it is billed again: then decided once, never doubled, never lost.
+  invoices instead of one. A year at ৳0 (SS-5a3.6) issues no invoice, so the top-ups it finds go on
+  a top-up invoice too. A suspended or plan-less institute's undecided months wait until it is
+  billed again: then decided once, never doubled, never lost. A converted (platform-made)
+  institute's billing never gathers top-ups (self-serve only, SS-5a3.8), so its undecided months
+  wait until it is self-serve again, and are never billed while it is platform-made (default,
+  owner to confirm; the review of #219, round 2).
 - **SS-5a3.4 Once per month** (owner, 30 Dec 2026: "each month checked once"). Each month of a
   year has a row in `tenant_billing_year_months` (one per institute and month, unique), and is
   marked when its top-up is decided (`decided_at`, its average, and `topped_up_by`, the invoice
@@ -2213,7 +2217,12 @@ an honest shrinking school pays the yearly count and nothing more; no month is t
   and the button skip it (`toppedUp`, shown in the button's result) until the admin voids that
   invoice. A year billed again over a voided year's months gives them its own count and setting
   and decides them anew (their marks cleared), so each ended month is decided once against the
-  new year; none of them has a live line then.
+  new year; none of them has a live line then. A top-up on a paid or partly paid invoice blocks
+  billing its months again for good, as a void refuses such an invoice (default, owner to confirm;
+  the review of #219, round 2: the block, not a double bill). The admin's way out is to bill from
+  the month after the topped-up ones (the button for that month); those months then stay at the
+  voided year's old count plus their top-ups. The button's result says so: void that invoice
+  first; if it has a payment, invoice from the month after.
 - **SS-5a3.6 A ৳0 year** (default, owner to confirm; as SS-5a.14's ৳0 month; the review of #219,
   round 1). A self-serve ACTIVE institute's year that comes to ৳0 (`NO_STUDENTS` or
   `SETTING_FREE`) is a ৳0 month: it issues no invoice, and only its first month is recorded in
@@ -2222,7 +2231,14 @@ an honest shrinking school pays the yearly count and nothing more; no month is t
   again from the next 1st, at that day's price and count: by the 1st's run and the button (their
   month), and by the daily sweep (a yearly plan from a 1st: its first year from the 1st after its
   ৳0 months). So a free setting (prices are not decided yet) does not hold billing for a year
-  once the admin sets a price.
+  once the admin sets a price. A year is at ৳0 by its own lines less its discount, whatever
+  top-ups or catch-up it gathers (the review of #219, round 2, M-1): its top-ups go on a top-up
+  invoice (SS-5a3.3), decided before its ৳0 month is recorded; a catch-up waits for the next
+  invoice written (default, owner to confirm). Before, a year whose own lines were ৳0 but whose
+  last month had a top-up was billed as a year for the top-up alone, twelve months at ৳0, and a
+  price set on the 3rd billed nothing for a year. If neither the run nor the sweep runs during the
+  whole month after a ৳0 month, that month is never billed: the next 1st bills a year from then,
+  and the button for the missed month says `exists` (a first year behaves the same today).
 - **SS-5a3.7 The top-up invoice** (default, owner to confirm). `platform_invoices.top_up`: its
   period runs from the first topped-up month's 1st to the last one's last day, cycle MONTHLY, no
   student rule. It never makes a period `exists`, holds or lifts a void (SS-3.3), and has its own
@@ -2236,7 +2252,9 @@ an honest shrinking school pays the yearly count and nothing more; no month is t
 - **SS-5a3.9 Deploy** (default, owner to confirm). `migrate` needs no API stop: the functions
   keep their signatures, the new columns have defaults, the new table starts empty. A yearly
   invoice issued before the migration has no rows, so no top-up: no institute is self-serve
-  before step 6. No deploy.md paragraph.
+  before step 6. `platform_list_invoices` changes its result type (a new last column, `top_up`:
+  dropped and made again, same arguments, owner and grants); harmless, as the API reads its
+  columns by name (the review of #219, round 2). No deploy.md paragraph.
 
 **Tests:** `yearly-top-up.test.ts` (the owner's three: the December-drop dodge closed, each ended
 month topped up from 10 to 500 at the yearly per-month rate on an invoice of its own; an honest
@@ -2250,17 +2268,23 @@ at 1 student of ৳10.05 with 10% off is 904, the discount rounded half up, and 
 1809, one twelfth of the yearly invoice's own 21708; a month its setting cannot price waits
 undecided. ৳0: no invoice; a year at ৳0 is a ৳0 month (`SETTING_FREE`: the price set meanwhile
 bills a year from the next 1st, by the run, the sweep or the button; `NO_STUDENTS`: its top-up
-on the next year's invoice); no recorded day counts the year's count. Which invoice: its own
+on the next year's invoice); a year whose own lines are ৳0 though its ended months have top-ups
+(free, or no students) is a ৳0 month, its top-ups on their own invoice once, a year from the next
+1st; a voided year's month taken by a ৳0 year decided anew; no recorded day counts the year's
+count. Which invoice: its own
 mid-year; the last month on the next year's invoice after its discount, or on the monthly
 invoice when the plan turned monthly, or on its own after a missed 06:00 run. Voids: a voided
 year's months wait (the system holds, the sweep finds none, the button's new year leaves them); a
 year billed again gets them; a year voided after its months were topped up is refused
 (`toppedUp`) until their top-up invoice is voided, then billed at its new count and decided
 anew (a month at or below the old count but above the new one topped up once); a voided top-up
-line is not billed again. Unchanged: a platform-made yearly plan, a monthly plan's true-up, a
+line is not billed again; `toppedUp` refuses a month too (the year voided, the plan turned
+monthly); a top-up on a paid invoice: its void refused, its months refused for good, the month
+after them billed. Unchanged: a platform-made yearly plan, a monthly plan's true-up, a
 yearly plan from the 15th. A leap February's 29 days. The top-up invoice's helper checks its
-actor and issue date). Mutants (the review of #219, round 1): with the once-per-month mark
-ignored, or the discount dropped from a month's price, tests fail. `schema-safety.test.ts` (the
+actor and issue date). Mutants (the reviews of #219, rounds 1 and 2): with the once-per-month
+mark ignored, the discount dropped from a month's price, `toppedUp` for a year only, a ৳0
+month's old mark kept, or a year's ৳0 decided from its whole total again, tests fail. `schema-safety.test.ts` (the
 table's writers, updaters, privileges, RLS, uniques and checks; the five functions invokers,
 pinned, run by no login, and their callers; `billing_setting_month`'s and
 `billing_student_days`' callers). `billing.e2e-spec.ts` (a top-up invoice and its line on `GET

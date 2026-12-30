@@ -3690,12 +3690,16 @@ columns; no new role, and no Docker or deploy change.
   - **`generate_invoices`** (made again, same signature): the top-ups gathered beside the
     catch-up (their years' invoices locked after the institute) and added to the invoice it
     issues; for an institute it skips as `exists` or `old`, `billing_top_up_invoice`; a top-up
-    invoice never makes a period `exists`, nor holds or lifts a void; a ৳0 month recorded and
-    final; a period over a month topped up on a live invoice skipped as `toppedUp` (its year
-    voided: the admin voids that invoice first); the year's twelve rows written after its
-    invoice. **`platform_get_invoice`** (made again by its owner): `topUp`, and for a
+    invoice never makes a period `exists`, nor holds or lifts a void; a year at ৳0 by its own
+    lines less its discount (whatever top-ups or catch-up it gathers) records its first month as
+    a ৳0 month, final, after its top-ups are decided (all at ৳0) or put on
+    `billing_top_up_invoice`'s invoice; a period over a month topped up on an invoice not void
+    skipped as `toppedUp` (its year voided: the admin voids that invoice first; one with a
+    payment cannot be voided, so the admin bills from the month after); the year's twelve rows
+    written after its invoice. **`platform_get_invoice`** (made again by its owner): `topUp`, and for a
     `YEAR_TOP_UP` line `catchUp` and `yearStudents`. **`platform_list_invoices`** (dropped and
-    made again, a new column: same arguments, settings, owner and grants): `top_up`.
+    made again, a new column: same arguments, settings, owner and grants): `top_up`, its
+    result type's new last column (the API reads it by name).
 - Tests: `yearly-top-up.test.ts` (with one committed race: two runs at once on two
   connections), `schema-safety.test.ts` (the table's writers, updaters, privileges, RLS, uniques
   and CHECKs, the functions' owner, settings and runners, their callers),
