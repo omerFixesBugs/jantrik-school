@@ -170,7 +170,12 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       VALUES (gen_random_uuid(), ${tenantId}::uuid, NULL)
       ON CONFLICT (tenant_id) DO UPDATE SET trial_ends_on = NULL`;
   };
-  /** An invoice written as the billing writes one (the owner role: no plan needed). */
+  /**
+   * An invoice written as the billing writes one (the owner role: no plan needed), on its issue
+   * day (its created_at that day, or now if that is later): its grace and SMS count from its own
+   * dates. `written: 'now'` writes it now whatever its dates (a back-dated invoice, the review of
+   * #220, round 1, S2).
+   */
   const invoiceIn = async (
     tx: TenantTx,
     tenantId: string,
@@ -182,17 +187,20 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       end?: string;
       cycle?: 'MONTHLY' | 'YEARLY';
       topUp?: boolean;
+      written?: 'issued' | 'now';
     },
   ) => {
     const start = i.start ?? monthStart(i.issued);
     const end = i.end ?? (i.cycle === 'YEARLY' ? plus(addMonths(start, 12), -1) : monthEnd(start));
+    const written = i.written === 'now' ? null : at(i.issued);
     await asOwnerRole(tx, tenantId);
     const [row] = await tx.$queryRaw<{ id: string }[]>`
       INSERT INTO platform_invoices (id, tenant_id, period_start, period_end, cycle, issued_on,
-                                     due_on, total_paisa, top_up)
+                                     due_on, total_paisa, top_up, created_at)
       VALUES (gen_random_uuid(), ${tenantId}::uuid, ${start}::date, ${end}::date,
               ${i.cycle ?? 'MONTHLY'}::billing_cycle, ${i.issued}::date, ${i.due}::date,
-              ${i.total ?? 50_000}, ${i.topUp ?? false})
+              ${i.total ?? 50_000}, ${i.topUp ?? false},
+              least(coalesce(${written}::timestamptz, now()), now()))
       RETURNING id::text`;
     return row!.id;
   };
@@ -422,7 +430,7 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       FROM platform_invoices WHERE tenant_id = ${tenantId}::uuid AND status <> 'VOID'
       ORDER BY period_start, top_up, created_at`;
   };
-  /** Moves an invoice's issue and due dates (the run issues it today). */
+  /** Moves an invoice's issue and due dates, as if written on that issue day (the run issues it today). */
   const datedIn = async (
     tx: TenantTx,
     tenantId: string,
@@ -432,7 +440,19 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
   ) => {
     await asOwnerRole(tx, tenantId);
     await tx.$executeRaw`UPDATE platform_invoices SET issued_on = ${issued}::date,
-      due_on = ${due}::date WHERE id = ${invoiceId}::uuid`;
+      due_on = ${due}::date, created_at = least(${at(issued)}::timestamptz, now())
+      WHERE id = ${invoiceId}::uuid`;
+  };
+  /** An invoice's grace as the database counts it (billing_invoice_grace). */
+  const graceOf = async (tx: TenantTx, invoiceId: string) => {
+    await asSystem(tx);
+    const [row] = await tx.$queryRaw<
+      { issueOn: string; dueOn: string; lapseOn: string; delayed: boolean }[]
+    >`
+      SELECT issue_on::text AS "issueOn", due_on::text AS "dueOn", lapse_on::text AS "lapseOn",
+             delayed
+      FROM billing_invoice_grace(${invoiceId}::uuid)`;
+    return row!;
   };
 
   /** A member (committed; harmless: the institute is platform-made, no plan), with a phone. */
@@ -936,8 +956,13 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
     expect(seen.again.lifted).not.toContain(form.id);
   });
 
-  it('what does not lift: a part payment, one of two invoices past their day, a void; an open invoice not yet past its day does not hold it', async () => {
-    const [part, two, notDue, voided, voidLast] = await Promise.all([
+  // The review of #220, round 1 (M1, S1): an UNPAID exit lifts once no ISSUED invoice is past its
+  // lapse day, whatever closed it (default, owner to confirm: before, a void never lifted). A
+  // payment lifts in its own transaction; a void at the next run (the void locks only the
+  // invoice, SS-5c.6); a part payment leaves its invoice ISSUED, so neither lifts.
+  it('what lifts and what does not: a part payment does not, nor the run after it; of two past their day, one paid does not, both do; a void lifts at the next run, as one paid and the other voided; an open invoice not yet past its day does not hold it', async () => {
+    const [part, partTwo, two, notDue, voided, voidLast] = await Promise.all([
+      school(),
       school(),
       school(),
       school(),
@@ -957,11 +982,21 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
         return ids;
       };
       const open = async (t: string) => (await standingOf(tx, t)).exits[0]!.cancelled_at === null;
+      const lifts = async (t: string) => (await liftIn(tx)).lifted.includes(t);
       const out: Record<string, boolean[]> = {};
-      // In part: still open.
+      // In part: still open, and the system's run after it lifts nothing.
       const [p] = await lapsedWith(part, [[addMonths(thisMonth, -1), plus(today, -20)]]);
       await payIn(tx, p!, 10_000);
-      out['part'] = [await open(part.id)];
+      out['part'] = [await open(part.id), await lifts(part.id), await open(part.id)];
+      // Two past their day, one paid in part, the other in full: the full payment's own lift
+      // finds the first still open.
+      const [q1, q2] = await lapsedWith(partTwo, [
+        [addMonths(thisMonth, -2), plus(today, -20)],
+        [addMonths(thisMonth, -1), plus(today, -18)],
+      ]);
+      await payIn(tx, q1!, 10_000);
+      await payIn(tx, q2!, 50_000);
+      out['partTwo'] = [await open(partTwo.id), await lifts(partTwo.id), await open(partTwo.id)];
       // Two past their day: the first paid lifts nothing; the second does.
       const [t1, t2] = await lapsedWith(two, [
         [addMonths(thisMonth, -2), plus(today, -20)],
@@ -976,31 +1011,244 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       await invoiceIn(tx, notDue.id, { issued: today, due: plus(today, 10), start: thisMonth });
       await payIn(tx, n1!, 50_000);
       out['notDue'] = [await open(notDue.id)];
-      // A void lifts nothing, nor does the system's run after it (no payment since the lapse).
+      // The only one past its day voided: the void itself lifts nothing, the system's run does.
       const [v1] = await lapsedWith(voided, [[addMonths(thisMonth, -1), plus(today, -20)]]);
       await voidIn(tx, v1!);
-      out['voided'] = [await open(voided.id)];
-      out['voided'].push(!(await liftIn(tx)).lifted.includes(voided.id));
-      // One paid since the lapse, the other voided: the system's run lifts it.
+      out['voided'] = [await open(voided.id), await lifts(voided.id), await open(voided.id)];
+      // One paid, the other voided: the system's run lifts it.
       const [l1, l2] = await lapsedWith(voidLast, [
         [addMonths(thisMonth, -2), plus(today, -20)],
         [addMonths(thisMonth, -1), plus(today, -18)],
       ]);
       await payIn(tx, l1!, 50_000);
       await voidIn(tx, l2!);
-      out['voidLast'] = [await open(voidLast.id)];
-      out['voidLast'].push((await liftIn(tx)).lifted.includes(voidLast.id));
-      out['voidLast'].push(await open(voidLast.id));
-      return out;
+      out['voidLast'] = [
+        await open(voidLast.id),
+        await lifts(voidLast.id),
+        await open(voidLast.id),
+      ];
+      return {
+        out,
+        voidedInvoice: v1!,
+        voidLastInvoice: l2!,
+        voided: (await standingOf(tx, voided.id)).exits,
+        voidedAudit: await platformAuditIn(tx, voided.id, 'INSTITUTE_EXIT_CANCELLED'),
+        voidLastAudit: await platformAuditIn(tx, voidLast.id, 'INSTITUTE_EXIT_CANCELLED'),
+      };
     });
-    expect(seen).toEqual({
-      part: [true],
+    expect(seen.out).toEqual({
+      part: [true, false, true],
+      partTwo: [true, false, true],
       two: [true, false],
       notDue: [false],
-      voided: [true, true],
+      voided: [true, true, false],
       voidLast: [true, true, false],
     });
+    expect(seen.voided).toEqual([
+      expect.objectContaining({
+        kind: 'UNPAID',
+        cancelled_by: null,
+        cancel_reason: 'The unpaid invoice was voided.',
+      }),
+    ]);
+    // What closed it last, in the audit: the void.
+    for (const [audit, invoiceId] of [
+      [seen.voidedAudit, seen.voidedInvoice],
+      [seen.voidLastAudit, seen.voidLastInvoice],
+    ] as const) {
+      expect(audit).toEqual([
+        expect.objectContaining({
+          actor: 'SYSTEM',
+          details: expect.objectContaining({
+            cause: 'INVOICE_VOIDED',
+            kind: 'UNPAID',
+            reason: 'The unpaid invoice was voided.',
+            invoiceId,
+          }),
+        }),
+      ]);
+    }
   });
+
+  // The review of #220, round 1, M1: a payment and the 09:00 lapse at once, on two connections,
+  // committed (as "two lapses at once": the billing lock held for the whole window; the institute
+  // ends platform-made, its exit cancelled, its invoice paid). The payment's transaction starts
+  // first but takes the institute's lock after the lapse recorded the exit: its own lift must
+  // still cancel it (no rule compares the two transactions' start times). The other way round, the
+  // lapse waits for the payment and then finds nothing to lapse.
+  const race = async (locksFirst: 'lapse' | 'payment') => {
+    const t = await school();
+    const pay = ownerClient();
+    const lapse = ownerClient();
+    let release!: () => void;
+    const done = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => (locked = r));
+    const gate = owner.$transaction(
+      async (tx) => {
+        await serializeBillingRuns(tx as unknown as TenantTx);
+        locked();
+        await done;
+      },
+      { timeout: BILLING_RUN_TIMEOUT + 120_000 },
+    );
+    await holding;
+    let invoiceId = '';
+    const signal = <T>() => {
+      let set!: (v: T) => void;
+      const p = new Promise<T>((r) => (set = r));
+      return { p, set };
+    };
+    try {
+      await pay.$transaction(
+        async (raw) => {
+          const tx = raw as unknown as TenantTx;
+          const today = await todayOf(tx);
+          await selfServeIn(tx, t.id);
+          invoiceId = await invoiceIn(tx, t.id, {
+            issued: plus(today, -25),
+            due: plus(today, -15),
+          });
+        },
+        { timeout: 60_000 },
+      );
+      const payStarted = signal<number>();
+      const lapseHolds = signal<number>();
+      const payHolds = signal<number>();
+      const lapseStarted = signal<number>();
+      const commitLapse = signal<void>();
+      const commitPay = signal<void>();
+      const pid = async (tx: TenantTx) =>
+        (await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`)[0]!.pid;
+      const payment = pay.$transaction(
+        async (raw) => {
+          const tx = raw as unknown as TenantTx;
+          // Its transaction (and its now()) starts here: before the lapse's when the lapse locks first.
+          await tx.$queryRaw`SELECT now()`;
+          const me = await pid(tx);
+          if (locksFirst === 'lapse') {
+            payStarted.set(me);
+            await lapseHolds.p;
+            await payIn(tx, invoiceId, 50_000); // waits for the lapse's lock
+          } else {
+            await payIn(tx, invoiceId, 50_000);
+            payHolds.set(me);
+            await commitPay.p;
+          }
+        },
+        { timeout: 60_000 },
+      );
+      if (locksFirst === 'lapse') await payStarted.p;
+      const lapsing = lapse.$transaction(
+        async (raw) => {
+          const tx = raw as unknown as TenantTx;
+          if (locksFirst === 'payment') await payHolds.p;
+          await asSystem(tx);
+          const me = await pid(tx);
+          lapseStarted.set(me);
+          const [row] = await tx.$queryRaw<{ v: Lapse }[]>`
+            SELECT billing_unpaid_lapse(now(), ${t.id}::uuid) AS v`; // waits for the payment's
+          if (locksFirst === 'lapse') {
+            lapseHolds.set(me);
+            await commitLapse.p;
+          }
+          return row!.v;
+        },
+        { timeout: 60_000 },
+      );
+      const [waiter, holder] =
+        locksFirst === 'lapse'
+          ? [await payStarted.p, await lapseStarted.p]
+          : [await lapseStarted.p, await payHolds.p];
+      for (let i = 0; ; i++) {
+        const [w] = await owner.$queryRaw<{ waiting: boolean }[]>`
+          SELECT ${holder}::int = ANY (pg_blocking_pids(${waiter}::int)) AS waiting`;
+        if (w!.waiting) break;
+        if (i > 400) {
+          commitLapse.set();
+          commitPay.set();
+          throw new Error(`the ${locksFirst === 'lapse' ? 'payment' : 'lapse'} never waited`);
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      commitLapse.set();
+      commitPay.set();
+      const [, run] = await Promise.all([payment, lapsing]);
+      const after = await withTenant(owner, t.id, async (tx) => ({
+        status: (
+          await tx.$queryRaw<{ status: string }[]>`
+            SELECT status::text FROM tenants WHERE id = ${t.id}::uuid`
+        )[0]!.status,
+        invoice: (
+          await tx.$queryRaw<{ status: string }[]>`
+            SELECT status::text FROM platform_invoices WHERE id = ${invoiceId}::uuid`
+        )[0]!.status,
+        exits: await tx.$queryRaw<
+          { kind: string; cancelled: boolean; cancelled_by: string | null; cancel_reason: string }[]
+        >`
+          SELECT kind::text, cancelled_at IS NOT NULL AS cancelled, cancelled_by::text,
+                 cancel_reason
+          FROM tenant_exits WHERE institute_id = ${t.id}::uuid`,
+        audit: await tx.$queryRaw<{ actor: string; details: object }[]>`
+          SELECT actor::text, details FROM platform_audit_logs
+          WHERE target_tenant_id = ${t.id}::uuid AND action = 'INSTITUTE_EXIT_CANCELLED'`,
+      }));
+      return { run, invoiceId, ...after };
+    } finally {
+      try {
+        // Inert again for every other file: any exit cancelled, platform-made.
+        await owner.$transaction(async (raw) => {
+          const tx = raw as unknown as TenantTx;
+          await asPlatform(tx);
+          await attempt(
+            tx,
+            () => tx.$executeRaw`SELECT platform_cancel_exit(${t.id}::uuid,
+              'Cleaned up by the test.', '127.0.0.1')`,
+          );
+          await asOwnerRole(tx, t.id);
+          await tx.$executeRaw`UPDATE tenants SET origin = 'PLATFORM' WHERE id = ${t.id}::uuid`;
+        });
+      } finally {
+        release();
+        await gate;
+        await Promise.all([pay.$disconnect(), lapse.$disconnect()]);
+      }
+    }
+  };
+
+  it('a payment that started before the 09:00 lapse but locked after it still lifts it: the exit cancelled by the system, the institute ACTIVE (M1)', async () => {
+    const seen = await race('lapse');
+    expect(seen.run.lapsed).toHaveLength(1);
+    expect(seen.invoice).toBe('PAID');
+    expect(seen.status).toBe('ACTIVE');
+    expect(seen.exits).toEqual([
+      {
+        kind: 'UNPAID',
+        cancelled: true,
+        cancelled_by: null,
+        cancel_reason: 'The unpaid invoices were paid.',
+      },
+    ]);
+    expect(seen.audit).toEqual([
+      {
+        actor: 'SYSTEM',
+        details: expect.objectContaining({
+          cause: 'INVOICE_PAID',
+          kind: 'UNPAID',
+          invoiceId: seen.invoiceId,
+        }),
+      },
+    ]);
+  }, 300_000);
+
+  it('a payment that locked first: the lapse waits for it, then records nothing (M1)', async () => {
+    const seen = await race('payment');
+    expect(seen.run).toEqual({ lapsed: [], pending: [] });
+    expect(seen.invoice).toBe('PAID');
+    expect(seen.status).toBe('ACTIVE');
+    expect(seen.exits).toEqual([]);
+    expect(seen.audit).toEqual([]);
+  }, 300_000);
 
   it('platform_system_lift lifts an UNPAID exit a payment did not (the deploy), not one still unpaid; again, nothing', async () => {
     const [missed, unpaid] = await Promise.all([school(), school()]);
@@ -1267,6 +1515,108 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
     expect(seen['part']!.map((r) => [r.kind, r.duePaisa])).toEqual([['ISSUE', 30_000]]);
     expect(seen['rejected']!.map((r) => r.kind)).toEqual(['ISSUE']);
     expect(seen['owners']![0]!.phones).toEqual([owners.phone, extra.second.phone].sort());
+  });
+
+  // The review of #220, round 1, S2 (default, owner to confirm): the grace and the SMS count from
+  // when the invoice reached the owner. An invoice written after its issue day (the button allows
+  // an issue day up to 400 days back) is due as many days after the day it was written as its own
+  // dates give (its effective due day: the later of its due date and the day written + the days to
+  // pay), and issued on the later of its issue day and the day written. billing_invoice_grace is
+  // the one place that counts it; the lapse, the lift, the SMS and /billing read it.
+  it('a back-dated invoice: its grace and SMS count from the day it was written (the issue SMS the next morning, the lapse at that due day + 15); an ordinary invoice’s days are its own', async () => {
+    const [late, plain] = await Promise.all([school(), school()]);
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await selfServeIn(tx, late.id);
+      const lateInvoice = await invoiceIn(tx, late.id, {
+        issued: plus(today, -40),
+        due: plus(today, -30),
+        written: 'now',
+      });
+      await selfServeIn(tx, plain.id);
+      const plainInvoice = await invoiceIn(tx, plain.id, {
+        issued: plus(today, -25),
+        due: plus(today, -15),
+      });
+      return {
+        today,
+        late: await graceOf(tx, lateInvoice),
+        lateDay: await lapseDayOf(tx, lateInvoice),
+        plain: await graceOf(tx, plainInvoice),
+        // Nothing lapses today, nor on the day before its own lapse day.
+        lateToday: await lapseAt(tx, at(today), late.id),
+        nextMorning: await remindersAt(tx, at(plus(today, 1)), late.id),
+        dueDay: await kindsAt(tx, at(plus(today, 10)), late.id),
+        overdue: await kindsAt(tx, at(plus(today, 17)), late.id),
+        dayBefore: await lapseAt(tx, at(plus(today, 24), '23:59'), late.id),
+        lapseDay: await lapseAt(tx, at(plus(today, 25), '00:00'), late.id),
+        plainToday: await lapseAt(tx, at(today), plain.id),
+        lateExits: (await standingOf(tx, late.id)).exits,
+        lateInvoice,
+      };
+    });
+    const { today } = seen;
+    expect(seen.late).toEqual({
+      issueOn: today,
+      dueOn: plus(today, 10),
+      lapseOn: plus(today, 25),
+      delayed: false,
+    });
+    expect(seen.lateDay).toBe(plus(today, 25));
+    expect(seen.plain).toEqual({
+      issueOn: plus(today, -25),
+      dueOn: plus(today, -15),
+      lapseOn: today,
+      delayed: false,
+    });
+    expect(seen.lateToday).toEqual({ lapsed: [], pending: [] });
+    expect(seen.nextMorning).toEqual([
+      expect.objectContaining({
+        kind: 'ISSUE',
+        dueOn: plus(today, 10),
+        readOnlyOn: plus(today, 26),
+      }),
+    ]);
+    expect(seen.dueDay).toEqual(['DUE']);
+    expect(seen.overdue).toEqual(['OVERDUE']);
+    expect(seen.dayBefore).toEqual({ lapsed: [], pending: [] });
+    expect(seen.lapseDay.lapsed).toEqual([{ tenantId: late.id, accessEndsOn: plus(today, 26) }]);
+    // The exit's reason names the due day the grace counted from.
+    expect(seen.lateExits[0]!.reason).toBe(reasonOf(seen.lateInvoice, plus(today, 10)));
+    expect(seen.plainToday.lapsed).toEqual([{ tenantId: plain.id, accessEndsOn: plus(today, 1) }]);
+  });
+
+  // The review of #220, round 1, N1: the read-only day an SMS gives is the institute's, the earliest
+  // lapse day of its open invoices + 1, not the invoice's own when an older one lapses first.
+  it('the read-only day in the SMS is the institute’s: the earliest lapse day of its open invoices, + 1', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const thisMonth = monthStart(today);
+      await selfServeIn(tx, t.id);
+      // The older due today, the newer in 3 days: on the newer's 7th day after its due date, both
+      // are OVERDUE; the older lapses first.
+      const older = await invoiceIn(tx, t.id, {
+        issued: plus(today, -10),
+        due: today,
+        start: addMonths(thisMonth, -1),
+      });
+      const newer = await invoiceIn(tx, t.id, {
+        issued: plus(today, -7),
+        due: plus(today, 3),
+        start: thisMonth,
+      });
+      return {
+        today,
+        older,
+        newer,
+        sms: await remindersAt(tx, at(plus(today, 10)), t.id),
+      };
+    });
+    expect(seen.sms.map((r) => [r.invoiceId, r.kind, r.dueOn, r.readOnlyOn])).toEqual([
+      [seen.older, 'OVERDUE', seen.today, plus(seen.today, 16)],
+      [seen.newer, 'OVERDUE', plus(seen.today, 3), plus(seen.today, 16)],
+    ]);
   });
 
   // ─────────────────────────── Who may run what ───────────────────────────

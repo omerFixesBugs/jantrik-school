@@ -2174,8 +2174,10 @@ describe('schema safety net', () => {
   // Self-serve step 5c (SS-5c.1, SS-5c.6, SS-5c.9): the unpaid lapse and the invoice SMS are each
   // made by one invoker helper (billing_unpaid_lapse, billing_invoice_reminders: pinned, for
   // jantrik_platform alone, run by their system functions only), at a moment and for one
-  // institute the tests choose; the lapse day by a third (billing_unpaid_lapse_day: read-only,
-  // also run by the app login for the owner's page, under its row-level security). The SMS claims
+  // institute the tests choose. An invoice's grace (its effective issue and due days, its lapse
+  // day: the review of #220, round 1, S2) is counted in one place, billing_invoice_grace
+  // (read-only, also run by the app login for the owner's page, under its row-level security);
+  // billing_unpaid_lapse_day reads it for the lapse and the lift (jantrik_platform's). The SMS claims
   // are written by their helper alone: no RLS (Jantrik's own record, like the trial reminders'),
   // jantrik_platform's SELECT and INSERT only, one row per invoice and kind. A new writer or
   // caller fails here until a reviewed migration adds it.
@@ -2205,8 +2207,8 @@ describe('schema safety net', () => {
       FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
       WHERE p.pronamespace = 'public'::regnamespace
         AND p.proname IN ('billing_unpaid_lapse', 'billing_unpaid_lapse_day',
-                          'billing_invoice_reminders', 'platform_system_unpaid_lapse',
-                          'platform_system_invoice_reminders')
+                          'billing_invoice_grace', 'billing_invoice_reminders',
+                          'platform_system_unpaid_lapse', 'platform_system_invoice_reminders')
       ORDER BY 1`;
     const helper = {
       definer: false,
@@ -2227,14 +2229,10 @@ describe('schema safety net', () => {
       public_exec: false,
     };
     expect(fns).toEqual([
+      { fn: 'billing_invoice_grace(uuid)', ...helper, volatility: 's', runners: ['jantrik_app'] },
       { fn: 'billing_invoice_reminders(timestamp with time zone,uuid)', ...helper },
       { fn: 'billing_unpaid_lapse(timestamp with time zone,uuid)', ...helper },
-      {
-        fn: 'billing_unpaid_lapse_day(uuid)',
-        ...helper,
-        volatility: 's',
-        runners: ['jantrik_app'],
-      },
+      { fn: 'billing_unpaid_lapse_day(uuid)', ...helper, volatility: 's' },
       { fn: 'platform_system_invoice_reminders()', ...system },
       { fn: 'platform_system_unpaid_lapse()', ...system },
     ]);
@@ -2251,9 +2249,14 @@ describe('schema safety net', () => {
     expect(
       await callersOf(app, 'billing_unpaid_lapse_day(uuid)', 'billing_unpaid_lapse_day'),
     ).toEqual([
-      'function billing_invoice_reminders(timestamp with time zone,uuid)',
       'function billing_lift(uuid)',
       'function billing_unpaid_lapse(timestamp with time zone,uuid)',
+      'function platform_system_lift()',
+    ]);
+    expect(await callersOf(app, 'billing_invoice_grace(uuid)', 'billing_invoice_grace')).toEqual([
+      'function billing_invoice_reminders(timestamp with time zone,uuid)',
+      'function billing_unpaid_lapse(timestamp with time zone,uuid)',
+      'function billing_unpaid_lapse_day(uuid)',
     ]);
     // The lift keeps its callers (5b): the payment's helper and the safety net.
     expect(await callersOf(app, 'billing_lift(uuid)', 'billing_lift')).toEqual([

@@ -80,19 +80,26 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
     await h.redis.del(`rl:otp-phone-cooldown:${phone}`, `rl:otp-phone-15m:${phone}`);
     return (await otpLogin(h, phone)).accessToken;
   };
-  /** An ISSUED invoice of `total`, issued and due on the days given, as the billing writes one. */
+  /**
+   * An ISSUED invoice of `total`, issued and due on the days given, as the billing writes one, on
+   * its issue day (or now, if `written: 'now'`: a back-dated invoice, whose grace counts from
+   * today; the review of #220, round 1, S2).
+   */
   const invoiceFor = async (
     id: string,
-    o: { issuedOn: IsoDate; dueOn: IsoDate; totalPaisa: number },
+    o: { issuedOn: IsoDate; dueOn: IsoDate; totalPaisa: number; written?: 'now' },
   ): Promise<string> => {
     let invoiceId = '';
+    const writtenNow = o.written === 'now';
     await asOwnerRole(id, async (tx) => {
       const [row] = await tx.$queryRaw<{ id: string }[]>`
         INSERT INTO platform_invoices (id, tenant_id, period_start, period_end, cycle, issued_on,
-                                       due_on, total_paisa)
+                                       due_on, total_paisa, created_at)
         SELECT gen_random_uuid(), ${id}::uuid, date_trunc('month', d)::date,
                (date_trunc('month', d) + interval '1 month - 1 day')::date, 'MONTHLY', d,
-               ${o.dueOn}::date, ${o.totalPaisa}
+               ${o.dueOn}::date, ${o.totalPaisa},
+               CASE WHEN ${writtenNow}::boolean THEN now()
+                    ELSE least((d + time '09:00') AT TIME ZONE 'Asia/Dhaka', now()) END
         FROM (SELECT ${o.issuedOn}::date AS d) x
         RETURNING id::text`;
       invoiceId = row!.id;
@@ -354,7 +361,7 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
   describe('the invoice SMS', () => {
     let today: IsoDate;
     /** Issued today, due in 10 days: its issue-day SMS (bn, two owners and an admin). */
-    let issued: Awaited<ReturnType<typeof institute>> & { invoiceId: string };
+    let issued: Awaited<ReturnType<typeof institute>> & { invoiceId: string; token: string };
     /** Due 7 days ago, partly paid: the last SMS (en), with the day read-only starts. */
     let overdue: Awaited<ReturnType<typeof institute>> & { invoiceId: string; token: string };
     /** A platform-made institute's invoice, and a self-serve one with a claim waiting: none. */
@@ -375,6 +382,7 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
           dueOn: addDays(today, 10),
           totalPaisa: 50_000,
         }),
+        token: await login(a.owners[0]!),
       };
       const b = await institute();
       await asOwnerRole(
@@ -395,8 +403,8 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       await invoiceFor(made.id, { issuedOn: today, dueOn: addDays(today, 10), totalPaisa: 50_000 });
       const c = await institute();
       const cInvoice = await invoiceFor(c.id, {
-        issuedOn: addDays(today, -10),
-        dueOn: today,
+        issuedOn: addDays(today, -11),
+        dueOn: addDays(today, -1),
         totalPaisa: 40_000,
       });
       waiting = { ...c, invoiceId: cInvoice, token: await login(c.owners[0]!) };
@@ -418,9 +426,12 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       const [w] = (await view(waiting.token)).invoices;
       expect(w).toMatchObject({
         id: waiting.invoiceId,
-        readOnlyFrom: addDays(today, 19),
+        readOnlyFrom: addDays(today, 18),
         readOnlyDelayed: true,
       });
+      // Not past its due date yet: no day (the database decides it, as it counts the grace).
+      const [i] = (await view(issued.token)).invoices;
+      expect(i).toMatchObject({ id: issued.invoiceId, readOnlyFrom: null, readOnlyDelayed: false });
     });
 
     it('one SMS to each active owner, with what is left to pay, the due date and the reference, once', async () => {
@@ -477,6 +488,44 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       } finally {
         await owner.$disconnect();
       }
+    });
+  });
+
+  // The review of #220, round 1 (S2, N1): /billing's read-only day is the institute's (the earliest
+  // lapse day of its open invoices, + 1), under every invoice past its due date; a back-dated
+  // invoice counts its grace from the day it was written. Last in the file: no later run sees them.
+  describe('the read-only day on /billing is the institute’s; a back-dated invoice’s grace', () => {
+    it('two open invoices past their due dates show the older one’s day; one written today with old dates shows none', async () => {
+      await awayFromMidnight();
+      const today = await dbToday();
+      const two = await institute();
+      // A month apart (one invoice a month): the older given 35 days to pay.
+      const older = await invoiceFor(two.id, {
+        issuedOn: addDays(today, -45),
+        dueOn: addDays(today, -10),
+        totalPaisa: 50_000,
+      });
+      const newer = await invoiceFor(two.id, {
+        issuedOn: addDays(today, -12),
+        dueOn: addDays(today, -2),
+        totalPaisa: 50_000,
+      });
+      const back = await institute();
+      const backInvoice = await invoiceFor(back.id, {
+        issuedOn: addDays(today, -40),
+        dueOn: addDays(today, -30),
+        totalPaisa: 50_000,
+        written: 'now',
+      });
+      const shown = (await view(await login(two.owners[0]!))).invoices;
+      expect(shown.map((i) => [i.id, i.readOnlyFrom, i.readOnlyDelayed]).sort()).toEqual(
+        [
+          [older, addDays(today, 6), false],
+          [newer, addDays(today, 6), false],
+        ].sort(),
+      );
+      const [b] = (await view(await login(back.owners[0]!))).invoices;
+      expect(b).toMatchObject({ id: backInvoice, readOnlyFrom: null });
     });
   });
 });

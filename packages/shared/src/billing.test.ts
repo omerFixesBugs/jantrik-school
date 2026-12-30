@@ -441,6 +441,8 @@ describe('the invoice SMS', () => {
 
   it('knows the unpaid exit’s cause, the list’s filter and the run’s skip', () => {
     expect(PLATFORM_SYSTEM_CAUSES).toContain('INVOICE_UNPAID');
+    // An UNPAID exit lifted by the run after a void (the review of #220, round 1, M1).
+    expect(PLATFORM_SYSTEM_CAUSES).toContain('INVOICE_VOIDED');
     expect(GENERATE_SKIP_REASONS).toContain('unpaid');
     expect(platformInstituteListQuerySchema.parse({ selfServe: 'UNPAID' }).selfServe).toBe(
       'UNPAID',

@@ -85,16 +85,15 @@ describe('the invoices', () => {
   });
 
   it('none yet', () => {
-    expect(
-      renderToStaticMarkup(createElement(BillingInvoices, { invoices: [], today: '2027-01-25' })),
-    ).toContain('billing.invoicesEmpty()');
+    expect(renderToStaticMarkup(createElement(BillingInvoices, { invoices: [] }))).toContain(
+      'billing.invoicesEmpty()',
+    );
   });
 
   it('a first invoice’s part month, its status, total and due day; a part paid', () => {
     const html = renderToStaticMarkup(
       createElement(BillingInvoices, {
         invoices: [invoice(), invoice({ id: 'inv-2', status: 'PAID', paidPaisa: 7742 })],
-        today: '2027-01-25',
       }),
     );
     const out = text(html);
@@ -105,7 +104,6 @@ describe('the invoices', () => {
     const part = renderToStaticMarkup(
       createElement(BillingInvoices, {
         invoices: [invoice({ paidPaisa: 5000 })],
-        today: '2027-01-25',
       }),
     );
     expect(part).toContain('billing.invoicePaid(paid=৳50)');
@@ -126,7 +124,6 @@ describe('the invoices', () => {
             ],
           }),
         ],
-        today: '2027-01-25',
       }),
     );
     const out = text(html);
@@ -138,22 +135,20 @@ describe('the invoices', () => {
   });
 
   // Self-serve step 5c (SS-5c.11): past its due date, an open invoice says the day read-only
-  // starts (the later day with a claim waiting); not before, and never under a paid one.
+  // starts (the later day with a claim waiting); not before (the API sends no day: it counts the
+  // grace), and never under a paid one.
   it('past its due date, an open invoice’s read-only day', () => {
-    const open = invoice({ readOnlyFrom: '2027-02-15' });
-    const render = (today: string, invoices: BillingInvoice[]) =>
-      renderToStaticMarkup(createElement(BillingInvoices, { invoices, today }));
-    expect(render('2027-01-30', [open])).not.toContain('billing-invoice-read-only');
-    expect(text(render('2027-01-31', [open]))).toContain(
+    const render = (invoices: BillingInvoice[]) =>
+      renderToStaticMarkup(createElement(BillingInvoices, { invoices }));
+    expect(render([invoice({ readOnlyFrom: null })])).not.toContain('billing-invoice-read-only');
+    expect(text(render([invoice({ readOnlyFrom: '2027-02-15' })]))).toContain(
       'billing.invoiceReadOnly(date=15 Feb 2027)|',
     );
     expect(
-      text(render('2027-01-31', [invoice({ readOnlyFrom: '2027-02-18', readOnlyDelayed: true })])),
+      text(render([invoice({ readOnlyFrom: '2027-02-18', readOnlyDelayed: true })])),
     ).toContain('billing.invoiceReadOnlyDelayed(date=18 Feb 2027)|');
     expect(
-      render('2027-01-31', [
-        invoice({ status: 'PAID', paidPaisa: 7742, readOnlyFrom: '2027-02-15' }),
-      ]),
+      render([invoice({ status: 'PAID', paidPaisa: 7742, readOnlyFrom: '2027-02-15' })]),
     ).not.toContain('billing-invoice-read-only');
   });
 });

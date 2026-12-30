@@ -28,23 +28,16 @@ const invoice = (over: Partial<BillingInvoice> = {}): BillingInvoice => ({
 });
 
 describe('the read-only day on /billing', () => {
-  it('under an open invoice past its due date only', () => {
-    expect(invoiceReadOnlyNote(invoice(), '2027-01-10')).toBeNull();
-    expect(invoiceReadOnlyNote(invoice(), '2027-01-11')).toEqual({
-      key: 'invoiceReadOnly',
-      date: '2027-01-26',
-    });
+  // The API sends the day under an open invoice past its due date only (the database counts the
+  // grace, from the day a back-dated invoice was written: the review of #220, round 1, S2), and
+  // it is the institute's day (N1); the page shows what it sends.
+  it('under an open invoice the API gives a day for only', () => {
+    expect(invoiceReadOnlyNote(invoice())).toEqual({ key: 'invoiceReadOnly', date: '2027-01-26' });
     expect(
-      invoiceReadOnlyNote(
-        invoice({ readOnlyFrom: '2027-01-29', readOnlyDelayed: true }),
-        '2027-01-20',
-      ),
-    ).toEqual({
-      key: 'invoiceReadOnlyDelayed',
-      date: '2027-01-29',
-    });
-    expect(invoiceReadOnlyNote(invoice({ status: 'PAID' }), '2027-01-20')).toBeNull();
-    expect(invoiceReadOnlyNote(invoice({ readOnlyFrom: null }), '2027-01-20')).toBeNull();
+      invoiceReadOnlyNote(invoice({ readOnlyFrom: '2027-01-29', readOnlyDelayed: true })),
+    ).toEqual({ key: 'invoiceReadOnlyDelayed', date: '2027-01-29' });
+    expect(invoiceReadOnlyNote(invoice({ status: 'PAID' }))).toBeNull();
+    expect(invoiceReadOnlyNote(invoice({ readOnlyFrom: null }))).toBeNull();
   });
 
   it('the unpaid state: read-only from a day ahead, or since a day once read-only', () => {
@@ -81,24 +74,25 @@ describe('the words, in both languages', () => {
 
   it('en', () => {
     const date = dayText('2027-01-26', 'en');
+    // N1: more than one invoice may be overdue; paying every overdue one opens it again.
     expect(say('en', 'billing', 'invoiceReadOnly', { date })).toBe(
-      'If it is still unpaid, your institute becomes read-only on 26 Jan 2027.',
+      'Unless every overdue invoice is paid by then, your institute becomes read-only on 26 Jan 2027.',
     );
     expect(say('en', 'billing', 'invoiceReadOnlyDelayed', { date })).toBe(
-      'Your bKash claim is waiting to be checked: if the invoice is still unpaid, your institute becomes read-only on 26 Jan 2027.',
+      'Your bKash claim is waiting to be checked: unless every overdue invoice is paid by then, your institute becomes read-only on 26 Jan 2027.',
     );
     expect(say('en', 'billing', 'state_unpaid', { date })).toBe(
-      'An invoice was not paid in time: your institute becomes read-only on 26 Jan 2027. Paying it lifts this at once.',
+      'An invoice was not paid in time: your institute becomes read-only on 26 Jan 2027. Paying every overdue invoice lifts this at once.',
     );
     expect(say('en', 'billing', 'state_unpaidReadOnly', { date })).toBe(
-      'An invoice was not paid in time: your institute is read-only since 26 Jan 2027. Paying it opens the institute again at once.',
+      'An invoice was not paid in time: your institute is read-only since 26 Jan 2027. Paying every overdue invoice opens it again at once.',
     );
     expect(say('en', 'shell', 'readOnlyUnpaid')).toBe(
-      'This institute is read-only: an invoice was not paid in time. Owners can still read everything and download the full data export; paying the invoice opens it again at once.',
+      'This institute is read-only: an invoice was not paid in time. Owners can still read everything and download the full data export; paying every overdue invoice opens it again at once.',
     );
     expect(say('en', 'shell', 'readOnlyPay')).toBe('Pay the invoice');
     expect(say('en', 'dashboard', 'exitNoticeUnpaid', { date })).toBe(
-      'An invoice was not paid in time: this institute is read-only from 26 Jan 2027. Paying it opens it again at once.',
+      'An invoice was not paid in time: this institute is read-only from 26 Jan 2027. Paying every overdue invoice opens it again at once.',
     );
     expect(say('en', 'dashboard', 'exitNoticePay')).toBe('Pay the invoice');
     expect(say('en', 'platformInstitutes', 'selfServe_UNPAID')).toBe('Read-only, invoice unpaid');
@@ -107,6 +101,8 @@ describe('the words, in both languages', () => {
     );
     expect(say('en', 'platform', 'cause_INVOICE_UNPAID')).toBe('Invoice unpaid');
     expect(say('en', 'platform', 'cause_INVOICE_PAID')).toBe('Invoice paid');
+    // An UNPAID exit lifted after a void (the review of #220, round 1, M1).
+    expect(say('en', 'platform', 'cause_INVOICE_VOIDED')).toBe('Invoice voided');
     expect(say('en', 'platformBilling', 'skipped_unpaid', { count: '3' })).toBe(
       'Read-only for an unpaid invoice: 3',
     );
@@ -117,26 +113,30 @@ describe('the words, in both languages', () => {
     const date = dayText('2027-01-26', 'bn');
     expect(date).toBe('২৬ জানু, ২০২৭');
     expect(say('bn', 'billing', 'invoiceReadOnly', { date })).toBe(
-      'এখনো পরিশোধ না হলে ২৬ জানু, ২০২৭ থেকে আপনার প্রতিষ্ঠান শুধু দেখার জন্য হবে।',
+      'এর মধ্যে সব বকেয়া বিল পরিশোধ না হলে ২৬ জানু, ২০২৭ থেকে আপনার প্রতিষ্ঠান শুধু দেখার জন্য হবে।',
     );
     expect(say('bn', 'billing', 'invoiceReadOnlyDelayed', { date })).toBe(
-      'আপনার বিকাশ দাবি যাচাইয়ের অপেক্ষায়: তবুও বিল পরিশোধ না হলে ২৬ জানু, ২০২৭ থেকে আপনার প্রতিষ্ঠান শুধু দেখার জন্য হবে।',
+      'আপনার বিকাশ দাবি যাচাইয়ের অপেক্ষায়: এর মধ্যে সব বকেয়া বিল পরিশোধ না হলে ২৬ জানু, ২০২৭ থেকে আপনার প্রতিষ্ঠান শুধু দেখার জন্য হবে।',
     );
     expect(say('bn', 'billing', 'state_unpaid', { date })).toBe(
-      'একটি বিল সময়মতো পরিশোধ হয়নি: ২৬ জানু, ২০২৭ থেকে আপনার প্রতিষ্ঠান শুধু দেখার জন্য হবে। পরিশোধ করলে সঙ্গে সঙ্গে তা উঠে যাবে।',
+      'একটি বিল সময়মতো পরিশোধ হয়নি: ২৬ জানু, ২০২৭ থেকে আপনার প্রতিষ্ঠান শুধু দেখার জন্য হবে। সব বকেয়া বিল পরিশোধ করলে সঙ্গে সঙ্গে তা উঠে যাবে।',
     );
     expect(say('bn', 'billing', 'state_unpaidReadOnly', { date })).toBe(
-      'একটি বিল সময়মতো পরিশোধ হয়নি: ২৬ জানু, ২০২৭ থেকে আপনার প্রতিষ্ঠান শুধু দেখার জন্য। পরিশোধ করলে প্রতিষ্ঠান সঙ্গে সঙ্গে আবার খুলবে।',
+      'একটি বিল সময়মতো পরিশোধ হয়নি: ২৬ জানু, ২০২৭ থেকে আপনার প্রতিষ্ঠান শুধু দেখার জন্য। সব বকেয়া বিল পরিশোধ করলে প্রতিষ্ঠান সঙ্গে সঙ্গে আবার খুলবে।',
+    );
+    expect(say('bn', 'shell', 'readOnlyUnpaid')).toBe(
+      'এই প্রতিষ্ঠান এখন শুধু দেখার জন্য: একটি বিল সময়মতো পরিশোধ হয়নি। মালিকেরা এখনো সব দেখতে ও পুরো তথ্যের এক্সপোর্ট ডাউনলোড করতে পারেন; সব বকেয়া বিল পরিশোধ করলে প্রতিষ্ঠান সঙ্গে সঙ্গে আবার খুলবে।',
     );
     expect(say('bn', 'shell', 'readOnlyPay')).toBe('বিল পরিশোধ করুন');
     expect(say('bn', 'dashboard', 'exitNoticeUnpaid', { date })).toBe(
-      'একটি বিল সময়মতো পরিশোধ হয়নি: ২৬ জানু, ২০২৭ থেকে এই প্রতিষ্ঠান শুধু দেখার জন্য। পরিশোধ করলে সঙ্গে সঙ্গে আবার খুলবে।',
+      'একটি বিল সময়মতো পরিশোধ হয়নি: ২৬ জানু, ২০২৭ থেকে এই প্রতিষ্ঠান শুধু দেখার জন্য। সব বকেয়া বিল পরিশোধ করলে সঙ্গে সঙ্গে আবার খুলবে।',
     );
     expect(say('bn', 'platformInstitutes', 'selfServe_UNPAID')).toBe(
       'বিল বকেয়ায় শুধু দেখার জন্য',
     );
     expect(say('bn', 'platform', 'cause_INVOICE_UNPAID')).toBe('বিল অপরিশোধিত');
     expect(say('bn', 'platform', 'cause_INVOICE_PAID')).toBe('বিল পরিশোধিত');
+    expect(say('bn', 'platform', 'cause_INVOICE_VOIDED')).toBe('বিল বাতিল');
     expect(say('bn', 'platformBilling', 'skipped_unpaid', { count: '৩' })).toBe(
       'বিল বকেয়ায় শুধু দেখার জন্য: ৩টি',
     );
