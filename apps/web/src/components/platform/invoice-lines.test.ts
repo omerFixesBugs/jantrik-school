@@ -100,7 +100,9 @@ describe('the invoice dialog’s lines', () => {
         }),
       ]),
     );
-    expect(html).toContain('platformBilling.lineDetail(students=128,unit=৳10,months=1,count=average)');
+    expect(html).toContain(
+      'platformBilling.lineDetail(students=128,unit=৳10,months=1,count=average)',
+    );
     expect(html).toMatch(
       /platformBilling\.lineDetailPackage\(band=[^)]*\),students=128,unit=৳3,000,months=1,count=average\)/,
     );

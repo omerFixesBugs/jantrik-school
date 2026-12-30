@@ -1437,7 +1437,10 @@ describe('schema safety net', () => {
       SELECT conname::text AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint
       WHERE conrelid = 'tenant_student_days'::regclass AND contype = 'c' ORDER BY 1`;
     expect(checks).toEqual([
-      { name: 'tenant_student_days_random_id', def: "CHECK ((substr((id)::text, 15, 1) = '4'::text))" },
+      {
+        name: 'tenant_student_days_random_id',
+        def: "CHECK ((substr((id)::text, 15, 1) = '4'::text))",
+      },
       { name: 'tenant_student_days_students', def: 'CHECK ((active_students >= 0))' },
     ]);
     const policies = await app.$queryRaw<
