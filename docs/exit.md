@@ -443,9 +443,12 @@ before its waiting period ends either.
   invoice was paid.", and the institute's access back: from read-only, the status it had before
   the exit, but ACTIVE for a TRIAL (a TRIAL would lapse again); a TRIAL not yet read-only,
   ACTIVE; any other status kept (an admin's suspension stays). An `UNPAID` exit likewise (self-serve
-  step 5c, SS-5c.6), once no open invoice is left past its lapse day and an invoice was paid since
-  the exit was recorded: the reason "The unpaid invoices were paid."; a part payment or a void
-  alone does not lift it (an admin voids, then cancels by hand, as below).
+  step 5c, SS-5c.6), once no `ISSUED` invoice is past its lapse day, whatever closed it (no time
+  compared: the review of #220, round 1, M1): a payment lifts it in its own transaction ("The
+  unpaid invoices were paid.", cause `INVOICE_PAID`); a void at the next 09:00 run's safety net
+  ("The unpaid invoice was voided.", cause `INVOICE_VOIDED`; default, owner to confirm: before, a
+  void never lifted). A part payment does not lift it (its invoice stays open); an admin who wants
+  it lifted at once after a void still cancels it by hand, as below.
 - **The platform's view** (`GET /platform/institutes/:id/exits`, `platform_institute_exits`): the
   last 10 exits with their kind, dates, state, who and why (`requestedBy` null: the system).
 - **Kinds** (`tenant_exits.kind`, self-serve step 4a, SS-4a.3): `ADMIN`, an admin's exit as

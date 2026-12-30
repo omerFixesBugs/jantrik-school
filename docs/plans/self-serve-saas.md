@@ -2294,8 +2294,8 @@ en, Bangla digits), `invoice-lines.test.ts` (the dialog's line and detail) and
 
 ### Part 4 as built: the unpaid grace and the invoice SMS (5c)
 
-**Tier C draft (the owner merges), stacked on 5a-3 (#219). Built 30 Dec 2026.** The last PR of
-step 5. A self-serve institute whose invoice is still unpaid 15 days after its due date becomes
+**Tier C draft (the owner merges), stacked on 5a-3 (#219). Built 30 Dec 2026; the review's round
+1 fixed 30 Dec (see "Changed by the review of #220, round 1" below).** The last PR of step 5. A self-serve institute whose invoice is still unpaid 15 days after its due date becomes
 read-only by an `UNPAID` system exit, and paying lifts it at once; the owners get an SMS on an
 invoice's issue day, its due day and 7 days after it. Every rule here is for self-serve
 institutes only (`tenants.origin = SELF_SERVE`, SS-15): platform-made ones keep today's rules (no
@@ -2304,7 +2304,9 @@ deploy change, no real SMS (the fake provider in every test).
 
 - **Database:** two migrations. `20261231135900_invoice_reminder_sms_purpose`: the SMS purpose
   `INVOICE_REMINDER`, alone (a new enum value cannot be used in the transaction that adds it).
-  `20261231140000_billing_unpaid_grace`: the grace's day (`billing_unpaid_lapse_day`), the lapse
+  `20261231140000_billing_unpaid_grace`: an invoice's grace (`billing_invoice_grace`: its
+  effective issue and due days and its lapse day, counted there only; `billing_unpaid_lapse_day`
+  reads it), the lapse
   (`billing_unpaid_lapse(at)`, `platform_system_unpaid_lapse()`), `billing_lift` and
   `platform_system_lift` made again with the `UNPAID` exit, `generate_invoices` made again with
   the `unpaid` skip, the claims table `platform_invoice_reminders` with
@@ -2315,9 +2317,9 @@ deploy change, no real SMS (the fake provider in every test).
   trial reminders, the first invoices, and last the invoice SMS, so an invoice issued that morning
   gets its issue-day SMS the same day; its log line adds `unpaid` and `invoice reminders`); the
   read-only exemption `@AllowedWhenBillingLocked(kinds)` (renamed from
-  `@AllowedWhenTrialLapsed()`); `GET /billing`'s `unpaid` state with `readOnlyFrom`, and each
-  open invoice's `readOnlyFrom` and `readOnlyDelayed` (read with `billing_unpaid_lapse_day`
-  under RLS, in the `active` and `custom` states only).
+  `@AllowedWhenTrialLapsed()`); `GET /billing`'s `unpaid` state with `readOnlyFrom`, and under
+  each open invoice past its due day the institute's `readOnlyFrom` and `readOnlyDelayed` (read
+  with `billing_invoice_grace` under RLS, in the `active` and `custom` states only).
 - **Web:** on `/billing`, the read-only date under an unpaid invoice and the `UNPAID` notice; the
   owners' strip and notice; the platform's exit card, list filter and badge, the audit's causes
   and the SMS usage label. bn and en, Bangla digits.
@@ -2338,13 +2340,23 @@ SS-5b.13).
 - **SS-5c.1 The lapse** (the owner's SS-16; the rest default). A self-serve institute in ACTIVE
   with no open exit, with an invoice not `PAID` and not `VOID` (any kind: a month, a first part
   month, a year, a 5a-3 top-up invoice, a partly paid one) whose **lapse day** has come by its own
-  today (Asia/Dhaka): the due date + 15. The 09:00 run that day records an `UNPAID` exit. Default:
+  today (Asia/Dhaka): its due day + 15. The 09:00 run that day records an `UNPAID` exit. Default:
   ACTIVE only (a SUSPENDED one is an admin's to handle; once activated, the next run lapses it if
-  the invoice is still unpaid).
+  the invoice is still unpaid). **The due day is the invoice's effective due day** (the review of
+  #220, round 1, S2; default, owner to confirm): the later of its due date and the day it was
+  written (its `created_at`, the institute's day) + its days to pay (due date − issue date); its
+  effective issue day is the later of its issue date and the day written. So the grace counts
+  from when the invoice reached the owner: the button allows an issue date up to 400 days back,
+  and such an invoice, due 30 days ago, would otherwise lapse the next morning with no SMS at
+  all (SS-16 says "15 days with reminders"). An invoice written on its issue date (every run,
+  the sweep, an owner's first invoice) keeps its own dates. `billing_invoice_grace` counts it, in
+  one place; the lapse, the lift, the SMS and `/billing` read it (no second formula in
+  TypeScript). The exit's reason and audit give that due day.
 - **SS-5c.2 A waiting claim** (the owner's "adds 3 days"; the rest default). A `PENDING` bKash
   claim on that invoice made before its lapse day (the claim's own day, the institute's time zone,
-  before the due date + 15) moves the lapse day to the due date + 18. A claim made on or after the
-  due date + 15 adds nothing. Rejected, it no longer delays: the next run lapses the institute if
+  before the due day + 15) moves the lapse day to the due day + 18. A claim made on or after the
+  due day + 15 adds nothing, so it cannot lift an existing exit either (the owner's "It does not
+  lift an existing one"). Rejected, it no longer delays: the next run lapses the institute if
   the due date + 15 has passed. Approved in full, the invoice is paid; in part, the invoice stays
   open and the claim no longer waits, so the next run lapses it if its day has passed.
 - **SS-5c.3 Not twice, not over another exit.** None while the institute has any open exit (an
@@ -2362,15 +2374,42 @@ SS-5b.13).
   actor `SYSTEM`, cause `INVOICE_UNPAID`, with the kind, the invoice, its due date and the dates;
   the institute's own `tenant_exit` CREATE, `via: system`. The exit's reason names the invoice's
   reference and due date.
-- **SS-5c.6 The lift** (the owner's "paying lifts it at once"; the rest default). `billing_lift`,
-  in the payment's own transaction (the payment form and a claim's approval), cancels an open
-  `UNPAID` exit as SYSTEM (cause `INVOICE_PAID`) once no invoice is left that is open and past its
-  lapse day (with a waiting claim's 3 days), and an invoice was paid since the exit was recorded.
-  The status goes back as for `TRIAL_LAPSED` (the status it had; ACTIVE). The daily run's
-  `platform_system_lift` is the safety net for a lift the payment missed. A partial payment does
-  not lift (the invoice stays open). **A void does not lift** (an admin's way out, as SS-5b.14's:
-  void the invoice, then cancel the exit by hand); once one invoice was paid since the lapse, a
-  void of the last other one lets the next run's safety net lift.
+- **SS-5c.6 The lift** (the owner's "paying lifts it at once"; the rest default). An open
+  `UNPAID` exit lifts once **no `ISSUED` invoice of the institute is past its lapse day** (with a
+  waiting claim's 3 days), whatever closed the last one: the exact negation of the lapse's rule,
+  with no time compared (the review of #220, round 1, M1). `billing_lift`, in the payment's own
+  transaction (the payment form and a claim's approval, once its invoice is PAID), cancels it as
+  SYSTEM; the status goes back as for `TRIAL_LAPSED` (the status it had; ACTIVE). The daily run's
+  `platform_system_lift` is the safety net for a lift a payment missed. A partial payment does
+  not lift (the invoice stays `ISSUED`). Before, the lift also needed "a payment recorded since
+  the exit" (`platform_payments.created_at >= tenant_exits.created_at`): two transaction start
+  times. A payment whose transaction started just before the 09:00 lapse's but took the
+  institute's lock after it saw the invoice still open, paid it, and then found no payment since
+  the exit: the exit stayed open with nothing left to pay, the safety net used the same test,
+  and billing skipped the institute, for good (reproduced on two connections; now a test on two
+  connections, both orders). The audit's reason and cause say what closed an invoice past its
+  lapse day last: "The unpaid invoices were paid." (`INVOICE_PAID`, with that invoice) or "The
+  unpaid invoice was voided." (`INVOICE_VOIDED`, with it).
+  **Changed default, owner to confirm: a void now lifts.** This replaces "a void alone never
+  lifts" (an admin had to void the invoice, then cancel the exit by hand). A void is an admin's
+  act, so it is no way around paying; before, a voided invoice left the institute read-only with
+  nothing to pay until an admin remembered the exit: the same harm as M1. It lifts at the next
+  09:00 run's safety net, not in the void's own transaction: `platform_void_invoice` locks only
+  the invoice, and taking the institute's lock after it would reverse the payment's order
+  (institute, then invoice) and risk a deadlock. An admin who wants it lifted at once still
+  cancels the exit by hand.
+  **Known pre-existing case, owner to decide (not changed here):** the `TRIAL_LAPSED` branch (5b,
+  merged) compares times the same way: it lifts only when `tenant_subscriptions.subscribed_at`
+  and the paid invoice's `created_at` are at or after the exit's `created_at`, each a
+  transaction's start time. An owner's choice (`PUT /billing/subscription`) whose transaction
+  starts just before the 09:00 trial lapse's but takes the institute's lock after it finds the
+  trial lapsed, and `billing_apply_subscription` goes on as for a lapsed trial: it sets
+  `subscribed_at = now()` and issues the first invoice in the same transaction, both stamped
+  before the exit. Paying that invoice then lifts nothing (neither does the safety net, by the
+  same test), and a second choice is refused while that invoice is live: the institute stays
+  read-only with its invoice paid. Found by reading the code, not reproduced. The fix is not
+  small (the lapsed trial's "chose after the lapse" needs another marker than a time, through
+  `billing_apply_subscription`, 5b's lift and their tests), so it is left for its own change.
 - **SS-5c.7 Billing while `UNPAID`** (by SS-5b.12's rule, the owner's "billed by days from the day
   it unlocks"). The month's run, the daily sweep and the admin's button skip an institute with an
   open `UNPAID` exit (a new reason, `unpaid`, in the button's result). The lift moves the billing
@@ -2379,6 +2418,11 @@ SS-5b.13).
   the rest of that month by days; the months between were read-only and are never billed. Lifted
   within a month already billed, nothing moves. A yearly plan's year already billed: nothing
   moves and nothing billed changes; its months' top-ups are decided once, by the next invoice.
+  **"Never billed" is for a monthly plan** (default, owner to confirm; the review of #220, round
+  1, S3): a yearly plan's months spent read-only were already paid in its year (no refund, no
+  credit, as every month), and their top-ups are decided after the lift at the frozen count, as
+  any other month of the year (`unpaid-grace.test.ts`, "lifted in the month its invoice billed").
+  The alternative, not built: no top-up for a month spent wholly read-only.
 - **SS-5c.8 The read-only exemption.** `@AllowedWhenTrialLapsed()` becomes
   `@AllowedWhenBillingLocked(kinds)`: claiming (`POST /billing/claims`) under `TRIAL_LAPSED` or
   `UNPAID`; choosing the plan (`PUT /billing/subscription`) under `TRIAL_LAPSED` only (an `UNPAID`
@@ -2391,13 +2435,19 @@ SS-5b.13).
   last in the job, after the first invoices. Three kinds:
   `ISSUE` (from the issue day until the day before the due day), `DUE` (from the due day until
   the 6th day after it), `OVERDUE` (from the 7th day after the due day until the day before the
-  lapse day): each at most once per invoice, a missed day caught up the next morning but never on
-  or after the next kind's day. Only a self-serve ACTIVE institute with no open exit, an invoice
+  lapse day), each day the invoice's effective one (SS-5c.1): each at most once per invoice, a
+  missed day caught up the next morning but never on or after the next kind's day. **Not sent
+  after a lift** (default, owner to confirm; the review of #220, round 1, N2): no SMS goes while
+  the institute is under any exit, and a missed one is never caught up past its window, so an
+  invoice whose due day (or 7th day after it) fell while `UNPAID` never gets that SMS after the
+  lift; the next one in its window goes. Only a self-serve ACTIVE institute with no open exit, an invoice
   not `PAID` or `VOID` at the run, and no `PENDING` claim on it. Not counted on the institute's
   SMS cap (Jantrik's own, as the trial reminders).
 - **SS-5c.10 The text.** `invoiceSmsText` in `packages/shared/src/billing.ts`, bn or en by the
-  institute's language: what is left to pay, the due date, the reference to pay with, and in the
-  last one the day read-only starts. The amount comes from the invoice (no price in code), in
+  institute's language: what is left to pay, the due day (the effective one, SS-5c.1), the
+  reference to pay with, and in the last one the day read-only starts: **the institute's day**,
+  the day after the earliest lapse day of its open invoices (the review of #220, round 1, N1: an
+  older invoice may lapse first, so the invoice's own day could be later than the real one). The amount comes from the invoice (no price in code), in
   Bangla digits in bn; the reference stays ASCII. As short as it can be: en in one segment ("Tk",
   not "৳", which would make it Unicode); bn in two. Defaults, owner to confirm: the dates are day
   and month only ("10 Jan", "১০ জানু": the SMS goes within weeks of them, and the year would push
@@ -2409,9 +2459,13 @@ SS-5b.13).
   ৳১,২৫০ বিলের শেষ তারিখ ১০ জানু। রেফারেন্স J1A2B3C4D দিয়ে পরিশোধ করুন।" / "… শেষ তারিখ আজ, …" /
   "… শেষ তারিখ ছিল ১০ জানু। রেফারেন্স J1A2B3C4D দিয়ে পরিশোধ করুন, নইলে ২৬ জানু থেকে শুধু দেখা
   যাবে।"
-- **SS-5c.11 The pages.** `/billing`: under an open invoice past its due date, the day read-only
-  starts (with a waiting claim, the later day and why); the `unpaid` state with its notice (read-only
-  from or since the day, paying lifts it at once). The owners' strip and dashboard notice say an
+- **SS-5c.11 The pages.** `/billing`: under an open invoice past its due day, the day read-only
+  starts, the institute's (the earliest lapse day of its open invoices + 1, N1; the API decides
+  which invoices are past their due day, from the database's grace), with a waiting claim the
+  later day and why (when every invoice lapsing that day waits on one); the `unpaid` state with
+  its notice (read-only from or since the day). The words say that paying **every overdue
+  invoice** opens it again (N1: more than one may be past its day), in the notice, the strip and
+  the dashboard. The owners' strip and dashboard notice say an
   invoice is unpaid and link to `/billing`. The platform: the exit card says "Recorded by the
   system" with the kind (already), the cancel dialog's note for `UNPAID`, the list's "Read-only,
   invoice unpaid" filter and "Unpaid" badge, the audit causes ("Invoice unpaid"; "First invoice
@@ -2424,6 +2478,17 @@ SS-5b.13).
   the previous release's job runs neither new function, and its read-only check refuses an
   `UNPAID` institute's claims (its exemption knows `TRIAL_LAPSED` only) until the new release
   runs. No institute is self-serve before step 6.
+
+**Changed by the review of #220, round 1** (30 Dec 2026; the migration edited in place, not
+merged): M1, the lift with no time compared, so **a void now lifts** at the next run (SS-5c.6,
+a changed default); S1, a part payment's test runs the safety net after it, and one paid in part
+beside one paid in full lifts nothing; S2, the effective issue and due days
+(`billing_invoice_grace`, SS-5c.1, SS-5c.9); S3, the yearly plan's read-only months (SS-5c.7,
+docs only); N1, the institute's read-only day in the SMS and on `/billing`, and "paying every
+overdue invoice" (SS-5c.10, SS-5c.11); N2, no SMS after a lift for a day that fell while
+`UNPAID` (SS-5c.9, docs only). The new audit cause `INVOICE_VOIDED` ("Invoice voided", "বিল
+বাতিল"). The `TRIAL_LAPSED` lift's time comparison is written down for the owner (SS-5c.6), not
+changed.
 
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 

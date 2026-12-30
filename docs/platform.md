@@ -161,7 +161,8 @@ enforced only by code).
     - `platform_system_lift()` (self-serve step 5b): every self-serve institute whose lapsed
       trial's first invoice is paid gets its exit cancelled and its access back (`billing_lift`,
       the payment's own lift run again; from self-serve step 5c also an `UNPAID` exit with
-      nothing left past its grace). Its cause is `INVOICE_PAID`. The daily trial job calls it
+      no `ISSUED` invoice left past its grace). Its cause is `INVOICE_PAID` (`INVOICE_VOIDED` for
+      an `UNPAID` exit a void closed). The daily trial job calls it
       after the lapse, as a safety net (below, "Paying by bKash").
     - `platform_system_trial_reminders()` (self-serve step 4b): claims the day's trial reminder
       SMS (below, "Self-serve trials: reminders"); it writes no audit row (the claims are the
@@ -953,28 +954,35 @@ invoice SMS.
 
 - **The lapse** (`platform_system_unpaid_lapse()`, the daily trial job at 09:00 Asia/Dhaka, right
   after the trial lapse): a self-serve ACTIVE institute with no open exit and an invoice still open
-  (not PAID, not VOID; any kind, a part payment's too) on its **lapse day**, its due date + 15 by
+  (not PAID, not VOID; any kind, a part payment's too) on its **lapse day**, its due day + 15 by
   its own today, gets an `UNPAID` exit as the system (cause `INVOICE_UNPAID`, the reason naming the
-  invoice's reference and due date). A bKash claim waiting on that invoice, made before the lapse
-  day, moves it to the due date + 18; one made later adds nothing, and once rejected (or approved
-  in part) it no longer waits. Access ends the day after the run (read-only from the 00:05 sweep
+  invoice's reference and due day). A bKash claim waiting on that invoice, made before the lapse
+  day, moves it to the due day + 18; one made later adds nothing, and once rejected (or approved
+  in part) it no longer waits. The due day is the invoice's effective one
+  (`billing_invoice_grace`, the review of #220, round 1, S2): its due date, unless it was written
+  after its issue date (the button allows one up to 400 days back): then the day written + its
+  days to pay, so its grace and its SMS count from when it reached the owner. Access ends the day after the run (read-only from the 00:05 sweep
   of the next day), export 60 days after it, delete after the same day; never deleted by itself.
   The job lists it for the sweep at once, and the next run moves it if the sweep did not
   ([exit.md](exit.md) → Read-only). None while any exit is open (a lapsed trial's first invoice
   stays under its `TRIAL_LAPSED`), none for a SUSPENDED one (an admin's to handle).
-- **The lift** (SS-5c.6): `billing_lift`, in the payment's own transaction (the payment form, a
-  claim's approval), cancels an open `UNPAID` exit as the system (cause `INVOICE_PAID`, "The
-  unpaid invoices were paid.") once no open invoice is left past its lapse day and an invoice was
-  paid since the exit; the institute is ACTIVE again at once. A part payment does not lift. **A
-  void does not lift**: an admin who voids the invoice cancels the exit by hand on the exit card
+- **The lift** (SS-5c.6): an open `UNPAID` exit lifts once no `ISSUED` invoice is past its lapse
+  day, whatever closed it (no time compared: the review of #220, round 1, M1). `billing_lift`, in
+  the payment's own transaction (the payment form, a claim's approval), cancels it as the system
+  (cause `INVOICE_PAID`, "The unpaid invoices were paid."); the institute is ACTIVE again at once.
+  A part payment does not lift. **A void lifts at the next 09:00 run** (`platform_system_lift()`;
+  cause `INVOICE_VOIDED`, "The unpaid invoice was voided."; default, owner to confirm: before, a
+  void never lifted): the void locks only the invoice, so it does not lift in its own
+  transaction. An admin who wants it lifted at once cancels the exit by hand on the exit card
   (the cancel dialog says that the next run lapses it again while an invoice is open past its
-  grace); once one invoice was paid since the lapse, a void of the last other one lets the next
-  run's `platform_system_lift()` lift it.
+  grace).
 - **Billing while read-only** (SS-5c.7): the monthly run, the daily sweep and the admin's button
   skip an institute with an open `UNPAID` exit (`unpaid` in the button's result: "Read-only for an
   unpaid invoice"). The lift moves the billing start to the lift's day when that day is in a later
   month than the last period billed, so the sweep bills the rest of that month by days; the months
-  between were read-only and are never billed.
+  between were read-only and are never billed (a monthly plan's; a yearly plan's months were paid
+  in its year, and their top-ups are decided after the lift: SS-5c.7, default, owner to
+  confirm).
 - **The owner, read-only** (SS-5c.8): reads `/billing` and pays: `POST /billing/claims` is allowed
   under `UNPAID` (`@AllowedWhenBillingLocked`), `PUT /billing/subscription` is not (the owner pays
   first and changes the plan after the lift; the database refuses it anyway), and every other
@@ -983,14 +991,16 @@ invoice SMS.
   invoices, so an invoice issued that morning gets its issue-day SMS the same day; SS-5c.9): for
   each open invoice of a self-serve ACTIVE institute with no open exit and no claim waiting on it,
   one SMS per kind and invoice, claimed in `platform_invoice_reminders` before it is queued:
-  `ISSUE` from the issue day to the day before the due date, `DUE` from the due date to the 6th
-  day after it, `OVERDUE` from the 7th day after it to the day before the lapse day. A missed day
-  is caught up the next morning, never on or after the next kind's first day. One platform SMS per
+  `ISSUE` from the issue day to the day before the due day, `DUE` from the due day to the 6th day
+  after it, `OVERDUE` from the 7th day after it to the day before the lapse day (each day the
+  invoice's effective one, above). A missed day is caught up the next morning, never on or after
+  the next kind's first day; so none goes after a lift for a day that fell while `UNPAID`. One platform SMS per
   ACTIVE owner's staff-profile phone (`SmsService.send(phone, text, 'INVOICE_REMINDER')`, one
   attempt, logged in `platform_sms_logs`); Jantrik's own, not on the institute's cap. The text
   (`invoiceSmsText` in `packages/shared/src/billing.ts`, bn or en by the institute's language):
-  what is left to pay (the invoice's own amount), the due date (day and month), the reference to
-  pay with, and in the last one the day read-only starts; no link. en fits one segment ("Tk"), bn
+  what is left to pay (the invoice's own amount), the due day (day and month), the reference to
+  pay with, and in the last one the day read-only starts (the institute's: the day after the
+  earliest lapse day of its open invoices); no link. en fits one segment ("Tk"), bn
   two; the institute's name only if it adds no segment.
 - **The job** (`PlatformTrialsService.run`): the trial lapse and its moves, the unpaid lapse and
   its moves, the lift's safety run, the trial reminders, the first invoices, the invoice SMS. Each

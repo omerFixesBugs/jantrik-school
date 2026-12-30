@@ -3725,11 +3725,19 @@ changed function keeps its signature (`CREATE OR REPLACE`).
     would lock the invoice's row while the claims are made), grants only (`jantrik_platform`
     SELECT and INSERT; nobody updates or deletes). Written by `billing_invoice_reminders` alone.
     Exit class `JANTRIK` (`src/exit/tables.ts`).
-  - **`billing_unpaid_lapse_day(invoice)`** (stable, an invoker owned by the migration's role,
+  - **`billing_invoice_grace(invoice)`** (stable, an invoker owned by the migration's role,
     search_path pinned; EXECUTE for `jantrik_platform` and `jantrik_app`, which reads its own
-    invoices' days on `/billing` under RLS): the due date + 15, or + 18 while a `PENDING` claim on
-    it made before that day (the claim's day in the institute's time zone) waits. Called by
-    `billing_unpaid_lapse`, `billing_lift` and `billing_invoice_reminders` only (pinned).
+    invoices' grace on `/billing` under RLS; the review of #220, round 1, S2): an invoice's grace,
+    counted here only. `issue_on` the later of its issue date and the day it was written (its
+    `created_at` in the institute's time zone); `due_on` the later of its due date and the day
+    written + its days to pay (due date − issue date); `lapse_on` that due day + 15, or + 18 while
+    a `PENDING` claim on it made before that day (the claim's day) waits; `delayed` whether such a
+    claim moved it. An invoice written on its issue date keeps its own dates. Called by
+    `billing_unpaid_lapse_day`, `billing_unpaid_lapse` and `billing_invoice_reminders` only
+    (pinned).
+  - **`billing_unpaid_lapse_day(invoice)`** (the same kind of function; EXECUTE for
+    `jantrik_platform` only): its `lapse_on`. Called by `billing_unpaid_lapse`, `billing_lift`
+    and `platform_system_lift` only (pinned).
   - **`billing_unpaid_lapse(at, tenant)`** (an invoker owned by the migration's role, EXECUTE for
     `jantrik_platform` only; called by `platform_system_unpaid_lapse()` only): READ COMMITTED
     only. A quick look with no lock finds each self-serve ACTIVE institute with no open exit and
@@ -3737,7 +3745,7 @@ changed function keeps its signature (`CREATE OR REPLACE`).
     (`FOR NO KEY UPDATE`, as the payment, the lift and the billing lock it) and read again in a
     separate statement. The exit: kind `UNPAID`, no requester, access the day after the run's
     day, export 60 days after, `delete_after` the last export day; the reason names the invoice
-    whose lapse day came first (its reference and due date). Audited both sides
+    whose lapse day came first (its reference and its effective due day). Audited both sides
     (`INSTITUTE_EXIT_RECORDED`, SYSTEM, cause `INVOICE_UNPAID`; the institute's `tenant_exit`
     CREATE, `via: system`). Returns `lapsed` and `pending` (every open `UNPAID` exit not read-only
     whose access has ended), as `platform_system_lapse`.
@@ -3749,23 +3757,27 @@ changed function keeps its signature (`CREATE OR REPLACE`).
     called by `platform_system_invoice_reminders()` only): READ COMMITTED only. For each open
     invoice of a self-serve ACTIVE institute with no open exit and no `PENDING` claim on it, the
     kind whose days hold the institute's day of `at` (`ISSUE` from the issue day to the day before
-    the due date, `DUE` to the 6th day after it, `OVERDUE` to the day before the lapse day),
-    claimed with `ON CONFLICT DO NOTHING` in one fixed order; only the claims inserted now are
-    returned, with what is left to pay, the due date, the read-only day, the name, the language
-    and the ACTIVE owners' Bangladeshi mobiles. It locks nothing; no audit row (the claims are the
+    the due day, `DUE` to the 6th day after it, `OVERDUE` to the day before the lapse day; each
+    day its grace's), claimed with `ON CONFLICT DO NOTHING` in one fixed order; only the claims
+    inserted now are returned, with what is left to pay, the due day, the institute's read-only
+    day (the day after the earliest lapse day of its open invoices), the name, the language and
+    the ACTIVE owners' Bangladeshi mobiles. It locks nothing; no audit row (the claims are the
     record).
-  - **`billing_lift`** (made again): an open `UNPAID` exit is cancelled (as SYSTEM, cause
-    `INVOICE_PAID`, "The unpaid invoices were paid.") once no open invoice is left past its lapse
-    day and an invoice was paid since the exit; the status back as for `TRIAL_LAPSED`. The billing
+  - **`billing_lift`** (made again): an open `UNPAID` exit is cancelled as SYSTEM once no `ISSUED`
+    invoice is past its lapse day, whatever closed it (no time compared: the review of #220,
+    round 1, M1); the reason and cause by what closed one past its lapse day last ("The unpaid
+    invoices were paid.", `INVOICE_PAID`; "The unpaid invoice was voided.", `INVOICE_VOIDED`); the
+    status back as for `TRIAL_LAPSED`. The billing
     start moves to the lift's day when that day is in a later month than the last period billed
     (a live invoice that is not a top-up invoice, a ৳0 ledger month, a ৳0 yearly month). The
     `TRIAL_LAPSED` path is unchanged. **`platform_system_lift()`** (made again by its owner) finds
-    `UNPAID` exits too (a payment since the exit, on a PAID invoice).
+    `UNPAID` exits too (no `ISSUED` invoice past its lapse day: a void lifts here, at the next
+    run).
   - **`generate_invoices`** (made again): an institute with an open `UNPAID` exit is skipped as
     `unpaid` (the run, the sweep and the button alike). **`platform_list_institutes`** (made
     again by its owner): the `UNPAID` filter, and `PAST_DELETE` over `UNPAID` exits too.
-- Tests: `unpaid-grace.test.ts` (with one committed race: two lapses at once on two
-  connections), `schema-safety.test.ts` (the helpers' owner, settings, runners and callers, the
+- Tests: `unpaid-grace.test.ts` (with committed races on two connections: two lapses at once; a
+  payment and the lapse at once, both orders), `schema-safety.test.ts` (the helpers' owner, settings, runners and callers, the
   claims table's writer, privileges, RLS and unique), `exit-classification.test.ts`.
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
