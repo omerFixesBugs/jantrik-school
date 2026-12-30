@@ -23,6 +23,9 @@ const offer = { models: 'BOTH', minimumPaisa: 0, onSale: true, version: 'v' };
 /** What platform_system_record_student_days returns here (SS-5a2.2). */
 const studentDays = { day: '2027-01-15', institutes: 12, written: 11 };
 
+/** What platform_system_lift returns here (SS-5b.11): the institutes it lifted. */
+const lifted = { lifted: ['0190e000-0000-7000-8000-000000000001'] };
+
 /** A platform client whose transaction reports `level` and whose system run returns `result`. */
 const service = (
   level: string,
@@ -41,6 +44,7 @@ const service = (
       if (sql.includes('platform_system_billing_offer')) return Promise.resolve([{ v: offer }]);
       if (sql.includes('platform_system_record_student_days'))
         return Promise.resolve([{ v: studentDays }]);
+      if (sql.includes('platform_system_lift')) return Promise.resolve([{ v: lifted }]);
       return Promise.reject(new Error(`unexpected query: ${sql}`));
     }),
   };
@@ -73,6 +77,7 @@ describe('PlatformSystemService', () => {
       await expect(system.lapseTrials(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
       await expect(system.firstInvoices(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
       await expect(system.recordStudentDays(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
+      await expect(system.lift(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
       expect(queries.some((q) => q.includes('platform_system_'))).toBe(false);
     }
   });
@@ -118,5 +123,17 @@ describe('PlatformSystemService', () => {
     expect(queries[0]).toContain("current_setting('transaction_isolation')");
     expect(queries[1]).toContain('platform_system_record_student_days()');
     expect(log).toHaveBeenCalledWith('Student days: 2027-01-15, 11 written of 12 institutes');
+  });
+
+  // Self-serve step 5b (SS-5b.11): the lift's safety run, in the same kind of transaction; the
+  // job logs its count, this nothing.
+  it('runs the lift in a READ COMMITTED transaction and returns the institutes it lifted', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const { system, queries } = service('read committed');
+    await expect(system.lift()).resolves.toEqual(lifted);
+    expect(queries).toHaveLength(2);
+    expect(queries[0]).toContain("current_setting('transaction_isolation')");
+    expect(queries[1]).toContain('platform_system_lift()');
+    expect(log).not.toHaveBeenCalled();
   });
 });

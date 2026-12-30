@@ -40,6 +40,21 @@ describe('platformDbError (every platform route)', () => {
     );
   });
 
+  // Self-serve step 5b (SS-5b.1, SS-5b.8, SS-5b.9): a decided claim, a bKash reference already
+  // used by either path, a number that is not a Bangladeshi mobile.
+  it('maps the bKash claims’ refusals', () => {
+    for (const [marker, status, code] of [
+      ['PLATFORM_CLAIM_DECIDED', 409, 'CLAIM_DECIDED'],
+      ['PLATFORM_BKASH_REFERENCE_USED', 409, 'BKASH_REFERENCE_USED'],
+      ['PLATFORM_BAD_BKASH_NUMBER', 422, 'BAD_BKASH_NUMBER'],
+    ] as const) {
+      expect(answer(caught(platformDbError, dbError('P0001', marker)))).toEqual([
+        status,
+        expect.objectContaining({ code }),
+      ]);
+    }
+  });
+
   // Review round 2 of #212: the billing helper's isolation guard is a server fault (the API's
   // transactions are READ COMMITTED), so it stays the database's error: a logged 500, never a 4xx.
   it('passes the billing’s READ COMMITTED refusal on unchanged (a logged 500, never a 4xx)', () => {
