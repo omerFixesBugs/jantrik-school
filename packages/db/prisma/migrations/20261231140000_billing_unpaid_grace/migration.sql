@@ -47,6 +47,23 @@
 --                20261231130000_billing_yearly_topup/migration.sql) \
 --            <(sed -n '/^CREATE OR REPLACE FUNCTION generate_invoices(/,/^END \$\$;/p' \
 --                20261231140000_billing_unpaid_grace/migration.sql)
+--   * billing_year_top_ups(institute) (SS-5c.7; the owner, 31 Dec 2026: "A month spent wholly
+--     read-only gets no extra-student top-up."): made again in place (the signature, owner, grant
+--     and settings kept), word for word 20261231130000's but one lateral: a month read-only on
+--     every day of it (an exit of any kind) has its line at ৳0, so its callers (generate_invoices,
+--     billing_top_up_invoice) decide it with none due:
+--       diff <(sed -n '/^CREATE FUNCTION billing_year_top_ups(/,/^\$\$;/p' \
+--                20261231130000_billing_yearly_topup/migration.sql) \
+--            <(sed -n '/^CREATE OR REPLACE FUNCTION billing_year_top_ups(/,/^\$\$;/p' \
+--                20261231140000_billing_unpaid_grace/migration.sql)
+--   * billing_apply_subscription(…) (SS-5c.6; the owner, 31 Dec 2026: "fix the plan chosen at the
+--     09:00 lapse instant"): made again in place by its owner (the signature, owner, grant,
+--     definer and settings kept), word for word 20261229120100's but one check: BILLING_CHANGED
+--     when the open TRIAL_LAPSED exit was written after the choice's transaction began:
+--       diff <(sed -n '/^CREATE FUNCTION billing_apply_subscription(/,/^END \$\$;/p' \
+--                20261229120100_billing_subscribe/migration.sql) \
+--            <(sed -n '/^CREATE OR REPLACE FUNCTION billing_apply_subscription(/,/^END \$\$;/p' \
+--                20261231140000_billing_unpaid_grace/migration.sql)
 --   * platform_invoice_reminders (SS-5c.9): new. One claim row per invoice and kind (ISSUE, DUE,
 --     OVERDUE), written before the SMS go, so a second run, a retry or a second instance sends
 --     nothing. A platform table, Jantrik's own record (institute_id, like platform_trial_reminders;
@@ -516,6 +533,337 @@ BEGIN
 END $$;
 RESET ROLE;
 
+-- ─────────────────────────── The choice at the lapse's instant (SS-5c.6) ───────────────────────────
+-- billing_apply_subscription: 20261229120100's, word for word but one check (the owner, 31 Dec
+-- 2026: "SS-5c.6: yes, fix the plan chosen at the 09:00 lapse instant"). An owner's choice (PUT
+-- /billing/subscription) whose transaction began before the 09:00 trial lapse's, and that took
+-- the institute's lock after the lapse committed, saw the lapse's exit (READ COMMITTED) and saved
+-- the plan with a subscribed_at (its transaction's start) before the exit's created_at; the
+-- billing counts a choice after the lapse only when subscribed_at >= created_at, so it skipped the
+-- institute as `trial`: no invoice, and the choice silently did nothing (the review of #220, round
+-- 2, S-A). Now it is refused with BILLING_CHANGED (409 "The plan or the prices changed: reload the
+-- page"): nothing is saved, /billing reads itself again (lapsed, the choice offered) and the
+-- owner chooses again, in a transaction that began after the lapse, which counts. Compared at the
+-- millisecond both columns keep (timestamptz(3)), as the billing compares them: refused exactly
+-- when this choice's subscribed_at would come before the exit's created_at. Its refusals, before
+-- writing anything, as 20261229120100's with the new one:
+--   * BILLING_READ_COMMITTED: a transaction not READ COMMITTED (it locks, then reads);
+--   * BILLING_NOT_OWNER: no person in the context, or one who is not an ACTIVE OWNER;
+--   * BILLING_BAD_CHOICE: a module list that is NULL, holds a NULL, CORE, an unknown key or a
+--     duplicate; a package id that is not a uuid, not in the list, or off sale (but the
+--     institute's own current one, kept as it is, and the one this month's invoice paid for,
+--     restored as it was paid while no admin changed the setting since); a model the billing
+--     models do not allow;
+--   * BILLING_CLOSED: not self-serve; an open exit but TRIAL_LAPSED; a status other than TRIAL or
+--     ACTIVE (ARCHIVED or TRIAL with the lapse's exit); a lapsed trial whose first invoice is
+--     issued (it waits for the payment; 5b lifts it); an ACTIVE plan that is FLAT or YEARLY (a
+--     platform admin's deal); nothing on sale;
+--   * BILLING_CHANGED: `p_version` is not billing_version() or `p_offer_version` not the offer's,
+--     read under the locks (a lost update: the page reloads); since 5c also an open TRIAL_LAPSED
+--     exit written after this choice's transaction began (its created_at later than now()), read
+--     after the institute's lock (the lapse committed while the choice waited for it);
+--   * BILLING_MODULE_MISSING: a module to switch on has no row (a fault).
+-- Everything else as 20261229120100's header says. Made again by its owner (jantrik_platform):
+-- the signature, the owner, the grant (EXECUTE for jantrik_auth only), SECURITY DEFINER and the
+-- pinned search_path are kept.
+SET ROLE jantrik_platform;
+CREATE OR REPLACE FUNCTION billing_apply_subscription(p_package text, p_modules text[], p_version text,
+                                           p_offer_version text)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v_tenant uuid := (SELECT public.app_current_tenant_id());
+  v_user uuid := (SELECT public.app_current_user_id());
+  v_package uuid;
+  c record;
+  v_today date;
+  v_first boolean;
+  v_keep boolean := false;
+  v_offer jsonb;
+  v_pkg record;
+  -- The list package chosen is in the list and on sale.
+  v_listed boolean := false;
+  -- This month's paid setting (the ledger's row over today, while only the owner changed the
+  -- setting since it was settled), and whether the package chosen is its package, restored as it
+  -- was paid (S1).
+  v_paid jsonb;
+  v_restore boolean := false;
+  v_pkg_modules public.module_key[] := '{}';
+  v_on public.module_key[];
+  v_extra int;
+  v_name text;
+  v_seen timestamptz;
+  v_prices jsonb;
+  v_minimum int;
+  v_start date;
+  v_key public.module_key;
+  v_want boolean;
+  v_was boolean;
+  v_changed int := 0;
+  -- The first invoice issued with the choice (SF7): the sweep's answer for this institute.
+  v_run jsonb;
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'BILLING_READ_COMMITTED: a plan is chosen under READ COMMITTED only';
+  END IF;
+  IF v_tenant IS NULL OR v_user IS NULL THEN
+    RAISE EXCEPTION 'BILLING_NOT_OWNER';
+  END IF;
+  IF p_modules IS NULL OR array_position(p_modules, NULL) IS NOT NULL
+     OR EXISTS (SELECT 1 FROM unnest(p_modules) AS m (key)
+                WHERE m.key = 'CORE'
+                   OR NOT (m.key = ANY (enum_range(NULL::public.module_key)::text[])))
+     OR (SELECT count(*) <> count(DISTINCT m.key) FROM unnest(p_modules) AS m (key))
+     OR (p_package IS NOT NULL
+         AND p_package !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') THEN
+    RAISE EXCEPTION 'BILLING_BAD_CHOICE';
+  END IF;
+  v_package := p_package::uuid;
+  IF NOT EXISTS (SELECT 1 FROM public.memberships m
+                 WHERE m.tenant_id = v_tenant AND m.user_id = v_user
+                   AND m.role = 'OWNER' AND m.status = 'ACTIVE') THEN
+    RAISE EXCEPTION 'BILLING_NOT_OWNER';
+  END IF;
+  PERFORM 1 FROM public.tenants t WHERE t.id = v_tenant FOR NO KEY UPDATE;
+  SELECT t.origin, t.status, t.timezone, s.plan_name, s.pricing, s.cycle, s.minimum_paisa,
+         s.flat_paisa, s.yearly_discount_percent, s.due_days, s.trial_ends_on,
+         s.billing_starts_on, s.package_id, s.package_name_en, s.package_modules,
+         EXISTS (SELECT 1 FROM public.tenant_exits e
+                 WHERE e.institute_id = t.id AND e.cancelled_at IS NULL
+                   AND e.kind = 'TRIAL_LAPSED') AS lapsed,
+         EXISTS (SELECT 1 FROM public.tenant_exits e
+                 WHERE e.institute_id = t.id AND e.cancelled_at IS NULL
+                   AND e.kind IS DISTINCT FROM 'TRIAL_LAPSED') AS other_exit
+  INTO c
+  FROM public.tenants t
+  LEFT JOIN public.tenant_subscriptions s ON s.tenant_id = t.id
+  WHERE t.id = v_tenant;
+  IF NOT FOUND OR c.origin IS DISTINCT FROM 'SELF_SERVE' OR c.other_exit
+     OR c.status IS NULL
+     OR (c.lapsed AND c.status NOT IN ('TRIAL', 'ARCHIVED'))
+     OR (NOT c.lapsed AND c.status NOT IN ('TRIAL', 'ACTIVE'))
+     -- A lapsed trial whose first invoice is issued waits for its payment (5b lifts it).
+     OR (c.lapsed AND c.billing_starts_on IS NOT NULL
+         AND EXISTS (SELECT 1 FROM public.platform_invoices i
+                     WHERE i.tenant_id = v_tenant AND i.status <> 'VOID'
+                       AND i.period_end >= c.billing_starts_on))
+     -- An ACTIVE plan a platform admin made FLAT or YEARLY is theirs to change.
+     OR (NOT c.lapsed AND c.status = 'ACTIVE' AND c.plan_name IS NOT NULL
+         AND (c.pricing = 'FLAT' OR c.cycle = 'YEARLY')) THEN
+    RAISE EXCEPTION 'BILLING_CLOSED';
+  END IF;
+  -- Self-serve step 5c (SS-5c.6; the owner, 31 Dec 2026): the trial lapse committed after this
+  -- choice began (its exit written later than now(), at the millisecond both columns keep).
+  IF EXISTS (SELECT 1 FROM public.tenant_exits e
+             WHERE e.institute_id = v_tenant AND e.cancelled_at IS NULL
+               AND e.kind = 'TRIAL_LAPSED' AND e.created_at > now()::timestamptz(3)) THEN
+    RAISE EXCEPTION 'BILLING_CHANGED';
+  END IF;
+  IF p_version IS NULL OR p_version IS DISTINCT FROM public.billing_version() THEN
+    RAISE EXCEPTION 'BILLING_CHANGED';
+  END IF;
+  v_today := (now() AT TIME ZONE c.timezone)::date;
+  v_first := c.lapsed OR c.status = 'TRIAL' OR c.plan_name IS NULL;
+  -- The package: the institute's own, kept as it is (an ACTIVE subscriber's current one); the one
+  -- this month's invoice paid for, restored from the paid setting (S1: an ACTIVE subscriber that
+  -- left it within the month); or the list's, held FOR SHARE until it is copied.
+  IF v_package IS NOT NULL THEN
+    v_keep := NOT v_first AND c.pricing = 'PACKAGE' AND v_package = c.package_id;
+    IF NOT v_keep AND NOT v_first THEN
+      -- Only while every change to the priced setting since the month was settled is the
+      -- owner's own (the addendum to S1): a platform admin's change since (its history row,
+      -- ADMIN) is never undone; the package then goes the list's way. billing_paid() decides it,
+      -- the same function GET /billing reads (BillingPaid.backFree; the review of #215, round 3,
+      -- N-c), under the institute's lock taken above.
+      SELECT CASE WHEN (p.v ->> 'backFree')::boolean THEN p.v -> 'setting' END INTO v_paid
+      FROM (SELECT public.billing_paid() AS v) p;
+      v_restore := coalesce(v_paid ->> 'pricing' = 'PACKAGE'
+                            AND v_paid -> 'package' ->> 'id' = v_package::text, false);
+    END IF;
+    IF v_keep THEN
+      v_pkg_modules := c.package_modules;
+      v_name := c.package_name_en;
+    ELSIF v_restore THEN
+      v_pkg_modules := ARRAY(SELECT m.key::public.module_key
+                             FROM jsonb_array_elements_text(v_paid -> 'package' -> 'modules')
+                                    WITH ORDINALITY AS m (key, n)
+                             ORDER BY m.n);
+      v_name := v_paid -> 'package' ->> 'nameEn';
+    ELSE
+      SELECT p.name_en, p.modules, p.on_sale, p.updated_at INTO v_pkg
+      FROM public.platform_packages p WHERE p.id = v_package FOR SHARE;
+      IF FOUND THEN
+        v_listed := v_pkg.on_sale;
+        v_pkg_modules := coalesce(v_pkg.modules, '{}');
+        v_name := v_pkg.name_en;
+        v_seen := v_pkg.updated_at;
+      END IF;
+    END IF;
+  ELSE
+    v_name := 'Build your own';
+  END IF;
+  v_offer := public.billing_offer();
+  IF p_offer_version IS NULL OR p_offer_version IS DISTINCT FROM v_offer ->> 'version' THEN
+    RAISE EXCEPTION 'BILLING_CHANGED';
+  END IF;
+  IF NOT coalesce((v_offer ->> 'onSale')::boolean, false) THEN
+    RAISE EXCEPTION 'BILLING_CLOSED';
+  END IF;
+  -- The modules beside the package (or all of them, building one's own).
+  SELECT count(*) INTO v_extra FROM unnest(p_modules) AS m (key)
+  WHERE NOT (m.key::public.module_key = ANY (v_pkg_modules));
+  IF (v_package IS NOT NULL AND NOT v_keep AND NOT v_restore
+      AND (NOT v_listed OR v_offer ->> 'models' = 'MODULES'))
+     OR (v_package IS NULL AND v_offer ->> 'models' = 'PACKAGES')
+     OR (v_extra > 0 AND v_offer ->> 'models' = 'PACKAGES') THEN
+    RAISE EXCEPTION 'BILLING_BAD_CHOICE';
+  END IF;
+  IF v_first THEN
+    v_prices := v_offer -> 'modulePrices';
+    v_minimum := (v_offer ->> 'minimumPaisa')::int;
+  ELSE
+    SELECT jsonb_object_agg(k.key, coalesce(p.unit_paisa, 0)) INTO v_prices
+    FROM unnest(enum_range(NULL::public.module_key)) AS k (key)
+    LEFT JOIN public.tenant_module_prices p ON p.tenant_id = v_tenant AND p.module_key = k.key;
+    v_minimum := c.minimum_paisa;
+  END IF;
+  v_start := CASE
+    WHEN c.lapsed THEN v_today
+    WHEN c.status = 'TRIAL' THEN greatest(coalesce(c.trial_ends_on + 1, v_today), v_today)
+    ELSE coalesce(c.billing_starts_on, v_today)
+  END;
+  PERFORM public.set_plan(
+    v_tenant, v_name, CASE WHEN v_package IS NULL THEN 'PER_STUDENT' ELSE 'PACKAGE' END,
+    v_prices, v_minimum, CASE WHEN v_first THEN 0 ELSE c.flat_paisa END,
+    v_package, v_seen, 'MONTHLY', CASE WHEN v_first THEN 0 ELSE c.yearly_discount_percent END,
+    CASE WHEN v_first THEN 10 ELSE c.due_days END, c.trial_ends_on, v_start,
+    NULL, NULL, 'SYSTEM', 'BILLING_SUBSCRIBE', v_user,
+    CASE WHEN v_restore THEN v_paid -> 'package' END);
+  -- When the owner chose (SF5): what makes a lapsed trial's plan a subscription for the billing.
+  UPDATE public.tenant_subscriptions SET subscribed_at = now() WHERE tenant_id = v_tenant;
+  -- The modules: CORE (never switched here), the package's, and the ones chosen.
+  v_on := ARRAY(SELECT DISTINCT k FROM unnest(v_pkg_modules || p_modules::public.module_key[]) AS k);
+  FOR v_key IN SELECT k.key FROM unnest(enum_range(NULL::public.module_key)) AS k (key)
+               WHERE k.key <> 'CORE' ORDER BY k.key
+  LOOP
+    v_want := v_key = ANY (v_on);
+    SELECT m.enabled INTO v_was
+    FROM public.tenant_modules m
+    WHERE m.tenant_id = v_tenant AND m.module_key = v_key
+    FOR UPDATE;
+    IF NOT FOUND THEN
+      IF v_want THEN RAISE EXCEPTION 'BILLING_MODULE_MISSING'; END IF;
+      CONTINUE;
+    END IF;
+    CONTINUE WHEN v_was = v_want;
+    UPDATE public.tenant_modules
+    SET enabled = v_want, enabled_at = CASE WHEN v_want THEN now() END, updated_at = now()
+    WHERE tenant_id = v_tenant AND module_key = v_key;
+    INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, entity, entity_id, action,
+                                   old_values, new_values)
+    VALUES (gen_random_uuid(), v_tenant, v_user, 'tenant_module', v_tenant, 'UPDATE',
+            jsonb_build_object('module', v_key, 'enabled', v_was),
+            jsonb_build_object('module', v_key, 'enabled', v_want, 'via', 'system',
+                               'cause', 'BILLING_SUBSCRIBE'));
+    INSERT INTO public.platform_audit_logs (id, actor, action, target_tenant_id, entity,
+                                            entity_id, details)
+    VALUES (gen_random_uuid(), 'SYSTEM',
+            CASE WHEN v_want THEN 'INSTITUTE_MODULE_ON' ELSE 'INSTITUTE_MODULE_OFF' END,
+            v_tenant, 'tenant_module', v_key::text,
+            jsonb_build_object('module', v_key, 'cause', 'BILLING_SUBSCRIBE', 'userId', v_user));
+    v_changed := v_changed + 1;
+  END LOOP;
+  -- A trial (not lapsed) becomes ACTIVE: the lapse and the reminders stop.
+  IF NOT c.lapsed AND c.status = 'TRIAL' THEN
+    UPDATE public.tenants SET status = 'ACTIVE', updated_at = now() WHERE id = v_tenant;
+    INSERT INTO public.platform_audit_logs (id, actor, action, target_tenant_id, entity,
+                                            entity_id, details)
+    VALUES (gen_random_uuid(), 'SYSTEM', 'INSTITUTE_ACTIVATE', v_tenant, 'tenant', v_tenant::text,
+            jsonb_build_object('from', 'TRIAL', 'to', 'ACTIVE', 'billingStartsOn', v_start,
+                               'cause', 'BILLING_SUBSCRIBE', 'userId', v_user));
+    INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, entity, entity_id, action,
+                                   old_values, new_values)
+    VALUES (gen_random_uuid(), v_tenant, v_user, 'tenant', v_tenant, 'UPDATE',
+            jsonb_build_object('status', 'TRIAL'),
+            jsonb_build_object('status', 'ACTIVE', 'billingStartsOn', v_start, 'via', 'system',
+                               'cause', 'BILLING_SUBSCRIBE'));
+  END IF;
+  -- The setting the choice leaves in force (SS-5a.14): recorded once, after the plan, the modules
+  -- and the status, so no step between is ever in force. A first subscription's row starts
+  -- billing: no day before it is priced (a trial's, or a read-only lapsed trial's earlier choice).
+  -- Before the first invoice below, which bills it.
+  PERFORM public.billing_record_setting(v_tenant, v_first, 'OWNER');
+  -- A first subscription whose billing has started (a lapsed trial, a trial past its end, an
+  -- ACTIVE institute without a plan) gets its first invoice now, in this transaction (the review
+  -- of #215, round 1, SF7): the sweep's own SQL for this institute alone, SYSTEM with cause
+  -- FIRST_INVOICE, with every check and hold the sweep has (`exists`, `voided`, `free`…); the
+  -- 09:00 sweep stays the safety net. Under the institute's lock taken above.
+  IF v_first AND v_start <= v_today THEN
+    v_run := public.generate_invoices(NULL, NULL, NULL, NULL, 'SYSTEM', 'FIRST_INVOICE', true,
+                                      v_tenant);
+  END IF;
+  RETURN jsonb_build_object(
+    'status', CASE WHEN NOT c.lapsed AND c.status = 'TRIAL' THEN 'ACTIVE' ELSE c.status::text END,
+    'billingStartsOn', v_start, 'modulesChanged', v_changed > 0,
+    'firstInvoiceIssued', coalesce((v_run ->> 'created')::int, 0) > 0);
+END $$;
+RESET ROLE;
+
+
+-- ─────────────────────────── A yearly month spent read-only (SS-5c.7) ───────────────────────────
+-- billing_year_top_ups: 20261231130000's, + no top-up for a month spent wholly read-only (the
+-- owner, 31 Dec 2026: "Yearly plans: change it. A month spent wholly read-only gets no
+-- extra-student top-up."). Wholly read-only: on every day of the month, the institute's own day
+-- (its time zone), an exit of any kind (UNPAID, ADMIN, TRIAL_LAPSED, …) had its access ended on or
+-- before that day (access_ends_on) and was not cancelled, or was cancelled on a later day (its
+-- cancelled_at's day in the institute's time zone). The day of a lift (or of an admin's cancel)
+-- is not read-only: the owner had the institute back that day. Day by day, so two exits back to
+-- back count. A suspension is not read-only, and is not counted (the owner said "read-only"). Such
+-- a month is returned as any other with its line at ৳0 (`unit` and `amount` 0), so its callers
+-- decide it all the same (marked, none due) and no later invoice tops it up; a month read-only on
+-- some of its days only is topped up as before. The answer for a month cannot change once it is
+-- asked: a top-up is decided only for a month that has ended, a cancel always carries the present
+-- time (now(), so a later day than any of an ended month's), and no exit is recorded with its
+-- access in the past (an admin's today or later, a lapse's today or tomorrow); and each month is
+-- decided once (SS-5a3.4). The other rules of 5a-3 stay: each month checked once, the year's last
+-- month on the next year's invoice, no ৳0 invoice, a void waives a top-up.
+CREATE OR REPLACE FUNCTION billing_year_top_ups(p_tenant uuid) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+           'row', y.id, 'kind', 'YEAR_TOP_UP', 'students', a.students,
+           'yearStudents', y.active_students, 'unit', l.amount,
+           'amount', l.amount,
+           'catchUpFrom', y.month_start, 'catchUpTo', e.month_end, 'catchUpSetting', y.setting)
+         ORDER BY y.month_start), '[]'::jsonb)
+  FROM public.tenant_billing_year_months y
+  CROSS JOIN LATERAL (SELECT (y.month_start + interval '1 month - 1 day')::date AS month_end) e
+  CROSS JOIN LATERAL (
+    SELECT ceil(sum(coalesce(d.students, y.active_students))::numeric / count(*))::int AS students
+    FROM public.billing_student_days(p_tenant, y.month_start, e.month_end) d) a
+  CROSS JOIN LATERAL (
+    SELECT public.billing_year_month_price(y.setting, a.students, y.discount_percent) AS above,
+           public.billing_year_month_price(y.setting, y.active_students, y.discount_percent)
+             AS billed) p
+  -- Self-serve step 5c (SS-5c.7; the owner, 31 Dec 2026): read-only on every day of the month.
+  CROSS JOIN LATERAL (
+    SELECT CASE WHEN bool_and(EXISTS (
+                       SELECT 1 FROM public.tenant_exits x
+                       JOIN public.tenants t ON t.id = x.institute_id
+                       WHERE x.institute_id = p_tenant AND x.access_ends_on <= g.day::date
+                         AND (x.cancelled_at IS NULL
+                              OR (x.cancelled_at AT TIME ZONE t.timezone)::date > g.day::date)))
+                THEN 0 ELSE greatest(p.above - p.billed, 0) END AS amount
+    FROM generate_series(y.month_start::timestamp, e.month_end::timestamp, interval '1 day')
+      AS g (day)) l
+  WHERE y.tenant_id = p_tenant
+    AND e.month_end < (now() AT TIME ZONE 'Asia/Dhaka')::date
+    AND (y.invoice_id IS NULL
+         OR EXISTS (SELECT 1 FROM public.platform_invoices i
+                    WHERE i.tenant_id = y.tenant_id AND i.id = y.invoice_id
+                      AND i.status <> 'VOID'))
+    AND y.decided_at IS NULL
+    AND p.above IS NOT NULL AND p.billed IS NOT NULL
+$$;
 
 -- ─────────────────────────── The run (SS-5c.7) ───────────────────────────
 -- generate_invoices, word for word 20261231130000's but the skip `unpaid` (the header gives the
