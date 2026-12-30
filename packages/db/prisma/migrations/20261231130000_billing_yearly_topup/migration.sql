@@ -39,8 +39,8 @@
 --     daily sweep: its billing start, or the 1st after the ৳0 months that follow it.
 --   * billing_top_up_invoice(institute, issued on, ip, admin, actor, cause) (SS-5a3.3): an invoice
 --     holding the top-ups alone, for an institute the run issues no other invoice to (its period
---     billed already, or its first invoice long past); a ৳0 top-up makes none, and its months are
---     decided. Its actor and issue date checked as generate_invoices checks its own; it locks the
+--     billed already, its first invoice long past, or its year at ৳0); a ৳0 top-up makes none,
+--     and its months are decided. Its actor and issue date checked as generate_invoices checks its own; it locks the
 --     institute, then its years' invoices, and reads after the locks, as generate_invoices does;
 --     audited INVOICE_ISSUE (topUp) both sides.
 --   * generate_invoices (made again: CREATE OR REPLACE, same signature, owner and grants): word
@@ -55,12 +55,13 @@
 --     invoice left out of `exists` (both looks) and of the void's hold and its lift; a ৳0 month
 --     counted in `exists` (both looks); a month topped up on a live invoice skipped as
 --     `toppedUp`; the discount through billing_yearly_discount; the top-ups gathered beside the
---     catch-up (their years' invoices locked first) and added to its lines; a year at ৳0
---     recorded as its first month, and its gathered top-ups decided, at ৳0; the top-up invoice
---     for an institute skipped as `exists` or `old`; the live unique's new column in ON
---     CONFLICT; a line's year_students; the months decided and the year's months written after
---     the invoice (a voided year's months given to it decided anew); and the audit row's topUps
---     (catchUpPaisa without them).
+--     catch-up (their years' invoices locked first) and added to its lines; a year at ৳0 by its
+--     own lines less its discount (whatever top-ups or catch-up it gathers) recorded as its first
+--     month, its gathered top-ups first decided (all at ৳0) or put on the top-up invoice; the
+--     top-up invoice for an institute skipped as `exists` or `old`; the live unique's new column
+--     in ON CONFLICT; a line's year_students; the months decided and the year's months written
+--     after the invoice (a voided year's months given to it decided anew); and the audit row's
+--     topUps (catchUpPaisa without them).
 --   * platform_get_invoice (made again by its owner: same signature, grants and settings):
 --     20261230120000's but `topUp` and, for a YEAR_TOP_UP line, `catchUp` and `yearStudents`.
 --   * platform_list_invoices (dropped and made again: a new column; same arguments, settings,
@@ -270,9 +271,10 @@ REVOKE ALL ON FUNCTION billing_year_start(uuid, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_year_start(uuid, date) TO jantrik_platform;
 
 -- A top-up invoice (SS-5a3.3): for an institute a run issues no other invoice to, its months'
--- top-ups alone (generate_invoices calls it for one skipped as `exists` or `old`). Its actor and
--- issue date checked first, as generate_invoices checks its own (the review of #219, round 1): ADMIN
--- with an admin and no cause, SYSTEM with neither an admin nor an ip and with a cause, else
+-- top-ups alone (generate_invoices calls it for one skipped as `exists` or `old`, and for a year
+-- at ৳0 with a top-up above ৳0, SS-5a3.6). Its actor and issue date checked first, as
+-- generate_invoices checks its own (the review of #219, round 1): ADMIN with an admin and no
+-- cause, SYSTEM with neither an admin nor an ip and with a cause, else
 -- PLATFORM_BAD_ACTOR; an issue date after today or more than 400 days before it (Asia/Dhaka),
 -- PLATFORM_BAD_DATE. The institute locked, then read: a self-serve ACTIVE institute with a plan,
 -- else nothing; its years' invoices locked, then the top-ups read (billing_year_top_ups). At ৳0 in
@@ -839,7 +841,11 @@ BEGIN
         v_subtotal := v_own + (SELECT coalesce(sum((l->>'amount')::bigint), 0)
                                FROM jsonb_array_elements(v_catch) l);
         v_total := v_subtotal - v_discount;
-        IF v_total <= 0 THEN
+        -- Self-serve step 5a-3 (SS-5a3.6; the review of #219, round 2, M-1): a year is at ৳0 by its
+        -- own lines less its discount, whatever top-ups or catch-up it gathers: never billed for
+        -- them alone, at ৳0 for twelve months. Its top-ups go on an invoice of their own (below);
+        -- the catch-up waits for the next invoice written.
+        IF v_total <= 0 OR (v_months = 12 AND v_own - v_discount <= 0) THEN
           v_reason := 'free';
         ELSIF v_subtotal > 2147483647
               OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_catch) l
@@ -873,6 +879,23 @@ BEGIN
                           WHERE i.tenant_id = b.tenant_id AND i.id = b.invoice_id
                             AND i.status = 'VOID');
         END IF;
+        -- Self-serve step 5a-3 (SS-5a3.3): the top-ups gathered, before a ৳0 month is recorded
+        -- (below: it waits until it is over). All at ৳0: decided, none due. One above it (a year
+        -- at ৳0 by its own lines, above; the review of #219, round 2, M-1): all on an invoice of
+        -- their own (billing_top_up_invoice reads them again under its locks: the same months),
+        -- counted as created.
+        v_top_up := NULL;
+        IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_top) AS t (v)
+                   WHERE (t.v ->> 'amount')::bigint > 0) THEN
+          v_top_up := public.billing_top_up_invoice(c.id, p_issued_on, p_ip, v_admin, p_actor,
+                                                    p_cause);
+        ELSE
+          UPDATE public.tenant_billing_year_months y
+          SET decided_at = now(), average_students = (t.v ->> 'students')::int,
+              topped_up_by = NULL, updated_at = now()
+          FROM jsonb_array_elements(v_top) AS t (v)
+          WHERE y.tenant_id = c.id AND y.id = (t.v ->> 'row')::uuid;
+        END IF;
         -- Self-serve step 5a-3 (SS-5a3.6; the review of #219, round 1, M2): a self-serve ACTIVE
         -- institute's year at ৳0 is a ৳0 month: its first month alone is recorded, with no
         -- invoice and the reason, at its setting and count: final, and topped up once it is over.
@@ -898,12 +921,10 @@ BEGIN
                           WHERE i.tenant_id = y.tenant_id AND i.id = y.invoice_id
                             AND i.status = 'VOID');
         END IF;
-        -- The top-ups gathered (all at ৳0 here, or the total would be above it): decided, none due.
-        UPDATE public.tenant_billing_year_months y
-        SET decided_at = now(), average_students = (t.v ->> 'students')::int, topped_up_by = NULL,
-            updated_at = now()
-        FROM jsonb_array_elements(v_top) AS t (v)
-        WHERE y.tenant_id = c.id AND y.id = (t.v ->> 'row')::uuid;
+        IF v_top_up IS NOT NULL THEN
+          v_created := v_created + 1;
+          CONTINUE;
+        END IF;
       END IF;
       -- Self-serve step 5a-3 (SS-5a3.3): an institute this run bills nothing for because its
       -- period is billed already (mid-year, its year's invoice covers it) or its first invoice is

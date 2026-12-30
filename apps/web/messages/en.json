@@ -2013,7 +2013,7 @@
     "errorReason": "Write a reason (at least 3 characters).",
     "skipped_tooLarge": "Amount too large (check the prices): {count}",
     "skipped_noPackage": "On a package without bands: {count}",
-    "skipped_toppedUp": "A month’s yearly top-up is on a live invoice (void that invoice first): {count}",
+    "skipped_toppedUp": "A top-up for one of these months is on an invoice that is not void (void that invoice first; if it has a payment, invoice from the month after): {count}",
     "voidHeldTitle": "Held off the monthly run by a void",
     "voidHeldHint": "The run of {date} ({month}) did not bill these institutes: an invoice of theirs for that month was voided. Bill each again with Issue invoices when it is right.",
     "openLabel": "Open the invoice of {name}, {period}",
