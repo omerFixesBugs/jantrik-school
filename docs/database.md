@@ -52,7 +52,7 @@ that has any of these, or `pg_read_all_data`, `pg_write_all_data` or one of the 
 program roles. The check fails closed: while the
 database does not answer, it is asked again for about 3 minutes, then the service exits.
 
-The roles and databases (`jantrik`, `jantrik_test`) are created by
+The roles and databases (`jantrik`, `jantrik_test`, `jantrik_api_test`, `jantrik_e2e`) are created by
 [`docker/postgres/init/01-roles.sh`](../docker/postgres/init/01-roles.sh). That script only runs
 on an empty volume, so after changing it run `docker compose down -v && docker compose up -d`.
 In production, [`deploy/postgres/create-roles.sh`](../deploy/postgres/create-roles.sh) creates
@@ -90,6 +90,22 @@ docker compose exec postgres psql -U postgres -d jantrik_e2e \
   -c "GRANT USAGE ON SCHEMA public TO jantrik_app"
 # Then apply the migrations (they grant the new roles what they need, e.g. schema USAGE):
 pnpm db:deploy
+```
+
+**The API tests' own database** (`jantrik_api_test`, optional locally). CI sets
+`DATABASE_URL_API_TEST` and `DATABASE_MIGRATION_URL_API_TEST`, because `pnpm test` runs the API
+tests at the same time as the db package's, and on one database their transactions could wait on,
+or deadlock with, each other's. Locally, with both unset, the API tests use `DATABASE_URL_TEST`
+as before. To give them their own on an older volume, create it once, then set both variables
+(`.env.example`); the API tests' global setup migrates it:
+
+```bash
+docker compose exec postgres psql -U postgres -c "CREATE DATABASE jantrik_api_test OWNER jantrik_owner"
+docker compose exec postgres psql -U postgres -d jantrik_api_test \
+  -c "ALTER SCHEMA public OWNER TO jantrik_owner" \
+  -c "REVOKE ALL ON SCHEMA public FROM PUBLIC" \
+  -c "GRANT USAGE ON SCHEMA public TO jantrik_app" \
+  -c "REVOKE TEMPORARY ON DATABASE jantrik_api_test FROM PUBLIC"
 ```
 
 ## Global tables of the platform

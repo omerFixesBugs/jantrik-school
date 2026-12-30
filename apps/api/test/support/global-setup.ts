@@ -10,10 +10,16 @@ import { Redis } from 'ioredis';
  */
 export default async function setup(): Promise<void> {
   config({ path: path.resolve(import.meta.dirname, '../../../../.env'), quiet: true });
-  const ownerUrl = process.env['DATABASE_MIGRATION_URL_TEST'];
+  // The API tests' own database when set (vitest.config.ts: DATABASE_MIGRATION_URL_API_TEST, CI's
+  // jantrik_api_test), else the db package's test database, as before. The global setup runs
+  // outside the test workers, so it reads the variables itself.
+  const ownerUrl =
+    process.env['DATABASE_MIGRATION_URL_API_TEST'] || process.env['DATABASE_MIGRATION_URL_TEST'];
   const redisUrl = process.env['REDIS_URL_TEST'] ?? 'redis://localhost:6379/1';
   if (!ownerUrl || !new URL(ownerUrl).pathname.endsWith('_test')) {
-    throw new Error('DATABASE_MIGRATION_URL_TEST must point at a *_test database');
+    throw new Error(
+      'DATABASE_MIGRATION_URL_API_TEST (or DATABASE_MIGRATION_URL_TEST) must point at a *_test database',
+    );
   }
   if (!/\/([1-9]|1[0-5])$/.test(redisUrl)) {
     throw new Error('REDIS_URL_TEST must select a non-zero Redis database (it is flushed)');
