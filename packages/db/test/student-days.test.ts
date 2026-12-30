@@ -983,6 +983,82 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     ]);
   }, 60_000);
 
+  // The review of #217, round 1 (N5): the platform's dialog labelled every count of a self-serve
+  // institute's invoice an average, from the institute's origin now, though the larger-of rule
+  // (SS-5a2.4) may have billed the students active on the invoice's day. Each invoice keeps which
+  // rule set its count (students_rule), and a month billed again at its ledger baseline keeps its
+  // first settlement's.
+  it('an invoice keeps which rule set its count: the daily average, or the students active on its day when more or none recorded; a reissued month keeps its first settlement’s; a platform-made one, none (the review of #217, round 1, N5)', async () => {
+    const rising = await school();
+    const falling = await school();
+    const fresh = await school();
+    const made = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const m0 = addMonths(monthStart(today), -2);
+      const m1 = addMonths(m0, 1);
+      await listIn(tx, { CORE: 1000 });
+      for (const t of [rising, falling, fresh]) await billedFromIn(tx, t, m1, { CORE: 1000 });
+      // rising: 100 a day, 250 at the run; falling: 300 a day, 150 at the run; fresh: none
+      // recorded, 40 at the run; made: platform-made, 7.
+      await daysIn(
+        tx,
+        rising,
+        range(m0, monthEnd(m0), () => 100),
+      );
+      await studentsIn(tx, rising, 250);
+      await daysIn(
+        tx,
+        falling,
+        range(m0, monthEnd(m0), () => 300),
+      );
+      await studentsIn(tx, falling, 150);
+      await studentsIn(tx, fresh, 40);
+      await studentsIn(tx, made, 7);
+      await planIn(tx, made.id, { prices: { CORE: 1000 }, billingStartsOn: m1 });
+      await runFor(tx, m1);
+      await asPlatform(tx);
+      await tx.$queryRaw`SELECT platform_generate_invoices(${m1}::date, NULL, '127.0.0.1')::text`;
+      const ruleOf = async (t: School) => {
+        await asOwnerRole(tx, t.id);
+        const [row] = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id::text FROM platform_invoices
+          WHERE tenant_id = ${t.id}::uuid AND period_start = ${m1}::date AND status <> 'VOID'`;
+        await asPlatform(tx);
+        const [detail] = await tx.$queryRaw<
+          { v: { studentsRule: string | null; lines: { activeStudents: number | null }[] } }[]
+        >`SELECT platform_get_invoice(${row!.id}::uuid) AS v`;
+        return {
+          id: row!.id,
+          rule: detail!.v.studentsRule,
+          students: detail!.v.lines[0]!.activeStudents,
+        };
+      };
+      const first = {
+        rising: await ruleOf(rising),
+        falling: await ruleOf(falling),
+        fresh: await ruleOf(fresh),
+        made: await ruleOf(made),
+      };
+      // falling: 300 more join; its invoice is voided, and the button bills the month again at
+      // its first settlement's count (the ledger's baseline), so at that count's rule.
+      await studentsIn(tx, falling, 300, 'M');
+      await asPlatform(tx);
+      await tx.$executeRaw`
+        SELECT platform_void_invoice(${first.falling.id}::uuid, 'issued by mistake', NULL)`;
+      await tx.$queryRaw`SELECT platform_generate_invoices(${m1}::date, NULL, '127.0.0.1')::text`;
+      return { first, reissued: await ruleOf(falling) };
+    });
+    expect(seen.first).toMatchObject({
+      rising: { rule: 'INVOICE_DAY', students: 250 },
+      falling: { rule: 'DAILY_AVERAGE', students: 300 },
+      fresh: { rule: 'INVOICE_DAY', students: 40 },
+      made: { rule: null, students: 7 },
+    });
+    expect(seen.reissued.id).not.toBe(seen.first.falling.id);
+    expect(seen.reissued).toMatchObject({ rule: 'DAILY_AVERAGE', students: 300 });
+  }, 120_000);
+
   it('a catch-up line is priced at the average of its own days: a module on from the 20th, the students 100 → 200 from the 25th', async () => {
     const t = await school();
     const seen = await rolledBack(async (tx) => {
@@ -1165,7 +1241,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         WHERE tenant_id = ${t.id}::uuid AND period_start = ${m1}::date AND status <> 'VOID'`;
       await asPlatform(tx);
       const [detail] = await tx.$queryRaw<
-        { v: { averageStudents: boolean; lines: { kind: string; catchUp: unknown }[] } }[]
+        { v: { studentsRule: string | null; lines: { kind: string; catchUp: unknown }[] } }[]
       >`SELECT platform_get_invoice(${id!.id}::uuid) AS v`;
       return {
         m0,
@@ -1188,7 +1264,8 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       [m1, 150 * 1000 + unit],
       [m2, 150 * 1000],
     ]);
-    expect(seen.detail.averageStudents).toBe(true);
+    // Its own lines' 150: the students active on its day, above the month before's average.
+    expect(seen.detail.studentsRule).toBe('INVOICE_DAY');
     expect(seen.detail.lines.find((l) => l.kind === 'CATCH_UP_STUDENTS')).toMatchObject({
       catchUp: {
         from: m0,
