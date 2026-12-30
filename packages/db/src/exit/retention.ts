@@ -103,6 +103,8 @@ export const AUDIT_ENTITIES = {
   bazar_entry: 'MONEY_MARKS',
   // ── Money: Jantrik's billing of the institute (plan, modules, status, invoices) ──
   platform_invoice: 'MONEY_MARKS',
+  /** An owner's bKash payment claim and its decision (self-serve step 5b, SS-5b.2). */
+  platform_payment_claim: 'MONEY_MARKS',
   tenant: 'MONEY_MARKS',
   tenant_module: 'MONEY_MARKS',
   tenant_subscription: 'MONEY_MARKS',
