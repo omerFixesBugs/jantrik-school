@@ -1967,6 +1967,7 @@
     "open": "Open",
     "invoice": "Invoice",
     "issuedDue": "Issued {issued} · due {due}",
+    "graceDueOn": "Owner’s due date: {date}",
     "topUp": "Top-up",
     "topUpTitle": "Students above the yearly count, {period}",
     "line_CORE": "Core",

@@ -593,6 +593,12 @@ export interface PlatformInvoiceListItem {
    * alone, from the first month's 1st to the last one's end (cycle MONTHLY).
    */
   topUp: boolean;
+  /**
+   * The due day the owner's grace counts from, where it is not `dueOn` (a back-dated invoice: the
+   * day it was written + its days to pay; self-serve step 5c, the review of #220, round 2, N-b;
+   * default, owner to confirm): the day the owner's /billing, notice and SMS give. Null otherwise.
+   */
+  graceDueOn: IsoDate | null;
 }
 
 export interface PlatformInvoicePage {
@@ -705,7 +711,10 @@ export interface PlatformVoidHeld {
   institutes: { id: string; name: string; slug: string }[];
 }
 
-/** GET /me/billing-notice (OWNER): Jantrik's invoices past their due date, if any. */
+/**
+ * GET /me/billing-notice (OWNER): Jantrik's invoices past their due date, if any: the due day the
+ * owner's grace counts from (BillingInvoice.dueOn; the review of #220, round 2, N-b).
+ */
 export interface BillingNotice {
   overdue: { count: number; duePaisa: number; oldestDueOn: IsoDate } | null;
 }

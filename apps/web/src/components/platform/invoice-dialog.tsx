@@ -81,6 +81,9 @@ export function InvoiceDialog({ id, onClose }: { id: string; onClose: () => void
                 issued: formatDate(dateOf(inv.issuedOn), locale, 'medium'),
                 due: formatDate(dateOf(inv.dueOn), locale, 'medium'),
               })}
+              {/* A back-dated invoice: the owner's due day too (the review of #220, round 2, N-b). */}
+              {inv.graceDueOn &&
+                ` · ${t('graceDueOn', { date: formatDate(dateOf(inv.graceDueOn), locale, 'medium') })}`}
             </DialogDescription>
           )}
         </DialogHeader>

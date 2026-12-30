@@ -16,6 +16,11 @@
 --   * billing_unpaid_lapse_day(invoice) (SS-5c.1): new. Its lapse day, as billing_invoice_grace
 --     counts it, for the lapse and the lift. The same kind of function; EXECUTE for
 --     jantrik_platform only.
+--   * platform_invoice_grace_due(invoices) (the review of #220, round 2, N-b): new. For the
+--     platform's invoice pages, the due day an owner's grace counts from, of the invoices asked
+--     whose day is not their printed one (a back-dated invoice). A definer owned by
+--     jantrik_platform, read-only (STABLE), pinned, EXECUTE for jantrik_platform_app only; an
+--     admin's session needed (app_current_platform_admin_id), as for every platform read.
 --   * billing_unpaid_lapse(at, institute) (SS-5c.1 to SS-5c.5): new. The lapse at a moment, for
 --     every institute (NULL) or one. An invoker, pinned, EXECUTE for jantrik_platform only; its
 --     only caller is platform_system_unpaid_lapse() (schema-safety.test.ts). The moment and the
@@ -25,7 +30,8 @@
 --     only, granted before OWNER TO, pinned; READ COMMITTED only; in SYSTEM_PLATFORM.
 --   * billing_lift(institute) (SS-5c.6): made again in place (the signature, owner and grant are
 --     kept): + the UNPAID exit (lifted once no ISSUED invoice is past its lapse day, whatever
---     closed it: no rule compares two transactions' times; the review of #220, round 1, M1), and
+--     closed it: no rule compares two transactions' times; the review of #220, round 1, M1), its
+--     billing start kept while a voided month has no live invoice over it (round 2, M-A), and
 --     the kind and cause in its audit rows; the TRIAL_LAPSED path as 20261231120000's.
 --     platform_system_lift() (SS-5c.6): made again by its owner, + the UNPAID candidates. Diff
 --     each against 20261231120000's:
@@ -57,7 +63,7 @@
 --            <(sed -n '/^CREATE OR REPLACE FUNCTION platform_list_institutes(/,/^\$\$;/p' \
 --                20261231140000_billing_unpaid_grace/migration.sql)
 -- Deploy (SS-5c.12): every changed function keeps its signature, so `migrate` needs no API stop;
--- the previous release runs neither new function.
+-- the previous release runs none of the new functions.
 
 -- ─────────────────────────── The SMS claims (SS-5c.9) ───────────────────────────
 -- CreateEnum
@@ -94,7 +100,9 @@ GRANT SELECT, INSERT ON "platform_invoice_reminders" TO jantrik_platform;
 --             after it adds nothing; a rejected or approved one no longer waits;
 --   delayed   whether such a claim moved it.
 -- An invoice written on its issue date (every run, the sweep, an owner's first invoice) keeps its
--- own dates. No row for an invoice the caller cannot read.
+-- own dates. One row always (a function of one row, not a set): for an invoice the caller cannot
+-- read (jantrik_app: another institute's, under its row-level security) or none, a row of NULLs
+-- (the review of #220, round 2, N-d). Every caller joins it to an invoice row it read itself.
 CREATE FUNCTION billing_invoice_grace(p_invoice uuid, OUT issue_on date, OUT due_on date,
                                       OUT lapse_on date, OUT delayed boolean)
 LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
@@ -117,7 +125,7 @@ REVOKE ALL ON FUNCTION billing_invoice_grace(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_invoice_grace(uuid) TO jantrik_platform, jantrik_app;
 
 -- The day an invoice's lapse comes, as billing_invoice_grace counts it (NULL for an invoice the
--- caller cannot read): for the lapse and the lift.
+-- caller cannot read, or none): for the lapse and the lift.
 CREATE FUNCTION billing_unpaid_lapse_day(p_invoice uuid) RETURNS date
 LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT g.lapse_on FROM public.billing_invoice_grace(p_invoice) g
@@ -125,6 +133,26 @@ $$;
 
 REVOKE ALL ON FUNCTION billing_unpaid_lapse_day(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_unpaid_lapse_day(uuid) TO jantrik_platform;
+
+-- The platform's invoice pages (the review of #220, round 2, N-b; default, owner to confirm): the
+-- printed due date stays the invoice's; beside it, the due day the owner's grace counts from
+-- (billing_invoice_grace), which the owner's /billing, notice and SMS show, where the two differ
+-- (a back-dated invoice). Of the invoices asked (a page's, at most 100), those only; refused
+-- without an admin's session. Read-only.
+CREATE FUNCTION platform_invoice_grace_due(p_invoices uuid[])
+RETURNS TABLE (id uuid, due_on date)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT i.id, g.due_on
+  FROM public.platform_invoices i
+  CROSS JOIN LATERAL public.billing_invoice_grace(i.id) g
+  WHERE public.app_current_platform_admin_id() IS NOT NULL
+    AND i.id = ANY (p_invoices)
+    AND g.due_on <> i.due_on
+$$;
+
+REVOKE ALL ON FUNCTION platform_invoice_grace_due(uuid[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_invoice_grace_due(uuid[]) TO jantrik_platform_app;
+ALTER FUNCTION platform_invoice_grace_due(uuid[]) OWNER TO jantrik_platform;
 
 -- ─────────────────────────── The lapse (SS-5c.1 to SS-5c.5) ───────────────────────────
 -- At `p_at`, for every institute (p_tenant NULL) or one. As platform_system_lapse: a quick look
@@ -282,7 +310,13 @@ ALTER FUNCTION platform_system_unpaid_lapse() OWNER TO jantrik_platform;
 --     than the last period billed (a live invoice that is not a top-up invoice, a ৳0 ledger month,
 --     a ৳0 yearly month) and later than the billing start, so the daily sweep bills the rest of
 --     that month by days; the months between were read-only and are not billed. A year already
---     billed moves nothing.
+--     billed moves nothing. Kept, for an UNPAID exit, while a month of a VOID invoice that is not
+--     a top-up invoice, on or after the billing start, has no live invoice (not a top-up invoice),
+--     ৳0 ledger month or ৳0 yearly month over it (the review of #220, round 2, M-A; default, owner
+--     to confirm): the start moved past it would make that month `notStarted` for the button for
+--     good, though the institute used it. Kept, the lift is an admin's cancel by hand: the void
+--     holds the system's run off its month (SS-3.3), the admin's button bills that month again and
+--     any month since, the months spent read-only too (the owner's call).
 -- The rest as before, for both: the institute locked, then read; as SYSTEM (no admin, no ip); the
 -- exit cancelled with no cancelled_by; the status back (from read-only, the status it had, ACTIVE
 -- for a TRIAL; a TRIAL not moved yet, ACTIVE; any other kept); audited INSTITUTE_EXIT_CANCELLED
@@ -301,6 +335,7 @@ DECLARE
   v_reason text := 'The first invoice was paid.';
   v_cause text := 'INVOICE_PAID';
   v_closed public.invoice_status;
+  v_hold boolean := false;
 BEGIN
   IF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'BILLING_READ_COMMITTED: a lift is made under READ COMMITTED only';
@@ -363,6 +398,30 @@ BEGIN
           SELECT (y.month_start + interval '1 month - 1 day')::date
           FROM public.tenant_billing_year_months y
           WHERE y.tenant_id = p_tenant AND y.free_reason IS NOT NULL) AS x;
+    -- A voided month to bill again holds the billing start (the review of #220, round 2, M-A): a
+    -- month of a VOID invoice (not a top-up invoice: it bills no month of its own), on or after
+    -- the billing start, that no live invoice (not a top-up invoice), ৳0 ledger month or ৳0
+    -- yearly month covers, as the button's own `exists` looks.
+    v_hold := EXISTS (
+      SELECT 1
+      FROM public.platform_invoices v
+      CROSS JOIN LATERAL generate_series(date_trunc('month', v.period_start::timestamp),
+                                         v.period_end::timestamp, interval '1 month') AS m (at)
+      CROSS JOIN LATERAL (SELECT greatest(v.period_start, m.at::date) AS s,
+                                 least(v.period_end,
+                                       (m.at + interval '1 month - 1 day')::date) AS e) d
+      WHERE v.tenant_id = p_tenant AND v.status = 'VOID' AND NOT v.top_up
+        AND d.e >= c.billing_starts_on
+        AND NOT EXISTS (SELECT 1 FROM public.platform_invoices i
+                        WHERE i.tenant_id = p_tenant AND i.status <> 'VOID' AND NOT i.top_up
+                          AND i.period_start <= d.e AND i.period_end >= d.s)
+        AND NOT EXISTS (SELECT 1 FROM public.tenant_billing_periods b
+                        WHERE b.tenant_id = p_tenant AND b.free_reason IS NOT NULL
+                          AND b.period_start <= d.e AND b.period_end >= d.s)
+        AND NOT EXISTS (SELECT 1 FROM public.tenant_billing_year_months y
+                        WHERE y.tenant_id = p_tenant AND y.free_reason IS NOT NULL
+                          AND y.month_start <= d.e
+                          AND (y.month_start + interval '1 month - 1 day')::date >= d.s));
     v_reason := CASE v_closed WHEN 'PAID' THEN 'The unpaid invoices were paid.'
                               WHEN 'VOID' THEN 'The unpaid invoice was voided.'
                               ELSE 'No invoice is left unpaid past its day.' END;
@@ -390,7 +449,7 @@ BEGIN
   WHERE id = v_exit.id;
   IF date_trunc('month', v_today) > date_trunc('month', v_paid_end)
      AND (v_exit.kind = 'TRIAL_LAPSED'
-          OR (c.billing_starts_on IS NOT NULL AND c.billing_starts_on < v_today)) THEN
+          OR (c.billing_starts_on IS NOT NULL AND c.billing_starts_on < v_today AND NOT v_hold)) THEN
     UPDATE public.tenant_subscriptions SET billing_starts_on = v_today, updated_at = now()
     WHERE tenant_id = p_tenant;
     v_moved := jsonb_build_object('billingStartsOn',

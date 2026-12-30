@@ -248,6 +248,20 @@ export class BillingService {
       .filter((g) => g.read_only_from === readOnlyOn)
       .every((g) => g.delayed);
     const pastDue = new Set(grace.filter((g) => g.past_due).map((g) => g.id));
+    // The due day each invoice shown counts its grace from (the review of #220, round 2, N-b;
+    // default, owner to confirm): a back-dated invoice's, the day it was written + its days to
+    // pay, as the SMS and the billing notice give it. Under RLS: the institute's own invoices.
+    const dueDays = new Map(
+      invoices.length === 0
+        ? []
+        : (
+            await tx.$queryRaw<{ id: string; due_on: IsoDate }[]>`
+              SELECT i.id::text AS id, to_char(g.due_on, 'YYYY-MM-DD') AS due_on
+              FROM public.platform_invoices i
+              CROSS JOIN LATERAL public.billing_invoice_grace(i.id) g
+              WHERE i.id = ANY (${invoices.map((i) => i.id)}::uuid[])`
+          ).map((d) => [d.id, d.due_on]),
+    );
     const offer: BillingOffer | null =
       state === 'trial' || state === 'lapsed' || state === 'active'
         ? await this.system.billingOffer()
@@ -331,7 +345,7 @@ export class BillingService {
           periodStart: dateFromDb(i.periodStart),
           periodEnd: dateFromDb(i.periodEnd),
           issuedOn: dateFromDb(i.issuedOn),
-          dueOn: dateFromDb(i.dueOn),
+          dueOn: dueDays.get(i.id) ?? dateFromDb(i.dueOn),
           status: i.status,
           totalPaisa: i.totalPaisa,
           paidPaisa: i.paidPaisa,

@@ -66,6 +66,26 @@ function TopUpBadge() {
 }
 
 const dateOf = calendarDate;
+
+/**
+ * The printed due date, and under it the owner's (the day the grace counts from, where it is not
+ * the printed one: a back-dated invoice; the review of #220, round 2, N-b).
+ */
+function DueDay({ invoice: i }: { invoice: PlatformInvoiceListItem }) {
+  const t = useTranslations('platformBilling');
+  const locale = useLocale() as Locale;
+  return (
+    <>
+      {formatDate(dateOf(i.dueOn), locale, 'medium')}
+      {i.graceDueOn && (
+        <span className="text-muted-foreground block text-xs" data-testid="invoice-grace-due">
+          {t('graceDueOn', { date: formatDate(dateOf(i.graceDueOn), locale, 'medium') })}
+        </span>
+      )}
+    </>
+  );
+}
+
 /** Invoices: cards on phones, a table on desktop. `onOpen` shows one. */
 export function InvoiceList({
   items,
@@ -117,7 +137,9 @@ export function InvoiceList({
                 </>
               )}
               <dt className="text-muted-foreground">{t('dueOn')}</dt>
-              <dd className="text-right">{formatDate(dateOf(i.dueOn), locale, 'medium')}</dd>
+              <dd className="text-right">
+                <DueDay invoice={i} />
+              </dd>
             </dl>
             <Button
               size="sm"
@@ -176,7 +198,7 @@ export function InvoiceList({
                   {i.status === 'ISSUED' ? formatTaka(left(i), locale) : '—'}
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap">
-                  {formatDate(dateOf(i.dueOn), locale, 'medium')}
+                  <DueDay invoice={i} />
                 </td>
                 <td className="py-3 pr-3 pl-1 text-right">
                   <Button

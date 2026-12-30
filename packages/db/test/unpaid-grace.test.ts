@@ -458,7 +458,7 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
   /**
    * The due days the grace counts from, as the platform's invoice pages read them
    * (platform_invoice_grace_due: only where not the printed one; the review of #220, round 2, N-b),
-   * with the test admin's session or as the system (none).
+   * with the test admin's session or as the system (no session: refused).
    */
   const graceDueIn = async (tx: TenantTx, ids: string[], as: 'platform' | 'system') => {
     await (as === 'platform' ? asPlatform(tx) : asSystem(tx));
@@ -1690,6 +1690,7 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       });
       // The review of #220, round 2, N-a: a claim made today, 15 days and more after the printed
       // due day but before the due day the grace counts from + 15, waits (+ 3 days).
+      await bkashIn(tx, BKASH);
       await selfServeIn(tx, claimed.id);
       const claimedInvoice = await invoiceIn(tx, claimed.id, {
         issued: plus(today, -40),
@@ -1701,9 +1702,8 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
         today,
         claimed: await graceOf(tx, claimedInvoice),
         // N-b: the platform's read of the due day the grace counts from, where it is not the
-        // printed one; with no admin session, nothing.
+        // printed one.
         platformDue: await graceDueIn(tx, [lateInvoice, plainInvoice], 'platform'),
-        systemDue: await graceDueIn(tx, [lateInvoice, plainInvoice], 'system'),
         late: await graceOf(tx, lateInvoice),
         lateDay: await lapseDayOf(tx, lateInvoice),
         plain: await graceOf(tx, plainInvoice),
@@ -1734,7 +1734,18 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
       delayed: true,
     });
     expect(seen.platformDue).toEqual([{ id: seen.lateInvoice, dueOn: plus(today, 10) }]);
-    expect(seen.systemDue).toEqual([]);
+    // With no admin session: refused, as every platform read.
+    await expect(
+      rolledBack(async (tx) => {
+        await selfServeIn(tx, late.id);
+        const id = await invoiceIn(tx, late.id, {
+          issued: plus(today, -40),
+          due: plus(today, -30),
+          written: 'now',
+        });
+        return graceDueIn(tx, [id], 'system');
+      }),
+    ).rejects.toThrow(/platform session required/);
     expect(seen.plain).toEqual({
       issueOn: plus(today, -25),
       dueOn: plus(today, -15),

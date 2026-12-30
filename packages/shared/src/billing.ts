@@ -75,6 +75,12 @@ export interface BillingInvoice {
   /** A first invoice ends with its month but starts on the billing start (SS-5a.6). */
   periodEnd: IsoDate;
   issuedOn: IsoDate;
+  /**
+   * The due day the owner's grace counts from (self-serve step 5c; the review of #220, round 2,
+   * N-b; default, owner to confirm), as the SMS and the billing notice give it: the invoice's due
+   * date, or for a back-dated invoice the day it was written + its days to pay
+   * (`billing_invoice_grace`). The platform shows the printed date and this day beside it.
+   */
   dueOn: IsoDate;
   status: InvoiceStatus;
   totalPaisa: number;

@@ -1967,6 +1967,7 @@
     "open": "খুলুন",
     "invoice": "ইনভয়েস",
     "issuedDue": "দেওয়া হয়েছে {issued} · শেষ তারিখ {due}",
+    "graceDueOn": "মালিকের শেষ তারিখ: {date}",
     "topUp": "টপ-আপ",
     "topUpTitle": "বার্ষিক সংখ্যার বেশি শিক্ষার্থী, {period}",
     "line_CORE": "মূল অংশ",
