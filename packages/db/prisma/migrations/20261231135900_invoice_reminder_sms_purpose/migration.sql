@@ -1,0 +1,12 @@
+-- The invoice SMS (self-serve step 5c, docs/plans/self-serve-saas.md → "Part 4 as built: the
+-- unpaid grace and the invoice SMS (5c)", SS-5c.9; Tier C). The enum value alone: a new enum value
+-- cannot be used in the transaction that adds it, so the claim table and the functions
+-- (20261231140000_billing_unpaid_grace) come after.
+--
+-- platform_sms_purpose INVOICE_REMINDER: the SMS on an invoice's issue day, its due day and 7 days
+-- after it, to a self-serve institute's owners. Jantrik's own like the login codes (OTP) and the
+-- trial reminders (TRIAL_REMINDER): logged in platform_sms_logs by the SMS worker (jantrik_app may
+-- only INSERT there), never in the institute's sms_logs, and not counted against its
+-- sms_daily_cap.
+-- AlterEnum
+ALTER TYPE "platform_sms_purpose" ADD VALUE 'INVOICE_REMINDER';

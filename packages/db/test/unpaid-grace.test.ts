@@ -1177,8 +1177,9 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
         await kindsAt(tx, at(plus(due, 14)), a.id),
       );
       await asSystem(tx);
-      const claims = await tx.$queryRaw<{ kind: string }[]>`
-        SELECT kind::text FROM platform_invoice_reminders
+      // In the kind's order (this transaction wrote all three at one time).
+      const claims = await tx.$queryRaw<{ k: string }[]>`
+        SELECT kind::text AS k FROM platform_invoice_reminders
         WHERE invoice_id = ${ids['a']}::uuid ORDER BY created_at, kind`;
       return {
         issued,
@@ -1187,7 +1188,7 @@ describe('self-serve step 5c: the unpaid grace and the invoice SMS', () => {
         issueDay,
         overdue,
         aKinds,
-        claims: claims.map((r) => r.kind),
+        claims: claims.map((r) => r.k),
         // Issued after the day's run: the next morning.
         b: await kindsAt(tx, at(plus(issued, 1)), b.id),
         // First run on the due day + 2: the issue day's is not caught up.
