@@ -120,7 +120,7 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
   PLATFORM_BKASH_REFERENCE_SHAPE: [
     422,
     'BKASH_REFERENCE_SHAPE',
-    'A bKash payment of a self-serve institute needs its TrxID (8 to 12 letters and digits) as the reference',
+    'Enter the bKash TrxID alone: 8 to 12 letters and digits',
     'reference',
   ],
 };

@@ -2002,7 +2002,7 @@
     "errorDate": "The date cannot be in the future, or more than a year back.",
     "errorClosed": "This invoice is already paid or void.",
     "errorReferenceUsed": "A bKash payment with this TrxID is already recorded.",
-    "errorReferenceShape": "A self-serve institute’s bKash payment needs its TrxID as the reference: 8 to 12 letters and digits.",
+    "errorReferenceShape": "Enter the bKash TrxID alone: 8 to 12 letters and digits.",
     "errorHasPayments": "An invoice with payments cannot be voided.",
     "errorReason": "Write a reason (at least 3 characters).",
     "skipped_tooLarge": "Amount too large (check the prices): {count}",
