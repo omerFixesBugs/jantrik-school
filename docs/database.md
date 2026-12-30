@@ -3589,15 +3589,16 @@ created_by)`; the restrictive policy `app_claim_insert` (FOR INSERT TO `jantrik_
   `jantrik_platform`; callers pinned in `schema-safety.test.ts`). Lock, then read: the institute
   FOR NO KEY UPDATE, then the invoice FOR UPDATE. The reference is stored as typed, trimmed (as
   before). **A bKash reference, for a self-serve institute only** (SS-5b.9; the review of #218,
-  round 1, M1, and the security review of b32a06a1): its key is its letters and digits,
-  upper-cased (`ABC 1234-567` is `ABC1234567`). The key must be a TrxID, 8 to 12 of them, or the
-  payment is refused (`PLATFORM_BKASH_REFERENCE_SHAPE`: words around a TrxID, a placeholder such
-  as `-` or `N/A`, or none). It is refused (`PLATFORM_BKASH_REFERENCE_USED`) when a bKash payment
-  with the same key is on another institute's invoice or on this invoice; another invoice of the
-  same institute may hold it (one Send Money over two invoices, by the form). Checked under a
-  transaction advisory lock on the key, taken last (not a unique index: payments before this step
-  may share one). A platform-made institute's payment is not checked, as before. When the
-  invoice becomes `PAID` it runs `billing_lift`.
+  round 1, M1, and the security reviews of b32a06a1 and of its follow-up): trimmed and
+  upper-cased, it must itself be 8 to 12 capitals and digits (the TrxID alone, checked before
+  anything is dropped), or the payment is refused (`PLATFORM_BKASH_REFERENCE_SHAPE`), and it is
+  stored so. It is refused (`PLATFORM_BKASH_REFERENCE_USED`) when a bKash payment holds the same
+  key (an older payment's reference by its letters and digits, upper-cased) on another
+  institute's invoice or on this invoice; another invoice of the same institute may hold it (one
+  Send Money over two invoices, by the form). Checked under a transaction advisory lock on the
+  key, taken last (not a unique index: payments before this step may share one). A platform-made
+  institute's payment is not checked, as before. When the invoice becomes `PAID` it runs
+  `billing_lift`.
   `platform_record_payment` (made again by its owner, same signature) calls it with the session's
   admin.
 - **The platform's definers** (session definers of `jantrik_platform`, audited both sides):

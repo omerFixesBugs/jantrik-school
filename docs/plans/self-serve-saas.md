@@ -2016,14 +2016,17 @@ this step's.)
   reference, and to reject when one differs (the review of #218, round 1, N11): the defence
   against someone claiming another person's TrxID first.
 - **SS-5b.9 A bKash reference once, for self-serve institutes** (default, owner to confirm; as
-  rebuilt after the review of #218, round 1, M1, and the security review of b32a06a1). A
-  reference is stored as typed, trimmed, as before this step. For a **self-serve** institute's
-  bKash payment:
-  - **Its key** is the reference's letters and digits, upper-cased: `ABC 1234-567`,
-    `abc1234567` and `ABC1234567` are one.
-  - **It must be a TrxID**: a key of 8 to 12, or the payment is refused (422
-    `BKASH_REFERENCE_SHAPE`). Every bKash transfer has a TrxID; words around one (`TRX
-ABC1234567 PAID`), a placeholder (`-`, `N/A`) or none would otherwise skip the check.
+  rebuilt after the review of #218, round 1, M1, and the security reviews of b32a06a1 and of its
+  follow-up). A platform-made institute's reference is stored as typed, trimmed, as before this
+  step. For a **self-serve** institute's bKash payment:
+  - **The TrxID alone**: the reference, trimmed and upper-cased, must itself be 8 to 12 capitals
+    and digits (the claim's own CHECK), with nothing around or inside it, or the payment is
+    refused (422 `BKASH_REFERENCE_SHAPE`, "Enter the bKash TrxID alone: 8 to 12 letters and
+    digits"). It is checked before anything is dropped: stripping first let `Tx ABC1234567` pass
+    as `TXABC1234567` and miss an earlier `ABC1234567`. Words around a TrxID (`TRX ABC1234567
+PAID`, `ID: ABC1234567`), a space or dash inside (`ABC 1234567`), a placeholder (`-`, `N/A`)
+    or none are refused: every bKash transfer has a TrxID. It is stored so (`abc1234567` is
+    stored `ABC1234567`), so the stored reference is its own key.
   - **By the payment form** it is refused (409 `BKASH_REFERENCE_USED`) when a bKash payment with
     the same key is on another institute's invoice or on the same invoice. Another invoice of the
     same institute may hold it: one Send Money may cover two of its invoices.
@@ -2031,11 +2034,16 @@ ABC1234567 PAID`), a placeholder (`-`, `N/A`) or none would otherwise skip the c
     institute or invoice, the claim's own institute's other invoices included: the claim's guard
     cannot see payments, so without this a TrxID the form recorded on invoice 1 and claimed on
     invoice 2 would be recorded twice. Only the form splits a Send Money.
+  - **Older payments** (recorded before this step) are compared by their reference's letters and
+    digits, upper-cased, since they may hold spaces or dashes.
   - **The lock:** a transaction advisory lock on the key, taken last (after the institute, the
     invoice and the claim), so two payments with one key at once are one and a refusal; not a
     unique index, because payments recorded before this step may already hold a reference twice
     and an index would fail the deploy. The claims' own `trx_once` still holds a TrxID once over
     all waiting and approved claims.
+  - **What is left:** a prefix typed with no separator (`TXABC1234567`, 12 characters) still has
+    the TrxID's shape and passes as another key; the approve dialog asks the admin to match the
+    TrxID on Jantrik's bKash statement (SS-5b.8), and the form is used by platform admins only.
   - **Platform-made institutes** keep the form exactly as before this step (every rule of 5b is
     for self-serve institutes only, the owner, 29 Dec 2026): any reference or none, repeated
     freely. A self-serve payment is refused when a platform-made institute's bKash payment holds
@@ -2254,7 +2262,7 @@ paying by bKash, checked by hand (5b)"), the main ones below.
 | SS-5b.8   | Checking a bKash claim          | By hand, by a platform admin: approve (a payment by the form's SQL) or reject with a reason                                                                                                                                                                                | owner, 29 Dec |
 | SS-5b.2   | The TrxID and the amount        | 8 to 12 letters and digits; at most what is due when claimed                                                                                                                                                                                                               | open          |
 | SS-5b.5   | Claims a day                    | 10 per institute in 24 hours; the 11th is refused                                                                                                                                                                                                                          | open          |
-| SS-5b.9   | A bKash reference once          | Self-serve only: a TrxID (8 to 12 letters and digits) required; refused in another institute or on the same invoice by the form, anywhere by an approval; under a lock, not a unique index; platform-made as before (checking them too is open)                            | open          |
+| SS-5b.9   | A bKash reference once          | Self-serve only: the TrxID alone (8 to 12 capitals and digits, stored upper-cased) required; refused in another institute or on the same invoice by the form, anywhere by an approval; under a lock, not a unique index; platform-made as before (checking them is open)   | open          |
 | SS-5b.11  | The lift                        | Paying a lapsed trial's first invoice cancels the exit (SYSTEM) and restores its status (ACTIVE for a TRIAL), at once                                                                                                                                                      | open          |
 | SS-5b.12  | A lapse paid after the 1st      | The lift moves the billing start to its day when that is a later month                                                                                                                                                                                                     | open          |
 | SS-5b.13  | The deletion held               | A lapsed trial's first invoice moves delete_after to its due date + 30 days at least                                                                                                                                                                                       | open          |

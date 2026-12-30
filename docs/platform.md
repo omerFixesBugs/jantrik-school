@@ -514,9 +514,9 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   reference and the date paid (not in the future). Never more than is left; the invoice is PAID
   once payments reach its total. Recorded by the signed-in admin, append-only. Since self-serve
   step 5b the SQL is `billing_record_payment`, shared with an approved bKash claim. For a
-  self-serve institute only, a bKash payment's reference must be its TrxID (8 to 12 letters and
-  digits once spaces and punctuation are dropped, any case; else 422 `BKASH_REFERENCE_SHAPE`),
-  and is refused when another institute's bKash payment, or one on the same invoice, holds it
+  self-serve institute only, a bKash payment's reference must be its TrxID alone (8 to 12
+  letters and digits, trimmed, any case, stored upper-cased; else 422 `BKASH_REFERENCE_SHAPE`,
+  "Enter the bKash TrxID alone: 8 to 12 letters and digits"), and is refused when another institute's bKash payment, or one on the same invoice, holds it
   (409 `BKASH_REFERENCE_USED`); another invoice of the same institute may (one Send Money over
   two invoices). A platform-made institute's form is as before (any reference or none). An invoice that becomes PAID lifts a lapsed trial (below,
   "Paying by bKash").
