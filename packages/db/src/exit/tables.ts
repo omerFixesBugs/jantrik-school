@@ -710,14 +710,15 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // count, and the invoice that billed its catch-up. Kept with the invoices: the same.
   tenant_billing_periods: accounts,
   // Self-serve step 5a-2 (SS-5a2.1): its active students on each day, what its per-student lines
-  // and catch-up lines are priced from (the daily average). Kept with the ledger: the same. Past
-  // days' counts only: the app login sees neither today's row nor when a count was taken (the
-  // fourth security scan of 30 Dec 2026), so the export leaves the times out.
+  // and catch-up lines are priced from (the daily average; a day's count is the largest of its
+  // rows). Kept with the ledger: the same. Past days' counts only: the app login sees neither
+  // today's rows nor when or how a count was taken (the fourth security scan of 30 Dec 2026; the
+  // review of #217, round 1, S1), so the export leaves the time and the kind out.
   tenant_student_days: {
     class: 'JANTRIK_ACCOUNTS',
     exclude: {
-      recorded_at: 'when Jantrik last raised the day’s count (kept by Jantrik)',
-      created_at: 'when Jantrik first recorded the day (kept by Jantrik)',
+      kind: 'whether a change or Jantrik’s daily count recorded the row (kept by Jantrik)',
+      created_at: 'when Jantrik recorded the count (kept by Jantrik)',
     },
   },
   platform_invoices: accounts,

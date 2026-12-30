@@ -1,17 +1,18 @@
 -- Self-serve step 5a-2 (docs/plans/self-serve-saas.md → "Part 4 as built: the student count, a
 -- daily average (5a-2)", SS-5a2.10): each change of a self-serve institute's active students
--- raises today's row in tenant_student_days as it happens. The fourth security scan of 30 Dec
+-- records today's count in tenant_student_days as it happens. The fourth security scan of 30 Dec
 -- 2026 (default, owner to confirm): any sample can be planned around (a fixed time, or a random
 -- one an owner sees has run), so an owner could switch students off around it every day; a
--- change itself cannot be hidden from the row it raises.
+-- change itself cannot be hidden from the row it records.
 --
 -- What each statement on students records, for each institute its rows belong to: the larger of
 -- its active students (ACTIVE and not deleted, billing_active_students: the one count every bill
--- uses) just before and just after the statement, raised into the institute's Asia/Dhaka day
--- (billing_raise_student_day, shared with the daily job; never lowered). After = the live count;
--- before = after − the rows that became active + the rows that stopped being active. So students
--- switched off and on within a day leave the day at its full count, and the day after a
--- graduation is recorded by the daily job at the new level.
+-- uses) just before and just after the statement, as a CHANGE row of the institute's Asia/Dhaka
+-- day when it raises the day (billing_add_student_day, shared with the daily job; a row is never
+-- updated, so no student write waits on another's: the review of #217, round 1, S1). After = the
+-- live count; before = after − the rows that became active + the rows that stopped being active.
+-- So students switched off and on within a day leave the day at its full count, and the day after
+-- a graduation is recorded by the daily job at the new level.
 --   * One AFTER … FOR EACH STATEMENT trigger per event, INSERT and UPDATE: PostgreSQL allows
 --     transition tables with one event and no column list only. Every UPDATE of students carries
 --     its old and new rows to the function, which acts only when a row entered or left "ACTIVE
@@ -32,9 +33,10 @@
 --     jantrik_platform reads every institute's students (platform_read).
 --   * The day is the transaction's Asia/Dhaka date (now()).
 -- Cost: a statement whose rows change no one's activity reads only its own transition rows; one
--- that does adds, per institute, the cover check (the tenants row, its exits) and one count of
--- its students (students_tenant_id_status_idx), and a write only when the day's count rises.
--- A 2,000-row INSERT or status UPDATE stays fast (student-days.test.ts prints the times).
+-- that does adds, per institute, the cover check (the tenants row, its exits), one count of its
+-- students (students_tenant_id_status_idx: it grows with the institute), one look at the day's
+-- largest count (the days' index), and a row only when the day's count rises (student-days.test.ts
+-- times 1,000 one-row inserts, the plan gives the numbers).
 
 CREATE FUNCTION billing_students_changed() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -53,8 +55,8 @@ BEGIN
     LOOP
       IF public.billing_student_days_covered(r.tenant_id) THEN
         v_after := public.billing_active_students(r.tenant_id);
-        PERFORM public.billing_raise_student_day(r.tenant_id, v_day,
-                                                 greatest(v_after, v_after - r.entered + r.left_n));
+        PERFORM public.billing_add_student_day(r.tenant_id, v_day, 'CHANGE',
+                                               greatest(v_after, v_after - r.entered + r.left_n));
       END IF;
     END LOOP;
   ELSE
@@ -77,8 +79,8 @@ BEGIN
     LOOP
       IF public.billing_student_days_covered(r.tenant_id) THEN
         v_after := public.billing_active_students(r.tenant_id);
-        PERFORM public.billing_raise_student_day(r.tenant_id, v_day,
-                                                 greatest(v_after, v_after - r.entered + r.left_n));
+        PERFORM public.billing_add_student_day(r.tenant_id, v_day, 'CHANGE',
+                                               greatest(v_after, v_after - r.entered + r.left_n));
       END IF;
     END LOOP;
   END IF;

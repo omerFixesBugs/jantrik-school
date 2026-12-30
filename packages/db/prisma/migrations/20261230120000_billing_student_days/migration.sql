@@ -5,27 +5,31 @@
 -- rounded up. A daily system job records each institute's active count once a day (idempotent,
 -- SYSTEM actor, its own table with RLS as usual); a missing day uses the previous day's count.
 -- Catch-up lines use the same average for their days."
---   * tenant_student_days (SS-5a2.1): a self-serve institute's active students on each Asia/Dhaka
---     day, one row per day, written by the student-days job alone. A tenant table: forced RLS and
---     tenant_isolation; jantrik_app reads its own (GET /billing's count, the export);
---     jantrik_platform reads, inserts and updates the count and its time only (platform_read,
---     platform_insert, platform_update); nobody deletes. CHECK: the count is not negative.
+--   * tenant_student_days (SS-5a2.1): a self-serve institute's active students on Asia/Dhaka
+--     days, one row per observation, never updated (the review of #217, round 1, S1): a CHANGE
+--     row from the trigger on students at each change that raises its day, a SAMPLE row from the
+--     daily job (one per institute and day). A day's count is the largest of its rows. A tenant
+--     table: forced RLS and tenant_isolation; jantrik_app reads its own past days' counts by column
+--     (GET /billing's count, the export); jantrik_platform reads and inserts (platform_read,
+--     platform_insert); nobody updates or deletes. CHECKs: the count is not negative, the id is
+--     random (version 4).
 --   * billing_active_students(tenant): the students ACTIVE and not deleted, the one count every
 --     bill and the job use (it was generate_invoices' own query).
---   * billing_student_days(tenant, from, to): each day's count, a missing day the latest earlier
---     row's (the owner), NULL before the institute's first row; billing_average_students(tenant,
+--   * billing_student_days(tenant, from, to): each day's count (the largest of its rows), a
+--     missing day the latest earlier day's (the owner), NULL before the institute's first row;
+--     billing_average_students(tenant,
 --     from, to): their average, rounded up (the owner), or with no row on or before `to` the
 --     students active now (SS-5a2.3, default); billing_advance_students(tenant, start): what an
 --     in-advance invoice bills, the larger of the average over the month before `start` (SS-5a2.4,
 --     default; one small function, so the owner's alternative is a local change) and the students
 --     active now (the security scan of 30 Dec 2026, default, owner to confirm).
---   * billing_student_days_covered(institute) and billing_raise_student_day(institute, day,
---     count) (SS-5a2.2, SS-5a2.10): which institutes the days cover, and the one write of a day
---     (insert it, or raise it: a day keeps its highest count), shared by the daily job and the
---     trigger on students (20261230120100_billing_student_days_trigger).
+--   * billing_student_days_covered(institute) and billing_add_student_day(institute, day, kind,
+--     count) (SS-5a2.2, SS-5a2.10): which institutes the days cover, and the one write of the
+--     table (a row: a change's only when it raises its day, the job's sample once a day), shared
+--     by the daily job and the trigger on students (20261230120100_billing_student_days_trigger).
 --   * billing_record_student_days(at) and platform_system_record_student_days() (SS-5a2.2): the
 --     daily job, as SYSTEM with cause STUDENT_DAYS, at 23:00 Dhaka: the level of a day with no
---     change (each change raises its day as it happens, the trigger; the fourth security scan of
+--     change (each change records its day as it happens, the trigger; the fourth security scan of
 --     30 Dec 2026).
 --   * generate_invoices (made again: CREATE OR REPLACE, same signature, owner and grants): word
 --     for word 20261229120100's but the count, a self-serve institute's from
@@ -49,20 +53,36 @@
 -- granted before OWNER TO (docs/database.md → definer rules). No new role, no new queue.
 
 -- ─────────────────────────── The table (SS-5a2.1) ───────────────────────────
+-- One row per observation of an institute's active students on a day (the review of #217, round
+-- 1, S1, default, owner to confirm): a day was one row, which each change updated and held to its
+-- commit, so two student writes in one institute waited for each other, and an import's row and a
+-- recycle-bin restore, each also locking a section, deadlocked. Now each write inserts its own
+-- row and never waits on another's: no unique (institute, day) but the job's one SAMPLE a day.
+-- A day's count is the largest of its rows (billing_student_days). Rows: one per statement that
+-- raises its day (a 2,000-student import, one row at a time, is up to 2,000 rows that day; a
+-- statement that switches students off adds none, its count being the day's already), and one
+-- sample per institute a day.
+
+-- CreateEnum
+CREATE TYPE "student_day_kind" AS ENUM ('CHANGE', 'SAMPLE');
+
 -- CreateTable
 CREATE TABLE "tenant_student_days" (
     "id" UUID NOT NULL,
     "tenant_id" UUID NOT NULL,
     "day" DATE NOT NULL,
+    "kind" "student_day_kind" NOT NULL,
     "active_students" INTEGER NOT NULL,
-    "recorded_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "tenant_student_days_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateIndex
-CREATE UNIQUE INDEX "tenant_student_days_tenant_id_day_key" ON "tenant_student_days"("tenant_id", "day");
+CREATE INDEX "tenant_student_days_tenant_id_day_active_students_idx" ON "tenant_student_days"("tenant_id", "day", "active_students");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "tenant_student_days_one_sample" ON "tenant_student_days"("tenant_id", "day") WHERE (kind = 'SAMPLE'::student_day_kind);
 
 -- AddForeignKey
 ALTER TABLE "tenant_student_days" ADD CONSTRAINT "tenant_student_days_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -74,26 +94,25 @@ CREATE POLICY tenant_isolation ON tenant_student_days
   WITH CHECK (tenant_id = (SELECT app_current_tenant_id()));
 -- The institute reads its own past days' counts (GET /billing's estimate through
 -- billing_advance_students, and the export, as the ledger); it writes nothing. Never when a count
--- was taken (recorded_at, created_at: no column grant, and the export leaves them out), nor
--- today's row, which still moves (a restrictive policy): the fourth security scan of 30 Dec 2026,
--- so an owner cannot watch the counts being taken (default, owner to confirm). The billing reads
--- every day as jantrik_platform.
+-- was taken (created_at: no column grant, and the export leaves it out), nor whether a change or
+-- the job's sample took it (kind, the same), nor today's rows, which still move (a restrictive
+-- policy): the fourth security scan of 30 Dec 2026, so an owner cannot watch the counts being
+-- taken (default, owner to confirm). Its ids are random (version 4, the CHECK below): the export
+-- orders by them, and a time-ordered id would tell when a row was written (the review of #217,
+-- round 1, S1). The billing reads every day as jantrik_platform.
 GRANT SELECT (id, tenant_id, day, active_students) ON tenant_student_days TO jantrik_app;
 CREATE POLICY app_past_days ON tenant_student_days AS RESTRICTIVE FOR SELECT TO jantrik_app
   USING (day < (SELECT (now() AT TIME ZONE 'Asia/Dhaka')::date));
--- The student days' one write (billing_raise_student_day: the daily job, inside
+-- The days' one write (billing_add_student_day: the daily job, inside
 -- platform_system_record_student_days, and the trigger on students, a definer of
--- jantrik_platform) inserts a day and raises it; the billing definers read it. Never the
--- institute or the day.
+-- jantrik_platform) inserts a row; the billing definers read them. Never an update or a delete.
 GRANT SELECT, INSERT ON tenant_student_days TO jantrik_platform;
-GRANT UPDATE (active_students, recorded_at) ON tenant_student_days TO jantrik_platform;
 CREATE POLICY platform_read ON tenant_student_days FOR SELECT TO jantrik_platform USING (true);
 CREATE POLICY platform_insert ON tenant_student_days FOR INSERT TO jantrik_platform
   WITH CHECK (true);
-CREATE POLICY platform_update ON tenant_student_days FOR UPDATE TO jantrik_platform
-  USING (true) WITH CHECK (true);
 ALTER TABLE tenant_student_days
-  ADD CONSTRAINT tenant_student_days_students CHECK (active_students >= 0);
+  ADD CONSTRAINT tenant_student_days_students CHECK (active_students >= 0),
+  ADD CONSTRAINT tenant_student_days_random_id CHECK (substr(id::text, 15, 1) = '4');
 
 -- A catch-up line (CATCH_UP: a dearer setting's days; CATCH_UP_STUDENTS: the count's true-up,
 -- SS-5a2.9) names its days, in one month, and its setting (the dearer, or the paid); no other
@@ -127,16 +146,17 @@ REVOKE ALL ON FUNCTION billing_active_students(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_active_students(uuid) TO jantrik_platform, jantrik_app;
 
 -- Each day from `p_from` to `p_to` (as dates, p_from + i: never stepped as timestamps, #215's
--- N1), with its count: the day's row, or for a missing day the latest earlier row's (the owner:
--- "a missing day uses the previous day's count"); NULL for a day before the institute's first
--- row (nothing recorded yet). In order; none when `p_to` is before `p_from`.
+-- N1), with its count: the largest of the day's rows, or for a missing day the latest earlier
+-- day's (the owner: "a missing day uses the previous day's count"); NULL for a day before the
+-- institute's first row (nothing recorded yet). In order; none when `p_to` is before `p_from`.
+-- One backward step of the (institute, day, count) index per day.
 CREATE FUNCTION billing_student_days(p_tenant uuid, p_from date, p_to date)
 RETURNS TABLE (day date, students integer)
 LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT g.d,
          (SELECT r.active_students FROM public.tenant_student_days r
           WHERE r.tenant_id = p_tenant AND r.day <= g.d
-          ORDER BY r.day DESC
+          ORDER BY r.day DESC, r.active_students DESC
           LIMIT 1)
   FROM (SELECT p_from + i AS d FROM generate_series(0, p_to - p_from) AS i) g
   ORDER BY g.d
@@ -214,49 +234,56 @@ $$;
 REVOKE ALL ON FUNCTION billing_student_days_covered(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_student_days_covered(uuid) TO jantrik_platform;
 
--- A day's count raised to `p_students` (SS-5a2.2, SS-5a2.10): the day's row is inserted, or
--- raised when `p_students` is larger (ON CONFLICT … WHERE larger: GREATEST without a write), never
--- lowered; returns whether it wrote. So a day holds the highest count seen at any moment of it
--- (each change's peak, the trigger; the day's level, the job), as a day's setting is its dearest
--- at any moment (SS-5a.14). Not always a count that was ever committed (the review of #217, round
--- 1, M1): two transactions at once each count "after" without the other's uncommitted rows, so
--- one switching 100 off and one adding 100, from N, record N and N + 100, though the committed
--- states were N, N − 100, N. A small error, upward only, for that one day, and only while two
--- such changes overlap (owner to confirm, the plan's open list). A count no larger
--- than the day's is skipped before the write, so most changes take no lock on the day's row (two
--- that raise one institute's day at once: the second waits for the first's commit). The one write
--- of tenant_student_days (pinned in schema-safety.test.ts, with its two callers). It locks no
--- institute but through the foreign key's KEY SHARE, which neither the month's run nor a plan,
--- module, status or exit change waits on (each locks the institute FOR NO KEY UPDATE). An
--- invoker, search_path pinned, EXECUTE for jantrik_platform only.
-CREATE FUNCTION billing_raise_student_day(p_tenant uuid, p_day date, p_students integer)
+-- One observation of an institute's active students on a day (SS-5a2.2, SS-5a2.10; the review of
+-- #217, round 1, S1): the one write of tenant_student_days, insert only. A SAMPLE (the daily job)
+-- once per institute and day, a rerun's none (ON CONFLICT … DO NOTHING on the one-sample index); a
+-- CHANGE (the trigger) only when it raises the day, a count no larger than one the day already
+-- shows being left out before the write (a read, no lock). Returns whether it inserted. So a day's
+-- count, the largest of its rows, is the highest seen at any moment of it (each change's peak; the
+-- day's level), as a day's setting is its dearest at any moment (SS-5a.14). Not always a count that
+-- was ever committed (the review of #217, round 1, M1): two transactions at once each count
+-- "after" without the other's uncommitted rows, so one switching 100 off and one adding 100, from
+-- N, record N and N + 100, though the committed states were N, N − 100, N. A small error, upward
+-- only, for that one day, and only while two such changes overlap (owner to confirm, the plan's
+-- open list). It never waits on another's row: a CHANGE row meets no unique index but its random
+-- id, and the foreign key takes the institute KEY SHARE, which another write's KEY SHARE and the
+-- billing's FOR NO KEY UPDATE (the month's run, a plan, module, status or exit change) never wait
+-- on. Only two samples of one day at once wait (two runs of the job). Pinned in
+-- schema-safety.test.ts, with its two callers. An invoker, search_path pinned, EXECUTE for
+-- jantrik_platform only.
+CREATE FUNCTION billing_add_student_day(p_tenant uuid, p_day date, p_kind public.student_day_kind,
+                                        p_students integer)
 RETURNS boolean
 LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
+  IF p_kind = 'SAMPLE' THEN
+    INSERT INTO public.tenant_student_days (id, tenant_id, day, kind, active_students)
+    VALUES (gen_random_uuid(), p_tenant, p_day, 'SAMPLE', p_students)
+    ON CONFLICT (tenant_id, day) WHERE kind = 'SAMPLE' DO NOTHING;
+    RETURN FOUND;
+  END IF;
   IF EXISTS (SELECT 1 FROM public.tenant_student_days d
              WHERE d.tenant_id = p_tenant AND d.day = p_day AND d.active_students >= p_students) THEN
     RETURN false;
   END IF;
-  INSERT INTO public.tenant_student_days AS d (id, tenant_id, day, active_students, recorded_at)
-  VALUES (gen_random_uuid(), p_tenant, p_day, p_students, now())
-  ON CONFLICT (tenant_id, day) DO UPDATE
-    SET active_students = excluded.active_students, recorded_at = excluded.recorded_at
-    WHERE excluded.active_students > d.active_students;
-  RETURN FOUND;
+  INSERT INTO public.tenant_student_days (id, tenant_id, day, kind, active_students)
+  VALUES (gen_random_uuid(), p_tenant, p_day, p_kind, p_students);
+  RETURN true;
 END $$;
 
-REVOKE ALL ON FUNCTION billing_raise_student_day(uuid, date, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION billing_raise_student_day(uuid, date, integer) TO jantrik_platform;
+REVOKE ALL ON FUNCTION billing_add_student_day(uuid, date, public.student_day_kind, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION billing_add_student_day(uuid, date, public.student_day_kind, integer) TO jantrik_platform;
 
 -- The day's counts, for the Asia/Dhaka day of `p_at` (the job passes now(), at 23:00 Dhaka; a
 -- test, a moment at the day's edge): each institute covered, its students counted by
--- billing_active_students, raised into its day (billing_raise_student_day). It records the level
--- of a day with no change (the trigger raised every other day as each change happened), and a
--- missed run leaves the day to the previous day's count. In one order (the institute's creation,
--- then its id). READ COMMITTED only (PLATFORM_READ_COMMITTED): a rerun at the same time waits for
--- the first's rows, then raises or keeps them. Returns {day, institutes (covered), written (rows
--- inserted or raised)}. An invoker, search_path pinned, EXECUTE for jantrik_platform only; its
--- one caller is platform_system_record_student_days (pinned in schema-safety.test.ts).
+-- billing_active_students, its day's SAMPLE (billing_add_student_day), once: a rerun or a retry
+-- that day adds none. It records the level of a day with no change (the trigger recorded every
+-- change as it happened), and a missed run leaves the day to the previous day's count. In one
+-- order (the institute's creation, then its id). READ COMMITTED only (PLATFORM_READ_COMMITTED): a
+-- rerun at the same time waits for the first's samples, then adds none. Returns {day, institutes
+-- (covered), written (samples inserted)}. An invoker, search_path pinned, EXECUTE for
+-- jantrik_platform only; its one caller is platform_system_record_student_days (pinned in
+-- schema-safety.test.ts).
 CREATE FUNCTION billing_record_student_days(p_at timestamptz) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
@@ -276,7 +303,8 @@ BEGIN
            ORDER BY t.created_at, t.id
   LOOP
     v_institutes := v_institutes + 1;
-    IF public.billing_raise_student_day(r.id, v_day, public.billing_active_students(r.id)) THEN
+    IF public.billing_add_student_day(r.id, v_day, 'SAMPLE',
+                                      public.billing_active_students(r.id)) THEN
       v_written := v_written + 1;
     END IF;
   END LOOP;
@@ -288,8 +316,9 @@ GRANT EXECUTE ON FUNCTION billing_record_student_days(timestamptz) TO jantrik_pl
 
 -- The job (SS-5a2.2): today's counts in Asia/Dhaka, as SYSTEM with cause STUDENT_DAYS, at 23:00
 -- Dhaka (the API's scheduler). No parameters and no session; it takes nothing from its caller.
--- Idempotent (a rerun writes a day only to raise it). Its audit row (STUDENT_DAYS_RECORD: the day
--- and the counts) only when it wrote a row (default). READ COMMITTED only. A definer owned by
+-- Idempotent (one sample per institute and day; a rerun adds none). Its audit row
+-- (STUDENT_DAYS_RECORD: the day and the counts) only when it inserted a sample (default). READ
+-- COMMITTED only. A definer owned by
 -- jantrik_platform, EXECUTE for jantrik_platform_app only (PlatformSystemService).
 CREATE FUNCTION platform_system_record_student_days() RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
