@@ -1659,13 +1659,15 @@ today's count at the run. No price in code, no new role, no new queue, no Docker
 - **Database:** three migrations. `20261230115900_invoice_line_students`: the invoice line kind
   `CATCH_UP_STUDENTS` (a new enum value needs its own migration). `20261230120000_billing_student_days`:
   the table `tenant_student_days`, the daily system function, the count helpers, the cover test
-  and the one write of a day, and `generate_invoices`, `billing_catch_up` and
-  `platform_get_invoice` made again (`CREATE OR REPLACE`, signatures kept).
-  `20261230120100_billing_student_days_trigger`: the trigger on students (SS-5a2.10).
+  and the one write of a day, `platform_invoices.students_rule` (which rule set an invoice's
+  count), and `generate_invoices`, `billing_catch_up` and `platform_get_invoice` made again
+  (`CREATE OR REPLACE`, signatures kept). `20261230120100_billing_student_days_trigger`: the
+  triggers on students (SS-5a2.10).
 - **API:** the daily job (a second scheduler on the `platform-billing` queue), and `GET /billing`'s
   count from the same SQL.
-- **Web:** "average active students" on `/billing` and on the platform's invoice lines, the count
-  true-up's line ("Students above the billed count"), and the job's audit entry; bn and en.
+- **Web:** "average active students" on `/billing`; on the platform's invoice lines "average
+  active students" or "active students on the invoice day", by the rule that set the count; the
+  count true-up's line ("Students above the billed count"), and the job's audit entry; bn and en.
 
 **The owner's decision (owner, 30 Dec 2026)**, word for word: "Student count (the open gaming
 issue): bill PER_STUDENT on the average daily active student count over the billed period, rounded
@@ -1684,21 +1686,34 @@ each hour: any sample can be planned around).
 
 **Decisions** (anything not in the owner's words is a default, marked):
 
-- **SS-5a2.1 The table.** `tenant_student_days`: the institute, the day (an Asia/Dhaka date), its
-  active students (≥ 0, CHECK) and when they were recorded; one row per institute and day. A
-  tenant table (forced RLS, `tenant_isolation`). `jantrik_platform` reads, inserts and updates
-  `active_students` and `recorded_at` only; nobody deletes; `jantrik_app` reads past days' counts
-  only (SS-5a2.7). Exit class `JANTRIK_ACCOUNTS`, with the ledger: it is what a month was billed
-  on; the export leaves out `recorded_at` and `created_at`.
+- **SS-5a2.1 The table.** `tenant_student_days`: one row per observation of an institute's active
+  students (≥ 0, CHECK) on a day (an Asia/Dhaka date), and its `kind`: `CHANGE` (the trigger,
+  SS-5a2.10) or `SAMPLE` (the daily job, SS-5a2.2). **Inserted only, never updated or deleted**
+  (the review of #217, round 1, S1: default, owner to confirm): a day was one row that each change
+  updated, so two student writes in one institute waited for each other until the first
+  committed, and an import's row and a recycle-bin restore, each also locking a section,
+  deadlocked. Now each write adds its own row and never waits on another's. **A day's count is the
+  largest of its rows.** No unique (institute, day), but one `SAMPLE` a day (a partial unique
+  index); an index on (institute, day, count) makes a day's count, and the write's "is the day
+  already this high?", one index step (checked with `EXPLAIN`, tested). Rows: one per statement
+  that raises its day (each one-row admission that raises it: 1,000 admissions in a day are 1,000
+  rows), and one sample per institute a day; a statement that switches students off adds none.
+  A tenant table (forced RLS, `tenant_isolation`). `jantrik_platform` reads and inserts only (no
+  `UPDATE` or `DELETE` grant, no update policy); `jantrik_app` reads past days' counts only, by
+  column (SS-5a2.7). The ids are random (version 4, a CHECK), never time-ordered: the export
+  orders by them, and a version 7 id would tell when a count was taken. Exit class
+  `JANTRIK_ACCOUNTS`, with the ledger: it is what a month was billed on; the export leaves out
+  `kind` and `created_at`.
 - **SS-5a2.2 The daily job** (the owner: once a day, idempotent, SYSTEM).
-  `platform_system_record_student_days()` raises each covered institute's today (Asia/Dhaka) to
-  its `students` ACTIVE and not deleted, through `billing_active_students()`, the one count every
-  bill uses, and `billing_raise_student_day()`, the one write of a day, shared with the trigger
-  (SS-5a2.10): a day keeps its larger count (`GREATEST`), never lowered, as a day's setting is its
-  dearest at any moment (SS-5a.14). Not every count kept was ever committed: two changes at once
-  can record a little more than the day's true peak (below, "Open for the owner").
-  With the trigger, the job records the level of a day with no change; a missed run leaves the
-  day to the day before's count. Defaults, owner to confirm:
+  `platform_system_record_student_days()` adds each covered institute's `SAMPLE` for today
+  (Asia/Dhaka): its `students` ACTIVE and not deleted, through `billing_active_students()`, the
+  one count every bill uses, and `billing_add_student_day()`, the one write of the table, shared
+  with the trigger (SS-5a2.10). One sample a day: a rerun that day adds none (`ON CONFLICT DO
+NOTHING` on the partial unique index). A day's count is its largest row, never lowered, as a
+  day's setting is its dearest at any moment (SS-5a.14). Not every count kept was ever committed:
+  two changes at once can record a little more than the day's true peak (below, "Open for the
+  owner"). With the trigger, the job records the level of a day with no change; a missed run
+  leaves the day to the day before's count. Defaults, owner to confirm:
   - **23:00 Asia/Dhaka** (`0 23 * * *`), so a month's last day is recorded before the next
     morning's 06:00 run, and the two never overlap; retried as the other jobs. (The first scan
     moved it to every hour at :30, the third to a random moment of each hour; the fourth brought
@@ -1731,11 +1746,23 @@ each hour: any sample can be planned around).
   drop before the run barely change the bill; the live count (the first scan: default, owner to
   confirm (security scan, 30 Dec)) stops a trial that recorded few or no students and imports
   them after subscribing from getting a cheap, or a ৳0-and-final, first month, and a yearly plan
-  from paying 12 months at that low average. So an institute that grows pays its count now, one
-  that shrinks its average, and a `NO_STUDENTS` ৳0 period needs both at 0. One small function,
-  `billing_advance_students(institute, start)`. The count is the ledger row's baseline, set once
-  as in 5a; a voided month billed again keeps its first settlement's. A ৳0 month stays final:
-  deactivating every student at 05:59 no longer makes a ৳0 month (tested).
+  from paying 12 months at that low average. An institute that grows pays its count now, and a
+  `NO_STUDENTS` ৳0 period needs both at 0. One small function,
+  `billing_advance_students(institute, start)`, which also says which of the two set the count
+  (kept with the invoice, `students_rule`, SS-5a2.7). The count is the ledger row's baseline, set
+  once as in 5a; a voided month billed again keeps its first settlement's (and its rule). A ৳0
+  month stays final: deactivating every student at 05:59 no longer makes a ৳0 month (tested).
+  **What this charges an honest owner whose students fall** (the review of #217, round 1, S3),
+  plainly: the window looks back a month, so a fall is billed a month late and never credited.
+  300 active students to the 10th of a 30-day month, 200 from the 11th: that month's average is
+  234, so the next month's invoice bills 234 students while the institute has 200, and nothing
+  ever credits the 34 (no refund or credit; the true-up, SS-5a2.9, only adds). The test "the count
+  true-up: none for a month whose average fell" bills exactly that (233 in a 31-day month). This
+  departs from 5a's rule never to charge an honest owner "for days they did not have it" (SS-5a.14)
+  and from the owner's "over the billed period". The alternative, the owner's to choose: bill in
+  advance as now, then true up each ended month to its own average both ways, with a credit when
+  it fell (5a has no credits yet). Default, owner to confirm: as built (below, "Open for the
+  owner").
 - **SS-5a2.5 Catch-up lines** (the owner: "Catch-up lines use the same average for their days").
   For each day of an ended period, its dearest setting at any moment of the day is weighed against
   the paid setting at that day's count; a line is a run of days with the same dearer setting, as
@@ -1744,21 +1771,28 @@ each hour: any sample can be planned around).
   out. It replaces 5a's "the period's own count" (MF1), and is still fixed by history: no change
   before a run can lower it. Default, owner to confirm: **days with no row on or before them count
   the period's own count** (the ledger's baseline), not the students active now, so the 05:59
-  dodge cannot lower a catch-up either before the job's first rows.
+  dodge cannot lower a catch-up either before the job's first rows. Such a day is in the line's
+  average as one of its days at that count (the review of #217, round 1, N3: the code had left
+  those days out; tested with the deploy month, rows from the 15th only).
 - **SS-5a2.6 Self-serve only.** Default, owner to confirm: a platform-made institute's invoices
   keep the students active at the run (as before 5a-2), and neither the job nor the trigger
   records a row for it.
 - **SS-5a2.7 The pages, and what the institute sees.** Defaults, owner to confirm: `/billing`
   shows the count the next invoice would bill, from the same SQL (the larger of the average over
   its window, days not recorded yet taken as the latest row, and the students active now), and
-  says so; the platform's invoice dialog labels a self-serve institute's per-student and
-  catch-up lines "average active students", and a true-up line "Students above the billed count".
+  says so. The platform's invoice dialog names each count by the rule that set it, kept with the
+  invoice (`platform_invoices.students_rule`, the review of #217, round 1, N5): a per-student or
+  package line "average active students" (`DAILY_AVERAGE`) or "active students on the invoice
+  day" (`INVOICE_DAY`: more than the average, or no day recorded); a catch-up line "average active
+  students" (its own days'); a true-up line "Students above the billed count". A platform-made
+  institute's invoice, and every invoice before 5a-2, has no rule: "students" as before.
   The platform's usage counts ("Active students") stay the students active now: they are no
   estimate of an invoice. bn and en, Bangla digits. **The institute sees no sample times** (the
   fourth scan: default, owner to confirm (security scan, 30 Dec)), enforced in the database:
   `jantrik_app` reads `tenant_student_days` by column (`id`, `tenant_id`, `day`,
-  `active_students`; never `recorded_at` or `created_at`), and a restrictive policy hides today's
-  row (Asia/Dhaka) from it. So `/billing`'s estimate and the export carry past days' counts only;
+  `active_students`; never `created_at`, nor `kind`, which would tell a change from the sample;
+  `id` because the export orders by it, and it is random), and a restrictive policy hides today's
+  rows (Asia/Dhaka) from it. So `/billing`'s estimate and the export carry past days' counts only;
   the billing (as `jantrik_platform`) reads every day.
 - **SS-5a2.8 Deploy.** `migrate` needs no API stop: `generate_invoices`, `billing_catch_up` and
   `platform_get_invoice` keep their signatures and grants, and with no row yet every count is the
@@ -1779,11 +1813,12 @@ each hour: any sample can be planned around).
   the count's difference at the paid setting.
 - **SS-5a2.10 The trigger on students** (the fourth scan: default, owner to confirm (security scan,
   30 Dec)). Any sample can be planned around: a fixed time, or a random one an owner can see has
-  run. So each change of an institute's active students raises today's row as it happens:
-  statement-level `AFTER` triggers on `students`, one for `INSERT` and one for `UPDATE` (transition
-  tables allow one event and no column list). For each institute the statement touched, the day
-  is raised to the larger of the count just before and just after it: after is the live count,
-  before is after − the rows that entered "ACTIVE and not deleted" + those that left it. An
+  run. So each change of an institute's active students records today's count as it happens:
+  statement-level `AFTER` triggers on `students`, one each for `INSERT`, `UPDATE` and `DELETE`
+  (transition tables allow one event and no column list). For each institute the statement
+  touched, a `CHANGE` row records the larger of the count just before and just after it, when
+  that raises the day: after is the live count, before is after − the rows that entered "ACTIVE
+  and not deleted" + those that left it. An
   `UPDATE` that moves no row in or out of it (a name, a status between two inactive ones) writes
   nothing and counts nothing; one that does counts each institute's students once. So students
   switched off and on within a day leave the day at its full count, whatever the time, and a
@@ -1793,24 +1828,31 @@ each hour: any sample can be planned around).
     PUBLIC and granted to no login. It takes each institute from the statement's rows, which RLS
     (or a trusted definer) checked as they were written, and never reads the context. It shares
     the count (`billing_active_students`), the cover test and the write with the job.
-  - **No `DELETE` trigger:** students are never deleted in use (deactivated, or soft-deleted with
-    `deleted_at`; the recycle bin's STUDENT item holds no rows; no code path deletes one). Only the
-    exit's purge (X2b) will, and by then the institute is not covered (its leaving has started),
-    so no day is written or re-created while it removes rows; the days are kept with the ledger
-    after it, so no `tenants` delete meets them.
+  - **The `DELETE` trigger** (the review of #217, round 1, N6): students are not deleted in use
+    (deactivated, or soft-deleted with `deleted_at`), but `jantrik_app` may delete them, and "no
+    code path does" is no rule the database keeps. A delete of rows that were ACTIVE and not
+    deleted records the count before it (after + those rows); one of inactive or soft-deleted rows
+    writes nothing. The exit's purge (X2b) deletes students when the institute is no longer
+    covered (its leaving has started), so no day is written or re-created while it removes rows;
+    the days are kept with the ledger after it, so no `tenants` delete meets them.
   - **Who writes students:** the institute (`jantrik_app`) and the owner role (seed, tests), each
     in the institute's context. No platform or system path does: `jantrik_platform` and the
     platform login have no write on `students` (tested), so the trigger meets no writer without a
     context, and would not need one.
-  - **Cost:** a 2,000-row `INSERT` or status `UPDATE` in one statement took 88–120 ms and 107–116
-    ms in a self-serve institute, against 71–123 ms and 99–136 ms in a platform-made one (the
-    trigger stops at the cover test): lost in the noise (a developer PC, three runs). A one-row
-    status change adds one count of the institute's students; a one-row change of another column
-    adds none (tested through the transaction's scan counts).
-  - **Locks:** a day's row is written only when the count rises above it, so most changes take no
-    lock on it; two transactions raising the same institute's day at once wait for each other
-    until the first commits. The foreign key's `KEY SHARE` on the institute, as a student's own
-    insert already takes.
+  - **Cost** (the review of #217, round 1, N1): the app writes one student per statement, so the
+    test times 1,000 one-row inserts in an institute of 3,000 students: **1.17–1.26 ms a write
+    self-serve, against 0.36–0.42 ms platform-made** (the trigger stops at the cover test), so
+    **about 0.8 ms more a write** at 3,000–4,000 students, and 0.35–0.42 ms at 300–1,300 (a
+    developer PC, five runs, interleaved). Most of it is the count of the institute's students
+    (`students_tenant_id_status_idx`), which grows with the institute; the day's look-up is one
+    index step. A one-row status change adds one count; a one-row change of another column adds
+    none (tested through the transaction's scan counts).
+  - **Locks:** none on the days (S1): a write inserts its own row, and the day's count is a
+    maximum read at billing, so no student write waits on another's, and the review's cycle (an
+    import's row, then a restore locking the same section) no longer deadlocks (tested, with two
+    connections, and two single inserts at once). The foreign key takes `KEY SHARE` on the
+    institute's row, as a student's own insert already does; it does not conflict with the
+    `FOR NO KEY UPDATE` the billing and the exits take on it.
 
 **Open for the owner** (none built):
 
@@ -1825,25 +1867,41 @@ each hour: any sample can be planned around).
   the others (a lock per institute), which is what the review's deadlock fix (SS-5a2.10, insert
   only) removes.
 
+- **A fall is billed a month late and never credited** (SS-5a2.4, the review of #217, round 1,
+  S3): 300 students to the 10th, 200 from the 11th of a 30-day month bills the next month at 234
+  for 200 students. Default, owner to confirm: as built. The alternative: true up each ended month
+  to its own average both ways, with credits.
 - **Students added after an invoice** are billed for that month by the next invoice's count
   true-up (SS-5a2.9), monthly plans only. **A yearly plan has no true-up inside its year** (no
   ledger rows for a year): students it adds are billed from the next year's invoice. This was so
   before 5a-2 too.
-- **Two raises of one institute's day at once wait for each other** (SS-5a2.10): a long import
-  holds a teacher's status change until it commits. If that bites, a per-change row (no update,
-  the day's peak read as a maximum) would remove the wait, at the cost of more rows.
+- **A yearly plan is set by one month's average, with no true-up either way** (the review of
+  #217, round 1, S2). Two cases:
+  - An honest owner: a yearly plan from 1 January; a graduation takes 500 students to 400 on 20
+    December. December's average is 465 (the 20th counts 500), so the year bills 465 × 12: 780
+    student-months above the 400 they will have, never credited.
+  - A dodge: an owner keeps all but 10 students inactive through December and reactivates them at
+    06:01 on 1 January, after the run. The year bills at 10.
 
-**Tests:** `student-days.test.ts` (the owner's three: a one-day drop, a mid-month swap, a missed
-day; rounding up; an institute created inside the window; no rows; a first invoice after a trial;
-a yearly start; a catch-up line at its own days' average, and two lines with different averages;
-February in a leap year; a platform-made institute unchanged; the 05:59 dodge; the larger of the
-average and the live count; the count true-up, once, none when the average fell, a `NO_STUDENTS`
-month's; the job: a rerun, its locks, the Dhaka day at 18:00 UTC, the institutes it skips, no
-direct write by a login, the app login's past days without times; the trigger: switched off and
-on within a day, a graduation, another column, the scan counts, no login runs it, an institute
-whose leaving has started and a purge's delete, no platform or system writer, 2,000-row
-statements), the schema checks (the writers, callers, grants, the column grant, the restrictive
-policy and the trigger definer pinned), the job's schedule and the API's count.
+  Yearly plans are set by platform admins only (SS-19), so an admin sees the count before choosing
+  yearly. Default, owner to confirm: as built. Options: a trailing 12-month window; a monthly
+  upward true-up inside the year; or a yearly true-up at its end.
+
+**Tests:** `student-days.test.ts` (the owner's three: a one-day drop, a mid-month swap through the
+trigger in both orders, a missed day; rounding up; an institute created inside the window; no
+rows; a first invoice after a trial; a yearly start; a catch-up line at its own days' average, two
+lines with different averages, and the deploy month's days before the first row; February in a
+leap year; a platform-made institute unchanged; the 05:59 dodge; the larger of the average and
+the live count, and the rule each invoice keeps; the count true-up, once, none when the average
+fell, a `NO_STUDENTS` month's; the job: one sample a day, its locks, the Dhaka day at 18:00 UTC,
+the institutes it skips, no direct write, update or delete by a login, the app login's past days
+without times or kinds; the trigger: switched off and on within a day, a graduation, another
+column, the scan counts, a delete, no login runs it, an institute whose leaving has started and a
+purge's delete, no platform or system writer, two writes at once (the review's deadlock, two
+single inserts), 1,000 one-row inserts and the days' index), the schema checks (the writers,
+callers, grants, the column grant, the restrictive policy, the indexes and CHECKs, the trigger
+definer and the three triggers enabled), the job's schedule, the API's count and the dialog's
+wording.
 
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 
@@ -1980,4 +2038,4 @@ as built: the student count, a daily average (5a-2)").
 | SS-5a.14  | The student count               | PER_STUDENT billed on the average daily active student count over the billed period, rounded up, from a daily system job's records; catch-up lines too (built in 5a-2)                                                                                                     | owner, 30 Dec |
 | SS-5a2.4  | The count's window              | An in-advance invoice bills the larger of the average over the month before its period starts and the students active now (security scan, 30 Dec)                                                                                                                          | open          |
 | SS-5a2.9  | The count true-up               | An ended month whose own average rose above its billed count adds the difference at its paid setting to the next invoice; never a credit (security scan, 30 Dec)                                                                                                           | open          |
-| SS-5a2.10 | Recording the count             | A trigger on students raises the day at each change (the larger count, before or after); one daily sample at 23:00; the institute sees no sample times (security scan, 30 Dec)                                                                                             | open          |
+| SS-5a2.10 | Recording the count             | Triggers on students add a row at each change that raises the day (the larger count, before or after), insert-only; one daily sample at 23:00; the institute sees no sample times (security scan, 30 Dec)                                                                  | open          |

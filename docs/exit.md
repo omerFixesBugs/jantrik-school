@@ -152,9 +152,9 @@ internal transaction id), `website_publications.snapshot` (each published copy o
 up to 4 MB; its content is already in the draft tables, P2-8c.34), and
 `attendance_devices.hik_key_hash` and `hik_digest_ha1` (a Hikvision terminal's key, as its
 SHA-256, and its digest password, as its HA1: credentials, phase 2 item 10a; the user name and the
-dropped-event counts are exported), and `tenant_student_days.recorded_at` and `created_at` (when
-Jantrik took a day's student count, self-serve 5a-2: the institute's login cannot read them, and
-sees past days only, not today's row). Never exported by class:
+dropped-event counts are exported), and `tenant_student_days.kind` and `created_at` (whether a
+change or the daily sample took a day's student count, and when, self-serve 5a-2: the institute's
+login cannot read them, and sees past days only, not today's rows). Never exported by class:
 password hashes, sessions and refresh tokens (`PERSON`), the platform's secrets and the context
 key (`JANTRIK`).
 

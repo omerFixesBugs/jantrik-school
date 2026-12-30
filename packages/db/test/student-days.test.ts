@@ -137,7 +137,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
   };
 
   /**
-   * `fn`'s student changes out of the trigger's sight (SS-5a2.10): it raises the real today's row,
+   * `fn`'s student changes out of the trigger's sight (SS-5a2.10): it adds a row on the real today,
    * which the scenarios' fixed dates must not see (a row on any day before their windows would
    * carry its count into them), so a self-serve institute is platform-made while `fn` runs.
    */
@@ -1815,10 +1815,10 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
 
   // The fourth security scan of 30 Dec 2026 (default, owner to confirm): any sample can be
   // planned around (a fixed time, or one an owner sees has run), so each change of an institute's
-  // active students (ACTIVE and not deleted) raises today's row, in Asia/Dhaka, to the larger of
-  // its count just before and just after the change: statement triggers on students, one for
-  // INSERT and one for UPDATE (transition tables allow one event each). The daily job records the
-  // level of a day with no change.
+  // active students (ACTIVE and not deleted) records today, in Asia/Dhaka, at the larger of its
+  // count just before and just after the change, when that raises the day: statement triggers on
+  // students, one each for INSERT, UPDATE and DELETE (transition tables allow one event each).
+  // The daily job records the level of a day with no change.
 
   it('students switched off and on again within a day: the day keeps the full count, whatever the sample time', async () => {
     const t = await school();

@@ -13,7 +13,7 @@ export const PLATFORM_BILLING_QUEUE = 'platform-billing';
 export const MONTHLY_INVOICES_JOB = 'monthly-invoices';
 /**
  * The day's student counts, once a day at 23:00 in Dhaka (SS-5a2.2): the level of a day with no
- * change. Each change raises its day itself, as it happens (a trigger on students, SS-5a2.10; the
+ * change. Each change records its day itself, as it happens (triggers on students, SS-5a2.10; the
  * fourth security scan of 30 Dec 2026: any sample, at a fixed or a random time, can be planned
  * around; default, owner to confirm).
  */

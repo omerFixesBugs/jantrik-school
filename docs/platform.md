@@ -155,7 +155,7 @@ enforced only by code).
       `TRIAL_LAPSED` exit, read-only from today. Its cause is `TRIAL_LAPSED`. The daily trial job
       calls it (below, "Self-serve trials: the lapse").
     - `platform_system_record_student_days()` (self-serve step 5a-2): today's active students of
-      each covered self-serve institute, raised into its day (`tenant_student_days`). Its cause is
+      each covered self-serve institute, one sample a day (`tenant_student_days`). Its cause is
       `STUDENT_DAYS`, its audit row `STUDENT_DAYS_RECORD` (only when it wrote). The daily
       student-days job calls it (below, "Self-serve billing").
 
@@ -800,17 +800,20 @@ hand), no price in code.
   → "Part 4 as built: the student count, a daily average (5a-2)"; functions: [database.md](database.md)
   → "The student count, a daily average (self-serve step 5a-2)"). A self-serve institute's
   per-student lines bill its average daily active students, rounded up (the owner, 30 Dec 2026):
-  each day's count is in `tenant_student_days`, raised by a trigger on `students` at each change
-  (to the larger count, before or after it) and by the daily job at 23:00 (a day with no change);
-  a missing day takes the day before's. An in-advance invoice bills the larger of the average over
+  each day's count is the largest of its rows in `tenant_student_days`, added by triggers on
+  `students` at each change that raises the day (the larger count, before or after it; inserted
+  only, so no student write waits on another's) and by the daily job's one sample at 23:00 (a day
+  with no change); a missing day takes the day before's. An in-advance invoice bills the larger of the average over
   the month before its period and the students active now; a setting catch-up line, the average
   of its own days; and an ended month whose own average bills more than its invoice counted adds
   the difference on the next invoice (`CATCH_UP_STUDENTS`, "Students above the billed count",
   never a credit). `GET /billing`'s `activeStudents` is the count the next invoice would bill,
   from the same SQL as the institute's login sees it (past days only, never when a count was
-  taken). Platform-made institutes are billed as before. The platform's invoice dialog labels a
-  self-serve institute's per-student lines "average active students"; its usage counts stay the
-  students active now. The audit page labels the job "Student counts recorded", cause "Daily
+  taken). Platform-made institutes are billed as before. The platform's invoice dialog names a
+  self-serve invoice's per-student and package counts by the rule kept with the invoice
+  (`studentsRule`): "average active students", or "active students on the invoice day" when that
+  count was more (or no day was recorded); a catch-up line's count is its days' average. Its usage
+  counts stay the students active now. The audit page labels the job "Student counts recorded", cause "Daily
   student count". Each scan-made rule is a default for the owner to confirm (the plan).
 - **Web:** `/billing` (bn and en; the sidebar's "Billing" for a self-serve institute's owners;
   `GET /me/context` has `selfServe`): where the institute stands, the packages on sale with
