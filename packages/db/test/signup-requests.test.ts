@@ -1511,4 +1511,299 @@ describe('self-serve step 6a: sign-up requests', () => {
       app.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE false`,
     ).rejects.toThrow(DENIED);
   });
+
+  // ─────────────────────────── Review round 2 (1 Jan 2027) ───────────────────────────
+
+  it("the phone's unfinished request is its own, never another phone's newer one (review round 2, M9)", async () => {
+    const resumable = async (hash: string) => {
+      const [row] = await onPlatform(
+        (tx) =>
+          tx.$queryRaw<{ id: string | null }[]>`
+          SELECT platform_system_signup_resumable(${hash})::text AS id`,
+      );
+      return row!.id;
+    };
+    const mine = form();
+    const r = (await openCommitted(mine)).request!;
+    // Another phone's, unfinished and newer.
+    const theirs = form();
+    const o = (await openCommitted(theirs)).request!;
+    try {
+      expect(await resumable(mine.hash)).toBe(r.instituteId);
+      expect(await resumable(theirs.hash)).toBe(o.instituteId);
+      expect(await resumable(form().hash)).toBeNull();
+    } finally {
+      await abandonCommitted([r.id, o.id]);
+    }
+  });
+
+  it("the app inserts a sign-up's institute only made now, in Asia/Dhaka; its trial never counts from a later day (review round 2, B)", async () => {
+    const r = (await openCommitted(form())).request!;
+    await userStep(r);
+    const RLS = /row-level security/i;
+    /** The planned institute inserted by the app, rolled back: `createdAt` is SQL. */
+    const insert = (createdAt: string, timezone: string) =>
+      rolledBack(app, async (tx) => {
+        await setSignedContext(tx, { tenantId: r.instituteId });
+        await tx.$executeRawUnsafe(
+          `INSERT INTO tenants (id, slug, name, institute_type_id, origin, status, timezone,
+                                created_at)
+           SELECT $1::uuid, $2, 'Mine', it.id, 'SELF_SERVE', 'TRIAL', $3, ${createdAt}
+           FROM institute_types it WHERE it.key = $4`,
+          r.instituteId,
+          r.slug,
+          timezone,
+          r.instituteTypeKey,
+        );
+      });
+    // As made: now, in Asia/Dhaka (the only zone at launch).
+    await insert('now()', 'Asia/Dhaka');
+    // Made "a year from now" (B's probe: a trial that would end a year late), or a second on.
+    await expect(insert(`now() + interval '365 days'`, 'Asia/Dhaka')).rejects.toThrow(RLS);
+    await expect(insert(`now() + interval '1 second'`, 'Asia/Dhaka')).rejects.toThrow(RLS);
+    // Another zone moves its first day by one either way.
+    await expect(insert('now()', 'Asia/Kolkata')).rejects.toThrow(RLS);
+    await expect(insert('now()', 'Pacific/Kiritimati')).rejects.toThrow(RLS);
+    // Made, then moved a year ahead by the owner role: the trial still counts from today.
+    await instituteStep(r);
+    await withTenant(
+      owner,
+      r.instituteId!,
+      (tx) => tx.$executeRaw`
+      UPDATE tenants SET created_at = now() + interval '365 days'
+      WHERE id = ${r.instituteId}::uuid`,
+    );
+    const [settings] = await owner.$queryRaw<{ days: number }[]>`
+      SELECT trial_days AS days FROM platform_settings`;
+    expect(await registerOn(r.id)).toEqual({
+      registered: true,
+      tenantId: r.instituteId,
+      trialEndsOn: plus(await todayIn(owner), settings!.days),
+    });
+  });
+
+  it('step 2 on a forgotten request is refused, as on any finished one of another person (review round 2, B nit)', async () => {
+    const tried = (userId: string) =>
+      rolledBack(owner, async (tx) => {
+        await settingsIn(tx, 'OPEN');
+        const { request } = await openIn(tx, form());
+        await tx.$executeRaw`SET LOCAL ROLE NONE`;
+        await tx.$executeRaw`
+          UPDATE signup_requests
+          SET state = 'COMPLETED', phone = NULL, user_id = NULL, user_created = true,
+              completed_at = now() - interval '91 days', forgotten_at = now(), owner_name = NULL,
+              institute_name_bn = NULL, institute_name_en = NULL, ip = NULL
+          WHERE id = ${request!.id}::uuid`;
+        await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+        await tx.$queryRaw`
+          SELECT platform_system_signup_user(${request!.id}::uuid, ${userId}::uuid, true)::text`;
+      });
+    await expect(tried(randomUUID())).rejects.toThrow(/PLATFORM_SIGNUP_STATE/);
+  });
+
+  it('names (review round 2): default-ignorable characters and runs of over 4 marks are refused by the function and the table; real Bangla passes', async () => {
+    const bad = [
+      { ownerName: 'Rahima\u034FKhatun' },
+      { ownerName: 'Rahima \uFE0F' },
+      { nameEn: 'School \u{E0100}' },
+      { nameBn: 'স্কুল\u17B4' },
+      { nameBn: 'স্কুল\u17B5' },
+      { nameEn: 'School \u{110BD}' },
+      { nameEn: 'School \u{1D173}' },
+      { ownerName: `R${'\u0301'.repeat(5)}ahima` },
+      { nameBn: `স${'\u09BC'.repeat(119)}` },
+    ];
+    for (const over of bad) {
+      await expect(
+        rolledBack(owner, async (tx) => {
+          await settingsIn(tx, 'OPEN');
+          await openIn(tx, form(over));
+        }),
+        JSON.stringify(over),
+      ).rejects.toThrow(/PLATFORM_BAD_SIGNUP/);
+    }
+    // Conjuncts, a vowel sign with candrabindu (and a nukta), the joiners, four marks at most.
+    for (const over of [
+      { ownerName: 'লক্ষ্মী রানী', nameBn: 'চাঁদপুর স্কুল' },
+      { ownerName: 'র\u200D্যাব', nameBn: 'কৃষ্ণ\u200Cপুর ড\u09BC\u09BE\u0981 স্কুল' },
+      { ownerName: `R${'\u0301'.repeat(4)}ahima` },
+    ]) {
+      const ok = await rolledBack(owner, async (tx) => {
+        await settingsIn(tx, 'OPEN');
+        return openIn(tx, form(over));
+      });
+      expect(ok.outcome, JSON.stringify(over)).toBe('CREATE');
+    }
+    for (const value of [`'a' || chr(917760) || 'b'`, `'a' || repeat(chr(769), 5)`]) {
+      await expect(
+        rolledBack(owner, async (tx) => {
+          await settingsIn(tx, 'OPEN');
+          const { request } = await openIn(tx, form());
+          await tx.$executeRaw`SET LOCAL ROLE NONE`;
+          await tx.$executeRawUnsafe(
+            `UPDATE signup_requests SET institute_name_en = ${value}
+             WHERE id = '${request!.id}'::uuid`,
+          );
+        }),
+        value,
+      ).rejects.toThrow(CHECK);
+    }
+  });
+
+  it("a self-serve institute's admission code is logged as it is issued, only with room under its ceiling (review round 2, A)", async () => {
+    type Room = { ceiling: number | null; smsLogId?: string | null };
+    const code = async (
+      tenantId: string,
+      day: string,
+      phone = '+8801711000000',
+      body = 'Code ••••••',
+      segments = 1,
+    ) => {
+      const [row] = await onPlatform(
+        (tx) =>
+          tx.$queryRaw<{ v: Room }[]>`
+          SELECT platform_system_admission_code(${tenantId}::uuid, ${day}::date, ${phone},
+                                                ${body}, ${segments}::int) AS v`,
+      );
+      return row!.v;
+    };
+    const codesOf = (tenantId: string) =>
+      withTenant(
+        owner,
+        tenantId,
+        (tx) =>
+          tx.$queryRaw<
+            {
+              phone: string;
+              purpose: string;
+              status: string;
+              segments: number;
+              body: string;
+              day: string;
+            }[]
+          >`
+          SELECT phone, purpose::text, status::text, segments::int, body, local_date::text AS day
+          FROM sms_logs WHERE purpose = 'ADMISSION_OTP' ORDER BY created_at, id`,
+      );
+    const today = await todayIn(owner);
+    // A platform-made institute: nothing written (its job logs its code, as before).
+    const made = await createTenant(app);
+    expect(await code(made.id, today)).toEqual({ ceiling: null });
+    expect(await codesOf(made.id)).toEqual([]);
+    // A sign-up's: no room until its trial is registered (no ceiling yet is 0).
+    const r = (await openCommitted(form())).request!;
+    await userStep(r);
+    await instituteStep(r);
+    expect(await code(r.instituteId!, today)).toEqual({ ceiling: 0, smsLogId: null });
+    await registerOn(r.id);
+    const [trial] = await owner.$queryRaw<{ cap: number }[]>`
+      SELECT trial_sms_daily_cap AS cap FROM platform_settings`;
+    const cap = trial!.cap;
+    // Today's SMS that count (queued or sent, the codes too) leave 2 places; failed, held and
+    // cancelled ones, and other days', do not count.
+    await withTenant(
+      owner,
+      r.instituteId!,
+      (tx) => tx.$executeRaw`
+      INSERT INTO sms_logs (id, tenant_id, phone, purpose, status, segments, body, local_date,
+                            send_after)
+      SELECT gen_random_uuid(), ${r.instituteId}::uuid, '+8801711000000', p::sms_purpose,
+             s::sms_status, 1, 'x', d, now()
+      FROM (SELECT 'ATTENDANCE_ABSENT', 'QUEUED', ${today}::date
+            FROM generate_series(1, ${cap - 3}::int)
+            UNION ALL VALUES ('ADMISSION_OTP', 'SENT', ${today}::date),
+                             ('FEE_RECEIPT', 'FAILED', ${today}::date),
+                             ('ATTENDANCE_ABSENT', 'HELD_OVER_LIMIT', ${today}::date),
+                             ('BROADCAST', 'CANCELLED', ${today}::date),
+                             ('BROADCAST', 'SENT', ${today}::date - 1)) AS v(p, s, d)`,
+    );
+    const first = await code(r.instituteId!, today, '+8801812345678', 'কোড ••••••', 2);
+    expect(first).toEqual({ ceiling: cap, smsLogId: expect.any(String) });
+    expect((await code(r.instituteId!, today)).smsLogId).toEqual(expect.any(String));
+    expect(await code(r.instituteId!, today)).toEqual({ ceiling: cap, smsLogId: null });
+    // Another day has its own room.
+    expect((await code(r.instituteId!, plus(today, 1))).smsLogId).toEqual(expect.any(String));
+    const logged = await codesOf(r.instituteId!);
+    expect(logged.filter((l) => l.status === 'QUEUED')).toEqual([
+      {
+        phone: '+8801812345678',
+        purpose: 'ADMISSION_OTP',
+        status: 'QUEUED',
+        segments: 2,
+        body: 'কোড ••••••',
+        day: today,
+      },
+      {
+        phone: '+8801711000000',
+        purpose: 'ADMISSION_OTP',
+        status: 'QUEUED',
+        segments: 1,
+        body: 'Code ••••••',
+        day: today,
+      },
+      {
+        phone: '+8801711000000',
+        purpose: 'ADMISSION_OTP',
+        status: 'QUEUED',
+        segments: 1,
+        body: 'Code ••••••',
+        day: plus(today, 1),
+      },
+    ]);
+    // What is no code's row is refused.
+    for (const args of [
+      ['+880171100000', 'Code', 1],
+      ['+8801711000000', '', 1],
+      ['+8801711000000', 'Code', 0],
+      ['+8801711000000', 'Code', 11],
+      ['+8801711000000', 'x'.repeat(1001), 1],
+    ] as const) {
+      await expect(
+        code(r.instituteId!, plus(today, 2), ...args),
+        JSON.stringify(args),
+      ).rejects.toThrow(/PLATFORM_BAD_REQUEST/);
+    }
+    await expect(code(randomUUID(), today)).rejects.toThrow(/PLATFORM_NOT_FOUND/);
+    // Its rights: only the platform login runs it, under READ COMMITTED; jantrik_platform may
+    // insert only a queued admission code's row, only these columns.
+    const [grants] = await owner.$queryRaw<{ who: string[]; columns: string[]; policy: string }[]>`
+      SELECT ARRAY(SELECT x FROM unnest(ARRAY['public', 'jantrik_app', 'jantrik_platform_app',
+                                              'jantrik_login_app', 'jantrik_ingest_app']) AS x
+                   WHERE has_function_privilege(x,
+                     'platform_system_admission_code(uuid,date,text,text,integer)', 'EXECUTE')
+                   ORDER BY 1) AS who,
+             ARRAY(SELECT a.attname::text FROM pg_attribute a
+                   WHERE a.attrelid = 'sms_logs'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                     AND has_column_privilege('jantrik_platform', 'sms_logs', a.attname, 'INSERT')
+                   ORDER BY 1) AS columns,
+             (SELECT p.polcmd || ' ' || pg_get_expr(p.polwithcheck, p.polrelid)
+              FROM pg_policy p WHERE p.polrelid = 'sms_logs'::regclass
+                AND p.polroles = ARRAY['jantrik_platform'::regrole::oid]
+                AND p.polcmd = 'a') AS policy`;
+    expect(grants).toEqual({
+      who: ['jantrik_platform_app'],
+      columns: [
+        'body',
+        'id',
+        'local_date',
+        'phone',
+        'purpose',
+        'segments',
+        'send_after',
+        'status',
+        'tenant_id',
+      ],
+      policy: "a ((purpose = 'ADMISSION_OTP'::sms_purpose) AND (status = 'QUEUED'::sms_status))",
+    });
+    for (const isolationLevel of ['RepeatableRead', 'Serializable'] as const) {
+      await expect(
+        platform.$transaction(
+          (tx) => tx.$queryRaw`
+          SELECT platform_system_admission_code(${made.id}::uuid, ${today}::date,
+                                                '+8801711000000', 'Code', 1)`,
+          { isolationLevel },
+        ),
+      ).rejects.toThrow(/PLATFORM_READ_COMMITTED/);
+    }
+  });
 });

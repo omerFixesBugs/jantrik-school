@@ -102,6 +102,41 @@ describe('the sign-up form (SS-6a.5)', () => {
     expect(parsed.instituteNameEn).toBe('Alor Poth School');
   });
 
+  it('refuses the default-ignorable characters but the joiners, and a run of over 4 marks (review round 2)', () => {
+    for (const [field, name] of [
+      ['ownerName', 'Rahima\u034FKhatun'],
+      ['ownerName', 'Rahima \uFE0F'],
+      ['instituteNameEn', 'Alor Poth \u{E0100}'],
+      ['instituteNameBn', 'আলোর\u17B4 পথ'],
+      ['instituteNameBn', 'আলোর\u17B5 পথ'],
+      ['instituteNameBn', 'আলোর\u180B পথ'],
+      ['instituteNameEn', 'Alor \u{110BD}Poth'],
+      ['instituteNameEn', 'Alor \u{1D173}Poth'],
+      ['instituteNameEn', 'Alor \u{E0001}Poth'],
+      ['ownerName', `R${'\u0301'.repeat(5)}ahima`],
+      ['instituteNameBn', `স${'\u09BC'.repeat(119)}`],
+    ] as const) {
+      expect(
+        signupFormSchema.safeParse({ ...valid, [field]: name }).success,
+        `${field} ${JSON.stringify(name)}`,
+      ).toBe(false);
+    }
+    // Real Bangla: conjuncts, a vowel sign with candrabindu, a nukta, the joiners; 4 marks.
+    for (const [field, name] of [
+      ['ownerName', 'লক্ষ্মী রানী'],
+      ['instituteNameBn', 'চাঁদপুর স্কুল'],
+      ['instituteNameBn', 'ড\u09BC\u09BE\u0981 বিদ্যাপীঠ'],
+      ['instituteNameBn', 'র\u200D্যাব কৃষ্ণ\u200Cপুর'],
+      ['ownerName', 'শ্রী স্বপ্না'],
+      ['ownerName', `R${'\u0301'.repeat(4)}ahima`],
+    ] as const) {
+      expect(
+        signupFormSchema.safeParse({ ...valid, [field]: name }).success,
+        `${field} ${JSON.stringify(name)}`,
+      ).toBe(true);
+    }
+  });
+
   it('the submit adds the checks and the client, nothing else', () => {
     const body = { ...valid, turnstileToken: 't', formTicket: '1.x', website: '' };
     expect(signupSubmitSchema.parse(body)).toMatchObject({ client: 'web', website: '' });
@@ -162,6 +197,8 @@ describe("the platform's institute and owner names (review round 1, A2)", () => 
       { name: '2027' },
       { owner: { phone: '01712345678', name: 'Own\u0007er' } },
       { owner: { phone: '01712345678', name: 'Owner', nameBn: 'মালিক\u2066' } },
+      { name: 'New \uFE0FSchool' },
+      { owner: { phone: '01712345678', name: `O${'\u0301'.repeat(5)}wner` } },
     ]) {
       expect(
         platformCreateInstituteSchema.safeParse({ ...institute, ...over }).success,

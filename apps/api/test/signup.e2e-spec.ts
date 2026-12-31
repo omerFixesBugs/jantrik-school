@@ -791,6 +791,25 @@ describe('self-serve sign-up (6a)', () => {
       .expect((r2) => expect(r2.body.code).toBe('SIGNUP_SIGN_IN_INSTEAD'));
   });
 
+  it('a teacher whose sign-up stopped after the person step is still not signed in on the retry (review round 2, M14)', async () => {
+    const system = h.app.get(PlatformSystemService);
+    const t = await createTenant(h);
+    const teacher = await addMember(h, t.id, { roles: ['TEACHER'] });
+    const q = await prove(teacher.phone);
+    const s = slug();
+    vi.spyOn(system, 'registerInstitute').mockRejectedValueOnce(new Error('boom'));
+    await submit(q.token, body(q, { slug: s }))
+      .expect(503)
+      .expect((r) => expect(r.body.code).toBe('SIGNUP_UNFINISHED'));
+    expect(await requestOf(s)).toMatchObject({ state: 'INSTITUTE_READY' });
+    // The retry starts after the person's step: what that step recorded still decides.
+    const res = await submit(q.token, body(q, { slug: s })).expect(201);
+    expect(res.body).toEqual({ outcome: 'CREATED_SIGN_IN', next: '/login', tenant: { slug: s } });
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect(await sessionsOf(teacher.phone)).toBe(0);
+    expect(await requestOf(s)).toMatchObject({ state: 'COMPLETED' });
+  });
+
   it('Turnstile is asked for the step it guards: signup-otp, then signup-submit (A-M5)', async () => {
     const asked = vi.spyOn(TurnstileVerifier.prototype, 'verify');
     const p = await prove();
