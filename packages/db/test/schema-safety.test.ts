@@ -512,6 +512,9 @@ describe('schema safety net', () => {
       'retention_sms_delete',
       'retention_sms_redact',
       'search_student_ids',
+      // Self-serve step 6a (SS-6a.7): the link name a sign-up planned for the context's institute
+      // (owned by jantrik_platform, read by the tenants insert policy alone).
+      'signup_planned_slug',
       // Self-serve step 4b (SS-4b.6): the platform's audit row of a trial switch (owned by
       // jantrik_platform, run by trial_set_module alone), and the switch: the context's
       // institute and person only.
@@ -2460,7 +2463,7 @@ describe('schema safety net', () => {
         body: string;
       }[]
     >`
-      SELECT p.proowner::regrole::text AS owner, p.prosecdef AS definer, p.provolatile AS volatile,
+      SELECT p.proowner::regrole::text AS owner, p.prosecdef AS definer, p.provolatile::text AS volatile,
              p.proconfig AS config, pg_get_function_arguments(p.oid) AS args,
              pg_get_function_result(p.oid) AS result, p.prosrc AS body
       FROM pg_proc p

@@ -870,13 +870,13 @@ describe('self-serve step 6a: sign-up requests', () => {
     ]);
   });
 
-  it('the trial marker: only the platform functions owner may write tenants.origin, and the sign-up still needs a fresh institute', async () => {
+  it("the trial marker: no role may update tenants.origin (a sign-up's institute is self-serve from its insert)", async () => {
     const writers = await owner.$queryRaw<{ grantee: string }[]>`
       SELECT DISTINCT grantee::text FROM information_schema.column_privileges
       WHERE table_name = 'tenants' AND column_name = 'origin' AND privilege_type = 'UPDATE'
         AND grantee <> 'jantrik_owner'
       ORDER BY 1`;
-    expect(writers).toEqual([{ grantee: 'jantrik_platform' }]);
+    expect(writers).toEqual([]);
     // The app's own role has no UPDATE on tenants at all (part 2 of the platform).
     await expect(
       app.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE false`,
