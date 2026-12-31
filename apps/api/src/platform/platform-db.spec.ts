@@ -57,6 +57,30 @@ describe('platformDbError (every platform route)', () => {
     }
   });
 
+  // SS-5a4.5 (the review of #221, round 2; default, owner to confirm, 31 Dec 2026): a void while
+  // the owner's bKash claim on the invoice waits; the void's other refusals as before.
+  it('maps the void’s refusals: a bKash claim waiting, payments, closed', () => {
+    expect(
+      answer(caught(platformDbError, dbError('P0001', 'PLATFORM_INVOICE_HAS_PENDING_CLAIM'))),
+    ).toEqual([
+      409,
+      expect.objectContaining({
+        code: 'HAS_PENDING_CLAIM',
+        message:
+          'This invoice has a bKash claim waiting. Approve or reject the claim first, then void the invoice.',
+      }),
+    ]);
+    for (const [marker, code] of [
+      ['PLATFORM_INVOICE_HAS_PAYMENTS', 'HAS_PAYMENTS'],
+      ['PLATFORM_INVOICE_CLOSED', 'INVOICE_CLOSED'],
+    ] as const) {
+      expect(answer(caught(platformDbError, dbError('P0001', marker)))).toEqual([
+        409,
+        expect.objectContaining({ code }),
+      ]);
+    }
+  });
+
   // Review round 2 of #212: the billing helper's isolation guard is a server fault (the API's
   // transactions are READ COMMITTED), so it stays the database's error: a logged 500, never a 4xx.
   it('passes the billing’s READ COMMITTED refusal on unchanged (a logged 500, never a 4xx)', () => {

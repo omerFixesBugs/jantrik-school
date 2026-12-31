@@ -425,11 +425,15 @@ describe('schema safety net', () => {
   // on the tally), records the count: it takes the institutes from the tally's rows, which only
   // the first wrote. Since the review of #222, round 1 (S1), a third marks in the tally an
   // institute whose origin the transaction changes (billing_tenants_origin_changed, on tenants):
-  // its commit records only the level it makes.
+  // its commit records only the level it makes. Since SS-5a4.5 (the review of #221, round 2) a
+  // fourth locks an owner's bKash claim's institute and invoice, then reads the invoice
+  // (payment_claim_lock, BEFORE INSERT on platform_payment_claims, after the claim's guard): it
+  // takes both from the row, which the guard (the caller's, under its RLS) checked first.
   const TRIGGER_DEFINERS = [
     'billing_student_days_commit',
     'billing_students_changed',
     'billing_tenants_origin_changed',
+    'payment_claim_lock',
   ];
   const isTriggerDefiner = (fn: string) => TRIGGER_DEFINERS.includes(fn);
   // admission_submit takes a cycle class id: it is checked against the slug's institute inside
@@ -1839,8 +1843,9 @@ describe('schema safety net', () => {
   // commit's function too, on the one deferred constraint trigger of the transactions' tally
   // (billing_student_tallies), enabled the same: a commit fires it whatever SET CONSTRAINTS said.
   // Since the review of #222, round 1 (S1), the origin's mark too: on one row trigger of tenants,
-  // after an update of `origin` that changes it.
-  it('the trigger definers are exactly TRIGGER_DEFINERS: jantrik_platform’s, pinned, run by no login, never reading the context, on students’ statement triggers, the tally’s commit trigger and the origin’s trigger only, each enabled', async () => {
+  // after an update of `origin` that changes it. Since SS-5a4.5 the claim's lock too: on one row
+  // trigger of platform_payment_claims, BEFORE INSERT (after the guard: payment-claims.test.ts).
+  it('the trigger definers are exactly TRIGGER_DEFINERS: jantrik_platform’s, pinned, run by no login, never reading the context, on students’ statement triggers, the tally’s commit trigger, the origin’s trigger and the claim’s lock only, each enabled', async () => {
     const rows = await app.$queryRaw<
       {
         fn: string;
@@ -1904,6 +1909,18 @@ describe('schema safety net', () => {
         context: false,
         triggers: [
           'O CREATE TRIGGER tenants_student_days_origin AFTER UPDATE OF origin ON public.tenants FOR EACH ROW WHEN ((old.origin IS DISTINCT FROM new.origin)) EXECUTE FUNCTION billing_tenants_origin_changed()',
+        ],
+      },
+      {
+        fn: 'payment_claim_lock',
+        owner: 'jantrik_platform',
+        temp_last: true,
+        args: '',
+        runners: [],
+        public_exec: false,
+        context: false,
+        triggers: [
+          'O CREATE TRIGGER platform_payment_claims_lock BEFORE INSERT ON public.platform_payment_claims FOR EACH ROW EXECUTE FUNCTION payment_claim_lock()',
         ],
       },
     ]);

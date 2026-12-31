@@ -398,6 +398,33 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     });
   });
 
+  // SS-5a4.5 (the review of #221, round 2; default, owner to confirm, 31 Dec 2026): an admin's
+  // void waits for the owner's bKash claim on the invoice, so a month paid by bKash is never
+  // billed again with its claim left waiting.
+  it('a void while the owner’s claim waits is 409 HAS_PENDING_CLAIM, in words, and changes nothing; once the claim is rejected the void goes through, and a claim on it is 409 CLAIM_INVOICE_CLOSED', async () => {
+    const t = await institute({ totalPaisa: 30_000 });
+    const waiting = (
+      await claim(t.owner, { invoiceId: t.invoiceId, amountPaisa: 30_000 }).expect(201)
+    ).body as BillingClaim;
+    const voidIt = () =>
+      p().post(`/platform/invoices/${t.invoiceId}/void`).send({ reason: 'issued by mistake' });
+    const refused = await voidIt().expect(409);
+    expect(refused.body).toMatchObject({
+      code: 'HAS_PENDING_CLAIM',
+      message:
+        'This invoice has a bKash claim waiting. Approve or reject the claim first, then void the invoice.',
+    });
+    expect(await invoice(t.invoiceId)).toMatchObject({ status: 'ISSUED', voidReason: null });
+    expect(await listed(t.id)).toEqual([expect.objectContaining({ id: waiting.id })]);
+    expect(await platformLogs(t.id, 'INVOICE_VOID')).toEqual([]);
+    await reject(waiting.id, 'Not on our bKash statement').expect(200);
+    const voided = (await voidIt().expect(200)).body as PlatformInvoiceDetail;
+    expect(voided).toMatchObject({ status: 'VOID', voidReason: 'issued by mistake' });
+    expect(await platformLogs(t.id, 'INVOICE_VOID')).toHaveLength(1);
+    const closed = await claim(t.owner, { invoiceId: t.invoiceId }).expect(409);
+    expect(closed.body).toMatchObject({ code: 'CLAIM_INVOICE_CLOSED' });
+  });
+
   it('the daily limit: every claim that passes the API’s checks counts; the 11th is 429', async () => {
     const t = await institute();
     await claim(t.owner, { invoiceId: t.invoiceId }).expect(201);
