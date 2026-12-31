@@ -3966,16 +3966,20 @@ Tier C). One migration, **`20270101113000_billing_void_pending_claim`** (its hea
   is due) again. A definer because the app login may not lock either row (locking needs UPDATE
   on a column). Before, the guard's unlocked read and the foreign key's later `KEY SHARE` let a
   claim through after a void committed: a `PENDING` claim on a `VOID` invoice.
-- **Locks:** the institute, then the invoice, as the payment, the approval and the billing. The
-  claim's `KEY SHARE` on `tenants` blocks only `FOR UPDATE`, a key change or a delete (no path
-  takes those); its `FOR SHARE` on the invoice waits for the void's, the payment's and the
-  approval's `FOR UPDATE`, and they wait for it. The void locks the invoice alone, then takes only
+- **Locks:** the invoice's `FOR SHARE` is what closes the race. It waits for any writer of the
+  invoice (the void's, the payment's and the approval's `FOR UPDATE`, and the `FOR NO KEY UPDATE`
+  of an update that changes no key, which the foreign key's `KEY SHARE` would not wait for), and
+  they wait for it. The institute's `FOR KEY SHARE` is for lock order only and changes no outcome:
+  the claim's foreign key takes the same lock on the institute anyway, and no path takes `tenants`
+  `FOR UPDATE` or changes its key. Taken first, it puts the institute before the invoice, as the
+  payment, the approval and the billing. The void locks the invoice alone, then takes only
   `KEY SHARE` on the institute (its audit rows' foreign keys); the payment and the approval take
   the institute `FOR NO KEY UPDATE`, which `KEY SHARE` does not block. No new deadlock. Two claims
   on one invoice share the lock; the one-waiting unique index refuses the second.
 - Tests: `payment-claims.test.ts` (the refusal, the void after each decision, on two connections
-  the claim first and the void first, a payment in progress, READ COMMITTED only, the triggers'
-  order), `schema-safety.test.ts` (`TRIGGER_DEFINERS`).
+  the claim first and the void first, a payment in progress, the invoice held `FOR NO KEY UPDATE`,
+  a claim committed by the app login, READ COMMITTED only, the triggers' order),
+  `schema-safety.test.ts` (`TRIGGER_DEFINERS`).
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 

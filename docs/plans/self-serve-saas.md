@@ -2909,14 +2909,15 @@ new role, no new queue, no Docker or deploy change.
   - **The void** (`platform_void_invoice`, made again in place: its owner, grants, definer,
     volatility and search path kept; the header gives the `diff`): after the invoice's lock and
     its checks as before (reason, not found, not `ISSUED`, payments, in that order), refused with
-    `PLATFORM_INVOICE_HAS_PENDING_CLAIM` while a claim on the invoice is `PENDING`. The admin
-    approves the claim (in full the invoice is `PAID`; in part it has a payment: either way it
-    can no longer be voided, as before) or rejects it, then voids. Nothing is written when
-    refused. READ COMMITTED only (`PLATFORM_READ_COMMITTED`, as the payment and the claim's
-    decisions): its read of the claims after the lock must see a claim committed while it waited.
-    API: 409 `HAS_PENDING_CLAIM`, "This invoice has a bKash claim waiting. Approve or reject the
-    claim first, then void the invoice."; the void dialog's toast says so in bn and en, and its
-    hint names a waiting claim. The invoice dialog does not know the claims, so the button stays.
+    `PLATFORM_INVOICE_HAS_PENDING_CLAIM` while a claim on the invoice is `PENDING`. To void the
+    invoice the admin rejects the claim, then voids. An approved claim is a payment (in full the
+    invoice is `PAID`; in part it has a payment), so the invoice can no longer be voided, as
+    before. Nothing is written when refused. READ COMMITTED only (`PLATFORM_READ_COMMITTED`, as
+    the payment and the claim's decisions): its read of the claims after the lock must see a
+    claim committed while it waited. API: 409 `HAS_PENDING_CLAIM`, "This invoice has a bKash claim
+    waiting. Reject the claim to void the invoice; once a claim is approved, the invoice has a
+    payment and cannot be voided."; the void dialog's toast says so in bn and en, and its hint
+    names a waiting claim. The invoice dialog does not know the claims, so the button stays.
   - **The race the other way.** The claim's guard reads the invoice unlocked (#218, round 1, N5)
     and the app login cannot lock it; its foreign key waits for a void in progress but then lets
     the claim through. So a claim whose guard read `ISSUED` while a void was committing was
@@ -2924,9 +2925,13 @@ new role, no new queue, no Docker or deploy change.
     second trigger, `payment_claim_lock()` (a definer of `jantrik_platform` that no login may
     run, after the guard), locks the institute FOR KEY SHARE, then the invoice FOR SHARE, and
     reads the invoice from its locking statement: `CLAIM_INVOICE_CLOSED` or `CLAIM_BAD_AMOUNT` on
-    what a void, a payment or an approval in progress left.
+    what a void, a payment or an approval in progress left. The invoice's FOR SHARE is what closes
+    the race: it waits for any writer of the invoice, also an update that changes no key (FOR NO
+    KEY UPDATE), which the foreign key's KEY SHARE does not wait for.
   - **The lock order:** institute, then invoice, as the payment, the approval and the billing.
-    The void locks the invoice alone and then needs only KEY SHARE on the institute (its audit
+    The institute's FOR KEY SHARE is for this order only and changes no outcome: the claim's
+    foreign key takes the same lock anyway, and no path takes `tenants` FOR UPDATE or changes its
+    key. The void locks the invoice alone and then needs only KEY SHARE on the institute (its audit
     rows' foreign keys), which the claim's locks never block; the payment's and the approval's
     NO KEY UPDATE on the institute does not conflict with the claim's KEY SHARE. No path waits
     for the claim while holding what the claim needs next: no new deadlock.
@@ -2938,9 +2943,11 @@ new role, no new queue, no Docker or deploy change.
     voided invoice refused; on two connections, the claim first (the void waits, then is
     refused) and the void first (the claim waits, then `CLAIM_INVOICE_CLOSED`), never a `PENDING`
     claim on a `VOID` invoice; a payment in progress (the claim waits and is refused on what it
-    left); the void under READ COMMITTED only; the guard before the lock. Mutants, each killed:
-    the void's check removed, the check before the lock, the READ COMMITTED check removed, the
-    claim's locks removed, its read after the lock removed. `schema-safety.test.ts` pins the new
+    left); the invoice held FOR NO KEY UPDATE (the claim waits); a claim committed by the app
+    login through the real path; the void under READ COMMITTED only; the guard before the lock.
+    Mutants, each killed: the void's check removed, the check before the lock, the READ COMMITTED
+    check removed, the claim's locks removed, its read after the lock removed, the invoice's lock
+    as FOR KEY SHARE, the lock an invoker (42501). `schema-safety.test.ts` pins the new
     trigger definer. The API's map (unit) and e2e (409, then 200 once the claim is rejected); the
     web's words (unit).
 - **Next** (the owner, 31 Dec 2026): "Two student changes at the same instant: yes, fix it in its
@@ -3162,5 +3169,5 @@ for the claim), which waits for the owner too.
 | SS-5a4.2   | A voided catch-up                | The next invoice takes again a month's catch-up whose invoice was voided, once, under the run's lock; never one on an issued or paid invoice (a yearly top-up stays waived, SS-5a3.5)                                                                                                                                                | default, owner to confirm (31 Dec) |
 | SS-5a4.3   | A yearly year set at its run     | Open: keep as built; the window for yearly invoices only; or a ৳0 yearly month's true-up at the monthly rate                                                                                                                                                                                                                         | open                               |
 | SS-5a4.4   | Leaving after a ৳0 month         | Open: accept; or a final invoice for the outstanding true-ups when the exit is requested (exits code, Tier C, its own PR)                                                                                                                                                                                                            | open                               |
-| SS-5a4.5   | A void and a pending bKash claim | The void is refused while a claim on the invoice is pending (`HAS_PENDING_CLAIM`: the admin approves or rejects it first); a claim locks the institute, then the invoice, and is refused on a void or payment in progress; built in its own small PR. The other option was rejecting the claim in the void's transaction             | default, owner to confirm (31 Dec) |
+| SS-5a4.5   | A void and a pending bKash claim | The void is refused while a claim on the invoice is pending (`HAS_PENDING_CLAIM`: the admin rejects it to void the invoice); a claim locks the institute, then the invoice, and is refused on a void or payment in progress; built in its own small PR. The other option was rejecting the claim in the void's transaction           | default, owner to confirm (31 Dec) |
 | SS-5a4.6   | A voided year, a later year      | Open: accept (the admin bills the voided year again from its own 1st first); or the button bills the months a voided year left before a later new year, each at its own average                                                                                                                                                      | open                               |

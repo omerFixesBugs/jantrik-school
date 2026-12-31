@@ -17,10 +17,11 @@
 --     claim's decisions), then its checks as before (PLATFORM_REASON_REQUIRED, the invoice locked
 --     FOR UPDATE, PLATFORM_NOT_FOUND, PLATFORM_INVOICE_CLOSED, PLATFORM_INVOICE_HAS_PAYMENTS, in
 --     that order), then PLATFORM_INVOICE_HAS_PENDING_CLAIM while a claim on the invoice is PENDING:
---     the admin approves or rejects it first. Lock, then read: a claim committed while the void
---     waited for the invoice is seen by the read after the lock (a new statement under READ
---     COMMITTED; under REPEATABLE READ it would read the snapshot from before the wait, hence the
---     level). Its update and audit rows as before. Diff against 20261023000000's:
+--     the admin rejects it to void the invoice (an approval is a payment, and an invoice with a
+--     payment is never voided). Lock, then read: a claim committed while the void waited for the
+--     invoice is seen by the read after the lock (a new statement under READ COMMITTED; under
+--     REPEATABLE READ it would read the snapshot from before the wait, hence the level). Its update
+--     and audit rows as before. Diff against 20261023000000's:
 --       diff <(sed -n '/^CREATE FUNCTION platform_void_invoice(/,/^END \$\$;/p' \
 --                20261023000000_platform_billing/migration.sql) \
 --            <(sed -n '/^CREATE OR REPLACE FUNCTION platform_void_invoice(/,/^END \$\$;/p' \
@@ -34,21 +35,24 @@
 --     row is written, and lets the claim through once a void commits (the key is unchanged). So a
 --     claim whose guard read the invoice ISSUED while a void was committing was written PENDING
 --     on a VOID invoice. The lock: the institute FOR KEY SHARE, then the invoice FOR SHARE, each a
---     statement of its own (the order the payment, the claim's approval and the billing take:
---     the institute, then the invoice), the invoice read by its locking statement (its latest
---     version once a writer it waited for commits): CLAIM_INVOICE_CLOSED (not ISSUED) and
---     CLAIM_BAD_AMOUNT (above what is due now), the guard's own refusals. A void, a payment or an
---     approval in progress holds the invoice FOR UPDATE, so the claim waits for it and reads what
---     it left; a void that comes after the claim waits for the claim's commit and then sees it.
---     Its locks: KEY SHARE on the institute is the lock the claim's foreign key takes anyway (it
---     waits only for FOR UPDATE, a key change or a delete; no path takes those on tenants); FOR
---     SHARE on the invoice waits for FOR UPDATE and FOR NO KEY UPDATE. The void locks the invoice
---     alone (then its audit rows' foreign keys take KEY SHARE on the institute, which the claim's
---     KEY SHARE never blocks); the payment and the approval take the institute FOR NO KEY UPDATE,
---     which the claim's KEY SHARE does not block either, then the invoice FOR UPDATE. So none of
---     them waits for the claim while holding a lock the claim needs next: no new deadlock. Two
---     claims on one invoice share the lock; the one waiting claim per invoice (its unique index)
---     still refuses the second.
+--     statement of its own, the invoice read by its locking statement (its latest version once a
+--     writer it waited for commits): CLAIM_INVOICE_CLOSED (not ISSUED) and CLAIM_BAD_AMOUNT (above
+--     what is due now), the guard's own refusals.
+--     The invoice's FOR SHARE is what closes the race. It waits for any writer of the invoice: the
+--     FOR UPDATE of a void, a payment or an approval in progress, and the FOR NO KEY UPDATE of an
+--     update that changes no key (which KEY SHARE, the foreign key's lock, would not wait for). So
+--     the claim reads what that writer left; a void that comes after the claim waits for the
+--     claim's commit and then sees it.
+--     The institute's FOR KEY SHARE is for lock order only and changes no outcome: the claim's
+--     foreign key takes the same lock on the institute anyway, and no path takes tenants FOR
+--     UPDATE or changes its key. Taken first, it puts the institute before the invoice, the order
+--     the payment, the claim's approval and the billing take.
+--     No new deadlock: the void locks the invoice alone (then its audit rows' foreign keys take
+--     KEY SHARE on the institute, which the claim's KEY SHARE never blocks); the payment and the
+--     approval take the institute FOR NO KEY UPDATE, which KEY SHARE does not block either, then
+--     the invoice FOR UPDATE. So none of them waits for the claim while holding a lock the claim
+--     needs next. Two claims on one invoice share the lock; the one waiting claim per invoice (its
+--     unique index) still refuses the second.
 --     A definer owned by jantrik_platform (the role whose definers lock institutes and invoices;
 --     it reads and updates both under RLS), search path pinned, EXECUTE revoked from PUBLIC and
 --     granted to no login (a trigger function cannot be called anyway); it takes the institute and

@@ -1442,9 +1442,10 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
   // an invoice whose owner's bKash claim was still waiting; the claim's approval was then refused
   // (PLATFORM_INVOICE_CLOSED), the claim stayed PENDING, and the month was billed again (with its
   // catch-up, since SS-5a4.2): an owner who had paid by bKash was billed twice. Now the void is
-  // refused while a claim on the invoice waits (the admin approves or rejects it first), and a
-  // claim is never written on an invoice a void is closing: it locks the institute, then the
-  // invoice, and reads the invoice after the lock.
+  // refused while a claim on the invoice waits (the admin rejects it to void the invoice; an
+  // approval is a payment, and the void stays refused), and a claim is never written on an
+  // invoice a void is closing: it locks the institute, then the invoice, and reads the invoice
+  // after the lock.
 
   it('a void is refused while the owner’s bKash claim on the invoice waits: the invoice stays ISSUED, the claim PENDING, nothing audited; another invoice is voided as before (SS-5a4.5)', async () => {
     const t = await school();
