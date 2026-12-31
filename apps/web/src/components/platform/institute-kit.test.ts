@@ -35,15 +35,15 @@ describe('the platform’s void: a bKash claim waiting on the invoice (SS-5a4.5)
     expect(explain(new ApiError(409, 'INVOICE_CLOSED', 'x'))).toBe('platformBilling.errorClosed');
   });
 
-  it('tells the admin to approve or reject the claim first, in English and in Bangla', async () => {
+  it('tells the admin to reject the claim to void the invoice, and that an approved one cannot be voided, in English and in Bangla', async () => {
     for (const [locale, text] of [
       [
         'en',
-        'This invoice has a bKash claim waiting. Approve or reject the claim first, then void the invoice.',
+        'This invoice has a bKash claim waiting. Reject the claim to void the invoice; once a claim is approved, the invoice has a payment and cannot be voided.',
       ],
       [
         'bn',
-        'এই ইনভয়েসে একটি বিকাশ পরিশোধের দাবি যাচাইয়ের অপেক্ষায় আছে। আগে দাবিটি গ্রহণ বা বাতিল করুন, তারপর ইনভয়েস বাতিল করুন।',
+        'এই ইনভয়েসে একটি বিকাশ পরিশোধের দাবি যাচাইয়ের অপেক্ষায় আছে। ইনভয়েস বাতিল করতে দাবিটি বাতিল করুন; কোনো দাবি গ্রহণ করা হলে ইনভয়েসে পরিশোধ যুক্ত হয়, তখন আর ইনভয়েসটি বাতিল করা যায় না।',
       ],
     ] as const) {
       const t = createTranslator({

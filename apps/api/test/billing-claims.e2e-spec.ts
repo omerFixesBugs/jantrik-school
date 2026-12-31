@@ -412,7 +412,7 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     expect(refused.body).toMatchObject({
       code: 'HAS_PENDING_CLAIM',
       message:
-        'This invoice has a bKash claim waiting. Approve or reject the claim first, then void the invoice.',
+        'This invoice has a bKash claim waiting. Reject the claim to void the invoice; once a claim is approved, the invoice has a payment and cannot be voided.',
     });
     expect(await invoice(t.invoiceId)).toMatchObject({ status: 'ISSUED', voidReason: null });
     expect(await listed(t.id)).toEqual([expect.objectContaining({ id: waiting.id })]);

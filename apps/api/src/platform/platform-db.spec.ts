@@ -67,7 +67,7 @@ describe('platformDbError (every platform route)', () => {
       expect.objectContaining({
         code: 'HAS_PENDING_CLAIM',
         message:
-          'This invoice has a bKash claim waiting. Approve or reject the claim first, then void the invoice.',
+          'This invoice has a bKash claim waiting. Reject the claim to void the invoice; once a claim is approved, the invoice has a payment and cannot be voided.',
       }),
     ]);
     for (const [marker, code] of [
