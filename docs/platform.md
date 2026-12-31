@@ -843,15 +843,20 @@ next section).
   the billed count", never a credit; a ৳0 month too). `GET /billing`'s `activeStudents` is the
   count the next invoice would bill: the students active now (`billing_active_students`). Platform-made institutes are billed as before. The platform's invoice dialog names a
   self-serve invoice's per-student and package counts by the rule kept with the invoice
-  (`studentsRule`): "active students when billed" (every invoice since 5a-4), or "average active
-  students" on an invoice billed from 5a-2 to 5a-4 when the average was more; a catch-up line's
+  (`studentsRule`): "active students when billed" (every invoice since 5a-4 whose period was not
+  over), "average active students, billed after the period ended" (a period already over bills
+  its own average, so nothing is added later; since 5a-4's review 1, a default the owner is to
+  confirm), or "average active students" on an invoice billed from 5a-2 to 5a-4 when the average
+  was more; a catch-up line's
   count is its days' average ("students" on an invoice with no rule). Its usage
   counts stay the students active now. The audit page labels the job "Student counts recorded", cause "Daily
   student count". Each scan-made rule was a default; the owner confirmed them as built on 31 Dec
   2026 where they meet the condition "no honest owner pays for something they did not have and
   nothing is charged twice". SS-5a2.4's fall billed a month late did not meet that condition;
   the owner changed it on 31 Dec 2026 (5a-4, above). Two changes at the same moment get their own
-  fix next (the owner, 31 Dec 2026).
+  fix next (the owner, 31 Dec 2026). Voiding an invoice that carried a month's catch-up or
+  true-up gives it back: the next invoice carries it, once (since 5a-4's review 1, a default the
+  owner is to confirm); a voided yearly top-up stays waived (SS-5a3.5).
 - **A yearly plan's monthly top-up** (self-serve step 5a-3; [plans/self-serve-saas.md](plans/self-serve-saas.md)
   → "Part 4 as built: a yearly plan's monthly top-up (5a-3)"; tables and functions:
   [database.md](database.md) → "A yearly plan's monthly top-up (self-serve step 5a-3)"). The

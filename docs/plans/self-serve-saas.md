@@ -1500,7 +1500,8 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
       takes the new invoice, at the same baseline (the row's stored setting, count and days), its
       catch-up mark untouched. If it comes to ৳0 then (its own
       setting at ৳0, invoiced before only for an earlier month's catch-up, which the void left
-      billed), it becomes a ৳0 row: final, its own catch-up still billed (round 2's N3; tested).
+      billed until 5a-4; since 5a-4's review 1 the next invoice takes that catch-up again,
+      SS-5a4.2), it becomes a ৳0 row: final, its own catch-up still billed (round 2's N3; tested).
       One exception, the owner-confirmed SF4 (SS-5a.7): a lapsed trial whose first invoice was
       voided, choosing again, is billed at its new choice and its row settled anew; only while the
       row's catch-up was never billed, so nothing was priced against the old baseline (a lapsed
@@ -1542,7 +1543,9 @@ p_user)`, as step 3 moved the billing SQL (SS-3.2). `platform_set_plan` calls it
     bills a period's catch-up twice. Nothing marks a period caught up without pricing it. A
     skipped run (`voided`, `suspended`, `free`, `exists`…) leaves it waiting. Defaults, owner to
     confirm: a catch-up only once the period is over; **a voided invoice's catch-up lines are not
-    billed again** (the void does not reset the mark); **a month whose own invoice was voided and
+    billed again** (the void does not reset the mark; **changed in 5a-4's review 1**, SS-5a4.2,
+    default, owner to confirm (31 Dec): the next invoice takes them again, once, "Part 4 as built:
+    today's count (5a-4)"); **a month whose own invoice was voided and
     never billed again gets no catch-up**; **a voided month billed again by the button is billed
     at its first settlement's setting and count**, so an admin cannot correct a month's prices by
     a void and the button.
@@ -1759,31 +1762,38 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
   active now**, when it is written: `billing_advance_students(institute, start)` returns
   `billing_active_students` and the rule `INVOICE_DAY` (kept with the invoice, `students_rule`,
   SS-5a2.7). The count is the ledger row's baseline, set once as in 5a; a voided month billed
-  again keeps its first settlement's (and its rule). **The true-up stays and closes the dodges**
+  again keeps its first settlement's (and its rule). **A period billed after it ended bills its
+  own average** (SS-5a4.1, the review of #221, round 1, S1; default, owner to confirm (31 Dec)):
+  its days are known, so it bills them as its true-up would (`PERIOD_AVERAGE`), and nothing is
+  added later. **The true-up stays and closes the dodges**
   (SS-5a2.9): an ended month whose own average rose above the count it billed adds the difference
   at its paid setting to the next invoice, never a credit; a yearly month is topped up (SS-5a3.1).
   So a count lowered for the run is billed a month later, not lost:
   - students switched off before the run and back after it: the run bills the low count; the
     month's own days keep the full count (the trigger records a day's count before a drop,
     SS-5a2.10), so the next invoice adds the difference at the month's average (tested);
-  - every student switched off for the run: a ৳0 `NO_STUDENTS` month, final (5a: never billed
-    again), and its true-up on the next invoice at its own average. SS-5a2.9 always took a ৳0
+  - every student switched off for the run: with no minimum, a ৳0 `NO_STUDENTS` month, final (5a:
+    never billed again), and its true-up on the next invoice at its own average (with a minimum,
+    the run bills the minimum, and the true-up the month at its average less the minimum, both
+    priced by the same setting, so the month costs what its average costs). SS-5a2.9 always took a ৳0
     month in (the catch-up's ledger rows are those billed by a live invoice or at ৳0); nothing
     new was needed, and it is now tested as the dodge's defence;
   - a trial that records few students, subscribes and then imports: its first part month bills
     the low count, and the next invoice adds the rest by the part month's days (tested);
   - a yearly plan bought at a low count: each month above it is topped up at the yearly rate
     (5a-3); a year at ৳0 is a ৳0 month as SS-5a3.6 decided (tested).
-    **What this charges an honest owner** (the review of #217, round 1, S3): a school whose
-    students fall pays its count now. 300 active students to the 10th of a 30-day month, 200 from
-    the 11th: the next month's invoice bills 200, and the month of the fall, billed in advance at
-    the 300 of its 1st, is never credited (no refund or credit, unchanged); its own average (234) is
-    below its 300, so it gets no true-up (tested, a 31-day month: 200, no line). A school that grows
-    pays its count now, plus the true-up of the month it grew in (tested). **Replaced** (the
-    owner's of 30 Dec 2026, from the first security scan): the larger of the average over the month
-    before the invoice's first day and the students active now. It billed that school's next month
-    at 234 for its 200 students, a fall a month late, and was not marked on 31 Dec 2026 for not
-    meeting the owner's condition ("no honest owner pays for something they did not have").
+
+  **What this charges an honest owner** (the review of #217, round 1, S3): a school whose
+  students fall pays its count now. 300 active students to the 10th of a 30-day month, 200 from
+  the 11th: the next month's invoice bills 200, and the month of the fall, billed in advance at
+  the 300 of its 1st, is never credited (no refund or credit, unchanged); its own average (234) is
+  below its 300, so it gets no true-up (tested, a 31-day month: 200, no line). A school that grows
+  pays its count now, plus the true-up of the month it grew in (tested). **Replaced** (the
+  owner's of 30 Dec 2026, from the first security scan): the larger of the average over the month
+  before the invoice's first day and the students active now. It billed that school's next month
+  at 234 for its 200 students, a fall a month late, and was not marked on 31 Dec 2026 for not
+  meeting the owner's condition ("no honest owner pays for something they did not have").
+
 - **SS-5a2.5 Catch-up lines** (the owner: "Catch-up lines use the same average for their days").
   For each day of an ended period, its dearest setting at any moment of the day is weighed against
   the paid setting at that day's count; a line is a run of days with the same dearer setting, as
@@ -1811,8 +1821,9 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
   invoice (`platform_invoices.students_rule`, the review of #217, round 1, N5): a per-student or
   package line "average active students" (`DAILY_AVERAGE`: only an invoice billed between 5a-2 and
   5a-4, none in production) or "active students when billed" (`INVOICE_DAY`: every self-serve
-  invoice since 5a-4; counted at the run, which an admin may
-  date back, and a month billed again keeps its first count); a catch-up line "average active
+  invoice since 5a-4 whose period was not over; counted at the run, which an admin may
+  date back, and a month billed again keeps its first count) or "average active students, billed
+  after the period ended" (`PERIOD_AVERAGE`, SS-5a4.1, since 5a-4's review 1); a catch-up line "average active
   students" (its own days'), or just "students" on an invoice with no rule (a month first billed
   before 5a-2 and billed again after it); a true-up line's count is always its days' average. A
   platform-made institute's invoice, and every invoice before 5a-2, has no rule: "students".
@@ -1918,7 +1929,10 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
     December. December's average is 465 (the 20th counts 500), so the year billed 465 × 12: 780
     student-months above the 400 they will have, never credited. Since 5a-4 it bills 400 × 12.
   - A dodge: an owner keeps all but 10 students inactive through December and reactivates them at
-    06:01 on 1 January, after the run. The year bills at 10 (since 5a-4 too).
+    06:01 on 1 January, after the run. The year bills at 10. **Since 5a-4 the dodge is easier**:
+    the whole of December is no longer needed, a drop for the run alone (a few minutes around
+    06:00 on 1 January) sets the year's count, and every student off gives a ৳0 year (open for
+    the owner, "Part 4 as built: today's count (5a-4)", SS-5a4.3).
 
   Yearly plans are set by platform admins only (SS-19), so an admin sees the count before choosing
   yearly. Owner, 30 Dec 2026: "Yearly plans: change it to a monthly top-up. When a month's daily
@@ -2396,7 +2410,10 @@ test." Each is marked "the owner, 31 Dec 2026" below.
 2026 marked so). **The owner's second decision of 31 Dec 2026**, word for word: "#220's other
 defaults: confirmed as built, under the same condition (no honest owner pays for what they did
 not have; nothing is charged twice)." Each default below meets it, checked as for any money rule,
-and is marked "confirmed (the owner, 31 Dec 2026 …)" with its check in a line; none failed. And
+and is marked "confirmed (the owner, 31 Dec 2026 …)" with its check in a line; none failed
+(checked again after 5a-4's review 1: a read-only month the button bills after it ended now bills
+its own average, SS-5a4.1, the students it had, and a voided month keeps its first count, so
+none fails now either). And
 "Suspension stays not read-only; the admin voids by hand if ever needed. No suspension history."
 (SS-5c.7).
 
@@ -2648,41 +2665,87 @@ caught next month)." The rule as now built is SS-5a2.4 above. Self-serve institu
 platform-made ones were always billed on the students active at the run. No price in code, no
 new role, no new queue, no Docker or deploy change.
 
-- **Database:** one migration, `20270101100000_billing_advance_today_count`:
+- **Database:** two migrations. `20270101095900_invoice_students_rule_period_average` adds the
+  value `PERIOD_AVERAGE` to `invoice_students_rule` (on its own: a new enum value cannot be used
+  in the transaction that adds it). `20270101100000_billing_advance_today_count`:
   `billing_advance_students(institute, start)` made again in place (its signature, OUT columns,
   owner, grants and settings kept): the students active now (`billing_active_students`) and the
-  rule `INVOICE_DAY`; `start` is kept for the signature and unused. Its header gives the `diff`
-  against 5a-2's body. Nothing else is made again: `generate_invoices` reads the two columns as
-  before (its comment at that call still describes the window, and is to be corrected when it is
-  next made again), and the true-up (`billing_catch_up`, SS-5a2.9) and the yearly top-up
-  (`billing_year_top_ups`, SS-5a3.1) are unchanged. `billing_average_students` has no caller in
-  the database now; kept as it is.
+  rule `INVOICE_DAY`; `start` is kept for the signature and unused. `generate_invoices` made
+  again in place for the review's two fixes below (SS-5a4.1, SS-5a4.2) and its comment at that
+  call; nothing else in it changes. Its header gives the `diff` of each against the body it
+  replaces. The true-up (`billing_catch_up`, SS-5a2.9) and the yearly top-up
+  (`billing_year_top_ups`, SS-5a3.1) are unchanged. `billing_average_students` is called by
+  `generate_invoices` again, for a period billed after it ended.
+- **SS-5a4.1 A period billed after it ended bills its own average** (the review of #221, round 1,
+  S1; default, owner to confirm (31 Dec)). Today's count is right for a period still to come, not
+  for one whose days are known: a month the button bills in March for January (a read-only month
+  after a void, SS-5c.7, or a run that came late) would bill March's count and leave the true-up
+  to add January's average above it, or never credit it below. So a self-serve period whose last
+  day is before the institute's today when it is billed bills `billing_average_students` over
+  its own days (a first part month, its days from the billing start), the true-up's measure, so
+  the true-up adds nothing; the rule `PERIOD_AVERAGE`, "average active students, billed after the
+  period ended". The minimum applies as to any month; an average of 0 is a ৳0 `NO_STUDENTS`
+  month. A voided month billed again keeps its first count and rule (the ledger's baseline,
+  unchanged): a void and the button never reprice a month. A period not over keeps today's count.
+  **A whole year already over** (a voided year billed again after its last month) bills the
+  lowest of its twelve months' averages, and the next invoice (the run, the sweep or the button)
+  tops each month up to its own average at the yearly rate (SS-5a3.1; each month decided once,
+  SS-5a3.4): each month is paid at its own average, once (tested). A year still running billed
+  late keeps today's count; its ended months are topped up as 5a-3 does (an observation: a month
+  below today's count is not credited, as for any year).
+- **SS-5a4.2 A void gives back the catch-up its invoice carried** (the review of #221, round 1,
+  S2; default, owner to confirm (31 Dec)). Before, the ledger's `caught_up_by` was set once and
+  never cleared (5a's "once", SS-5a.7): a void of the invoice that carried a month's true-up or
+  setting catch-up waived it for good, and with today's count that made the drop-and-return dodge
+  free after an admin's void. Now the next invoice takes again every ended month whose catch-up
+  was on a `VOID` invoice, once, and points `caught_up_by` at itself; one carried by an `ISSUED`
+  or `PAID` invoice is never taken again. Under the run's lock: after the institute, the run
+  locks the `ISSUED` invoices that carry its months' catch-ups (with the months' own invoices, as
+  before), the same lock `platform_void_invoice` takes, so a void and a run at once never both
+  see the carrier live (the run waits for the void and takes the catch-up, or the void waits and
+  the next run takes it). The only readers of `caught_up_by` are in `generate_invoices`. A yearly
+  top-up on a voided invoice is still waived (SS-5a3.5, the owner's of 31 Dec 2026): the two now
+  differ, for the owner to see.
 - **The ৳0 month and the true-up: already in, nothing to bring in.** SS-5a2.9's catch-up takes
   every ended ledger month not caught up whose invoice is live or that was billed at ৳0
   (`invoice_id` NULL), so a `NO_STUDENTS` month gets its true-up on the next invoice as the
   owner's "the correction closes the dodge" needs; the month itself stays final. Now tested as
   the dodge's defence, with a mutant (a ৳0 month left out of the catch-up fails the tests).
-- **`students_rule`: kept, with one value for new invoices** (smaller and safe: the column, its
-  enum and the dialog's two labels stay; nothing is dropped). Every self-serve invoice from now on
-  is `INVOICE_DAY` ("active students when billed"); `DAILY_AVERAGE` ("average active students")
+- **`students_rule`: kept, with two values for new invoices** (nothing is dropped). A self-serve
+  invoice from now on is `INVOICE_DAY` ("active students when billed") when its period was not
+  over, `PERIOD_AVERAGE` (SS-5a4.1) when it was; `DAILY_AVERAGE` ("average active students")
   stays on an invoice billed between 5a-2 and 5a-4 (none in production: no institute is
   self-serve before step 6) and on the reissue of such a month, which keeps its first count.
 - **API:** `GET /billing`'s `activeStudents` is `billing_active_students` for every institute,
   the count the next invoice bills; `estimateStartsOn` (the window's first day) is removed. The
   app login keeps EXECUTE on `billing_advance_students`, for the previous release's `GET /billing`
-  during a deploy.
+  during a deploy. The previous release reads no `students_rule` it does not know: none is
+  `PERIOD_AVERAGE` until the new `generate_invoices` writes one, and no institute is self-serve.
 - **Web:** no screen changes; the words. `/billing` (bn and en) no longer speaks of a window:
   "Billed every month for your active students." and "Worked out from your {count} active
   students now. If a month's own average a day comes out higher, the next invoice adds the
   difference." The platform's package bands hint: the band is picked by the students the invoice
-  counts, for a self-serve institute those active when it is issued.
+  counts, for a self-serve institute those active when it is issued. The invoice dialog names
+  `PERIOD_AVERAGE`.
 - **What the dodge costs now** (for the owner; nothing built): a count lowered for the run is
-  billed with the next invoice, at the month's own average, so the dodge only moves a month's
-  payment back by a month. A yearly plan's year is set by the count at its run too: every student
-  switched off for it gives a ৳0 year, a ৳0 month (SS-5a3.6) topped up at the yearly rate, and
-  the year is tried again the next 1st; repeated, such an institute would pay month by month, a
-  month late, at the yearly rate, never committing to a year. Yearly plans are set by a platform
-  admin (SS-19); before 5a-4 the window (both counts at 0) made this harder.
+  billed with the next invoice, at the month's own average, so the dodge moves a month's payment
+  back by a month, with two exceptions: a void of the invoice that carried the true-up (closed
+  by SS-5a4.2: the next invoice takes it again), and an institute that leaves after a ৳0 month
+  (SS-5a4.4 below, open).
+- **Open, owner to decide** (the review of #221, round 1, S3; documented only, nothing built):
+  - **SS-5a4.3 A yearly plan's year, set at its run.** Since 5a-4 a short drop around 06:00 on
+    the 1st sets the year's count (before, it took the whole month before); every student off for
+    it gives a ৳0 year, a ৳0 month (SS-5a3.6), and the year is tried again each 1st; each month
+    is topped up a month late at the yearly rate. Repeated, such an institute pays month by month
+    with the yearly discount and never commits to a year. Yearly plans are set by a platform
+    admin (SS-19), who sees the count. Options: keep as built; keep the window (the larger of the
+    month before's average and today's count) for yearly invoices only; price the true-up of a
+    ৳0 month of a yearly-plan institute at the monthly rate.
+  - **SS-5a4.4 Leaving after a ৳0 month.** An institute that drops every student for the run and
+    leaves (its exit requested) after that month is never billed for it: its true-up needs a
+    later invoice, and none comes. Options: accept (an exit is seen by an admin); a final
+    invoice for the outstanding true-ups when the exit is requested (exits code, Tier C, its own
+    PR).
 - **Next** (the owner, 31 Dec 2026): "Two student changes at the same instant: yes, fix it in its
   own small PR" (5a-2's "Open for the owner"); not in this PR.
 
@@ -2696,12 +2759,23 @@ subscribes with 5 and imports 45 (its part month at 5, the rest by its days on t
 a first invoice after a trial at the students active at the choice; a yearly plan at the students
 active at its run, and a month above it topped up; the button's reissue of a voided month at its
 first count and rule (an older `DAILY_AVERAGE` too); the owner's missed day and mid-month swap
-through the true-up; the in-advance count whatever the days. `yearly-top-up.test.ts`: every
-student off for a year's run (a ৳0 year as 5a-3 decided, its top-up on the next 1st's year); the
-honest shrinking school's year at the 400 active at its run; the tests that pinned the window
-moved to the count now. `schema-safety.test.ts`: `billing_average_students` has no caller.
-`billing.e2e-spec.ts`: `GET /billing` counts the students active now. Mutants (each fails tests):
-the window's average billed again; a ৳0 month left out of the true-up.
+through the true-up; the in-advance count whatever the days. Review 1: a month already over at
+its own average (150 active now, 100 its average: billed 100, `PERIOD_AVERAGE`, no true-up;
+voided and billed again with 200 then: still 100; this month at 150, `INVOICE_DAY`); an average
+of 0 (৳0 `NO_STUDENTS`); with a minimum (the minimum); a void of the invoice carrying a
+catch-up (the next invoice carries it once; voided twice, carried by the third; the run, the
+sweep and the button after it add nothing; a paid or issued carrier never taken again); on two
+connections, a void and the next run at once, and a month billed again and the button at once
+(each billed once). `yearly-top-up.test.ts`: every student off for a year's run (a ৳0 year as
+5a-3 decided, its top-up on the next 1st's year); the honest shrinking school's year at the 400
+active at its run; a whole year already over at the lowest of its months' averages, each month
+topped up to its own, once. `billing-subscribe.test.ts` and `platform-billing.test.ts`: a voided
+invoice's catch-up carried by the next one. The tests that pinned the window moved to the count
+now. `schema-safety.test.ts`: `billing_average_students`'s one caller, `generate_invoices`.
+`billing.e2e-spec.ts`: `GET /billing` counts the students active now. The invoice dialog's
+`PERIOD_AVERAGE` words. Mutants (each fails tests): the window's average billed again; a ৳0 month
+left out of the true-up; an ended month billed at today's count; a catch-up carried by an
+`ISSUED` invoice taken again; the carrier not locked.
 
 ### 4b. The owner's plan page (`/billing`, OWNER only, in the institute app)
 
@@ -2810,7 +2884,9 @@ owner's since 31 Dec 2026 too: SS-5a2.4 changed to today's count (built in 5a-4)
 student changes at the same moment fixed in their own PR, next ("Part 4 as built: the student
 count, a daily average (5a-2)"). 5c's decisions of 31 Dec 2026 are below, and its other defaults
 were confirmed as built the same day, each checked against the same condition and marked in its
-part ("Part 4 as built: the unpaid grace and the invoice SMS (5c)").
+part ("Part 4 as built: the unpaid grace and the invoice SMS (5c)"). 5a-4's review 1 adds two
+defaults that wait for the owner (SS-5a4.1, SS-5a4.2) and two points open for the owner's choice
+(SS-5a4.3, SS-5a4.4), "Part 4 as built: today's count (5a-4)".
 
 | #          | Decision                        | Settled                                                                                                                                                                                                                                                                                                                              | By            |
 | ---------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
@@ -2844,7 +2920,7 @@ part ("Part 4 as built: the unpaid grace and the invoice SMS (5c)").
 | SS-5a.14   | An admin's change               | No "costs nothing extra" promise after an admin change that month                                                                                                                                                                                                                                                                    | owner, 30 Dec |
 | SS-5a.14   | The package notice              | Reuses the module wording                                                                                                                                                                                                                                                                                                            | owner, 30 Dec |
 | SS-5a.14   | Where the promise shows         | Only where it is true (not for a module that was in the paid package after a move to a dearer package without it); otherwise only "No refund for this month."                                                                                                                                                                        | owner, 30 Dec |
-| SS-5a.14   | The student count               | PER_STUDENT billed on the average daily active student count over the billed period, rounded up, from a daily system job's records; catch-up lines too (built in 5a-2)                                                                                                                                                               | owner, 30 Dec |
+| SS-5a.14   | The student count               | PER_STUDENT billed by the daily active student count, from a daily system job's records: catch-up and true-up lines at the average of their own days, rounded up (built in 5a-2); since 5a-4 an in-advance invoice at the students active now (SS-5a2.4) and a period billed after it ended at its own average (SS-5a4.1, open)      | owner, 30 Dec |
 | SS-5a2.4   | The in-advance count            | Every in-advance invoice bills the students active now (today's count); the true-up (SS-5a2.9) closes the dodge; built in 5a-4. Replaces the larger of the month before's average and the students active now (security scan, 30 Dec)                                                                                                | owner, 31 Dec |
 | SS-5a2.9   | The count true-up               | An ended month whose own average rose above its billed count adds the difference at its paid setting to the next invoice; never a credit (security scan, 30 Dec)                                                                                                                                                                     | owner, 30 Dec |
 | SS-5a2.10  | Recording the count             | Triggers on students add a row at each change that raises the day (the larger count, before or after), insert-only; one daily sample at 23:00; the institute sees no sample times (security scan, 30 Dec)                                                                                                                            | owner, 30 Dec |
@@ -2868,3 +2944,7 @@ part ("Part 4 as built: the unpaid grace and the invoice SMS (5c)").
 | SS-5c.7    | A suspension                    | Not read-only; the admin voids by hand if ever needed; no suspension history                                                                                                                                                                                                                                                         | owner, 31 Dec |
 | SS-5c      | 5c's other defaults             | Confirmed as built where no honest owner pays for what they did not have and nothing is charged twice: all of them (SS-5c.1 to .6, .8 to .12, the platform's owner's due date)                                                                                                                                                       | owner, 31 Dec |
 | SS-5a2     | Two student changes at once     | Fixed in its own small PR, after 5a-4                                                                                                                                                                                                                                                                                                | owner, 31 Dec |
+| SS-5a4.1   | A period billed after it ended  | Its own average (`PERIOD_AVERAGE`), the true-up's measure, so the true-up adds nothing; a whole year over, the lowest of its months' averages, each month topped up to its own; a voided month billed again keeps its first count                                                                                                    | default, open |
+| SS-5a4.2   | A voided catch-up               | The next invoice takes again a month's catch-up whose invoice was voided, once, under the run's lock; never one on an issued or paid invoice (a yearly top-up stays waived, SS-5a3.5)                                                                                                                                                | default, open |
+| SS-5a4.3   | A yearly year set at its run    | Open: keep as built; the window for yearly invoices only; or a ৳0 yearly month's true-up at the monthly rate                                                                                                                                                                                                                         | open          |
+| SS-5a4.4   | Leaving after a ৳0 month        | Open: accept; or a final invoice for the outstanding true-ups when the exit is requested (exits code, Tier C, its own PR)                                                                                                                                                                                                            | open          |
