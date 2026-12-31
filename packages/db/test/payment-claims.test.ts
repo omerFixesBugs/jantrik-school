@@ -35,7 +35,11 @@ import {
 // rolled back. The exceptions are the races (two approvals, two payments with one reference), which
 // need committed claims and invoices: their institutes stay ACTIVE with no plan (no run bills them,
 // no lapse finds them), and the bKash number a claim needs is set and put back inside the
-// transaction that inserts it, so no other file sees it change.
+// transaction that inserts it, so no other file sees it change. One test cannot: the app login's
+// own claim (SS-5a4.5), whose transaction may not set the number, so it must see it committed. It
+// is set, the claim committed, and put back at once; every other test (here and in
+// unpaid-grace.test.ts) sets the number inside its own transaction before a claim, so none reads
+// it changed.
 
 const DENIED = /permission denied/i;
 const CHECK = /violates check constraint/i;
@@ -410,6 +414,25 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       },
       { timeout: BILLING_RUN_TIMEOUT },
     );
+  /**
+   * `fn` with Jantrik's number committed, then put back (the one exception in the header): for the
+   * app login's own claim, whose transaction cannot set it.
+   */
+  const withNumberCommitted = async <T>(fn: () => Promise<T>) => {
+    const before = await owner.$transaction(async (raw) => {
+      const tx = raw as unknown as TenantTx;
+      await asPlatform(tx);
+      const [row] = await tx.$queryRaw<{ v: { bkashNumber: string | null } }[]>`
+        SELECT platform_get_settings() AS v`;
+      await bkashIn(tx, BKASH);
+      return row!.v.bkashNumber;
+    });
+    try {
+      return await fn();
+    } finally {
+      await owner.$transaction((raw) => bkashIn(raw as unknown as TenantTx, before));
+    }
+  };
   /** This backend's pid, then `gate`: a transaction held open, its pid given to `pid`. */
   const holdOpen = async (tx: TenantTx, pid: (pid: number) => void, gate: Promise<void>) => {
     const [me] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
@@ -1607,6 +1630,76 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       await refused;
       expect((await committedStateOf(t.id, invoiceId)).claims).toEqual([]);
     }
+  });
+
+  // The invoice's lock is FOR SHARE, so a claim waits for any writer of the invoice, also one
+  // that changes no key (FOR NO KEY UPDATE, the lock of a plain UPDATE of it). FOR KEY SHARE, the
+  // lock the claim's foreign key takes anyway, would not wait for it: the claim would read the
+  // invoice while it is being written.
+  it('the invoice held FOR NO KEY UPDATE: a claim submitted meanwhile waits for it, then is written PENDING (SS-5a4.5)', async () => {
+    const t = await school({ status: 'ACTIVE' });
+    const invoiceId = await committedInvoice(t, 7000);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held!: (pid: number) => void;
+    const holderPid = new Promise<number>((r) => (held = r));
+    const holding = owner.$transaction(
+      async (raw) => {
+        const tx = raw as unknown as TenantTx;
+        await asOwnerRole(tx, t.id);
+        await tx.$queryRaw`SELECT 1 FROM platform_invoices WHERE id = ${invoiceId}::uuid
+          FOR NO KEY UPDATE`;
+        await holdOpen(tx, held, gate);
+      },
+      { timeout: BILLING_RUN_TIMEOUT },
+    );
+    const pid = await holderPid;
+    const submission = submitClaim(t, invoiceId, 7000);
+    try {
+      await untilBlocking(pid);
+    } finally {
+      release();
+    }
+    await holding;
+    await submission;
+    expect(await committedStateOf(t.id, invoiceId)).toEqual({
+      status: 'ISSUED',
+      paid_paisa: 0,
+      claims: ['PENDING'],
+    });
+  });
+
+  // The real path, committed: POST /billing/claims reads, then inserts, as the app login in the
+  // owner's signed context. The guard runs as the caller; the lock as jantrik_platform, its
+  // definer, since the app login may lock neither the institute nor the invoice itself (no UPDATE
+  // on either). The other tests write claims as the owner role, which may; this one is refused
+  // (42501) if the lock runs as its caller.
+  it('a claim committed by the app login, as POST /billing/claims makes it: PENDING, the invoice still ISSUED (SS-5a4.5)', async () => {
+    const t = await school({ status: 'ACTIVE' });
+    const invoiceId = await committedInvoice(t, 7000);
+    const claim = await withNumberCommitted(() =>
+      withContext(app, { tenantId: t.id, userId: t.ownerId }, async (tx) => {
+        const [read] = await tx.$queryRaw<{ bkash: string | null; invoice: string | null }[]>`
+          SELECT (SELECT s.bkash_number FROM public.platform_settings s) AS bkash,
+                 i.status::text AS invoice
+          FROM public.tenants t
+          LEFT JOIN public.platform_invoices i ON i.tenant_id = t.id AND i.id = ${invoiceId}::uuid`;
+        const [row] = await tx.$queryRaw<{ status: string; created_by: string }[]>`
+          INSERT INTO public.platform_payment_claims
+            (id, tenant_id, invoice_id, trx_id, sender_number, amount_paisa, created_by)
+          VALUES (gen_random_uuid(), ${t.id}::uuid, ${invoiceId}::uuid, ${trx()}, ${randomPhone()},
+                  7000, ${t.ownerId}::uuid)
+          RETURNING status::text, created_by::text`;
+        return { read, row };
+      }),
+    );
+    expect(claim.read).toEqual({ bkash: BKASH, invoice: 'ISSUED' });
+    expect(claim.row).toEqual({ status: 'PENDING', created_by: t.ownerId });
+    expect(await committedStateOf(t.id, invoiceId)).toEqual({
+      status: 'ISSUED',
+      paid_paisa: 0,
+      claims: ['PENDING'],
+    });
   });
 
   // The claim's two BEFORE INSERT triggers fire in their names' order: the guard (the caller's
