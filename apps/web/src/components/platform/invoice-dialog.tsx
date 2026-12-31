@@ -134,7 +134,8 @@ export function InvoiceDialog({ id, onClose }: { id: string; onClose: () => void
  * An invoice's lines, the total and what is paid. Each detail names its count (`count`; self-serve
  * 5a-2, SS-5a2.7; the review of #217, round 1, N5): a self-serve institute's per-student and
  * package lines bill the count its invoice's rule set (`studentsRule`): the average daily active
- * students (`average`), or the students active when it was billed (`invoiceDay`); a catch-up or
+ * students (`average`, only invoices billed from 5a-2 to 5a-4), or the students active when it
+ * was billed (`invoiceDay`, every self-serve invoice since 5a-4, SS-5a2.4); a catch-up or
  * true-up line, the average of its own days; a platform-made institute's or an earlier invoice's,
  * the students counted at the run (`counted`), and on such an invoice a catch-up line just
  * "students".

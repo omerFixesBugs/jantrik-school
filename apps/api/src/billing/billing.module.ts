@@ -10,7 +10,6 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@jantrik/db';
 import {
-  addDays,
   billingClaimSchema,
   billingPaid,
   billingSubscriptionSchema,
@@ -315,16 +314,13 @@ export class BillingService {
         })) > 0,
     });
     // The students the page shows and estimates with (self-serve step 5a-2, SS-5a2.7): those the
-    // next invoice will bill, as the database counts them (billing_advance_students: the average
-    // daily count over the month before its first day, or the students active now if more; the
-    // days not recorded yet carry the last one's). A platform-made institute's: active now. Read
-    // under RLS: the app sees its own institute's days and students only.
+    // next invoice will bill, as the database counts them. Since 5a-4 (SS-5a2.4; the owner, 31 Dec
+    // 2026: "The advance invoice bills today's count") every institute's is the students active
+    // now (billing_active_students, which billing_advance_students bills a self-serve institute's
+    // in-advance invoices at). Read under RLS: the app sees its own institute's students only.
     const tenantId = this.context.requireTenantId();
-    const from = estimateStartsOn({ state, trialEndsOn, today: head.today, nextInvoiceOn: next });
     const [count] = await tx.$queryRaw<{ n: number }[]>`
-      SELECT CASE WHEN ${selfServe}::boolean
-                  THEN (public.billing_advance_students(${tenantId}::uuid, ${from}::date)).students
-                  ELSE public.billing_active_students(${tenantId}::uuid) END AS n`;
+      SELECT public.billing_active_students(${tenantId}::uuid) AS n`;
     return {
       selfServe,
       state,
@@ -577,27 +573,6 @@ export function nextInvoiceOn(input: {
   if (state !== 'active' || billingStartsOn === null) return null;
   if (billingStartsOn > today) return billingStartsOn;
   if (billingStartsOn === today && !input.firstInvoiced) return today;
-  return firstOfNextMonth(today);
-}
-
-/**
- * The first day of the invoice /billing estimates (self-serve step 5a-2, SS-5a2.7), whose window
- * (the month before it) the count is averaged over, as the database will set it: a trial's billing
- * starts the day after it ends, or today once it has ended (billing_apply_subscription); a lapsed
- * trial's today; a subscriber's next invoice. Anything else, the next 1st.
- */
-export function estimateStartsOn(input: {
-  state: BillingState;
-  trialEndsOn: IsoDate | null;
-  today: IsoDate;
-  nextInvoiceOn: IsoDate | null;
-}): IsoDate {
-  const { state, trialEndsOn, today } = input;
-  if (state === 'trial') {
-    return trialEndsOn !== null && trialEndsOn >= today ? addDays(trialEndsOn, 1) : today;
-  }
-  if (state === 'lapsed') return today;
-  if (state === 'active' && input.nextInvoiceOn !== null) return input.nextInvoiceOn;
   return firstOfNextMonth(today);
 }
 

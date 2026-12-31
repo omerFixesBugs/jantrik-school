@@ -3504,8 +3504,8 @@ to)` (each day's largest row, a missing day the latest earlier day's, NULL befor
     row), `billing_advance_students(tenant, start)` (an in-advance invoice's count, OUT
     `students`, and its `rule`: the larger of the average over `[start − 1 month, start − 1]` and
     the live count; `DAILY_AVERAGE` when a day is recorded and the average is not below the live
-    count). EXECUTE for `jantrik_platform` and `jantrik_app` (GET /billing's estimate, under its
-    RLS).
+    count; since 5a-4 the live count and `INVOICE_DAY`, below). EXECUTE for `jantrik_platform`
+    and `jantrik_app` (GET /billing's estimate, under its RLS).
   - **The days' writes** (EXECUTE for `jantrik_platform` only): `billing_student_days_covered(
 tenant)` (self-serve, in trial, active, suspended, or read-only under a lapse or UNPAID exit;
     never deleted, closing by an admin, or purging) and `billing_add_student_day(tenant, day,
@@ -3814,6 +3814,35 @@ changed function keeps its signature (`CREATE OR REPLACE`).
   before the lapse committed, refused; begun while the lapse's transaction was open, waits on the
   lock and counts), `schema-safety.test.ts` (the helpers' owner, settings, runners and callers, the
   claims table's writer, privileges, RLS and unique), `exit-classification.test.ts`.
+
+### Today's count (self-serve step 5a-4)
+
+Plan: [plans/self-serve-saas.md](plans/self-serve-saas.md) → SS-5a2.4 and "Part 4 as built:
+today's count (5a-4)". The owner, 31 Dec 2026: "The advance invoice bills today's count. The
+end-of-month upward correction stays and closes the dodge."
+
+- Migration `20270101100000_billing_advance_today_count`. Nothing is added or dropped.
+  - **`billing_advance_students(tenant, start)`** (made again: same signature, OUT columns,
+    owner, settings and grants): `students` is `billing_active_students(tenant)` (ACTIVE and not
+    deleted, now) and `rule` is always `INVOICE_DAY`; `start` is no longer read. Every in-advance
+    invoice of a self-serve institute (the 1st's run, a first invoice, a yearly invoice, the
+    admin's button) bills it, through `generate_invoices`, which is not made again (its comment
+    at the call still names the month before; it is corrected when the function is next made
+    again). A month billed again at its baseline keeps its first count and rule, as before.
+  - The true-up is unchanged and already covers every ended month the ledger holds, a ৳0 one
+    (`NO_STUDENTS` or `SETTING_FREE`, no invoice) too: `billing_catch_up` adds the month's own
+    average above its baseline, by days, never a credit. A yearly month's top-up
+    (`billing_year_top_ups`) is unchanged.
+  - `billing_average_students` has no caller left (the schema-safety test pins none); it and its
+    grants stay, as does `jantrik_app`'s EXECUTE on `billing_advance_students` (the previous
+    release's GET /billing calls it until it is replaced). `platform_invoices.students_rule`
+    keeps both values: `DAILY_AVERAGE` stays on the invoices billed from 5a-2 to 5a-4.
+- `GET /billing`'s `activeStudents` reads `billing_active_students` under the institute's login
+  (RLS), the same count the next invoice bills.
+- Tests: `student-days.test.ts` (a shrinking school; the drop and return, one hundred students and
+  all of them; a growing school; a trial's import after the choice; a yearly plan; a voided month
+  billed again; the run, the sweep and the button in the same month), `yearly-top-up.test.ts`
+  (every student off for a year's run), `schema-safety.test.ts` (callers).
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 

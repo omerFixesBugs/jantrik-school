@@ -3574,9 +3574,11 @@ enum StudentDayKind {
 /// Which rule set a self-serve invoice's count (`platform_invoices.students_rule`, the review of
 /// #217, round 1, N5; billing_advance_students).
 enum InvoiceStudentsRule {
-  /// The average daily active students over the month before the invoice's first day.
+  /// The average daily active students over the month before the invoice's first day: an invoice
+  /// billed between self-serve steps 5a-2 and 5a-4, and a month billed again from one.
   DAILY_AVERAGE
-  /// The students active on the day it was issued: more than the average, or no day recorded.
+  /// The students active on the day it was issued: every self-serve invoice since 5a-4 (before,
+  /// when more than the average, or with no day recorded).
   INVOICE_DAY
 
   @@map("invoice_students_rule")
@@ -3738,9 +3740,10 @@ model PlatformInvoice {
   voidReason   String?              @map("void_reason")
   voidedAt     DateTime?            @map("voided_at") @db.Timestamptz(3)
   /// Which rule set a self-serve institute's count (self-serve step 5a-2; the review of #217,
-  /// round 1, N5): the average over the month before it, or the students active on the day it was
-  /// issued (more, or nothing recorded). NULL: a platform-made institute's, or an invoice before
-  /// 5a-2 (the students counted at the run). A month billed again keeps its first settlement's.
+  /// round 1, N5): since 5a-4 always the students active on the day it was issued (INVOICE_DAY);
+  /// from 5a-2 to 5a-4 also the average over the month before it. NULL: a platform-made
+  /// institute's, or an invoice before 5a-2 (the students counted at the run). A month billed again
+  /// keeps its first settlement's.
   studentsRule InvoiceStudentsRule? @map("students_rule")
   /// A yearly plan's top-up invoice (self-serve step 5a-3, SS-5a3.7): its lines are the top-ups of
   /// ended months alone, and its period runs from the first of them to the last. It never makes a

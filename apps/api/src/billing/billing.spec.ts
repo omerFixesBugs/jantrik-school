@@ -7,7 +7,6 @@ import {
   BillingController,
   billingState,
   claimRefusal,
-  estimateStartsOn,
   nextInvoiceOn,
 } from './billing.module.js';
 
@@ -51,43 +50,6 @@ describe('nextInvoiceOn', () => {
           firstInvoiced: false,
         }),
       ).toBeNull();
-    }
-  });
-});
-
-// Self-serve step 5a-2 (SS-5a2.7): the count /billing shows is the one the next invoice will bill,
-// the average daily count over the month before its first day; this is that day, as the database
-// will set it.
-describe('estimateStartsOn', () => {
-  const from = (
-    state: 'trial' | 'lapsed' | 'active' | 'waiting' | 'unpaid' | 'custom' | 'closed',
-    o: { trialEndsOn?: string | null; nextInvoiceOn?: string | null } = {},
-  ) =>
-    estimateStartsOn({
-      state,
-      today: '2027-01-15',
-      trialEndsOn: o.trialEndsOn ?? null,
-      nextInvoiceOn: o.nextInvoiceOn ?? null,
-    });
-
-  it('a trial: the day after it ends, or today once it has ended (as billing_apply_subscription)', () => {
-    expect(from('trial', { trialEndsOn: '2027-01-20' })).toBe('2027-01-21');
-    expect(from('trial', { trialEndsOn: '2027-01-15' })).toBe('2027-01-16');
-    expect(from('trial', { trialEndsOn: '2027-01-14' })).toBe('2027-01-15');
-    expect(from('trial', { trialEndsOn: '2027-01-31' })).toBe('2027-02-01');
-    expect(from('trial')).toBe('2027-01-15');
-  });
-
-  it('a lapsed trial: today', () => {
-    expect(from('lapsed', { trialEndsOn: '2027-01-01' })).toBe('2027-01-15');
-  });
-
-  it('a subscriber: its next invoice; with none, and every other state, the next 1st', () => {
-    expect(from('active', { nextInvoiceOn: '2027-01-15' })).toBe('2027-01-15');
-    expect(from('active', { nextInvoiceOn: '2027-02-01' })).toBe('2027-02-01');
-    expect(from('active')).toBe('2027-02-01');
-    for (const state of ['waiting', 'unpaid', 'custom', 'closed'] as const) {
-      expect(from(state, { nextInvoiceOn: '2027-01-20' })).toBe('2027-02-01');
     }
   });
 });
