@@ -29,10 +29,12 @@ import {
 // insert (SS-6a.7 step 3): nothing flips its origin, so 5a-5's commit-time count (SS-5a2.10)
 // records each level its students reach from the start.
 //
-// CI runs this file beside the API's tests on one database that is never wiped, and the API's
-// sign-up tests commit signup_mode. So this file never commits a settings change: each request it
-// commits is written in a transaction that sets the mode and the cap, opens, and puts both back
-// before it commits (the settings row stays locked meanwhile). Everything else is rolled back.
+// The database's suites share one database that is never wiped between files (CI gives the API's
+// tests a database of their own), and a run may sit beside another on it. So this file commits a
+// settings change only for the two-connection tests of the open's lock, which must commit the
+// mode (withOpenCommitted, put back in `finally`); every other request it commits is written in a
+// transaction that sets the mode and the cap, opens, and puts both back before it commits (the
+// settings row stays locked meanwhile). Everything else is rolled back.
 // The sweep deletes and abandons across the whole table, so it runs only in rolled-back
 // transactions. Committed institutes here are self-serve trials that end in the future: nothing
 // the lapse, the reminders or the billing runs act on today.

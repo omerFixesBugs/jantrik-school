@@ -3962,7 +3962,15 @@ left part-way.
   partial unique index `signup_requests_one_live_per_phone` (`phone_hash` where the state is not
   `REJECTED` or `ABANDONED` and `trial_released_at` is NULL) keeps one live request, and so one
   self-serve trial, per phone. No role gets `UPDATE` on `tenants.origin` (4a's pins hold): the
-  institute is `SELF_SERVE` from its insert (next migration).
+  institute is `SELF_SERVE` from its insert (next migration). Review round 1 (1 Jan 2027,
+  SS-6a.17 to SS-6a.30): `user_created` (whether step 2 made the person; known from it on);
+  `forgotten_at`, with the names, the address and the user's id nullable (`signup_requests_forgotten`:
+  only a COMPLETED request is forgotten, and then none of them is left; otherwise all are there);
+  `signup_requests_names` also refuses control, direction and invisible characters
+  (`donation_text_hidden`'s class with the Hangul and braille blanks and the tags; ZWNJ and ZWJ
+  allowed); the partial index `signup_requests_unfinished_institute_idx` (`institute_id` where
+  not `COMPLETED`: `/billing`'s check); and `platform_sms_logs_phone_bd_format` made again to let
+  an `OTP` row keep the phone masked (`+8801dXXXXXddd`, a sign-up code's).
 - `20270101120100_signup_functions`: `signup_request_view(id)` (invoker, EXECUTE for
   `jantrik_platform` only: the request as the API sees it). Definers owned by `jantrik_platform`,
   `search_path` pinned, EXECUTE for `jantrik_platform_app` only (granted before `OWNER TO`), each
@@ -3973,14 +3981,15 @@ left part-way.
     values), the type (`UNKNOWN_INSTITUTE_TYPE`), the link name (`SLUG_TAKEN`: an institute's, an
     unfinished request's, or one waiting for approval under 7 days), then the queue (`APPROVAL`
     mode; 3 automatic sign-ups from the address today, Dhaka's day; the daily cap) or `CREATE`.
-    Bad input (CORE or an unknown module among the picked, a malformed value) is
-    `PLATFORM_BAD_SIGNUP`;
-  - the steps: `platform_system_signup_user(request, user)` (`RECEIVED` → `USER_READY`),
+    Bad input (CORE or an unknown module among the picked, a malformed value, a reserved link
+    name, a control, direction or invisible character in a name) is `PLATFORM_BAD_SIGNUP`;
+  - the steps: `platform_system_signup_user(request, user, created)` (`RECEIVED` → `USER_READY`,
+    recording `user_created` once; answers what is recorded),
     `platform_system_signup_institute(request)` (→ `INSTITUTE_READY` once the institute with the
     planned id, the link name, `SELF_SERVE` and a later `created_at` exists),
     `platform_system_register_institute(request)`: the institute and its plan row locked, re-read
-    and checked (made by this request, `SELF_SERVE`); the trial end (the institute's today +
-    `trial_days`) and the trial SMS ceiling into its `tenant_subscriptions` row (a new one, or a
+    and checked (made by this request, `SELF_SERVE`); the trial end (the day the institute was
+    made, in its time zone, + `trial_days`) and the trial SMS ceiling into its `tenant_subscriptions` row (a new one, or a
     row of an admin's limits alone, whose student limit and SMS ceiling stay); a SYSTEM
     `INSTITUTE_CREATE` audit row with cause `SELF_SERVE_SIGNUP` and the modules read from
     `tenant_modules`, never from the caller; the request `COMPLETED`, its phone cleared. A row
@@ -3994,19 +4003,30 @@ left part-way.
     the institute's lock without locking it, and the registration locks the request then the
     institute, so the two never wait in a cycle (finding 3);
   - `platform_system_signup_failed(request, code)`: attempts + 1 and the code; a link name lost
-    or a type gone before the institute exists abandons the request (phone cleared);
+    or a type gone before the institute exists abandons the request (phone cleared). Its
+    `FOR UPDATE` waits for an institute's insert in progress (the helper below holds the request
+    `FOR KEY SHARE`), so it never abandons a request whose institute is being made;
   - `platform_system_signup_sweep()`: deletes `REJECTED` and `ABANDONED` requests untouched 90
-    days, abandons `PENDING_APPROVAL` ones untouched 90 days (`NOT_DECIDED`), and lists up to 200
-    unfinished ones untouched 15 minutes, oldest first;
+    days, abandons `PENDING_APPROVAL` ones untouched 90 days (`NOT_DECIDED`), forgets the person
+    of a request `COMPLETED` 90 days ago (names, address, user cleared; `forgotten_at`), and lists
+    up to 200 unfinished ones untouched 15 minutes, the least recently tried first;
+  - `platform_system_signup_resumable(phone_hash)`: the institute of the phone's unfinished
+    request, or NULL (the API's owner check passes over it, so a retry resumes);
+  - `platform_system_sms_ceiling(institute, day)`: a self-serve institute's SMS ceiling (its
+    plan's, or 0) and the day's queued or sent SMS other than admission codes; NULL for a
+    platform-made one (the public admission codes' budget). `jantrik_platform` reads
+    `sms_logs.purpose` for it (granted here, beside its counting columns);
   - `platform_set_signup_settings(mode, cap, ip)`: an admin's session; audited `SETTINGS_SIGNUP`
     with from and to;
   - **self-serve from its insert** (SS-6a.7): the restrictive tenants insert policy
     `app_insert_platform_origin` is made again (`DROP` and `CREATE`): `origin = 'PLATFORM'` as
     before, or `SELF_SERVE` for the row whose `id` is the context's institute
     (`app_current_tenant_id()`) and whose `slug` is `signup_planned_slug()`: the link name a
-    request in `USER_READY` planned for that institute, or NULL. That helper is a definer of
-    `jantrik_platform` (the requests are its), `STABLE`, no parameter, pinned, EXECUTE for
-    `jantrik_app` only (the policy runs as the inserting role); the policy is its only user. So
+    request in `USER_READY` planned for that institute, or NULL; and the row a `TRIAL` that is
+    not suspended. That helper is a definer of `jantrik_platform` (the requests are its),
+    `VOLATILE` (it reads the request `FOR KEY SHARE`, held until the insert's transaction ends),
+    no parameter, pinned, EXECUTE for `jantrik_app` only (the policy runs as the inserting role);
+    the policy is its only user. So
     nothing ever flips an origin, and 5a-5's commit-time count records a sign-up's student levels
     from its first commit (SS-5a2.10).
 - `EXIT_TABLES`: `signup_requests` is `JANTRIK` (not exported, kept by Jantrik; its own 90 days).

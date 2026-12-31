@@ -562,11 +562,15 @@ only through the platform's system functions (`PlatformSystemService`).
   (action `signup-otp`, fails closed), then a sign-up code to any Bangladeshi mobile, known or
   not. The phone's budgets (this purpose's 1 a minute, and the 5 per 15 minutes and 10 a day it
   shares with the login and password codes) are spent only by a code that is sent: all or none
-  (`429` with `Retry-After`).
+  (`429` with `Retry-After`). Its `platform_sms_logs` row keeps the phone masked
+  (`+8801dXXXXXddd`): anyone may ask for one (review round 1).
 - **`POST /public/signup/otp/verify`** `{phone, code}` → `200 {signupToken, expiresIn: 1800,
-formTicket}`: 30 per 15 minutes per address; a wrong code is `422 SIGNUP_CODE_INVALID`
-  (5 wrong attempts burn it, as a login code). A phone that already owns an institute (an ACTIVE
-  owner, or a pending owner invitation, of one not deleted) gets `409 SIGNUP_SIGN_IN_INSTEAD`.
+formTicket}`: 30 per 15 minutes per address; the mode (`403 SIGNUP_CLOSED`, the code not
+  spent); a wrong code is `422 SIGNUP_CODE_INVALID` (5 wrong attempts burn it, as a login code).
+  A phone that already owns an institute (an ACTIVE owner, or a pending owner invitation, of one
+  not deleted) gets `409 SIGNUP_SIGN_IN_INSTEAD`; the institute of the phone's own unfinished
+  sign-up does not count (`platform_system_signup_resumable`), so a retry after the institute
+  was made goes on with it.
 - **The sign-up token** is HS256 with a key derived from `JWT_ACCESS_SECRET` by HKDF
   (`jantrik/signup-phone/v1`), `typ: signup-phone`, audience `jantrik-signup`, a `jti`, 30
   minutes. It is sent back in `X-Signup-Token`. The access-token guard refuses it (another key,
@@ -575,15 +579,22 @@ formTicket}`: 30 per 15 minutes per address; a wrong code is `422 SIGNUP_CODE_IN
 - **`POST /public/signup/submit`**: 10 an hour per address; the token; the mode; the honeypot
   (`website`) and the ticket's 15 s – 2 h window (`422 SIGNUP_REJECTED`); Turnstile (action
   `signup-submit`); the form (`422 SIGNUP_INVALID`: a strict object, so no field the form does
-  not have, CORE never among the picked modules); the owner check again. Then the database's
+  not have, CORE never among the picked modules, no control, direction or invisible character in
+  a name); the owner check again (its own unfinished sign-up aside). Then the database's
   answer: `202 {"outcome":"PENDING_APPROVAL"}` (no session), `409 SLUG_TAKEN`,
   `422 UNKNOWN_INSTITUTE_TYPE`, or the steps (find or create the person, the institute with its
   owner ACTIVE, its trial registered by the system) and `201 {"outcome":"CREATED", "next":
 "/setup/welcome", …}` with the normal session of a code login (the refresh cookie on the web,
-  the refresh token in the body on mobile). A step that fails leaves the request saved
-  (`503 SIGNUP_UNFINISHED`): the same token resumes it, and a nightly job finishes it otherwise.
-  A token signs a person in **once** (its `jti`, kept in Redis for its life); after that the
-  phone owns an institute and is told to sign in.
+  the refresh token in the body on mobile), **only when the sign-up made the person**
+  (`user_created`). A person who had an account before it (a teacher elsewhere, a guardian…) is
+  never signed in by a sign-up code, which would pass over their own password: the institute is
+  made and the answer is `201 {"outcome":"CREATED_SIGN_IN", "next": "/login", "tenant":
+{"slug": …}}`, with no session, no cookie and no token; they sign in as they always do (6b's
+  page says so). A step that fails leaves the request saved (`503 SIGNUP_UNFINISHED`): the same
+  token resumes it, and a nightly job finishes it otherwise. The token's `jti` is claimed in Redis
+  before the steps (freed if they fail, kept for the token's life once they finish), so one token
+  runs the steps once at a time and signs a person in **once**; after that the phone owns an
+  institute and is told to sign in.
 
 ## The gateway's return and IPN (no login)
 

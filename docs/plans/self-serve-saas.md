@@ -403,7 +403,7 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
 
 **Tier C draft (the owner merges), stacked on 5a-5 (#222). Built 31 Dec 2026; after 5a-5 merged
 in, a sign-up's institute is self-serve from its insert (SS-6a.7), and the security review's two
-findings are fixed (SS-6a.8, SS-6a.10).** The first PR of step 6: the server side of sign-up. The `/start` pages are 6b; the platform's sign-up settings and
+findings are fixed (SS-6a.8, SS-6a.10). Review round 1 (1 Jan 2027): SS-6a.17 to SS-6a.30.** The first PR of step 6: the server side of sign-up. The `/start` pages are 6b; the platform's sign-up settings and
 requests pages (approve, reject, grant another trial) and the "self-serve, no plan" list are 6c.
 Sign-up stays **closed** until an admin opens it, so nothing changes for anyone when this merges.
 No price in code, no new role, no Docker or deploy change, no real SMS and no real Turnstile (the
@@ -459,8 +459,9 @@ is a default, owner to confirm):
 - **SS-6a.6 The request** (Part 2). Written first. It keeps the phone's HMAC (key
   HKDF(`OTP_PEPPER`, `jantrik/signup-phone-hash/v1`)), the phone only while the request is live
   (cleared when completed, rejected or abandoned), the address (default: kept on a completed
-  request too, for the per-address count and abuse review), the form's values, the state and
-  how far it got, the attempts and the last error's code (never a message).
+  request too, for the per-address count and abuse review, until the person is forgotten 90 days
+  on, SS-6a.25), the form's values, the state and how far it got, the attempts and the last
+  error's code (never a message).
 - **SS-6a.7 The steps** (Part 2's order). 1. the request; 2. the person
   (`app_find_or_create_user`; an existing person's names are never changed; default: a name with
   Bangla letters is also their Bangla name); 3. the institute (`InstituteProvisioning.create`
@@ -486,8 +487,10 @@ is a default, owner to confirm):
 - **SS-6a.8 The registration** (Part 2: "reads the modules from the institute, never from the
   caller"). `platform_system_register_institute(request)` takes the request's id alone. It
   re-reads the institute and its plan row under locks and refuses an institute this request did
-  not make or one not `SELF_SERVE`. The trial ends on the institute's today + `trial_days`
-  (default: the sign-up day is day 0, so the owner has the full 15 days after it), the SMS
+  not make or one not `SELF_SERVE`. The trial ends on the day the institute was made + `trial_days`
+  (its own time zone; review round 1, SS-6a.23: not the registration's day, which the nightly job
+  may make days later; default: the sign-up day is day 0, so the owner has the full 15 days after
+  it), the SMS
   ceiling is the trial's; a SYSTEM `INSTITUTE_CREATE` row with cause `SELF_SERVE_SIGNUP`. **A plan
   row written before it** (defaults, owner to confirm; the security review of 6a): a row with a
   plan name, a trial end or an owner's choice (`subscribed_at`) is kept (an admin set one after a
@@ -499,9 +502,10 @@ is a default, owner to confirm):
   Anything else not in `TRIAL` is refused. Default: it writes no billing setting-history row (the trial has no price;
   `schema-safety.test.ts` lists it as the exception, and the first price comes with the owner's
   choice on `/billing`, which writes its starting row).
-- **SS-6a.9 Signed in once** (default). The token's `jti` is spent when it signs the person in
-  (Redis, for the token's life); before that the same token may send the form again (after a
-  failure). A request queued for approval signs nobody in.
+- **SS-6a.9 Signed in once** (default). The token's `jti` is claimed before the steps run and
+  kept when they finish (Redis, for the token's life): one try at a time per token, and one
+  sign-in (SS-6a.22). Steps that fail free it, so the same token may send the form again. A
+  request queued for approval signs nobody in.
 - **SS-6a.10 A failure part-way** (Part 2: "the row records how far it got"). The submit answers
   `503 SIGNUP_UNFINISHED`; the same token resumes it, with the request's stored values (default:
   not the new form's). A link name taken or a type gone meanwhile, before the institute is made,
@@ -520,9 +524,10 @@ is a default, owner to confirm):
   into the row) follows within minutes or that night.
 - **SS-6a.11 The nightly job** (Part 2; the times are defaults). 02:30 Asia/Dhaka on the queue
   `platform-signups`: requests untouched for 15 minutes (a submit may still be running before
-  that), 200 a night, oldest first, each finished as the submit would. It also deletes and
-  expires (SS-6a.15). It logs counts only and fails the job (BullMQ retries) when any request
-  failed.
+  that), 200 a night, the least recently tried first (SS-6a.28), each finished as the submit
+  would. It also deletes, expires and forgets (SS-6a.15, SS-6a.25). It logs counts only (a run
+  counts only the requests it registered itself, SS-6a.29) and fails the job (BullMQ retries) when
+  any request failed.
 - **SS-6a.12 The caps** (Part 2). An address's 4th sign-up of the day (Dhaka's day; 3 fixed in
   the function, default) and any past `signup_daily_cap` go to the approval queue
   (`PENDING_APPROVAL` with the reason `ADDRESS_CAP` or `DAILY_CAP`; `APPROVAL_MODE` in that
@@ -539,18 +544,103 @@ is a default, owner to confirm):
 - **SS-6a.15 Waiting and deletion** (Part 2: rejected and abandoned deleted after 90 days). Rejected
   and abandoned requests are deleted 90 days after their last change. Default: a request waiting
   for approval and untouched 90 days is abandoned (`NOT_DECIDED`), so it is deleted 90 days
-  later; a completed request is kept (no phone), as the record of the phone's trial.
+  later; a completed request is kept (no phone), as the record of the phone's trial, and its
+  person is forgotten 90 days after it completed (SS-6a.25).
 - **SS-6a.16 For later.** A `GET` for the form's choices (the types, each module's list price)
   is 6b's, with the pages. The audit page's labels for `SELF_SERVE_SIGNUP` and `SETTINGS_SIGNUP`,
   the settings and requests pages, approving (then an SMS) and rejecting, and the "self-serve, no
   plan" list are 6c's; until then the audit page shows the two as their keys.
+
+**Review round 1 (1 Jan 2027).** Two reviewers (auth and API; the database), no must-fix. Each
+choice below is a default, owner to confirm (1 Jan 2027).
+
+- **SS-6a.17 Admission codes under a trial's SMS ceiling** (A1). A self-serve institute's public
+  admission codes count against its plan's SMS ceiling (`platformSmsCap`'s rule: the plan's
+  `sms_daily_cap`, or 0 without one), as its own SMS do; before, they were outside every cap but
+  `ADMISSION_OTP_PER_TENANT_PER_DAY` (300), so a trial with a ceiling of 30 could send 300 a day.
+  `platform_system_sms_ceiling(institute, day)` gives the ceiling and the day's other SMS (queued
+  or sent; the codes left out); the API counts its codes in Redis per local day, the ceiling less
+  those other SMS shared as the setting is (`admissionOtpCeilings`: the status page a fifth, the
+  form the rest, so neither reads the other's counter, the no-oracle rule of the admission
+  review). Past it the form's code is `429` with `Retry-After`, as the per-institute ceiling
+  answers; a status code is silently not sent. A platform-made institute is unchanged, whatever
+  ceiling an admin set. `jantrik_platform` reads `sms_logs.purpose` for it (a counting column, as
+  `segments`).
+- **SS-6a.18 Names** (A2). Every sign-up name, the platform's institute name and its owner's two
+  names (`displayNameSchema`, `names.ts`): no control character (NUL, a newline, a bell, a tab),
+  no direction override or isolate, no invisible character (`hasUnsafeText`, the donations' rule:
+  every format character but ZWNJ and ZWJ, which Bangla needs; the Hangul and braille blanks);
+  trimmed, runs of spaces made one; at least one letter (`\p{L}`). A refused name is `422
+SIGNUP_INVALID`, never a `500` (a NUL used to reach the database). The function and the table
+  refuse the same characters (`signup_requests_names`; no letter rule there: a letter class in the
+  database follows its locale).
+- **SS-6a.19 Signed in only if the sign-up made the person** (A3). Step 2 records
+  `user_created`: true when no account had the phone before it. Only then does the submit sign
+  in (`201 CREATED`, as before). A person who had an account (a teacher elsewhere, a guardian…)
+  gets the institute made and `201 { outcome: 'CREATED_SIGN_IN', next: '/login', tenant: { slug }
+}`, with no session, no cookie and no token: their account may have a password, which a sign-up
+  code must not pass over. 6b's page says the institute is made and sends them to the sign-in
+  page (a login code, or their password), where the new institute is theirs. A retry after a
+  person was made but not recorded finds them and counts them as found (the safe side: a login
+  code then).
+- **SS-6a.20 A retry after step 3 resumes** (A4). From step 3 the phone owns the institute its
+  sign-up made, so the owner check (at the code check and at the submit) sent a retry away with
+  `SIGNUP_SIGN_IN_INSTEAD` while the institute had no trial. `platform_system_signup_resumable(phone
+hash)` names the institute of the phone's unfinished request; the check passes over that one
+  institute (any other still sends the phone to sign in), and the retry finishes it.
+- **SS-6a.21 Closed means no token** (A, nit). `/public/signup/otp/verify` answers `403
+SIGNUP_CLOSED` in `CLOSED` too, before the code is checked (the code is not spent).
+- **SS-6a.22 One try at a time per token** (A-M8). The token's `jti` is claimed before the steps
+  (SS-6a.9), so submits at once with one token run them once: one `201`, one session; the others
+  `401 SIGNUP_TOKEN_INVALID`.
+- **SS-6a.23 The trial from the day the institute was made** (B-S1), SS-6a.8.
+- **SS-6a.24 A failed try never abandons a request whose institute is being made** (B-S3). Two
+  ways were offered: check the caller's claim in SQL, or hold the request while the institute is
+  inserted. Chosen: the hold. `signup_planned_slug()` (the insert policy's helper) is `VOLATILE`
+  and reads the request `FOR KEY SHARE`, so the insert's transaction holds it until it commits;
+  `platform_system_signup_failed`'s `FOR UPDATE` waits, then its check sees the institute and only
+  counts the try. It closes the race for every caller and every code, with no new trust in the
+  caller; a check of the claim alone would still depend on timing.
+- **SS-6a.25 The person forgotten 90 days on** (B-S4). The nightly sweep clears a COMPLETED
+  request's three names, its address and the user's id 90 days after `completed_at`, and sets
+  `forgotten_at` (CHECKs: only a COMPLETED request, and then none of them left). What stays, and
+  what 6c's requests page sees of an old sign-up: the state, the institute's id, the link name,
+  the type, the modules, the student count, the Terms version, the dates, `user_created` and the
+  phone's hash (one trial per phone holds; the phone itself was cleared at completion). 6c shows
+  the institute's own name from the institute.
+- **SS-6a.26 A sign-up code's phone masked in the platform SMS log**. A sign-up code goes to
+  anyone who asks; its `platform_sms_logs` row keeps `+8801dXXXXXddd` (the operator digit and the
+  last three), which `platform_sms_logs_phone_bd_format` allows for an `OTP` row only. A login
+  code's row and every other row keep the whole phone. Nothing reads the column; the cost needs
+  the segments only.
+- **SS-6a.27 The insert policy wants a TRIAL** (B-N1): a `SELF_SERVE` institute the app inserts is
+  `TRIAL` and not suspended, as the registration needs; reserved link names are refused in the
+  function too (B-N2, the same list as `RESERVED_SLUGS`, each tested); a partial index finds an
+  institute's unfinished requests (B-N3, `/billing`'s check).
+- **SS-6a.28 The sweep's order** (B-N6): least recently tried first (`updated_at`), so a request
+  that keeps failing does not hold the others back past the 200.
+- **SS-6a.29 The nightly's counts** (A, nit): a run counts only the requests it registered
+  itself; runs at once no longer each report the same ones.
+- **SS-6a.30 Kept as they are** (stated defaults). The phone's hash is keyed by `OTP_PEPPER`
+  (HKDF): rotating the pepper resets one trial per phone for every earlier sign-up (B-N7; a
+  rotation is rare and on purpose). A `DISABLED` owner membership is no owner: that phone may
+  start a new trial (A, nit). For 6c (B-N5): a request waiting for approval holds its link name
+  for 7 days only; after that another sign-up may take it, so an approval must check the name
+  again (the open's `SLUG_TAKEN`) before it makes the institute.
 
 **Tests:** `signup-requests.test.ts`, `schema-safety.test.ts`, `trial-lapse.test.ts`,
 `exit-classification.test.ts` (db); `otp.service.spec.ts`, `signup-tokens.spec.ts`,
 `platform-system.spec.ts`, `exit-queues.spec.ts` (API unit); `signup.e2e-spec.ts` (the whole
 flow in each mode, the caps, one trial per phone, the form's refusals, the honeypot, ticket and
 Turnstile, the per-address limit, the purposes and the tokens kept apart, a failure after each
-step and the nightly job finishing it, the 90-day deletion); `signup.test.ts` (shared).
+step and the nightly job finishing it, the 90-day deletion; review round 1: a person who had an
+account is not signed in, a retry after step 3, the names, Turnstile's actions, four submits at
+once, the masked log row, overlapping nightly runs); `admission-trial-ceiling.e2e-spec.ts`
+(SS-6a.17); `signup.test.ts` (shared). Review round 1's database tests: the open's lock with two
+connections (the same phone, an address's 4th, the daily cap, one link name), a failed try during
+the institute's insert, the trial's day, `user_created`, the resumable institute, the names and
+the reserved link names, the forgetting, the sweep's order, the SMS ceiling, the index and the
+masked log row.
 
 ## Part 3. The free trial
 
@@ -3273,3 +3363,4 @@ review 2 a third (SS-5a4.5) and its review 3 a fourth (SS-5a4.6), "Part 4 as bui
 | SS-5a4.6   | A voided year, a later year      | Open: accept (the admin bills the voided year again from its own 1st first); or the button bills the months a voided year left before a later new year, each at its own average                                                                                                                                                                               | open                               |
 | SS-6a.4    | The sign-up switch's default     | `CLOSED` until a platform admin opens it (6c's page); then SS-5's `OPEN` with caps                                                                                                                                                                                                                                                                            | owner, 31 Dec                      |
 | SS-6a      | 6a's other defaults              | Default, owner to confirm: each marked in "Part 2 as built: sign-up, the server side (6a)" (SS-6a.1 to SS-6a.16), among them the institute self-serve from its insert (SS-6a.7), a plan row written before the registration (SS-6a.8), and before it no SMS and no choice on `/billing`, a self-serve institute with an empty ceiling sending none (SS-6a.10) | default                            |
+| SS-6a r1   | 6a's review round 1              | Default, owner to confirm (1 Jan 2027): admission codes under a self-serve institute's SMS ceiling, names without hidden characters, no sign-in for a person who had an account, a retry after step 3 resumes, the person forgotten 90 days after completion, a sign-up code's phone masked in the log, and the rest in SS-6a.17 to SS-6a.30                  | default                            |

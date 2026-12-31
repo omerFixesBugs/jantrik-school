@@ -197,7 +197,11 @@ shows the address to share.
   sent** (one atomic Redis script), so refused requests can never exhaust an institute's day.
   `ADMISSION_OTP_PER_TENANT_PER_DAY` (300) caps **all** of an institute's codes in a day: the
   status page has a fixed fifth (60), the form the rest (240), so the total never exceeds it
-  (`admissionOtpCeilings`).
+  (`admissionOtpCeilings`). A **self-serve** institute's codes also stay under its plan's SMS
+  ceiling (a trial's is small; self-serve step 6a, review round 1, SS-6a.17): the ceiling less the
+  day's other queued or sent SMS (`platform_system_sms_ceiling`), shared the same way (a fifth for
+  the status page), each side counting only its own codes in Redis; past it the form's code is
+  `429` as above. A platform-made institute's codes are unchanged.
 - **The status page** asks for a code with the application number (`purpose: 'status'`): it
   works after the form closed, and the code is sent only when that phone made that application;
   the answer is the same either way, **in every budget state, and leaves no trace** (review
