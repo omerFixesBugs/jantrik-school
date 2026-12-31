@@ -1,0 +1,12 @@
+-- A period billed after it ended (self-serve step 5a-4, docs/plans/self-serve-saas.md → "Part 4
+-- as built: today's count (5a-4)", SS-5a4.1; Tier C). The enum value alone: a new enum value
+-- cannot be used in the transaction that adds it, so generate_invoices
+-- (20270101100000_billing_advance_today_count) comes after.
+--
+-- invoice_students_rule PERIOD_AVERAGE: a self-serve invoice whose period was already over by the
+-- institute's today when it was written (the admin's button, or a first part month from last
+-- month) bills that period's own average daily active students; a year with months over, the
+-- lowest of their own averages. The platform's invoice dialog names it "average active students
+-- over the billed days".
+-- AlterEnum
+ALTER TYPE "invoice_students_rule" ADD VALUE 'PERIOD_AVERAGE';
