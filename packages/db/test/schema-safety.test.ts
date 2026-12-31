@@ -904,6 +904,10 @@ describe('schema safety net', () => {
     // Self-serve step 5b (SS-5b.11): the lift of a paid lapsed trial, for the daily trial job
     // (a safety net: a payment lifts it at once).
     platform_system_lift: '',
+    // Self-serve step 5c (SS-5c.1, SS-5c.9): the unpaid lapse and the day's invoice SMS, claimed
+    // for the same job.
+    platform_system_unpaid_lapse: '',
+    platform_system_invoice_reminders: '',
   };
 
   it('every platform function is owned by jantrik_platform and (after login) needs a session', async () => {
@@ -2093,6 +2097,8 @@ describe('schema safety net', () => {
     expect(await tableWritersIn(app, 'tenant_exits')).toEqual([
       'function auth_archive_due_exit(date)',
       'function billing_lift(uuid)',
+      // Self-serve step 5c (SS-5c.1): the unpaid lapse, run by its system function only.
+      'function billing_unpaid_lapse(timestamp with time zone,uuid)',
       'function generate_invoices(date,date,text,uuid,platform_actor,text,boolean,uuid)',
       'function platform_cancel_exit(uuid,text,text)',
       'function platform_record_exit(uuid,text,text,date,date,date,date,text)',
@@ -2165,6 +2171,128 @@ describe('schema safety net', () => {
     );
   });
 
+  // Self-serve step 5c (SS-5c.1, SS-5c.6, SS-5c.9): the unpaid lapse and the invoice SMS are each
+  // made by one invoker helper (billing_unpaid_lapse, billing_invoice_reminders: pinned, for
+  // jantrik_platform alone, run by their system functions only), at a moment and for one
+  // institute the tests choose. An invoice's grace (its effective issue and due days, its lapse
+  // day: the review of #220, round 1, S2) is counted in one place, billing_invoice_grace
+  // (read-only, also run by the app login for the owner's page, under its row-level security);
+  // billing_unpaid_lapse_day reads it for the lapse and the lift (jantrik_platform's), and
+  // platform_invoice_grace_due for the platform's invoice pages (a definer that needs an admin's
+  // session, read-only: the review of #220, round 2, N-b). The SMS claims
+  // are written by their helper alone: no RLS (Jantrik's own record, like the trial reminders'),
+  // jantrik_platform's SELECT and INSERT only, one row per invoice and kind. A new writer or
+  // caller fails here until a reviewed migration adds it.
+  it('the unpaid grace (5c): its helpers, their callers, the SMS claims and their writer', async () => {
+    const fns = await app.$queryRaw<
+      {
+        fn: string;
+        definer: boolean;
+        volatility: string;
+        temp_last: boolean;
+        owner: string;
+        runners: string[];
+        platform: boolean;
+        public_exec: boolean;
+      }[]
+    >`
+      SELECT p.oid::regprocedure::text AS fn, p.prosecdef AS definer,
+             p.provolatile::text AS volatility,
+             'search_path=pg_catalog, public, pg_temp' = ANY(p.proconfig) AS temp_last,
+             r.rolname::text AS owner,
+             ARRAY(SELECT l FROM unnest(${RUNTIME_LOGINS}::text[]) AS l
+                   WHERE has_function_privilege(l, p.oid, 'EXECUTE') ORDER BY 1) AS runners,
+             has_function_privilege('jantrik_platform', p.oid, 'EXECUTE') AS platform,
+             COALESCE(EXISTS (SELECT 1 FROM aclexplode(p.proacl) a
+                              WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'), true)
+               AS public_exec
+      FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+      WHERE p.pronamespace = 'public'::regnamespace
+        AND p.proname IN ('billing_unpaid_lapse', 'billing_unpaid_lapse_day',
+                          'billing_invoice_grace', 'billing_invoice_reminders',
+                          'platform_invoice_grace_due', 'platform_system_unpaid_lapse',
+                          'platform_system_invoice_reminders')
+      ORDER BY 1`;
+    const helper = {
+      definer: false,
+      volatility: 'v',
+      temp_last: true,
+      owner: 'jantrik_owner',
+      runners: [],
+      platform: true,
+      public_exec: false,
+    };
+    const system = {
+      definer: true,
+      volatility: 'v',
+      temp_last: true,
+      owner: 'jantrik_platform',
+      runners: ['jantrik_platform_app'],
+      platform: true,
+      public_exec: false,
+    };
+    expect(fns).toEqual([
+      { fn: 'billing_invoice_grace(uuid)', ...helper, volatility: 's', runners: ['jantrik_app'] },
+      { fn: 'billing_invoice_reminders(timestamp with time zone,uuid)', ...helper },
+      { fn: 'billing_unpaid_lapse(timestamp with time zone,uuid)', ...helper },
+      { fn: 'billing_unpaid_lapse_day(uuid)', ...helper, volatility: 's' },
+      { fn: 'platform_invoice_grace_due(uuid[])', ...system, volatility: 's' },
+      { fn: 'platform_system_invoice_reminders()', ...system },
+      { fn: 'platform_system_unpaid_lapse()', ...system },
+    ]);
+    expect(
+      await callersOf(app, 'billing_unpaid_lapse(timestamptz, uuid)', 'billing_unpaid_lapse'),
+    ).toEqual(['function platform_system_unpaid_lapse()']);
+    expect(
+      await callersOf(
+        app,
+        'billing_invoice_reminders(timestamptz, uuid)',
+        'billing_invoice_reminders',
+      ),
+    ).toEqual(['function platform_system_invoice_reminders()']);
+    expect(
+      await callersOf(app, 'billing_unpaid_lapse_day(uuid)', 'billing_unpaid_lapse_day'),
+    ).toEqual([
+      'function billing_lift(uuid)',
+      'function billing_unpaid_lapse(timestamp with time zone,uuid)',
+      'function platform_system_lift()',
+    ]);
+    expect(await callersOf(app, 'billing_invoice_grace(uuid)', 'billing_invoice_grace')).toEqual([
+      'function billing_invoice_reminders(timestamp with time zone,uuid)',
+      'function billing_unpaid_lapse(timestamp with time zone,uuid)',
+      'function billing_unpaid_lapse_day(uuid)',
+      'function platform_invoice_grace_due(uuid[])',
+    ]);
+    // The lift keeps its callers (5b): the payment's helper and the safety net.
+    expect(await callersOf(app, 'billing_lift(uuid)', 'billing_lift')).toEqual([
+      'function billing_record_payment(uuid,integer,text,text,date,text,uuid)',
+      'function platform_system_lift()',
+    ]);
+    // The SMS claims: their writer, their grants, no row-level security, one row per invoice and
+    // kind.
+    expect(await tableWritersIn(app, 'platform_invoice_reminders')).toEqual([
+      'function billing_invoice_reminders(timestamp with time zone,uuid)',
+    ]);
+    const [table] = await app.$queryRaw<
+      { rls: boolean; privileges: string[]; indexes: string[] }[]
+    >`
+      SELECT c.relrowsecurity AS rls,
+             ARRAY(SELECT x.grantee::regrole::text || ':' || x.privilege_type
+                   FROM aclexplode(c.relacl) x
+                   WHERE x.grantee <> c.relowner ORDER BY 1) AS privileges,
+             ARRAY(SELECT pg_get_indexdef(i.indexrelid) FROM pg_index i
+                   WHERE i.indrelid = c.oid ORDER BY 1) AS indexes
+      FROM pg_class c WHERE c.oid = 'platform_invoice_reminders'::regclass`;
+    expect(table).toEqual({
+      rls: false,
+      privileges: ['jantrik_platform:INSERT', 'jantrik_platform:SELECT'],
+      indexes: [
+        'CREATE UNIQUE INDEX platform_invoice_reminders_once ON public.platform_invoice_reminders USING btree (invoice_id, kind)',
+        'CREATE UNIQUE INDEX platform_invoice_reminders_pkey ON public.platform_invoice_reminders USING btree (id)',
+      ],
+    });
+  });
+
   it('the writers and cancellers pins find UPDATE ONLY, DELETE FROM ONLY, MERGE INTO, quoted names and a SET tuple', async () => {
     const owner = ownerClient();
     class Rollback extends Error {}
@@ -2206,6 +2334,8 @@ describe('schema safety net', () => {
     expect(found!.writers).toEqual([
       'function auth_archive_due_exit(date)',
       'function billing_lift(uuid)',
+      // Self-serve step 5c (SS-5c.1): the unpaid lapse, run by its system function only.
+      'function billing_unpaid_lapse(timestamp with time zone,uuid)',
       'function generate_invoices(date,date,text,uuid,platform_actor,text,boolean,uuid)',
       'function p218r2_a_only(uuid)',
       'function p218r2_b_delete(uuid)',

@@ -37,7 +37,7 @@ import {
 } from '@jantrik/shared';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
-import { AllowedWhenTrialLapsed, RequireModule, Roles } from '../common/decorators.js';
+import { AllowedWhenBillingLocked, RequireModule, Roles } from '../common/decorators.js';
 import { raised } from '../common/prisma-error.filter.js';
 import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
@@ -82,6 +82,9 @@ export function billingState(input: {
     if (status !== 'TRIAL' && status !== 'ARCHIVED') return 'closed';
     return input.firstInvoiced ? 'waiting' : 'lapsed';
   }
+  // Self-serve step 5c (SS-5c.11): an invoice not paid in time, before read-only starts and after.
+  if (exitKind === 'UNPAID')
+    return status === 'ACTIVE' || status === 'ARCHIVED' ? 'unpaid' : 'closed';
   if (exitKind !== null) return 'closed';
   if (status === 'TRIAL') return 'trial';
   if (status !== 'ACTIVE') return 'closed';
@@ -119,6 +122,7 @@ export class BillingService {
         today: IsoDate;
         version: string;
         exit_kind: string | null;
+        exit_access: IsoDate | null;
         paid: { setting: unknown; backFree: boolean } | null;
         bkash: string | null;
       }[]
@@ -126,10 +130,12 @@ export class BillingService {
       SELECT t.status::text AS status, t.origin::text AS origin,
              to_char((now() AT TIME ZONE t.timezone)::date, 'YYYY-MM-DD') AS today,
              public.billing_version() AS version,
-             (SELECT x.kind FROM public.auth_my_institute_exit() x LIMIT 1) AS exit_kind,
+             x.kind AS exit_kind, to_char(x.access_ends_on, 'YYYY-MM-DD') AS exit_access,
              public.billing_paid() AS paid,
              (SELECT s.bkash_number FROM public.platform_settings s) AS bkash
-      FROM public.tenants t`;
+      FROM public.tenants t
+      LEFT JOIN LATERAL (SELECT e.kind, e.access_ends_on
+                         FROM public.auth_my_institute_exit() e LIMIT 1) x ON true`;
     if (!head) throw apiError(403, 'NO_TENANT', 'Select an institute first');
     const [sub, modules, prices, bands, invoices] = await Promise.all([
       tx.tenantSubscription.findFirst({
@@ -215,6 +221,48 @@ export class BillingService {
       firstInvoiced,
       plan: sub && { named: sub.planName !== null, pricing: sub.pricing, cycle: sub.cycle },
     });
+    // The institute's read-only day (self-serve step 5c, SS-5c.1, SS-5c.2), as the daily run counts
+    // it, only where the run would lapse the institute: a self-serve ACTIVE one with no open exit
+    // (the `active` and `custom` states). Each open invoice's grace is the database's
+    // (billing_invoice_grace, under RLS: its effective due day, from the day a back-dated invoice
+    // was written, and its lapse day; the review of #220, round 1, S2): the day is the one after
+    // the earliest lapse day of all its open invoices (N1), shown under each one past its own due
+    // day; later by a claim only if every invoice lapsing that day waits on one.
+    const grace =
+      state === 'active' || state === 'custom'
+        ? await tx.$queryRaw<
+            { id: string; past_due: boolean; read_only_from: IsoDate; delayed: boolean }[]
+          >`
+            SELECT i.id::text AS id, (now() AT TIME ZONE t.timezone)::date > g.due_on AS past_due,
+                   to_char(g.lapse_on + 1, 'YYYY-MM-DD') AS read_only_from, g.delayed
+            FROM public.platform_invoices i
+            JOIN public.tenants t ON t.id = i.tenant_id
+            CROSS JOIN LATERAL public.billing_invoice_grace(i.id) g
+            WHERE i.status = 'ISSUED'`
+        : [];
+    const readOnlyOn = grace.reduce<IsoDate | null>(
+      (first, g) => (first === null || g.read_only_from < first ? g.read_only_from : first),
+      null,
+    );
+    const readOnlyDelayed = grace
+      .filter((g) => g.read_only_from === readOnlyOn)
+      .every((g) => g.delayed);
+    const pastDue = new Set(grace.filter((g) => g.past_due).map((g) => g.id));
+    // The due day each invoice shown counts its grace from (the review of #220, round 2, N-b;
+    // default, owner to confirm): a back-dated invoice's, the day it was written + its days to
+    // pay, as the SMS and the billing notice give it. Under RLS: the institute's own invoices. A
+    // platform-made institute's are printed (5c is for self-serve institutes only, SS-15).
+    const dueDays = new Map(
+      !selfServe || invoices.length === 0
+        ? []
+        : (
+            await tx.$queryRaw<{ id: string; due_on: IsoDate }[]>`
+              SELECT i.id::text AS id, to_char(g.due_on, 'YYYY-MM-DD') AS due_on
+              FROM public.platform_invoices i
+              CROSS JOIN LATERAL public.billing_invoice_grace(i.id) g
+              WHERE i.id = ANY (${invoices.map((i) => i.id)}::uuid[])`
+          ).map((d) => [d.id, d.due_on]),
+    );
     const offer: BillingOffer | null =
       state === 'trial' || state === 'lapsed' || state === 'active'
         ? await this.system.billingOffer()
@@ -292,25 +340,29 @@ export class BillingService {
       version: head.version,
       nextInvoiceOn: next,
       paid,
-      invoices: invoices.map((i): BillingInvoice => ({
-        id: i.id,
-        periodStart: dateFromDb(i.periodStart),
-        periodEnd: dateFromDb(i.periodEnd),
-        issuedOn: dateFromDb(i.issuedOn),
-        dueOn: dateFromDb(i.dueOn),
-        status: i.status,
-        totalPaisa: i.totalPaisa,
-        paidPaisa: i.paidPaisa,
-        reference: invoiceReference(i.id),
-        topUps: topUps
-          .filter((l) => l.invoiceId === i.id)
-          .map((l): BillingTopUp => ({
-            month: dateFromDb(l.catchUpFrom!),
-            students: l.activeStudents ?? 0,
-            yearStudents: l.yearStudents ?? 0,
-            amountPaisa: l.amountPaisa,
-          })),
-      })),
+      invoices: invoices.map((i): BillingInvoice => {
+        return {
+          id: i.id,
+          periodStart: dateFromDb(i.periodStart),
+          periodEnd: dateFromDb(i.periodEnd),
+          issuedOn: dateFromDb(i.issuedOn),
+          dueOn: dueDays.get(i.id) ?? dateFromDb(i.dueOn),
+          status: i.status,
+          totalPaisa: i.totalPaisa,
+          paidPaisa: i.paidPaisa,
+          reference: invoiceReference(i.id),
+          topUps: topUps
+            .filter((l) => l.invoiceId === i.id)
+            .map((l): BillingTopUp => ({
+              month: dateFromDb(l.catchUpFrom!),
+              students: l.activeStudents ?? 0,
+              yearStudents: l.yearStudents ?? 0,
+              amountPaisa: l.amountPaisa,
+            })),
+          readOnlyFrom: pastDue.has(i.id) ? readOnlyOn : null,
+          readOnlyDelayed: pastDue.has(i.id) && readOnlyDelayed,
+        };
+      }),
       // Jantrik's bKash number (SS-5b.1): a self-serve owner's to pay to; null closes claims.
       bkashNumber: selfServe ? head.bkash : null,
       claims: claims.map((c): BillingClaim => ({
@@ -318,13 +370,16 @@ export class BillingService {
         createdAt: c.createdAt.toISOString(),
         decidedAt: c.decidedAt?.toISOString() ?? null,
       })),
+      // SS-5c.11: the day read-only starts (or started) for an invoice not paid in time.
+      readOnlyFrom: state === 'unpaid' ? head.exit_access : null,
     };
   }
 
   /**
    * The owner's claim of a bKash payment (self-serve step 5b, SS-5b.2 to SS-5b.6), for an open
    * invoice of their own self-serve institute while Jantrik's number is set; a lapsed trial's
-   * read-only owner too (the controller's exemption). The API checks first, in plain answers: 409
+   * read-only owner too, and one read-only for an unpaid invoice (the controller's exemption,
+   * SS-5c.8). The API checks first, in plain answers: 409
    * CLAIM_CLOSED (platform-made), 409 CLAIM_NOT_OPEN (no number), 404 (not this institute's
    * invoice: row-level security hides it), 409 CLAIM_INVOICE_CLOSED, 422 CLAIM_BAD_AMOUNT. Then
    * the day's limit (429), then the insert: the database checks it all again (its guard, under the
@@ -558,16 +613,22 @@ export class BillingController {
     return this.billing.view();
   }
 
-  /** One of the two writes a lapsed trial's read-only owner may make (SS-5a.11). */
+  /**
+   * One of the two writes a lapsed trial's read-only owner may make (SS-5a.11). Not under an
+   * unpaid invoice's exit (SS-5c.8): that owner pays first and changes the plan after the lift.
+   */
   @Put('subscription')
-  @AllowedWhenTrialLapsed()
+  @AllowedWhenBillingLocked(['TRIAL_LAPSED'])
   subscribe(@Body() dto: BillingSubscriptionDto): Promise<BillingSubscribeResult> {
     return this.billing.subscribe(dto);
   }
 
-  /** The other: claiming the bKash payment of its first invoice (self-serve step 5b, SS-5b.3). */
+  /**
+   * The other: claiming a bKash payment (self-serve step 5b, SS-5b.3), of a lapsed trial's first
+   * invoice or, read-only for an unpaid invoice, of any open invoice (step 5c, SS-5c.8).
+   */
   @Post('claims')
-  @AllowedWhenTrialLapsed()
+  @AllowedWhenBillingLocked(['TRIAL_LAPSED', 'UNPAID'])
   claim(@Body() dto: BillingClaimDto): Promise<BillingClaim> {
     return this.billing.claim(dto);
   }

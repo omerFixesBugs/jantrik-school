@@ -1,7 +1,15 @@
 import { HttpException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { Prisma } from '@jantrik/db';
 import { describe, expect, it } from 'vitest';
-import { claimRefusal, estimateStartsOn, nextInvoiceOn } from './billing.module.js';
+import { ALLOWED_WHEN_BILLING_LOCKED, billingLockAllows } from '../common/decorators.js';
+import {
+  BillingController,
+  billingState,
+  claimRefusal,
+  estimateStartsOn,
+  nextInvoiceOn,
+} from './billing.module.js';
 
 // What /billing says comes next (the review of #215, round 1): never the next 1st while the
 // first invoice is still to come on the billing start's own day.
@@ -34,7 +42,7 @@ describe('nextInvoiceOn', () => {
 
   it('nothing while nothing is chosen, a lapsed trial waits, or the plan is custom', () => {
     expect(at(null)).toBeNull();
-    for (const state of ['trial', 'lapsed', 'waiting', 'custom', 'closed'] as const) {
+    for (const state of ['trial', 'lapsed', 'waiting', 'unpaid', 'custom', 'closed'] as const) {
       expect(
         nextInvoiceOn({
           state,
@@ -52,7 +60,7 @@ describe('nextInvoiceOn', () => {
 // will set it.
 describe('estimateStartsOn', () => {
   const from = (
-    state: 'trial' | 'lapsed' | 'active' | 'waiting' | 'custom' | 'closed',
+    state: 'trial' | 'lapsed' | 'active' | 'waiting' | 'unpaid' | 'custom' | 'closed',
     o: { trialEndsOn?: string | null; nextInvoiceOn?: string | null } = {},
   ) =>
     estimateStartsOn({
@@ -78,9 +86,58 @@ describe('estimateStartsOn', () => {
     expect(from('active', { nextInvoiceOn: '2027-01-15' })).toBe('2027-01-15');
     expect(from('active', { nextInvoiceOn: '2027-02-01' })).toBe('2027-02-01');
     expect(from('active')).toBe('2027-02-01');
-    for (const state of ['waiting', 'custom', 'closed'] as const) {
+    for (const state of ['waiting', 'unpaid', 'custom', 'closed'] as const) {
       expect(from(state, { nextInvoiceOn: '2027-01-20' })).toBe('2027-02-01');
     }
+  });
+});
+
+// Self-serve step 5c (SS-5c.8, SS-5c.11): an open UNPAID exit is the `unpaid` state, before read-only
+// starts and after; any other exit but a lapsed trial's closes the page, as before.
+describe('billingState', () => {
+  const state = (
+    exitKind: string | null,
+    status: 'TRIAL' | 'ACTIVE' | 'SUSPENDED' | 'ARCHIVED',
+    selfServe = true,
+  ) => billingState({ selfServe, status, exitKind, firstInvoiced: false, plan: null });
+
+  it('an UNPAID exit: unpaid while ACTIVE or read-only; closed when suspended or platform-made', () => {
+    expect(state('UNPAID', 'ACTIVE')).toBe('unpaid');
+    expect(state('UNPAID', 'ARCHIVED')).toBe('unpaid');
+    expect(state('UNPAID', 'SUSPENDED')).toBe('closed');
+    expect(state('UNPAID', 'ARCHIVED', false)).toBe('closed');
+  });
+
+  it('the rest as before: a lapsed trial, an admin’s exit, a subscriber', () => {
+    expect(state('TRIAL_LAPSED', 'ARCHIVED')).toBe('lapsed');
+    expect(state('ADMIN', 'ACTIVE')).toBe('closed');
+    expect(state('ADMIN', 'ARCHIVED')).toBe('closed');
+    expect(state(null, 'ACTIVE')).toBe('active');
+    expect(state(null, 'TRIAL')).toBe('trial');
+  });
+});
+
+// SS-5c.8: the read-only exemption names the exits it holds for. A claim under a lapsed trial or
+// an unpaid invoice's exit; choosing the plan under a lapsed trial only. Fail closed: an admin's
+// exit, none, or anything unknown allows nothing.
+describe('the read-only exemption', () => {
+  it('claims under TRIAL_LAPSED or UNPAID; the plan under TRIAL_LAPSED only', () => {
+    const reflector = new Reflector();
+    const kinds = (handler: (...args: never[]) => unknown) =>
+      reflector.get<string[] | undefined>(ALLOWED_WHEN_BILLING_LOCKED, handler);
+    expect(kinds(BillingController.prototype.claim)).toEqual(['TRIAL_LAPSED', 'UNPAID']);
+    expect(kinds(BillingController.prototype.subscribe)).toEqual(['TRIAL_LAPSED']);
+    expect(kinds(BillingController.prototype.view)).toBeUndefined();
+  });
+
+  it('allows a write only for an exit it names', () => {
+    expect(billingLockAllows(['TRIAL_LAPSED', 'UNPAID'], 'UNPAID')).toBe(true);
+    expect(billingLockAllows(['TRIAL_LAPSED', 'UNPAID'], 'TRIAL_LAPSED')).toBe(true);
+    expect(billingLockAllows(['TRIAL_LAPSED'], 'UNPAID')).toBe(false);
+    for (const kind of ['ADMIN', 'unpaid', '', null, undefined]) {
+      expect(billingLockAllows(['TRIAL_LAPSED', 'UNPAID'], kind), String(kind)).toBe(false);
+    }
+    expect(billingLockAllows([], 'TRIAL_LAPSED')).toBe(false);
   });
 });
 

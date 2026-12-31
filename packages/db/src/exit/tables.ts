@@ -779,6 +779,9 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // Self-serve step 4b (SS-4b.3): the trial reminders' claims (the institute, its trial end and
   // the days left): Jantrik's record that a reminder went, kept with the tombstone, never exported.
   platform_trial_reminders: jantrik,
+  // Self-serve step 5c (SS-5c.9): the invoice reminders' claims (the institute, the invoice and
+  // the kind): Jantrik's record that an invoice SMS went, kept with the tombstone, never exported.
+  platform_invoice_reminders: jantrik,
   app_context_key: jantrik,
   _prisma_migrations: jantrik,
 };

@@ -43,7 +43,11 @@ export interface PlatformInstituteExit {
  */
 export interface ExitNotice {
   exit: {
-    /** TRIAL_LAPSED: the free trial ended (the wording says so); ADMIN: Jantrik closes access. */
+    /**
+     * TRIAL_LAPSED: the free trial ended (the wording says so); UNPAID: an invoice was not paid in
+     * time, and paying it opens the institute again (self-serve step 5c, SS-5c.11); ADMIN: Jantrik
+     * closes access.
+     */
     kind: ExitKind;
     accessEndsOn: IsoDate;
     exportUntil: IsoDate;

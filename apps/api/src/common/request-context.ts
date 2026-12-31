@@ -58,11 +58,12 @@ export interface RequestAccess {
    */
   allowedWhenReadOnly: boolean;
   /**
-   * `@AllowedWhenTrialLapsed()`: choosing the plan (PUT /billing/subscription) and claiming a
-   * bKash payment (POST /billing/claims, step 5b), while the read-only comes from a lapsed trial
-   * only (self-serve step 5a, SS-5a.11).
+   * `@AllowedWhenBillingLocked(kinds)`: the system's exits under which the route may still write
+   * (self-serve step 5c, SS-5c.8): choosing the plan (PUT /billing/subscription) under a lapsed
+   * trial, and claiming a bKash payment (POST /billing/claims) under a lapsed trial or an unpaid
+   * invoice. Empty for every other route.
    */
-  allowedWhenTrialLapsed: boolean;
+  allowedWhenBillingLocked: readonly string[];
 }
 
 /**
@@ -108,7 +109,7 @@ export class RequestContext {
   /** What the request does (TenantContextInterceptor); unset counts as a write. */
   get access(): RequestAccess {
     const access = this.cls.isActive() ? this.cls.get('access') : undefined;
-    return access ?? { write: true, allowedWhenReadOnly: false, allowedWhenTrialLapsed: false };
+    return access ?? { write: true, allowedWhenReadOnly: false, allowedWhenBillingLocked: [] };
   }
 
   setAccess(access: RequestAccess): void {

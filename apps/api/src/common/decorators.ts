@@ -1,5 +1,6 @@
 import { createParamDecorator, SetMetadata, type ExecutionContext } from '@nestjs/common';
 import type { ModuleKey, Role } from '@jantrik/db';
+import type { ExitKind } from '@jantrik/shared';
 import type { Request } from 'express';
 import type { Principal } from './request-context.js';
 
@@ -60,15 +61,27 @@ export const ALLOWED_WHEN_READ_ONLY = 'jantrik:allowedWhenReadOnly';
  */
 export const AllowedWhenReadOnly = () => SetMetadata(ALLOWED_WHEN_READ_ONLY, true);
 
-export const ALLOWED_WHEN_TRIAL_LAPSED = 'jantrik:allowedWhenTrialLapsed';
+export const ALLOWED_WHEN_BILLING_LOCKED = 'jantrik:allowedWhenBillingLocked';
+/** The system's exits a billing write may be allowed under (never an admin's). */
+export type BillingLockKind = Exclude<ExitKind, 'ADMIN'>;
 /**
- * A write the owners of an institute made read-only by its lapsed trial may still make: choosing
- * its plan (PUT /billing/subscription, self-serve step 5a, SS-5a.11) and claiming the bKash payment
- * of its first invoice (POST /billing/claims, step 5b, SS-5b.3). Only while the institute's open
- * exit is TRIAL_LAPSED: read-only for any other exit (an admin's, UNPAID) refuses it as every
- * other write. The database re-checks the rest itself.
+ * A write the owners of an institute made read-only by the system's billing exit may still make,
+ * while its open exit is one of `kinds` (self-serve step 5c, SS-5c.8; it was
+ * `@AllowedWhenTrialLapsed()`): choosing the plan (PUT /billing/subscription, step 5a, SS-5a.11)
+ * under TRIAL_LAPSED only, and claiming a bKash payment (POST /billing/claims, step 5b, SS-5b.3)
+ * under TRIAL_LAPSED or UNPAID. Fail closed: read-only for any other exit (an admin's), or none
+ * found, refuses it as every other write. The database re-checks the rest itself.
  */
-export const AllowedWhenTrialLapsed = () => SetMetadata(ALLOWED_WHEN_TRIAL_LAPSED, true);
+export const AllowedWhenBillingLocked = (kinds: readonly BillingLockKind[]) =>
+  SetMetadata(ALLOWED_WHEN_BILLING_LOCKED, [...kinds]);
+
+/** Whether a route allowed under `allowed` may write while the open exit is `kind`. */
+export function billingLockAllows(
+  allowed: readonly string[],
+  kind: string | null | undefined,
+): boolean {
+  return typeof kind === 'string' && kind !== 'ADMIN' && allowed.includes(kind);
+}
 
 export const PLATFORM = 'jantrik:platform';
 

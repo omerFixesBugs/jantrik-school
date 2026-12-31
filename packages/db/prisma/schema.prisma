@@ -405,11 +405,13 @@ enum SmsStatus {
   @@map("sms_status")
 }
 
-/// Jantrik's own SMS (platform cost): login codes, sent before any tenant is known, and since
-/// self-serve step 4b the trial reminders to a self-serve institute's owners (SS-4b.2).
+/// Jantrik's own SMS (platform cost): login codes, sent before any tenant is known, since
+/// self-serve step 4b the trial reminders to a self-serve institute's owners (SS-4b.2), and since
+/// step 5c the invoice reminders (SS-5c.9).
 enum PlatformSmsPurpose {
   OTP
   TRIAL_REMINDER
+  INVOICE_REMINDER
 
   @@map("platform_sms_purpose")
 }
@@ -3020,6 +3022,33 @@ model PlatformTrialReminder {
 
   @@unique([instituteId, trialEndsOn, daysLeft], map: "platform_trial_reminders_once")
   @@map("platform_trial_reminders")
+}
+
+/// Which invoice SMS a claim is (self-serve step 5c, SS-5c.9): the issue day's, the due day's, or
+/// the one 7 days after the due day.
+enum InvoiceReminderKind {
+  ISSUE
+  DUE
+  OVERDUE
+
+  @@map("invoice_reminder_kind")
+}
+
+/// An invoice reminder's claim (self-serve step 5c, SS-5c.9): one row per invoice and kind, written
+/// by `billing_invoice_reminders` (run by `platform_system_invoice_reminders()`) before the SMS go,
+/// so a second run, a retry or a second instance sends nothing. A platform table, Jantrik's own
+/// record (`institute_id`, not `tenant_id`, like platform_trial_reminders; no RLS; grants only:
+/// jantrik_platform SELECT and INSERT). No foreign key: its check would lock the invoice's and the
+/// institute's rows while the claims are made. Never updated or deleted.
+model PlatformInvoiceReminder {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  instituteId String              @map("institute_id") @db.Uuid
+  invoiceId   String              @map("invoice_id") @db.Uuid
+  kind        InvoiceReminderKind
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([invoiceId, kind], map: "platform_invoice_reminders_once")
+  @@map("platform_invoice_reminders")
 }
 
 // ───────────────────────────── The request context key (P1-J8) ─────────────────────────────

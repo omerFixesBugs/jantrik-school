@@ -5,6 +5,7 @@ import { InfoIcon, ReceiptTextIcon } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { useLocale, useTranslations } from 'next-intl';
 import { BillingInvoices, dayText } from '@/components/billing/billing-invoices';
+import { unpaidStanding } from '@/components/billing/unpaid';
 import { SectionCard } from '@/components/form-kit';
 import { PageGate } from '@/components/page-gate';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -31,7 +32,8 @@ const BillingPay = dynamic(
  * institute stands, the choice of plan (a package on sale or build your own, the month's total,
  * then Subscribe or Save changes), and Jantrik's invoices. A self-serve institute's owners only;
  * a lapsed trial's read-only owner chooses here too, and pays its first invoice by bKash (step
- * 5b, SS-5b.15: the claim a platform admin checks by hand).
+ * 5b, SS-5b.15: the claim a platform admin checks by hand). An invoice not paid in time (step 5c,
+ * SS-5c.11): the day read-only starts under it, then the `unpaid` state, paid here to lift it.
  */
 export default function BillingPage() {
   const describe = useErrorMessage();
@@ -66,8 +68,10 @@ function Standing({ view }: { view: BillingView }) {
   const planName =
     view.plan?.package && locale === 'bn' ? view.plan.package.nameBn : (view.plan?.name ?? '');
   // A platform-made institute never gets here: PageGate hides /billing as the sidebar does.
-  const text =
-    view.state === 'trial'
+  const unpaid = unpaidStanding(view);
+  const text = unpaid
+    ? t(unpaid.key, { date: day(unpaid.date) })
+    : view.state === 'trial'
       ? view.trialEndsOn && view.trialEndsOn >= view.today
         ? t('state_trial', {
             date: day(view.trialEndsOn),
@@ -79,7 +83,7 @@ function Standing({ view }: { view: BillingView }) {
       : view.state === 'active'
         ? t('state_active', { name: planName })
         : t(`state_${view.state}`);
-  const warn = view.state === 'lapsed' || view.state === 'waiting';
+  const warn = view.state === 'lapsed' || view.state === 'waiting' || view.state === 'unpaid';
   return (
     <div
       className={cn(

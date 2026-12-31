@@ -56,22 +56,29 @@ export class MeService {
 
   /**
    * Jantrik's invoices to this institute that are past their due date (OWNER only; the dashboard
-   * shows a gentle notice). The institute's own rows, under RLS.
+   * shows a gentle notice). The institute's own rows, under RLS. A self-serve institute's due day
+   * is the one its grace counts from (billing_invoice_grace: a back-dated invoice's, the day it
+   * was written + its days to pay), as /billing and the SMS give it (self-serve step 5c; the
+   * review of #220, round 2, N-b); a platform-made one's, the printed date.
    */
   async billingNotice(): Promise<BillingNotice> {
     const tx = this.db.tx;
     const tenant = await tx.tenant.findFirstOrThrow({ select: { timezone: true } });
-    const overdue = await tx.platformInvoice.findMany({
-      where: { status: 'ISSUED', dueOn: { lt: dateToDb(todayIn(tenant.timezone)) } },
-      orderBy: { dueOn: 'asc' },
-      select: { totalPaisa: true, paidPaisa: true, dueOn: true },
-    });
+    const overdue = await tx.$queryRaw<{ left: number; due_on: IsoDate }[]>`
+      SELECT (i.total_paisa - i.paid_paisa)::int AS left, to_char(d.due_on, 'YYYY-MM-DD') AS due_on
+      FROM public.platform_invoices i
+      JOIN public.tenants t ON t.id = i.tenant_id
+      CROSS JOIN LATERAL public.billing_invoice_grace(i.id) g
+      CROSS JOIN LATERAL (SELECT CASE WHEN t.origin = 'SELF_SERVE' THEN g.due_on
+                                      ELSE i.due_on END AS due_on) d
+      WHERE i.status = 'ISSUED' AND d.due_on < ${dateToDb(todayIn(tenant.timezone))}::date
+      ORDER BY d.due_on, i.id`;
     if (overdue.length === 0) return { overdue: null };
     return {
       overdue: {
         count: overdue.length,
-        duePaisa: overdue.reduce((sum, i) => sum + i.totalPaisa - i.paidPaisa, 0),
-        oldestDueOn: isoDate(overdue[0]!.dueOn) as IsoDate,
+        duePaisa: overdue.reduce((sum, i) => sum + i.left, 0),
+        oldestDueOn: overdue[0]!.due_on,
       },
     };
   }

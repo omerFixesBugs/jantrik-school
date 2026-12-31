@@ -79,6 +79,8 @@ describe('the invoices', () => {
     paidPaisa: 0,
     reference: 'JINV1',
     topUps: [],
+    readOnlyFrom: null,
+    readOnlyDelayed: false,
     ...over,
   });
 
@@ -100,7 +102,9 @@ describe('the invoices', () => {
     expect(out).toContain('billing.status_ISSUED()|৳77.42|');
     expect(out).toContain('billing.status_PAID()|৳77.42|');
     const part = renderToStaticMarkup(
-      createElement(BillingInvoices, { invoices: [invoice({ paidPaisa: 5000 })] }),
+      createElement(BillingInvoices, {
+        invoices: [invoice({ paidPaisa: 5000 })],
+      }),
     );
     expect(part).toContain('billing.invoicePaid(paid=৳50)');
   });
@@ -128,5 +132,23 @@ describe('the invoices', () => {
     );
     expect(out).toContain('billing.invoiceTopUp(month=March 2027,students=520,year=465) · ৳495|');
     expect(html.match(/data-testid="billing-invoice-top-up"/g)).toHaveLength(2);
+  });
+
+  // Self-serve step 5c (SS-5c.11): past its due date, an open invoice says the day read-only
+  // starts (the later day with a claim waiting); not before (the API sends no day: it counts the
+  // grace), and never under a paid one.
+  it('past its due date, an open invoice’s read-only day', () => {
+    const render = (invoices: BillingInvoice[]) =>
+      renderToStaticMarkup(createElement(BillingInvoices, { invoices }));
+    expect(render([invoice({ readOnlyFrom: null })])).not.toContain('billing-invoice-read-only');
+    expect(text(render([invoice({ readOnlyFrom: '2027-02-15' })]))).toContain(
+      'billing.invoiceReadOnly(date=15 Feb 2027)|',
+    );
+    expect(
+      text(render([invoice({ readOnlyFrom: '2027-02-18', readOnlyDelayed: true })])),
+    ).toContain('billing.invoiceReadOnlyDelayed(date=18 Feb 2027)|');
+    expect(
+      render([invoice({ status: 'PAID', paidPaisa: 7742, readOnlyFrom: '2027-02-15' })]),
+    ).not.toContain('billing-invoice-read-only');
   });
 });

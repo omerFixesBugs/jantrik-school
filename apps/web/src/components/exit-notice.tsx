@@ -12,7 +12,8 @@ import { useAuth } from '@/lib/auth/auth-provider';
  * For the institute's owners only: Jantrik recorded the institute's exit (docs/exit.md → The exit
  * lifecycle). Before access ends: the dates; from then on (read-only): what is left, the export
  * until its last day, and when the data is deleted. A self-serve trial that lapsed (self-serve
- * step 4a) says the free trial ended instead of "Jantrik will close".
+ * step 4a) says the free trial ended instead of "Jantrik will close"; an invoice not paid in time
+ * (step 5c, SS-5c.11) says so, and links to /billing to pay it.
  */
 export function ExitNoticeBanner() {
   const t = useTranslations('dashboard');
@@ -43,15 +44,25 @@ export function ExitNoticeBanner() {
         <span className="font-medium">
           {exit.kind === 'TRIAL_LAPSED'
             ? t('exitNoticeTrial', values)
-            : exit.readOnly
-              ? t('exitNoticeReadOnly', values)
-              : t('exitNotice', values)}
+            : exit.kind === 'UNPAID'
+              ? t('exitNoticeUnpaid', values)
+              : exit.readOnly
+                ? t('exitNoticeReadOnly', values)
+                : t('exitNotice', values)}
         </span>
         <span className="text-muted-foreground text-sm">
           {exit.readOnly ? t('exitNoticeReadOnlyText', values) : t('exitNoticeText', values)}{' '}
           <Link href="/setup/export" className="text-link underline-offset-4 hover:underline">
             {t('exitNoticeLink')}
           </Link>
+          {exit.kind === 'UNPAID' && (
+            <>
+              {' · '}
+              <Link href="/billing" className="text-link underline-offset-4 hover:underline">
+                {t('exitNoticePay')}
+              </Link>
+            </>
+          )}
         </span>
       </div>
     </div>

@@ -64,6 +64,17 @@ const jsonDate = (v: string): IsoDate => v.slice(0, 10) as IsoDate;
 export class PlatformBillingService {
   constructor(private readonly db: PlatformDb) {}
 
+  /**
+   * The due days the owners' grace counts from, of the invoices given whose day is not their
+   * printed one (a back-dated invoice; self-serve step 5c, the review of #220, round 2, N-b).
+   */
+  private async graceDueDays(ids: string[]): Promise<Map<string, IsoDate>> {
+    if (ids.length === 0) return new Map();
+    const rows = await this.db.tx.$queryRaw<{ id: string; due_on: Date }[]>`
+      SELECT id::text AS id, due_on FROM platform_invoice_grace_due(${ids}::uuid[])`;
+    return new Map(rows.map((r) => [r.id, isoDate(r.due_on)]));
+  }
+
   async list(q: z.output<typeof platformInvoiceListQuerySchema>): Promise<PlatformInvoicePage> {
     const query = (offset: number, limit: number) => this.db.tx.$queryRaw<InvoiceRow[]>`
       SELECT * FROM platform_list_invoices(${q.tenantId ?? null}::uuid, ${q.status ?? null},
@@ -71,6 +82,7 @@ export class PlatformBillingService {
         ${offset}::int, ${limit}::int)`;
     const rows = await query((q.page - 1) * q.pageSize, q.pageSize);
     const total = rows[0]?.total ?? (q.page > 1 ? ((await query(0, 1))[0]?.total ?? 0n) : 0n);
+    const graceDue = await this.graceDueDays(rows.map((r) => r.id));
     return {
       items: rows.map((r) => ({
         id: r.id,
@@ -85,6 +97,7 @@ export class PlatformBillingService {
         paidPaisa: r.paid_paisa,
         overdue: r.overdue,
         topUp: r.top_up,
+        graceDueOn: graceDue.get(r.id) ?? null,
       })),
       total: Number(total),
       page: q.page,
@@ -97,8 +110,10 @@ export class PlatformBillingService {
       { v: RawInvoice }[]
     >`SELECT platform_get_invoice(${id}::uuid) AS v`.catch(platformDbError);
     const v = row!.v;
+    const graceDue = await this.graceDueDays([id]);
     return {
       ...v,
+      graceDueOn: graceDue.get(id) ?? null,
       periodStart: jsonDate(v.periodStart),
       periodEnd: jsonDate(v.periodEnd),
       issuedOn: jsonDate(v.issuedOn),
@@ -146,7 +161,7 @@ export class PlatformBillingService {
   }
 }
 
-interface RawInvoice extends Omit<PlatformInvoiceDetail, 'payments'> {
+interface RawInvoice extends Omit<PlatformInvoiceDetail, 'payments' | 'graceDueOn'> {
   payments: (Omit<PlatformInvoiceDetail['payments'][number], 'paidOn'> & { paidOn: string })[];
 }
 
