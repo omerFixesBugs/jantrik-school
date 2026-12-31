@@ -3584,9 +3584,12 @@ created_by)`; the restrictive policy `app_claim_insert` (FOR INSERT TO `jantrik_
     OWNER), `CLAIM_NOT_OPEN` (no bKash number), `CLAIM_CLOSED` (not self-serve), `CLAIM_NOT_FOUND`,
     `CLAIM_INVOICE_CLOSED` (not `ISSUED`), `CLAIM_BAD_AMOUNT` (above what is due now). It reads
     under the caller's RLS, so another institute's invoice is never found. It reads the invoice
-    without locking it (the review of #218, round 1, N5): a claim may be written `PENDING` on an
-    invoice a payment made `PAID` meanwhile, which the platform's list shows paid and offers only
-    to reject. It does not look for a TrxID the payment form already recorded (N6: the app login
+    without locking it (the review of #218, round 1, N5); since SS-5a4.5 a second trigger,
+    `payment_claim_lock()`, locks the institute and then the invoice after it and checks the
+    invoice again ("A void waits for the invoice's bKash claim (SS-5a4.5)" below), so a claim is
+    never written on an invoice a void or a payment in progress closes; one written first may
+    still find its invoice paid later, which the platform's list shows paid and offers only to
+    reject. It does not look for a TrxID the payment form already recorded (N6: the app login
     reads its own institute's payments only, and no right is added for it); the approval refuses
     it (`PLATFORM_BKASH_REFERENCE_USED`), whatever institute or invoice holds it.
   - Exit class `JANTRIK_ACCOUNTS` (as `platform_payments`); its audit entity
@@ -3939,6 +3942,40 @@ reached. One migration, **`20270101110000_billing_student_days_at_commit`** (its
   flips are a test's history, `forgetTally`, which refuses a real change),
   `schema-safety.test.ts` (`TRIGGER_DEFINERS`, the writers and callers, the commit and origin
   triggers, the tally's grants, key and columns), `exit-classification.test.ts`.
+
+### A void waits for the invoice's bKash claim (SS-5a4.5)
+
+Plan: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 4 as built: today's count
+(5a-4)", SS-5a4.5 (the review of #221, round 2; built 31 Dec 2026, default, owner to confirm;
+Tier C). One migration, **`20270101113000_billing_void_pending_claim`** (its header gives the
+`diff` of the void against 20261023000000's). No table, no role, no data change.
+
+- **`platform_void_invoice`** (made again in place by its owner, `jantrik_platform`: owner,
+  grants, `SECURITY DEFINER`, `VOLATILE` and the pinned search_path kept): READ COMMITTED only
+  (`PLATFORM_READ_COMMITTED`), then as before the reason, the invoice `FOR UPDATE`, not found,
+  not `ISSUED`, payments; then `PLATFORM_INVOICE_HAS_PENDING_CLAIM` while a claim on the invoice
+  is `PENDING`, read after the lock, so a claim committed while the void waited is seen. Its
+  update and audit rows as before.
+- **`payment_claim_lock()`** (new; a definer owned by `jantrik_platform`, search_path pinned,
+  EXECUTE for no one, in `TRIGGER_DEFINERS`; never reads the context), trigger
+  `platform_payment_claims_lock` BEFORE INSERT FOR EACH ROW on `platform_payment_claims`. It fires
+  after `platform_payment_claims_guard` (same kind: names' order), whose checks under the caller's
+  RLS keep another institute's invoice out first. It locks the row's institute `FOR KEY SHARE`,
+  then its invoice `FOR SHARE` (each its own statement), reading the invoice from the locking
+  statement, and refuses `CLAIM_INVOICE_CLOSED` (not `ISSUED`) or `CLAIM_BAD_AMOUNT` (above what
+  is due) again. A definer because the app login may not lock either row (locking needs UPDATE
+  on a column). Before, the guard's unlocked read and the foreign key's later `KEY SHARE` let a
+  claim through after a void committed: a `PENDING` claim on a `VOID` invoice.
+- **Locks:** the institute, then the invoice, as the payment, the approval and the billing. The
+  claim's `KEY SHARE` on `tenants` blocks only `FOR UPDATE`, a key change or a delete (no path
+  takes those); its `FOR SHARE` on the invoice waits for the void's, the payment's and the
+  approval's `FOR UPDATE`, and they wait for it. The void locks the invoice alone, then takes only
+  `KEY SHARE` on the institute (its audit rows' foreign keys); the payment and the approval take
+  the institute `FOR NO KEY UPDATE`, which `KEY SHARE` does not block. No new deadlock. Two claims
+  on one invoice share the lock; the one-waiting unique index refuses the second.
+- Tests: `payment-claims.test.ts` (the refusal, the void after each decision, on two connections
+  the claim first and the void first, a payment in progress, READ COMMITTED only, the triggers'
+  order), `schema-safety.test.ts` (`TRIGGER_DEFINERS`).
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 

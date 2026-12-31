@@ -2163,7 +2163,11 @@ this step's.)
   (`CLAIM_INVOICE_CLOSED`), an amount above what is due (`CLAIM_BAD_AMOUNT`). It reads the
   invoice without locking it (the review of #218, round 1, N5): a claim may be written `PENDING`
   on an invoice a payment made `PAID` meanwhile; harmless, since the platform's list shows the
-  invoice paid and offers only Reject. **A known gap** (N6): a TrxID the payment form already
+  invoice paid and offers only Reject. Since SS-5a4.5 (31 Dec 2026) a second trigger locks the
+  institute, then the invoice, and checks the invoice again after the lock: a claim waits for a
+  void, a payment or an approval in progress and is refused on what it left; one committed first
+  can still find its invoice paid later (then Reject only, as before), and a void waits for it
+  ("Part 4 as built: today's count (5a-4)"). **A known gap** (N6): a TrxID the payment form already
   recorded is not refused at the claim, since the app login reads only its own institute's
   payments and no right is added for it; the approval refuses it (`BKASH_REFERENCE_USED`,
   SS-5b.9), whatever institute or invoice holds it, and the admin rejects the claim. **The
@@ -2868,7 +2872,7 @@ new role, no new queue, no Docker or deploy change.
   by SS-5a4.2: the next invoice takes it again), and an institute that leaves after a ৳0 month
   (SS-5a4.4 below, open).
 - **Open, owner to decide** (the reviews of #221, round 1 S3 and round 2 SF2; documented only,
-  nothing built):
+  nothing built, but SS-5a4.5, built since as a default in its own PR, below):
   - **SS-5a4.3 A yearly plan's year, set at its run.** Since 5a-4 a short drop around 06:00 on
     the 1st sets the year's count (before, it took the whole month before); every student off for
     it gives a ৳0 year, a ৳0 month (SS-5a3.6), and the year is tried again each 1st; each month
@@ -2883,13 +2887,14 @@ new role, no new queue, no Docker or deploy change.
     invoice for the outstanding true-ups when the exit is requested (exits code, Tier C, its own
     PR).
   - **SS-5a4.5 A void ignores a pending bKash claim** (older code, 5b: `platform_void_invoice`,
-    `20261023000000_platform_billing`). An admin can void an invoice that has a `PENDING` claim:
-    the void succeeds, the claim's approval is then refused (`PLATFORM_INVOICE_CLOSED`), and the
-    claim stays `PENDING`. The voided month is billed again (and since SS-5a4.2 its catch-up too),
-    so an owner who already paid by bKash is billed twice, with no record of the first transfer.
-    Proposed, in its own small PR: refuse the void while a claim on the invoice is `PENDING` (the
-    admin rejects or approves the claim first). The other option: reject the claim in the void's
-    own transaction.
+    `20261023000000_platform_billing`). An admin could void an invoice that had a `PENDING`
+    claim: the void succeeded, the claim's approval was then refused (`PLATFORM_INVOICE_CLOSED`),
+    and the claim stayed `PENDING`. The voided month was billed again (and since SS-5a4.2 its
+    catch-up too), so an owner who had already paid by bKash was billed twice, with no record of
+    the first transfer. Proposed, in its own small PR: refuse the void while a claim on the
+    invoice is `PENDING` (the admin rejects or approves the claim first); the other option:
+    reject the claim in the void's own transaction. **Built, default, owner to confirm (31 Dec):
+    the first**, below.
   - **SS-5a4.6 The months a voided year leaves before a later new year** (the review of #221,
     round 3; older, 5a-3; nothing built). A year from 1 Sep billed and voided, then a new year
     from 1 Nov: September and October stay on the `VOID` invoice, and nothing can bill them on a
@@ -2897,6 +2902,47 @@ new role, no new queue, no Docker or deploy change.
     switch to a monthly plan could. It under-bills; no owner pays more. Options: accept (the
     admin bills the voided year again from its own 1st before starting a later one); or let the
     button bill such months, each at its own average.
+- **SS-5a4.5 as built: a void waits for the invoice's bKash claim** (built 31 Dec 2026, default,
+  owner to confirm; its own Tier C PR, stacked on 5a-5;
+  `20270101113000_billing_void_pending_claim`). The owner's condition of 31 Dec 2026 holds: an
+  owner's bKash payment is never left waiting on an invoice that is then billed again.
+  - **The void** (`platform_void_invoice`, made again in place: its owner, grants, definer,
+    volatility and search path kept; the header gives the `diff`): after the invoice's lock and
+    its checks as before (reason, not found, not `ISSUED`, payments, in that order), refused with
+    `PLATFORM_INVOICE_HAS_PENDING_CLAIM` while a claim on the invoice is `PENDING`. The admin
+    approves the claim (in full the invoice is `PAID`; in part it has a payment: either way it
+    can no longer be voided, as before) or rejects it, then voids. Nothing is written when
+    refused. READ COMMITTED only (`PLATFORM_READ_COMMITTED`, as the payment and the claim's
+    decisions): its read of the claims after the lock must see a claim committed while it waited.
+    API: 409 `HAS_PENDING_CLAIM`, "This invoice has a bKash claim waiting. Approve or reject the
+    claim first, then void the invoice."; the void dialog's toast says so in bn and en, and its
+    hint names a waiting claim. The invoice dialog does not know the claims, so the button stays.
+  - **The race the other way.** The claim's guard reads the invoice unlocked (#218, round 1, N5)
+    and the app login cannot lock it; its foreign key waits for a void in progress but then lets
+    the claim through. So a claim whose guard read `ISSUED` while a void was committing was
+    written `PENDING` on a `VOID` invoice (reproduced on two connections before the fix). Now a
+    second trigger, `payment_claim_lock()` (a definer of `jantrik_platform` that no login may
+    run, after the guard), locks the institute FOR KEY SHARE, then the invoice FOR SHARE, and
+    reads the invoice from its locking statement: `CLAIM_INVOICE_CLOSED` or `CLAIM_BAD_AMOUNT` on
+    what a void, a payment or an approval in progress left.
+  - **The lock order:** institute, then invoice, as the payment, the approval and the billing.
+    The void locks the invoice alone and then needs only KEY SHARE on the institute (its audit
+    rows' foreign keys), which the claim's locks never block; the payment's and the approval's
+    NO KEY UPDATE on the institute does not conflict with the claim's KEY SHARE. No path waits
+    for the claim while holding what the claim needs next: no new deadlock.
+  - **No backfill:** no institute is self-serve before step 6, so no claim exists in production.
+  - **Tests** (`payment-claims.test.ts`): a void refused while a claim waits (the invoice
+    `ISSUED`, the claim `PENDING`, nothing audited; another invoice voided as before); after a
+    rejection the void goes through; approved in full, `PAID` and refused as before; in part,
+    `PLATFORM_INVOICE_HAS_PAYMENTS` as before, with a second claim waiting or not; a claim on the
+    voided invoice refused; on two connections, the claim first (the void waits, then is
+    refused) and the void first (the claim waits, then `CLAIM_INVOICE_CLOSED`), never a `PENDING`
+    claim on a `VOID` invoice; a payment in progress (the claim waits and is refused on what it
+    left); the void under READ COMMITTED only; the guard before the lock. Mutants, each killed:
+    the void's check removed, the check before the lock, the READ COMMITTED check removed, the
+    claim's locks removed, its read after the lock removed. `schema-safety.test.ts` pins the new
+    trigger definer. The API's map (unit) and e2e (409, then 200 once the claim is rejected); the
+    web's words (unit).
 - **Next** (the owner, 31 Dec 2026): "Two student changes at the same instant: yes, fix it in its
   own small PR" (5a-2's "Open for the owner"); not in this PR: built in 5a-5, stacked on it
   (5a-2's "Fixed in 5a-5").
@@ -3052,7 +3098,8 @@ day, each checked against the same condition and marked in its part ("Part 4 as 
 unpaid grace and the invoice SMS (5c)"). 5a-4's review 1 adds two defaults that wait for the
 owner (SS-5a4.1, SS-5a4.2) and two points open for the owner's choice (SS-5a4.3, SS-5a4.4); its
 review 2 a third (SS-5a4.5) and its review 3 a fourth (SS-5a4.6), "Part 4 as built: today's count
-(5a-4)".
+(5a-4)". SS-5a4.5 was built on 31 Dec 2026 in its own PR as its proposed default (the void waits
+for the claim), which waits for the owner too.
 
 | #          | Decision                         | Settled                                                                                                                                                                                                                                                                                                                              | By                                 |
 | ---------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
@@ -3115,5 +3162,5 @@ review 2 a third (SS-5a4.5) and its review 3 a fourth (SS-5a4.6), "Part 4 as bui
 | SS-5a4.2   | A voided catch-up                | The next invoice takes again a month's catch-up whose invoice was voided, once, under the run's lock; never one on an issued or paid invoice (a yearly top-up stays waived, SS-5a3.5)                                                                                                                                                | default, owner to confirm (31 Dec) |
 | SS-5a4.3   | A yearly year set at its run     | Open: keep as built; the window for yearly invoices only; or a ৳0 yearly month's true-up at the monthly rate                                                                                                                                                                                                                         | open                               |
 | SS-5a4.4   | Leaving after a ৳0 month         | Open: accept; or a final invoice for the outstanding true-ups when the exit is requested (exits code, Tier C, its own PR)                                                                                                                                                                                                            | open                               |
-| SS-5a4.5   | A void and a pending bKash claim | Open: refuse the void while a claim on the invoice is pending (the admin decides the claim first), in its own small PR; or reject the claim in the void's transaction                                                                                                                                                                | open                               |
+| SS-5a4.5   | A void and a pending bKash claim | The void is refused while a claim on the invoice is pending (`HAS_PENDING_CLAIM`: the admin approves or rejects it first); a claim locks the institute, then the invoice, and is refused on a void or payment in progress; built in its own small PR. The other option was rejecting the claim in the void's transaction             | default, owner to confirm (31 Dec) |
 | SS-5a4.6   | A voided year, a later year      | Open: accept (the admin bills the voided year again from its own 1st first); or the button bills the months a voided year left before a later new year, each at its own average                                                                                                                                                      | open                               |
