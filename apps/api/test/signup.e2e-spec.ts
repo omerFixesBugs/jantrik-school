@@ -1,5 +1,11 @@
 import { withTenant, type PrismaClient } from '@jantrik/db';
-import { SIGNUP_TERMS_VERSION, type AuthResponse } from '@jantrik/shared';
+import {
+  billingSubscriptionPayload,
+  SIGNUP_TERMS_VERSION,
+  type AuthResponse,
+  type BillingView,
+  type PlatformPackage,
+} from '@jantrik/shared';
 import { PhoneTokens } from '../src/admission/public/phone-token.js';
 import { TURNSTILE_DUMMY_TOKEN } from '../src/admission/public/turnstile.js';
 import { AuthService } from '../src/auth/auth.service.js';
@@ -19,7 +25,7 @@ import {
   randomPhone,
   type Harness,
 } from './support/harness.js';
-import { ownerClient } from './support/platform.js';
+import { ownerClient, platform, platformAdminCookie } from './support/platform.js';
 
 // A phone's next code after 1 s (60 by default): the shared budgets test asks several times.
 vi.hoisted(() => {
@@ -565,6 +571,58 @@ describe('self-serve sign-up (6a)', () => {
     const capped = await http(h).get('/attendance/settings').set(bearer(early.accessToken));
     expect(capped.status).toBe(200);
     expect(capped.body).toMatchObject({ platformSmsCap: 0, effectiveDailySmsCap: 0 });
+    // Nor does a plan chosen on /billing meanwhile lift that (the security review of 6a, finding
+    // 3): the choice waits for the registration, which writes the trial's ceiling. The offer is on
+    // sale here (a package of this test's, off sale again after).
+    clock.set(new Date());
+    const admin = platform(h, await platformAdminCookie(h));
+    const pkg = (
+      await admin
+        .post('/platform/packages')
+        .send({
+          nameBn: 'সাইন-আপ পরীক্ষা',
+          nameEn: `Signup ${slug()}`,
+          modules: ['ATTENDANCE'],
+          bands: [{ upToStudents: null, pricePaisa: 50_000 }],
+          onSale: true,
+        })
+        .expect(201)
+    ).body as PlatformPackage;
+    try {
+      const v = (await http(h).get('/billing').set(bearer(early.accessToken)).expect(200))
+        .body as BillingView;
+      const chosen = await http(h)
+        .put('/billing/subscription')
+        .set(bearer(early.accessToken))
+        .send(
+          billingSubscriptionPayload({
+            packageId: pkg.id,
+            modules: [],
+            version: v.version,
+            offerVersion: v.offer?.version ?? '0'.repeat(32),
+          }),
+        );
+      expect({ status: chosen.status, code: chosen.body.code }).toEqual({
+        status: 409,
+        code: 'BILLING_CLOSED',
+      });
+    } finally {
+      await admin
+        .put(`/platform/packages/${pkg.id}`)
+        .send({
+          nameBn: pkg.nameBn,
+          nameEn: pkg.nameEn,
+          modules: pkg.modules,
+          bands: pkg.bands,
+          onSale: false,
+          updatedAt: pkg.updatedAt,
+        })
+        .expect(200);
+    }
+    const still = await http(h).get('/attendance/settings').set(bearer(early.accessToken));
+    expect(still.body.platformSmsCap).not.toBeNull();
+    expect(still.body).toMatchObject({ platformSmsCap: 0, effectiveDailySmsCap: 0 });
+    expect(await instituteOf(cr!.institute_id!)).toMatchObject({ status: 'TRIAL', trial: null });
     await sleep(1_100); // the phone's login code cooldown (1 s here) before its next sign-in
 
     // Not yet: a submit may still be running for 15 minutes.

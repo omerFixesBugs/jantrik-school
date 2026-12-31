@@ -209,8 +209,10 @@ describe('self-serve step 6a: sign-up requests', () => {
     const userId = await withTenant(app, r.instituteId!, (tx) =>
       findOrCreateUser(tx, r.phone!, r.ownerName),
     );
-    await onPlatform((tx) => tx.$executeRaw`
-      SELECT platform_system_signup_user(${r.id}::uuid, ${userId}::uuid)`);
+    await onPlatform(
+      (tx) => tx.$executeRaw`
+      SELECT platform_system_signup_user(${r.id}::uuid, ${userId}::uuid)`,
+    );
     return userId;
   };
   /**
@@ -234,15 +236,21 @@ describe('self-serve step 6a: sign-up requests', () => {
   /** Step 3 as the API does it: the institute, then the request's step. */
   const instituteStep = async (r: Request) => {
     await provision(r);
-    await onPlatform((tx) => tx.$executeRaw`
-      SELECT platform_system_signup_institute(${r.id}::uuid)`);
+    await onPlatform(
+      (tx) => tx.$executeRaw`
+      SELECT platform_system_signup_institute(${r.id}::uuid)`,
+    );
   };
   /** `count` more ACTIVE students, committed in one transaction of the app (the institute's). */
   const addStudents = (tenantId: string, count: number, prefix: string) =>
-    withTenant(app, tenantId, (tx) => tx.$executeRaw`
+    withTenant(
+      app,
+      tenantId,
+      (tx) => tx.$executeRaw`
       INSERT INTO students (id, tenant_id, student_code, name_en)
       SELECT gen_random_uuid(), ${tenantId}::uuid, ${prefix} || '-' || n, 'Student ' || n
-      FROM generate_series(1, ${count}::int) AS n`);
+      FROM generate_series(1, ${count}::int) AS n`,
+    );
   /** The institute's recorded student days, as [kind, count] (the owner role, its context). */
   const studentDays = (tenantId: string) =>
     withTenant(owner, tenantId, async (tx) =>
@@ -261,8 +269,9 @@ describe('self-serve step 6a: sign-up requests', () => {
       return row;
     });
   const registerOn = async (id: string) => {
-    const [row] = await onPlatform((tx) =>
-      tx.$queryRaw<{ v: { registered: boolean; tenantId: string; trialEndsOn?: string } }[]>`
+    const [row] = await onPlatform(
+      (tx) =>
+        tx.$queryRaw<{ v: { registered: boolean; tenantId: string; trialEndsOn?: string } }[]>`
         SELECT platform_system_register_institute(${id}::uuid) AS v`,
     );
     return row!.v;
@@ -352,7 +361,8 @@ describe('self-serve step 6a: sign-up requests', () => {
       await expect(
         rolledBack(
           owner,
-          (tx) => tx.$executeRaw`UPDATE platform_settings SET signup_daily_cap = ${cap} WHERE id = 1`,
+          (tx) =>
+            tx.$executeRaw`UPDATE platform_settings SET signup_daily_cap = ${cap} WHERE id = 1`,
         ),
       ).rejects.toThrow(CHECK);
     }
@@ -388,8 +398,11 @@ describe('self-serve step 6a: sign-up requests', () => {
       ['OPEN', -1],
     ] as const) {
       await expect(
-        withPlatformSession(platform, session.tokenHash, (tx) =>
-          tx.$executeRaw`SELECT platform_set_signup_settings(${mode}, ${cap}::int, '127.0.0.1')`,
+        withPlatformSession(
+          platform,
+          session.tokenHash,
+          (tx) =>
+            tx.$executeRaw`SELECT platform_set_signup_settings(${mode}, ${cap}::int, '127.0.0.1')`,
         ),
       ).rejects.toThrow(/PLATFORM_BAD_SIGNUP_SETTINGS/);
     }
@@ -516,7 +529,12 @@ describe('self-serve step 6a: sign-up requests', () => {
     expect(seen.first).toEqual({ outcome: 'PENDING', reason: 'APPROVAL_MODE' });
     expect(seen.again).toEqual({ outcome: 'PENDING' });
     expect(seen.rows).toEqual([
-      { state: 'PENDING_APPROVAL', phone: f.phone, queued_reason: 'APPROVAL_MODE', institute_id: null },
+      {
+        state: 'PENDING_APPROVAL',
+        phone: f.phone,
+        queued_reason: 'APPROVAL_MODE',
+        institute_id: null,
+      },
     ]);
   });
 
@@ -589,11 +607,15 @@ describe('self-serve step 6a: sign-up requests', () => {
     const userId = await userStep(r);
     expect(await rowOf(owner, r.id)).toMatchObject({ state: 'USER_READY', user_id: userId });
     // Again with the same person: nothing (a retry); with another: refused.
-    await onPlatform((tx) => tx.$executeRaw`
-      SELECT platform_system_signup_user(${r.id}::uuid, ${userId}::uuid)`);
+    await onPlatform(
+      (tx) => tx.$executeRaw`
+      SELECT platform_system_signup_user(${r.id}::uuid, ${userId}::uuid)`,
+    );
     await expect(
-      onPlatform((tx) => tx.$executeRaw`
-        SELECT platform_system_signup_user(${r.id}::uuid, ${randomUUID()}::uuid)`),
+      onPlatform(
+        (tx) => tx.$executeRaw`
+        SELECT platform_system_signup_user(${r.id}::uuid, ${randomUUID()}::uuid)`,
+      ),
     ).rejects.toThrow(/PLATFORM_SIGNUP_STATE/);
     // The institute's step before the institute exists: refused.
     await expect(
@@ -639,7 +661,12 @@ describe('self-serve step 6a: sign-up requests', () => {
       sms: settings!.cap,
     });
     const audits = await owner.$queryRaw<
-      { actor: string; admin_id: string | null; ip: string | null; details: Record<string, unknown> }[]
+      {
+        actor: string;
+        admin_id: string | null;
+        ip: string | null;
+        details: Record<string, unknown>;
+      }[]
     >`
       SELECT actor::text, admin_id::text, ip, details FROM platform_audit_logs
       WHERE target_tenant_id = ${r.instituteId}::uuid AND action = 'INSTITUTE_CREATE'`;
@@ -662,7 +689,9 @@ describe('self-serve step 6a: sign-up requests', () => {
       },
     ]);
     // The request is finished and forgets the plain phone; the modules it asked for stay.
-    const [done] = await owner.$queryRaw<{ state: string; phone: string | null; modules: string[] }[]>`
+    const [done] = await owner.$queryRaw<
+      { state: string; phone: string | null; modules: string[] }[]
+    >`
       SELECT state::text, phone, modules::text[] FROM signup_requests WHERE id = ${r.id}::uuid`;
     expect(done).toEqual({ state: 'COMPLETED', phone: null, modules: ['CORE', 'FEES'] });
     // Again: nothing more (no second plan row, no second audit row).
@@ -694,12 +723,14 @@ describe('self-serve step 6a: sign-up requests', () => {
     await userStep(renamed);
     await provision(renamed, { slug: randomSlug(), origin: 'PLATFORM' });
     await expect(
-      onPlatform((tx) => tx.$executeRaw`
-        SELECT platform_system_signup_institute(${renamed.id}::uuid)`),
+      onPlatform(
+        (tx) => tx.$executeRaw`
+        SELECT platform_system_signup_institute(${renamed.id}::uuid)`,
+      ),
     ).rejects.toThrow(/PLATFORM_SIGNUP_NO_INSTITUTE/);
-    // A plan row already there (the owner chose a plan on /billing after a stopped sign-up, or a
-    // platform admin set one): billed from it, so the request is finished without a trial, and
-    // the plan row is left as it was.
+    // A plan row already there (a platform admin set one after a stopped sign-up; the owner's
+    // /billing waits for the registration, finding 3): billed from it, so the request is finished
+    // without a trial, and the plan row is left as it was.
     const second = (await openCommitted(form())).request!;
     await userStep(second);
     await instituteStep(second);
@@ -759,15 +790,26 @@ describe('self-serve step 6a: sign-up requests', () => {
       const r = (await openCommitted(form())).request!;
       await userStep(r);
       await instituteStep(r);
-      await withPlatformSession(platform, session.tokenHash, (tx) =>
-        tx.$executeRaw`
+      await withPlatformSession(
+        platform,
+        session.tokenHash,
+        (tx) =>
+          tx.$executeRaw`
           SELECT platform_set_limits(${r.instituteId}::uuid, 50, ${smsCap}::int, NULL)`,
       );
       const result = await registerOn(r.id);
-      const [row] = await withTenant(owner, r.instituteId!, (tx) =>
-        tx.$queryRaw<
-          { plan: string | null; trial: string | null; sms: number | null; students: number | null }[]
-        >`
+      const [row] = await withTenant(
+        owner,
+        r.instituteId!,
+        (tx) =>
+          tx.$queryRaw<
+            {
+              plan: string | null;
+              trial: string | null;
+              sms: number | null;
+              students: number | null;
+            }[]
+          >`
           SELECT plan_name AS plan, trial_ends_on::text AS trial, sms_daily_cap AS sms,
                  student_limit AS students
           FROM tenant_subscriptions WHERE tenant_id = ${r.instituteId}::uuid`,
@@ -807,17 +849,23 @@ describe('self-serve step 6a: sign-up requests', () => {
     // context's institute).
     const other = await createTenant(app);
     await expect(
-      withTenant(app, other.id, (tx) => tx.$executeRaw`
+      withTenant(
+        app,
+        other.id,
+        (tx) => tx.$executeRaw`
         INSERT INTO tenants (id, slug, name, institute_type_id, origin)
         SELECT ${r.instituteId}::uuid, ${r.slug}, 'Mine', institute_type_id, 'SELF_SERVE'
-        FROM tenants WHERE id = ${other.id}::uuid`),
+        FROM tenants WHERE id = ${other.id}::uuid`,
+      ),
     ).rejects.toThrow(RLS);
     // The planned one: yes, once.
     await instituteStep(r);
     expect(await originOf(r.instituteId!)).toEqual({ origin: 'SELF_SERVE', plans: 0 });
     // Once the request has moved on (INSTITUTE_READY), the helper names nothing.
-    const [planned] = await withTenant(app, r.instituteId!, (tx) =>
-      tx.$queryRaw<{ slug: string | null }[]>`SELECT signup_planned_slug() AS slug`,
+    const [planned] = await withTenant(
+      app,
+      r.instituteId!,
+      (tx) => tx.$queryRaw<{ slug: string | null }[]>`SELECT signup_planned_slug() AS slug`,
     );
     expect(planned).toEqual({ slug: null });
     await registerOn(r.id);
@@ -838,6 +886,37 @@ describe('self-serve step 6a: sign-up requests', () => {
       ['CHANGE', 3],
       ['CHANGE', 5],
     ]);
+  });
+
+  it("an owner's choice on /billing waits for the sign-up's registration (the security review of 6a, finding 3)", async () => {
+    // A choice before it would make the plan row without an SMS ceiling (the registration writes
+    // the trial's). So billing_apply_subscription refuses while the institute's sign-up is not
+    // COMPLETED, and lets the same choice past that check once it is.
+    const r = (await openCommitted(form())).request!;
+    const userId = await userStep(r);
+    await instituteStep(r);
+    const choose = () =>
+      rolledBack(owner, async (tx) => {
+        // The owner's membership, as the API's step 3 makes it (ACTIVE), in this transaction only.
+        await setSignedContext(tx, { tenantId: r.instituteId });
+        await tx.$executeRaw`
+          INSERT INTO memberships (id, tenant_id, user_id, role, status)
+          VALUES (gen_random_uuid(), ${r.instituteId}::uuid, ${userId}::uuid, 'OWNER', 'ACTIVE')`;
+        await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
+        await setSignedContext(tx, { tenantId: r.instituteId, userId });
+        try {
+          await tx.$queryRaw`SELECT billing_subscribe(NULL, '{}'::text[], 'x', 'y')::text`;
+          return 'CHOSEN';
+        } catch (error) {
+          const message = (error as Error).message;
+          return /BILLING_[A-Z_]+/.exec(message)?.[0] ?? message;
+        }
+      });
+    expect(await choose()).toBe('BILLING_CLOSED');
+    expect(await originOf(r.instituteId!)).toEqual({ origin: 'SELF_SERVE', plans: 0 });
+    await registerOn(r.id);
+    // Past the sign-up check now: the versions given are stale, so the choice stops there.
+    expect(await choose()).toBe('BILLING_CHANGED');
   });
 
   it('a failed try is counted; a link name lost before the institute was made abandons the request', async () => {
