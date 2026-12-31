@@ -1899,19 +1899,48 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
     the context. They share the count (`billing_active_students`), the cover test and the write
     with the job. `SET CONSTRAINTS … IMMEDIATE`, which any login may run, fires it early: each
     statement then records as it ends, and the commit records the rest; nothing is lost (tested).
+    It can also record more than the institute had: a change undone later in the transaction
+    (10 on, `IMMEDIATE`, 10 off) leaves a row of 310 for a level that stayed 300 (the review of
+    #222, round 1, N1, probe D5). No app code runs it.
+  - **An origin changed in the transaction** (the review of #222, round 1, S1; probe D3): the
+    statements check the origin as each runs, so changes made while the institute was
+    platform-made are in no tally, and an institute made self-serve after such a change had a
+    "before" it never had (300 committed, 100 on while platform-made, the flip, 50 off: 400
+    recorded, for committed levels of 300 and then 350). `billing_tenants_origin_changed()`, a
+    third definer of the same kind, on `tenants_student_days_origin` (`AFTER UPDATE OF origin`
+    on `tenants`, `FOR EACH ROW`, `WHEN` the origin changes), marks the institute in the
+    transaction's tally (`origin_changed`; a row of net 0 if it had none), and its commit records
+    only the level it makes: its levels before were a platform-made institute's (or, made
+    platform-made and self-serve again, counted only in part), and a level its commit makes is
+    one it has. Made platform-made, it is not covered at the commit: nothing is recorded. The
+    trigger takes no lock but its own row of the tally, and the statements' path is unchanged (so
+    is the cost below).
+    No path changes an origin today; step 6's sign-up is the first. Tested both ways (the flip
+    after a write and first; the reverse; away and back), and the mark ignored fails them.
   - **The day and the level** (5a-5; defaults, owner to confirm, each recording only a level the
     institute had): the day is the commit's Asia/Dhaka date (`clock_timestamp()` under the lock),
-    the day the level is reached, not the day its transaction began. A transaction that changes a
-    self-serve institute's students commits under READ COMMITTED only (`BILLING_READ_COMMITTED`
-    otherwise; every app transaction is, MD-31): an older snapshot could miss a commit made before
-    the lock and record a level that never was.
+    the day the level is reached, not the day its transaction began. A commit whose trigger runs
+    just before midnight but whose commit lands just after is dated the day before, by
+    milliseconds (the review of #222, round 1, N5; not tested: midnight cannot be, without a fake
+    clock). A transaction that changes a self-serve institute's students commits under READ
+    COMMITTED only (`BILLING_READ_COMMITTED` otherwise; every app transaction is, MD-31): an older
+    snapshot could miss a commit made before the lock and record a level that never was. It is
+    checked before any lock (the review of #222, round 1, N3), so such a commit fails at once and
+    never waits behind another (tested).
   - **The `DELETE` trigger** (the review of #217, round 1, N6): students are not deleted in use
     (deactivated, or soft-deleted with `deleted_at`), but `jantrik_app` may delete them, and "no
     code path does" is no rule the database keeps. A delete of rows that were ACTIVE and not
     deleted records the count before it (after + those rows); one of inactive or soft-deleted rows
     writes nothing. The exit's purge (X2b) deletes students when the institute is no longer
     covered (its leaving has started), so no day is written or re-created while it removes rows;
-    the days are kept with the ledger after it, so no `tenants` delete meets them.
+    the days are kept with the ledger after it, so no `tenants` delete meets them. **For X2b (not
+    built; the review of #222, round 1, S2):** a purge that deletes a still-covered institute's
+    students and then its days, in that order, leaves a `CHANGE` row written at its commit, and a
+    later `DELETE FROM tenants` then fails on the `RESTRICT` foreign key (probe A2). The purge
+    must make the institute uncovered in or before the transaction that deletes its students (its
+    exit marked deleted, or its status `DELETED`), and delete the days after that; or delete the
+    students, the days and the institute's row in one transaction. Those orders write no row
+    (tested: A1, A3, A4).
   - **Who writes students:** the institute (`jantrik_app`) and the owner role (seed, tests), each
     in the institute's context. No platform or system path does: `jantrik_platform` and the
     platform login have no write on `students` (tested), so the trigger meets no writer without a
@@ -1954,7 +1983,11 @@ KEY UPDATE` since 20261022010000, the billing and the exits take `FOR NO KEY UPD
     takes locks at its commit (payments, boarding and meal-plan dues, payroll) could fire that
     check after this one, and no service that writes students writes those tables in its
     transaction; and `SET CONSTRAINTS … IMMEDIATE` holds the institute's lock from then to the
-    transaction's end. Either could end only in a deadlock error (40P01), never a hang.
+    transaction's end, so more writes after it, against another writer committing, can end in
+    40P01, which the API answers as 409 `BUSY` (the review of #222, round 1, N2; probe C2). Either
+    could end only in a deadlock error, never a hang. A transaction that changed an institute's
+    origin waits for the lock holding the institute's row `FOR NO KEY UPDATE` (its update), which
+    a holder's `KEY SHARE` does not conflict with.
 
 **Open for the owner** (none built):
 
@@ -2006,7 +2039,10 @@ KEY UPDATE` since 20261022010000, the billing and the exits take `FOR NO KEY UPD
   adds (N + 100, then N + 200), a rollback and a savepoint, two institutes in opposite orders
   (no deadlock). It meets the condition: no row is above a level the institute had, and no
   change is counted twice. Its three defaults wait for the owner (SS-5a2.10: the tally a table
-  no login can write, the commit's day, READ COMMITTED only).
+  no login can write, the commit's day, READ COMMITTED only). Review round 1 (#222): an
+  institute whose origin changes in the transaction records only the level its commit makes
+  (S1); READ COMMITTED is checked before any lock (N3); the purge's safe orders are noted for X2b
+  (S2).
 
 **Tests:** `student-days.test.ts` (the owner's three: a one-day drop, a mid-month swap through the
 trigger in both orders, a missed day; rounding up; an institute created inside the window; no
@@ -2022,10 +2058,14 @@ purge's delete, no platform or system writer, two writes at once (the review's d
 single inserts), 1,000 one-row inserts and the days' index; since 5a-5, with real commits on two
 or three connections, the off-and-on pair in both commit orders, two adds, a rollback and a
 savepoint, two institutes in opposite orders, one transaction off and on again, an import in one
-transaction, `SET CONSTRAINTS`, READ COMMITTED only), the schema checks (the writers, callers,
-grants, the column grant, the restrictive policy, the indexes and CHECKs, the trigger definers,
-the three triggers and the commit trigger enabled, the tally's grants, key and columns), the exit
-class of the tally, the job's schedule, the API's count and the dialog's wording.
+transaction, `SET CONSTRAINTS`, READ COMMITTED only; since #222's review round 1, an origin
+changed in the transaction both ways, a savepoint released, a commit trigger fired in a savepoint
+rolled back, a commit failing on a later deferred foreign key, no lock for a platform-made write,
+a REPEATABLE READ commit refused before any lock, and the purge's safe orders), the schema checks
+(the writers, callers, grants, the column grant, the restrictive policy, the indexes and CHECKs,
+the trigger definers, the three triggers, the commit trigger and the origin's trigger enabled, the
+tally's grants, key and columns), the exit class of the tally, the job's schedule, the API's count
+and the dialog's wording.
 
 ### Part 4 as built: paying by bKash, checked by hand (5b)
 
