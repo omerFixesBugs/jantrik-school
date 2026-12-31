@@ -153,10 +153,20 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
    * and origin so far were committed before it began. Its rows of the tally are removed (as
    * jantrik_platform, which the owner role may become), so no commit point records them, and an
    * origin changed here is no mark (since 5a-5's review, round 1, S1, a commit records only the
-   * level it makes for an institute whose origin its transaction changed).
+   * level it makes for an institute whose origin its transaction changed). Only a row of net 0: a
+   * change of students counted here is real, so it throws and the row stays (the review of #222,
+   * round 2, N-a).
    */
   const forgetTally = async (tx: TenantTx, tenantId: string) => {
     await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+    const [row] = await tx.$queryRaw<{ net: number }[]>`
+      SELECT net FROM billing_student_tallies
+      WHERE xact_id = pg_current_xact_id()::text::bigint AND institute_id = ${tenantId}::uuid`;
+    if (row && row.net !== 0) {
+      throw new Error(
+        `forgetTally: ${tenantId}'s students changed by ${row.net} in this transaction, a real change`,
+      );
+    }
     await tx.$executeRaw`
       DELETE FROM billing_student_tallies
       WHERE xact_id = pg_current_xact_id()::text::bigint AND institute_id = ${tenantId}::uuid`;
@@ -3409,6 +3419,61 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     });
     expect(seen.w).toEqual([]);
     expect(seen.x).toEqual([[seen.today, 'CHANGE', 330]]);
+  });
+
+  // The review of #222, round 2, N-b and N-d (probes P4 and P3): only a real change of the origin
+  // marks the institute. An UPDATE of tenants that sets the origin it already has, or another
+  // column, adds no row to the tally and no mark, so a later change of its students is an ordinary
+  // one and its commit keeps the level before. A flip with no change of students records the
+  // institute's level now: a real level, where self-serve billing starts.
+  it('only a change of the origin marks the institute: the same origin set again, or another column, adds no tally row, and a later change keeps the level before; a flip with no student change records the level now (the review of #222, round 2)', async () => {
+    const [t, u] = [await school(), await school()];
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      for (const s of [t, u]) await platformLevel(tx, s, 300, 100);
+      // t: self-serve since before this transaction; the origin it has, then its name.
+      await selfServeIn(tx, t.id);
+      await originOf(tx, t, 'SELF_SERVE');
+      await asOwnerRole(tx, t.id);
+      await tx.$executeRaw`UPDATE tenants SET name = name || ' (renamed)' WHERE id = ${t.id}::uuid`;
+      const afterUpdates = await talliesHere(tx);
+      // 50 off: the commit records the level before, 300 (a mark would record 250 alone).
+      await switchIn(tx, t, 'INACTIVE', 'N', 1, 50);
+      // u: made self-serve with no change of its students.
+      await originOf(tx, u, 'SELF_SERVE');
+      await commitPoint(tx);
+      return {
+        today,
+        afterUpdates,
+        t: await rowsIn(tx, t),
+        u: await rowsIn(tx, u),
+        tallies: await talliesHere(tx),
+      };
+    });
+    expect(seen.afterUpdates).toBe(0);
+    expect(seen.t).toEqual([[seen.today, 'CHANGE', 300]]);
+    expect(seen.u).toEqual([[seen.today, 'CHANGE', 300]]);
+    expect(seen.tallies).toBe(0);
+  });
+
+  // The review of #222, round 2, N-a: `forgetTally` is a test's history only. It refuses a tally
+  // row whose net is not 0 (students changed while the institute was self-serve), so a test can
+  // never lose a real change silently.
+  it('the tests’ forgetTally refuses a real change of the students: its tally row stays, and the commit records it (the review of #222, round 2)', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await platformLevel(tx, t, 10, 0);
+      await selfServeIn(tx, t.id);
+      await switchIn(tx, t, 'INACTIVE', 'N', 1, 3);
+      const refused = await attempt(tx, () => forgetTally(tx, t.id));
+      const held = await talliesHere(tx);
+      await commitPoint(tx);
+      return { today, refused, held, rows: await rowsIn(tx, t) };
+    });
+    expect(seen.refused).toMatch(/^forgetTally: .* a real change/);
+    expect(seen.held).toBe(1);
+    expect(seen.rows).toEqual([[seen.today, 'CHANGE', 10]]);
   });
 
   // The reviewer's probes D1, D1b and D2 (the review of #222, round 1).
