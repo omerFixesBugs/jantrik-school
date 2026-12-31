@@ -465,7 +465,10 @@ describe('self-serve step 5a-3: a yearly plan’s monthly top-up', () => {
     );
   }, 120_000);
 
-  it('an honest shrinking school pays the yearly count and nothing more: 500 to 400 on the 20th of the month before, the year bills its average, and no month is topped up or credited', async () => {
+  // Since 5a-4 (SS-5a2.4; the owner, 31 Dec 2026: "The advance invoice bills today's count"), the
+  // year bills the 400 active at its run, no longer the month before's average (465 in the owner's
+  // December example).
+  it('an honest shrinking school pays the yearly count and nothing more: 500 to 400 on the 20th of the month before, the year bills the 400 active at its run (5a-4), and no month is topped up or credited', async () => {
     const honest = await school();
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
@@ -495,8 +498,9 @@ describe('self-serve step 5a-3: a yearly plan’s monthly top-up', () => {
       };
     });
     const n = daysOf(seen.before);
-    const billed = Math.ceil((500 * 20 + 400 * (n - 20)) / n);
-    if (n === 31) expect(billed).toBe(465); // December's: the owner's example
+    // The month before's average (465 for December, the owner's example) no longer counts.
+    if (n === 31) expect(Math.ceil((500 * 20 + 400 * (n - 20)) / n)).toBe(465);
+    const billed = 400;
     // The year alone, at its count; nothing more.
     expect(seen.invoices).toHaveLength(1);
     expect(seen.invoices[0]).toMatchObject({
@@ -964,6 +968,75 @@ describe('self-serve step 5a-3: a yearly plan’s monthly top-up', () => {
     ]);
   }, 120_000);
 
+  // Since 5a-4 (SS-5a2.4; the owner, 31 Dec 2026: "The advance invoice bills today's count"):
+  // every student switched off for a year's run (the month before recorded at 30, as the trigger
+  // leaves it) makes a year at ৳0 (NO_STUDENTS). That is a ৳0 month, as 5a-3 decided (SS-5a3.6):
+  // its first month alone recorded, final, topped up to its own average on the next invoice, and
+  // the year tried again from the next 1st, at the students active then.
+  it('every student off for a year’s run (5a-4): the year at ৳0 is a ৳0 month as 5a-3 decided; the next 1st bills a year at the students back, carrying that month’s top-up; no month twice', async () => {
+    const dodge = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const thisMonth = monthStart(today);
+      const y0 = addMonths(thisMonth, -2);
+      const y1 = addMonths(y0, 1);
+      await listIn(tx, { CORE: 1000 });
+      // 30 students, 30 every day of the month before; every one off at 05:59 on the year's 1st.
+      await subscriberIn(tx, dodge, { start: y0, students: 30 });
+      await statusOf(tx, dodge, 'INACTIVE', 1, 30);
+      await runFor(tx, y0);
+      const afterFree = {
+        invoices: await invoicesIn(tx, dodge),
+        months: await monthsIn(tx, dodge),
+      };
+      // 06:01: all back; 30 every day since.
+      await statusOf(tx, dodge, 'ACTIVE', 1, 30);
+      await daysIn(
+        tx,
+        dodge,
+        range(y0, plus(thisMonth, -1), () => 30),
+      );
+      // The next 1st's run, then this month's, the sweep and the button: each month once.
+      await runFor(tx, y1);
+      await runFor(tx, thisMonth);
+      await sweepIn(tx);
+      await buttonIn(tx, thisMonth);
+      await buttonIn(tx, y0);
+      return {
+        y0,
+        y1,
+        afterFree,
+        invoices: await invoicesIn(tx, dodge),
+        months: await monthsIn(tx, dodge),
+      };
+    });
+    const { y0, y1 } = seen;
+    expect(seen.afterFree.invoices).toEqual([]);
+    expect(seen.afterFree.months.map((m) => [m.month, m.invoice, m.free, m.year])).toEqual([
+      [y0, null, 'NO_STUDENTS', 0],
+    ]);
+    const unit = yearMonth(1000, 30, 10);
+    expect(seen.invoices).toEqual([
+      expect.objectContaining({
+        start: y1,
+        cycle: 'YEARLY',
+        topUp: false,
+        total: 360_000 - 36_000 + unit,
+        lines: [
+          ['MODULE', 'CORE', 30, null, 1000, 360_000, null],
+          ['DISCOUNT', null, null, null, 0, -36_000, null],
+          topUp(y0, 30, 0, unit),
+        ],
+      }),
+    ]);
+    const yearId = seen.invoices[0]!.id;
+    expect(seen.months.map((m) => [m.month, m.invoice, m.free, m.year, m.average, m.by])).toEqual([
+      [y0, null, 'NO_STUDENTS', 0, 30, yearId],
+      [y1, yearId, null, 30, 30, null],
+      ...Array.from({ length: 11 }, (_, k) => [addMonths(y1, k + 1), yearId, null, 30, null, null]),
+    ]);
+  }, 120_000);
+
   // The review of #219, round 2, M-1: a year is at ৳0 by its own lines (less its discount), whatever
   // top-ups it gathers; those go on an invoice of their own, and the year is tried again from the
   // next 1st. Before, the year was billed for its top-up alone, at ৳0 for twelve months.
@@ -1033,8 +1106,9 @@ describe('self-serve step 5a-3: a yearly plan’s monthly top-up', () => {
     for (const why of ['free', 'noStudents'] as const) {
       const seen = await variant(why);
       const { y0, thisMonth, topped, next } = seen;
-      // The ৳0 month's count: last month's average (50) when free; none when no students.
-      const zero = why === 'free' ? 50 : 0;
+      // The ৳0 month's count: the 40 active at the run when free (since 5a-4; last month's average,
+      // 50, before); none when no students.
+      const zero = why === 'free' ? 40 : 0;
       expect(seen.run.created, why).toBeGreaterThanOrEqual(1);
       // The old year, and the top-up on an invoice of its own: the year at ৳0 bills nothing.
       const [oldYear, topUps] = seen.afterRun.invoices;
@@ -1072,9 +1146,9 @@ describe('self-serve step 5a-3: a yearly plan’s monthly top-up', () => {
         by: null,
       };
       expect(seen.afterRun.months, why).toEqual([...oldMonths, zeroMonth]);
-      // The next 1st: a year at its price and count (free: last month's 50 still the latest
-      // recorded day; no students: the 30 back), without the top-up again.
-      const count = why === 'free' ? 50 : 30;
+      // The next 1st: a year at its price and the students active then (free: the 40; no
+      // students: the 30 back), without the top-up again.
+      const count = why === 'free' ? 40 : 30;
       expect(seen.button.skipped.exists, why).toBeGreaterThanOrEqual(1);
       expect(seen.invoices, why).toEqual([
         ...seen.afterRun.invoices,
@@ -1421,9 +1495,11 @@ describe('self-serve step 5a-3: a yearly plan’s monthly top-up', () => {
           months: await monthsIn(tx, t),
         };
       });
-    // The button bills this month on: a new year (at last month's 20), without the voided year's
-    // months; the button again and the sweep find none.
+    // The button bills this month on: a new year (at the 20 active now: 10 more since; before
+    // 5a-4, last month's average), without the voided year's months; the button again and the
+    // sweep find none.
     const renewed = await voidedYear(async (tx, _y0, thisMonth) => {
+      await studentsIn(tx, t, 10, 'R');
       await buttonIn(tx, thisMonth);
       await buttonIn(tx, thisMonth);
       await sweepIn(tx);
@@ -1944,7 +2020,7 @@ describe('self-serve step 5a-3: a yearly plan’s monthly top-up', () => {
       await planIn(tx, made.id, { prices: { CORE: 1000 }, billingStartsOn: y0 });
       await buttonIn(tx, y0);
       await studentsIn(tx, made, 10, 'M');
-      // monthly: billed last month at 10, 20 every day of it.
+      // monthly: billed last month at 10, 20 every day of it; 10 active at this month's run.
       await subscriberIn(tx, monthly, { start: last, students: 10, cycle: 'MONTHLY' });
       await runFor(tx, last);
       await daysIn(
@@ -1978,8 +2054,9 @@ describe('self-serve step 5a-3: a yearly plan’s monthly top-up', () => {
       [seen.last, 'MONTHLY', false],
       [seen.thisMonth, 'MONTHLY', false],
     ]);
+    // This month at the 10 active at its run (since 5a-4), and last month's true-up to its 20.
     expect(seen.monthly.invoices[1]!.lines.map((l) => [l[0], l[2], l[6]])).toEqual([
-      ['MODULE', 20, null],
+      ['MODULE', 10, null],
       ['CATCH_UP_STUDENTS', 20, seen.last],
     ]);
     // later: the part month (MONTHLY, by days), then the year with its true-up and no top-up; its

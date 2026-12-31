@@ -514,9 +514,10 @@ describe('self-serve step 5a: /billing', () => {
   });
 
   // Self-serve step 5a-2 (SS-5a2.7): the count the page shows (and estimates with) is the one the
-  // next invoice will bill: the average daily count over the month before its first day
-  // (billing_advance_students); until the daily job has recorded a day, the students active now.
-  it('GET /billing counts the students as the next invoice will: the average daily count of the month before it (5a-2)', async () => {
+  // next invoice will bill. Since 5a-4 (SS-5a2.4; the owner, 31 Dec 2026: "The advance invoice
+  // bills today's count") that is the students active now, whatever days the job recorded (before,
+  // the average daily count over the month before the invoice, or the students active now if more).
+  it('GET /billing counts the students as the next invoice will: the students active now, whatever the days recorded (5a-2, 5a-4)', async () => {
     const t = await createTenant(h, { status: 'TRIAL', bare: true });
     const owner = await login((await addMember(h, t.id, { roles: ['OWNER'] })).phone);
     await awayFromMidnight();
@@ -531,8 +532,8 @@ describe('self-serve step 5a: /billing', () => {
         FROM generate_series(1, 3) AS n`,
     );
     expect((await view(owner)).activeStudents).toBe(3);
-    // The days the job recorded, 20 each to yesterday: the window (to the trial's end) carries
-    // yesterday's count on.
+    // The days the job recorded, 20 each to yesterday: they no longer change the count (the month
+    // before the invoice would have made it 20).
     await asOwnerRole(
       t.id,
       (tx) => tx.$executeRaw`
@@ -541,7 +542,7 @@ describe('self-serve step 5a: /billing', () => {
         FROM generate_series(${addDays(today, -40)}::date, ${addDays(today, -1)}::date,
                              interval '1 day') AS d`,
     );
-    expect((await view(owner)).activeStudents).toBe(20);
+    expect((await view(owner)).activeStudents).toBe(3);
   });
 
   // Self-serve step 5a-3 (SS-5a3.1, SS-5a3.3): a yearly plan's ended month whose own average was

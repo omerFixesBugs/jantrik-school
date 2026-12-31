@@ -39,6 +39,11 @@ import {
 // Since the review of #217 (round 1, S1) a day is one row per observation, never updated: each
 // change that raises the day adds a CHANGE row, the job one SAMPLE row, and a day's count is the
 // largest of its rows.
+// Since 5a-4 (SS-5a2.4; the owner, 31 Dec 2026: "The advance invoice bills today's count. The
+// end-of-month upward correction stays and closes the dodge."), every in-advance invoice bills the
+// students active when it is written; the month before it no longer counts. The days decide each
+// ended month's own average, which the next invoice trues up to (SS-5a2.9): the tests of the
+// window became tests of that defence.
 
 const DENIED = /permission denied/i;
 const ROLLBACK = new Error('rolled back on purpose');
@@ -513,7 +518,11 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     expect(seen.before).toBe(5);
   });
 
-  it('the in-advance window is the month before the invoice’s first day: February’s 29 days in a leap year, 28 otherwise', async () => {
+  // Since 5a-4 (SS-5a2.4): the in-advance count is the students active now, whatever the days
+  // say (before, the average over the month before the invoice's first day, or the students active
+  // now if more). A month's own average still counts each of its days: February's 29 in a leap
+  // year, 28 otherwise.
+  it('an in-advance invoice counts the students active now, whatever the days recorded; a month’s average counts February’s 29 days in a leap year, 28 otherwise (5a-4)', async () => {
     const leap = await school();
     const common = await school();
     const seen = await rolledBack(async (tx) => {
@@ -527,47 +536,56 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       ];
       await daysIn(tx, leap, february(2028, 29));
       await daysIn(tx, common, february(2027, 28));
+      await studentsIn(tx, leap, 3);
       return {
-        leap: await advanceIn(tx, leap, '2028-03-01'),
-        common: await advanceIn(tx, common, '2027-03-01'),
+        leap: await averageIn(tx, leap, '2028-02-01', '2028-02-29'),
+        common: await averageIn(tx, common, '2027-02-01', '2027-02-28'),
         leapDays: (await studentDaysIn(tx, leap, '2028-02-01', '2028-02-29')).length,
-        // A first invoice from the 15th: the 15th of the month before to the 14th.
+        // The in-advance count, for a month's run and for a first invoice from the 15th: the 3
+        // active now (the window would have made 97, and 49 from the 15th); 0 with none active.
+        advance: await advanceIn(tx, leap, '2028-03-01'),
         mid: await advanceIn(tx, leap, '2028-02-15'),
+        none: await advanceIn(tx, common, '2027-03-01'),
       };
     });
-    // 2800 ÷ 29 → 97 (28 days would make 100; a window from 31 January, 94).
+    // 2800 ÷ 29 → 97 (28 days would make 100).
     expect(seen.leap).toBe(97);
-    // 2700 ÷ 28 → 97 (a window from 31 January would make 94).
+    // 2700 ÷ 28 → 97.
     expect(seen.common).toBe(97);
     expect(seen.leapDays).toBe(29);
-    // 15 to 30 January carry the 1st's 7 (16 days), the 31st is 0, 1 to 14 February 100.
-    expect(seen.mid).toBe(Math.ceil((7 * 16 + 0 + 100 * 14) / 31));
+    expect(seen.advance).toBe(3);
+    expect(seen.mid).toBe(3);
+    expect(seen.none).toBe(0);
   });
 
   // ─────────────────────────── The owner's three tests ───────────────────────────
 
-  it('the owner’s one-day drop: 300 all month and 0 on its last day bills 291, not a ৳0 month; a drop and return between two daily records changes nothing', async () => {
+  // The owner's one-day drop (5a-2: "a one-day drop before the run barely changes the bill"). Since
+  // 5a-4 (the owner, 31 Dec 2026: "The advance invoice bills today's count. The end-of-month upward
+  // correction stays and closes the dodge."): every student INACTIVE for the run (05:59 on the 1st)
+  // bills that month at ৳0 (NO_STUDENTS, final: never billed again), and the next month's invoice
+  // adds the month's own average (SS-5a2.9). The drop moves when the month is paid, not what it
+  // costs.
+  it('the owner’s one-day drop: every student off for the run bills a ৳0 NO_STUDENTS month, and the next invoice adds that month’s own average; a drop and return between two daily records changes nothing (5a-4)', async () => {
     const dodge = await school();
     const back = await school();
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
       const m0 = addMonths(monthStart(today), -2);
       const m1 = addMonths(m0, 1);
+      const m2 = addMonths(m1, 1);
       const end = monthEnd(m0);
       await listIn(tx, { CORE: 1000 });
       for (const t of [dodge, back]) {
         await studentsIn(tx, t, 300);
         await billedFromIn(tx, t, m1, { CORE: 1000 });
       }
-      // dodge: every student INACTIVE for the last day (the job's 23:00 count), and still at the
-      // run (05:59 on the 1st): before 5a-2 the run counted 0, a ৳0 month (NO_STUDENTS), final.
+      // dodge: 300 every day of the month before.
       await daysIn(
         tx,
         dodge,
-        range(m0, plus(end, -1), () => 300),
+        range(m0, end, () => 300),
       );
-      await statusOf(tx, dodge, 'INACTIVE', 'N', 1, 300);
-      await daysIn(tx, dodge, [[end, 0]]);
       // back: the job records the day before the last (300); every student leaves and comes back
       // before its next record (300).
       await daysIn(
@@ -575,52 +593,75 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         back,
         range(m0, plus(end, -2), () => 300),
       );
-      const before = await recordAt(tx, at(plus(end, -1), '23:00'));
+      await recordAt(tx, at(plus(end, -1), '23:00'));
       await statusOf(tx, back, 'INACTIVE', 'N', 1, 300);
       await statusOf(tx, back, 'ACTIVE', 'N', 1, 300);
-      const after = await recordAt(tx, at(end, '23:00'));
+      await recordAt(tx, at(end, '23:00'));
+      // dodge: every student INACTIVE at 05:59 on the 1st; the run at 06:00 counts none.
+      await statusOf(tx, dodge, 'INACTIVE', 'N', 1, 300);
       const run = await runFor(tx, m1);
+      const afterRun = { invoices: await invoicesIn(tx, dodge), ledger: await ledgerIn(tx, dodge) };
+      // 06:01: all back. The 1st records 300 (the trigger's count before the drop, and after the
+      // return), and so does every day after it.
+      await statusOf(tx, dodge, 'ACTIVE', 'N', 1, 300);
+      await daysIn(
+        tx,
+        dodge,
+        range(m1, monthEnd(m1), () => 300),
+      );
+      await runFor(tx, m2);
       return {
-        m0,
         m1,
+        m2,
         end,
-        before,
-        after,
         run,
-        average: await averageIn(tx, dodge, m0, end),
-        dodge: { invoices: await invoicesIn(tx, dodge), ledger: await ledgerIn(tx, dodge) },
+        afterRun,
+        dodge: {
+          invoices: await invoicesIn(tx, dodge),
+          ledger: await ledgerIn(tx, dodge),
+          trueUps: await trueUpsIn(tx, dodge),
+        },
         back: {
           days: (await recordedIn(tx, back)).slice(-2),
           invoices: await invoicesIn(tx, back),
+          trueUps: await trueUpsIn(tx, back),
         },
       };
     });
-    const n = daysOf(seen.m0);
-    const dropped = Math.ceil((300 * (n - 1)) / n);
-    // The owner's example, a 31-day month: ceil((300 × 30 + 0) / 31) = 291.
-    if (n === 31) expect(dropped).toBe(291);
-    expect(seen.average).toBe(dropped);
+    const { m1, m2 } = seen;
+    // The run: a ৳0 month, final, no invoice.
+    expect(seen.run.skipped['free']).toBeGreaterThanOrEqual(1);
+    expect(seen.afterRun).toEqual({ invoices: [], ledger: [[m1, 0, 'NO_STUDENTS']] });
+    // The next month's invoice: its own 300, and the ৳0 month's true-up at its average, 300.
+    expect(seen.dodge.trueUps).toEqual([[m2, m1, monthEnd(m1), 300, 300 * 1000, 300 * 1000]]);
     expect(seen.dodge.invoices).toEqual([
       {
-        start: seen.m1,
+        start: m2,
         cycle: 'MONTHLY',
-        total: dropped * 1000,
-        lines: [['MODULE', 'CORE', dropped, dropped * 1000]],
+        total: 300 * 1000 + 300 * 1000,
+        lines: [
+          ['MODULE', 'CORE', 300, 300 * 1000],
+          ['CATCH_UP_STUDENTS', null, 300, 300 * 1000],
+        ],
       },
     ]);
-    expect(seen.dodge.ledger).toEqual([[seen.m1, dropped, null]]);
+    // The ৳0 month stays as it was billed: never billed again, its true-up a line.
+    expect(seen.dodge.ledger).toEqual([
+      [m1, 0, 'NO_STUDENTS'],
+      [m2, 300, null],
+    ]);
     expect(seen.back.days).toEqual([
       [plus(seen.end, -1), 300],
       [seen.end, 300],
     ]);
-    expect(seen.back.invoices).toEqual([
-      {
-        start: seen.m1,
-        cycle: 'MONTHLY',
-        total: 300 * 1000,
-        lines: [['MODULE', 'CORE', 300, 300 * 1000]],
-      },
-    ]);
+    const month = (start: string) => ({
+      start,
+      cycle: 'MONTHLY',
+      total: 300 * 1000,
+      lines: [['MODULE', 'CORE', 300, 300 * 1000]],
+    });
+    expect(seen.back.invoices).toEqual([month(m1), month(m2)]);
+    expect(seen.back.trueUps).toEqual([]);
   }, 60_000);
 
   // The owner's swap, made through the trigger (SS-5a2.10; the review of #217, round 1, M1): 20
@@ -740,8 +781,9 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     // Joining first: the day records its true peak, 320 (both groups at once, for a moment).
     // The month's own average is ceil((300 × (n − 1) + 320) ÷ n) = 301; it was billed 300 in
     // advance, so the next invoice adds a one-student true-up on the paid setting (CORE), and
-    // bills its own month at the 301 average. The month is never billed at 320 (the owner: not
-    // double-charged), and the FEES catch-up prices FEES only, at its own days' average.
+    // bills its own month at the 300 active then (since 5a-4, today's count). The month is never
+    // billed at 320 (the owner: not double-charged), and the FEES catch-up prices FEES only, at
+    // its own days' average.
     const j = seen.joinFirst;
     expect(j.recorded).toEqual([[j.today, 320]]);
     const month = Math.ceil((300 * (n - 1) + 320) / n);
@@ -756,10 +798,10 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       {
         start: m1,
         cycle: 'MONTHLY',
-        total: 301 * 6000 + fees(line, k) + 1000,
+        total: 300 * 6000 + fees(line, k) + 1000,
         lines: [
-          ['MODULE', 'CORE', 301, 301 * 1000],
-          ['MODULE', 'FEES', 301, 301 * 5000],
+          ['MODULE', 'CORE', 300, 300 * 1000],
+          ['MODULE', 'FEES', 300, 300 * 5000],
           ['CATCH_UP', null, line, fees(line, k)],
           ['CATCH_UP_STUDENTS', null, 301, 1000],
         ],
@@ -771,7 +813,9 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     }
   }, 120_000);
 
-  it('the owner’s missed day: billed as if it had the day before’s count', async () => {
+  // The owner's missed day; since 5a-4 a month's days decide its own average, which the next
+  // invoice trues up to (the month itself billed in advance at the students active then).
+  it('the owner’s missed day: a month’s own average counts it as the day before’s, so its true-up is as if it had been recorded (5a-4)', async () => {
     const missed = await school();
     const recorded = await school();
     const seen = await rolledBack(async (tx) => {
@@ -780,7 +824,11 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       const m1 = addMonths(m0, 1);
       const count = (day: string) => (day <= plus(m0, 10) ? 250 : 180);
       await listIn(tx, { CORE: 1000 });
-      for (const t of [missed, recorded]) await billedFromIn(tx, t, m1, { CORE: 1000 });
+      for (const t of [missed, recorded]) {
+        await studentsIn(tx, t, 180);
+        await billedFromIn(tx, t, m0, { CORE: 1000 });
+      }
+      await runFor(tx, m0); // 180 each, active at the run
       // The 11th (250, the day before's) is missed for one, recorded for the other.
       await daysIn(
         tx,
@@ -792,18 +840,33 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       return {
         m0,
         m1,
-        missed: await invoicesIn(tx, missed),
-        recorded: await invoicesIn(tx, recorded),
+        missed: { invoices: await invoicesIn(tx, missed), trueUps: await trueUpsIn(tx, missed) },
+        recorded: {
+          invoices: await invoicesIn(tx, recorded),
+          trueUps: await trueUpsIn(tx, recorded),
+        },
       };
     });
-    const n = daysOf(seen.m0);
+    const { m0, m1 } = seen;
+    const n = daysOf(m0);
     const average = Math.ceil((250 * 11 + 180 * (n - 11)) / n);
-    expect(seen.missed).toEqual([
+    const unit = (average - 180) * 1000;
+    expect(seen.missed.trueUps).toEqual([[m1, m0, monthEnd(m0), average, unit, unit]]);
+    expect(seen.missed.invoices).toEqual([
       {
-        start: seen.m1,
+        start: m0,
         cycle: 'MONTHLY',
-        total: average * 1000,
-        lines: [['MODULE', 'CORE', average, average * 1000]],
+        total: 180 * 1000,
+        lines: [['MODULE', 'CORE', 180, 180 * 1000]],
+      },
+      {
+        start: m1,
+        cycle: 'MONTHLY',
+        total: 180 * 1000 + unit,
+        lines: [
+          ['MODULE', 'CORE', 180, 180 * 1000],
+          ['CATCH_UP_STUDENTS', null, average, unit],
+        ],
       },
     ]);
     expect(seen.missed).toEqual(seen.recorded);
@@ -811,13 +874,10 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
 
   // ─────────────────────────── The invoices (SS-5a2.4, SS-5a2.5, SS-5a2.6) ───────────────────────────
 
-  it('a first invoice after a trial bills the trial days’ average', async () => {
+  it('a first invoice after a trial bills the students active at the choice (10), not the trial days’ average (5a-4)', async () => {
     const t = await school('TRIAL');
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
-      const [w] = await tx.$queryRaw<{ d: string }[]>`
-        SELECT ((${today}::date - interval '1 month')::date)::text AS d`;
-      const from = w!.d;
       await studentsIn(tx, t, 10);
       await selfServeIn(tx, t.id, plus(today, -1));
       // 40 for most of the trial; 10 for its last five days (the live count at the choice).
@@ -833,53 +893,174 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       );
       await listIn(tx, { CORE: 3000 });
       await subscribeIn(tx, t, []); // billing from today; its first invoice issued with the choice
-      return { today, from, invoices: await invoicesIn(tx, t) };
+      return { today, invoices: await invoicesIn(tx, t) };
     });
-    const window = Math.round((Date.parse(seen.today) - Date.parse(seen.from)) / 86_400_000);
-    const average = Math.ceil((40 * (window - 5) + 10 * 5) / window);
     const days = Number(monthEnd(seen.today).slice(8)) - Number(seen.today.slice(8)) + 1;
-    const amount = byDaysOf(average * 3000, days, daysOf(seen.today));
+    const amount = byDaysOf(10 * 3000, days, daysOf(seen.today));
     expect(seen.invoices).toEqual([
       {
         start: seen.today,
         cycle: 'MONTHLY',
         total: amount,
-        lines: [['MODULE', 'CORE', average, amount]],
+        lines: [['MODULE', 'CORE', 10, amount]],
       },
     ]);
   }, 60_000);
 
-  it('a yearly plan from a 1st bills its year at the month before’s average', async () => {
+  // Since 5a-4: a trial that records few students, subscribes, and imports the rest after its
+  // first invoice pays the low count for that part month, and the next invoice adds the rest by the
+  // part month's own days (SS-5a2.9). The clock cannot move, so the trial is made to have ended on
+  // the 10th of last month (its billing from the 11th), and the sweep issues its first invoice.
+  it('a trial that subscribes with 5 students and imports 45 after its first invoice pays 5 for its part month, and the next invoice adds the rest by the part month’s days (5a-4)', async () => {
+    const t = await school('TRIAL');
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const m1 = addMonths(monthStart(today), -1);
+      const m2 = monthStart(today);
+      const start = plus(m1, 10);
+      await listIn(tx, { CORE: 1000 });
+      // A trial of 5 students, every day of it recorded at 5; it subscribes before its end.
+      await studentsIn(tx, t, 5);
+      await selfServeIn(tx, t.id, plus(today, 5));
+      await daysIn(
+        tx,
+        t,
+        range(plus(start, -15), plus(start, -1), () => 5),
+      );
+      await subscribeIn(tx, t, []);
+      await asOwnerRole(tx, t.id);
+      await tx.$executeRaw`
+        UPDATE tenant_subscriptions
+        SET trial_ends_on = ${plus(start, -1)}::date, billing_starts_on = ${start}::date
+        WHERE tenant_id = ${t.id}::uuid`;
+      // Its billing start: the first invoice, at the 5 active then.
+      const sweep = await firstInvoicesIn(tx);
+      const first = await invoicesIn(tx, t);
+      // 45 imported after it, recorded from the 16th: 50 every day to the month's end.
+      await studentsIn(tx, t, 45, 'I');
+      await daysIn(
+        tx,
+        t,
+        range(start, monthEnd(m1), (d) => (d < plus(start, 5) ? 5 : 50)),
+      );
+      await runFor(tx, m2);
+      return {
+        m1,
+        m2,
+        start,
+        sweep,
+        first,
+        invoices: await invoicesIn(tx, t),
+        trueUps: await trueUpsIn(tx, t),
+        ledger: await ledgerIn(tx, t),
+      };
+    });
+    const { m1, m2, start } = seen;
+    const k = daysOf(m1);
+    const partDays = k - 10;
+    const partAmount = byDaysOf(5 * 1000, partDays, k);
+    expect(seen.sweep.created).toBeGreaterThanOrEqual(1);
+    expect(seen.first).toEqual([
+      {
+        start,
+        cycle: 'MONTHLY',
+        total: partAmount,
+        lines: [['MODULE', 'CORE', 5, partAmount]],
+      },
+    ]);
+    // The part month's own average: 5 for five days, 50 for the rest.
+    const average = Math.ceil((5 * 5 + 50 * (partDays - 5)) / partDays);
+    const unit = (average - 5) * 1000;
+    const trueUp = byDaysOf(unit, partDays, k);
+    expect(seen.trueUps).toEqual([[m2, start, monthEnd(m1), average, unit, trueUp]]);
+    expect(seen.invoices).toEqual([
+      ...seen.first,
+      {
+        start: m2,
+        cycle: 'MONTHLY',
+        total: 50 * 1000 + trueUp,
+        lines: [
+          ['MODULE', 'CORE', 50, 50 * 1000],
+          ['CATCH_UP_STUDENTS', null, average, trueUp],
+        ],
+      },
+    ]);
+    expect(seen.ledger).toEqual([
+      [start, 5, null],
+      [m2, 50, null],
+    ]);
+  }, 60_000);
+
+  // Since 5a-4: a year bills the students active at its run × 12, as 5a-3 prices it; a month whose
+  // own average is above that count is topped up (SS-5a3.1) on an invoice of its own mid-year.
+  it('a yearly plan bills its year at the students active at its run, not the month before’s average; a month above it is topped up (5a-4)', async () => {
     const t = await school();
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
-      const first = monthStart(today);
-      const previous = addMonths(first, -1);
+      const thisMonth = monthStart(today);
+      const y0 = addMonths(thisMonth, -2);
+      const y1 = addMonths(y0, 1);
+      const previous = addMonths(y0, -1);
       await studentsIn(tx, t, 3);
       await listIn(tx, { CORE: 1000 });
       await selfServeIn(tx, t.id);
-      await planIn(tx, t.id, { prices: { CORE: 1000 }, cycle: 'YEARLY', billingStartsOn: first });
+      await planIn(tx, t.id, { prices: { CORE: 1000 }, cycle: 'YEARLY', billingStartsOn: y0 });
       await daysIn(
         tx,
         t,
         range(previous, monthEnd(previous), (d) => (d < plus(previous, 10) ? 100 : 130)),
       );
-      await runFor(tx, first);
-      return { first, previous, invoices: await invoicesIn(tx, t) };
+      await runFor(tx, y0);
+      const year = await invoicesIn(tx, t);
+      // Its first month: 3 to the 10th, 8 after; the next at 3 again.
+      await daysIn(
+        tx,
+        t,
+        range(y0, monthEnd(y0), (d) => (d < plus(y0, 10) ? 3 : 8)),
+      );
+      await daysIn(
+        tx,
+        t,
+        range(y1, monthEnd(y1), () => 3),
+      );
+      await runFor(tx, thisMonth);
+      return { y0, year, invoices: await invoicesIn(tx, t) };
     });
-    const n = daysOf(seen.previous);
-    const average = Math.ceil((100 * 10 + 130 * (n - 10)) / n);
-    expect(seen.invoices).toHaveLength(1);
-    expect(seen.invoices[0]).toMatchObject({ start: seen.first, cycle: 'YEARLY' });
-    expect(seen.invoices[0]!.lines[0]!.slice(0, 3)).toEqual(['MODULE', 'CORE', average]);
+    const { y0 } = seen;
+    // The year: 3 students × ৳10 × 12 (no discount in this plan); the window would have made 120
+    // or more.
+    expect(seen.year).toEqual([
+      {
+        start: y0,
+        cycle: 'YEARLY',
+        total: 3 * 1000 * 12,
+        lines: [['MODULE', 'CORE', 3, 3 * 1000 * 12]],
+      },
+    ]);
+    // Its first month above 3 is topped up; the second, at 3, is not. (Both invoices start on
+    // the year's 1st: compared in either order.)
+    const n = daysOf(y0);
+    const average = Math.ceil((3 * 10 + 8 * (n - 10)) / n);
+    expect(seen.invoices).toHaveLength(2);
+    expect(seen.invoices).toEqual(
+      expect.arrayContaining([
+        ...seen.year,
+        {
+          start: y0,
+          cycle: 'MONTHLY',
+          total: (average - 3) * 1000,
+          lines: [['YEAR_TOP_UP', null, average, (average - 3) * 1000]],
+        },
+      ]),
+    );
   }, 60_000);
 
-  // The security scan of 30 Dec 2026 (default, owner to confirm): an in-advance invoice bills the
-  // larger of the trailing average and the students active now. With the average alone, a trial
-  // that recorded few or no students and imports them after subscribing got a cheap (or a ৳0 and
-  // final) first month, and a yearly plan 12 months at that average. A NO_STUDENTS period at ৳0
-  // is written only when both are 0.
-  it('an in-advance invoice bills the larger of the average and the students active now: a trial that recorded 0 and has 5 bills 5, not ৳0; a yearly plan too (the security scan, 30 Dec 2026)', async () => {
+  // The security scan of 30 Dec 2026: with the trailing average alone, a trial that recorded few
+  // or no students and imports them before subscribing got a cheap (or a ৳0 and final) first
+  // month, and a yearly plan 12 months at that average. It made the count the larger of the two;
+  // since 5a-4 (the owner, 31 Dec 2026) it is the students active now alone, which still bills
+  // these 5 and 4.
+  it('an in-advance invoice bills the students active now: a trial that recorded 0 and has 5 bills 5, not ৳0; a yearly plan too (the security scan, 30 Dec 2026; 5a-4)', async () => {
     const trial = await school('TRIAL');
     const yearly = await school();
     const seen = await rolledBack(async (tx) => {
@@ -932,7 +1113,10 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     expect(seen.yearly[0]!.lines[0]!.slice(0, 3)).toEqual(['MODULE', 'CORE', 4]);
   }, 60_000);
 
-  it('an honest institute that grows pays the students active now; one that shrinks pays its average (the security scan, 30 Dec 2026)', async () => {
+  // Since 5a-4 (the owner, 31 Dec 2026): an institute that grows pays the students active now,
+  // and the month it grew in is trued up to its own average on that invoice (SS-5a2.9); one that
+  // shrinks pays the students active now, never the month before's average.
+  it('an honest institute that grows pays the students active now, plus the true-up of the month it grew in; one that shrinks pays the students active now (5a-4)', async () => {
     const rising = await school();
     const falling = await school();
     const seen = await rolledBack(async (tx) => {
@@ -940,15 +1124,19 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       const m0 = addMonths(monthStart(today), -2);
       const m1 = addMonths(m0, 1);
       await listIn(tx, { CORE: 1000 });
-      for (const t of [rising, falling]) await billedFromIn(tx, t, m1, { CORE: 1000 });
-      // rising: 100, 150, then 200 through the month; 250 at the run.
+      // rising: billed at the 100 active at its month's run; 100, 150, then 200 through the
+      // month; 250 at the next run.
+      await studentsIn(tx, rising, 100);
+      await billedFromIn(tx, rising, m0, { CORE: 1000 });
+      await runFor(tx, m0);
       await daysIn(
         tx,
         rising,
         range(m0, monthEnd(m0), (d) => (d < plus(m0, 10) ? 100 : d < plus(m0, 20) ? 150 : 200)),
       );
-      await studentsIn(tx, rising, 250);
-      // falling: 300, then 200 from the 21st; 150 at the run.
+      await studentsIn(tx, rising, 150, 'J');
+      // falling: billed from the next month; 300, then 200 from the 21st; 150 at the run.
+      await billedFromIn(tx, falling, m1, { CORE: 1000 });
       await daysIn(
         tx,
         falling,
@@ -963,32 +1151,44 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         falling: await invoicesIn(tx, falling),
       };
     });
-    const n = daysOf(seen.m0);
-    const average = Math.ceil((300 * 20 + 200 * (n - 20)) / n);
+    const { m0, m1 } = seen;
+    const n = daysOf(m0);
+    const grew = Math.ceil((100 * 10 + 150 * 10 + 200 * (n - 20)) / n);
+    const unit = (grew - 100) * 1000;
     expect(seen.rising).toEqual([
       {
-        start: seen.m1,
+        start: m0,
         cycle: 'MONTHLY',
-        total: 250 * 1000,
-        lines: [['MODULE', 'CORE', 250, 250 * 1000]],
+        total: 100 * 1000,
+        lines: [['MODULE', 'CORE', 100, 100 * 1000]],
+      },
+      {
+        start: m1,
+        cycle: 'MONTHLY',
+        total: 250 * 1000 + unit,
+        lines: [
+          ['MODULE', 'CORE', 250, 250 * 1000],
+          ['CATCH_UP_STUDENTS', null, grew, unit],
+        ],
       },
     ]);
     expect(seen.falling).toEqual([
       {
-        start: seen.m1,
+        start: m1,
         cycle: 'MONTHLY',
-        total: average * 1000,
-        lines: [['MODULE', 'CORE', average, average * 1000]],
+        total: 150 * 1000,
+        lines: [['MODULE', 'CORE', 150, 150 * 1000]],
       },
     ]);
   }, 60_000);
 
   // The review of #217, round 1 (N5): the platform's dialog labelled every count of a self-serve
   // institute's invoice an average, from the institute's origin now, though the larger-of rule
-  // (SS-5a2.4) may have billed the students active on the invoice's day. Each invoice keeps which
-  // rule set its count (students_rule), and a month billed again at its ledger baseline keeps its
-  // first settlement's.
-  it('an invoice keeps which rule set its count: the daily average, or the students active on its day when more or none recorded; a reissued month keeps its first settlement’s; a platform-made one, none (the review of #217, round 1, N5)', async () => {
+  // (SS-5a2.4, 5a-2) may have billed the students active on the invoice's day. Each invoice keeps
+  // which rule set its count (students_rule), and a month billed again at its ledger baseline keeps
+  // its first settlement's. Since 5a-4 every new self-serve invoice is INVOICE_DAY; DAILY_AVERAGE
+  // stays on a month first billed by 5a-2's rule and on its reissue.
+  it('an invoice keeps which rule set its count: since 5a-4 the students active on its day, whatever the days say; a reissued month keeps its first settlement’s count and rule, an older DAILY_AVERAGE too; a platform-made one, none (the review of #217, round 1, N5; 5a-4)', async () => {
     const rising = await school();
     const falling = await school();
     const fresh = await school();
@@ -1046,17 +1246,32 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       await asPlatform(tx);
       await tx.$executeRaw`
         SELECT platform_void_invoice(${first.falling.id}::uuid, 'issued by mistake', NULL)`;
+      // rising: its month as 5a-2's rule would have billed it (DAILY_AVERAGE), voided and billed
+      // again: the reissue keeps that rule and its count, as the ledger keeps the baseline.
+      await asOwnerRole(tx, rising.id);
+      await tx.$executeRaw`
+        UPDATE platform_invoices SET students_rule = 'DAILY_AVERAGE'
+        WHERE id = ${first.rising.id}::uuid`;
+      await asPlatform(tx);
+      await tx.$executeRaw`
+        SELECT platform_void_invoice(${first.rising.id}::uuid, 'issued by mistake', NULL)`;
       await tx.$queryRaw`SELECT platform_generate_invoices(${m1}::date, NULL, '127.0.0.1')::text`;
-      return { first, reissued: await ruleOf(falling) };
+      return {
+        first,
+        reissued: { falling: await ruleOf(falling), rising: await ruleOf(rising) },
+      };
     });
     expect(seen.first).toMatchObject({
       rising: { rule: 'INVOICE_DAY', students: 250 },
-      falling: { rule: 'DAILY_AVERAGE', students: 300 },
+      falling: { rule: 'INVOICE_DAY', students: 150 },
       fresh: { rule: 'INVOICE_DAY', students: 40 },
       made: { rule: null, students: 7 },
     });
-    expect(seen.reissued.id).not.toBe(seen.first.falling.id);
-    expect(seen.reissued).toMatchObject({ rule: 'DAILY_AVERAGE', students: 300 });
+    // The button's reissue of a voided month keeps its first count (150), not the 450 active now.
+    expect(seen.reissued.falling.id).not.toBe(seen.first.falling.id);
+    expect(seen.reissued.falling).toMatchObject({ rule: 'INVOICE_DAY', students: 150 });
+    expect(seen.reissued.rising.id).not.toBe(seen.first.rising.id);
+    expect(seen.reissued.rising).toMatchObject({ rule: 'DAILY_AVERAGE', students: 250 });
   }, 120_000);
 
   it('a catch-up line is priced at the average of its own days: a module on from the 20th, the students 100 → 200 from the 25th', async () => {
@@ -1094,9 +1309,10 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     // And the count's true-up, on the paid setting (CORE) only: the month's average above 100.
     const trueUp = (month - 100) * 1000;
     expect(seen.trueUps).toEqual([[m1, m0, monthEnd(m0), month, trueUp, trueUp]]);
+    // The next month itself at the 100 active at its run (since 5a-4), CORE and EXAMS.
     expect(seen.invoices.map((i) => [i.start, i.total])).toEqual([
       [m0, 100 * 1000],
-      [m1, month * 4000 + amount + trueUp],
+      [m1, 100 * 4000 + amount + trueUp],
     ]);
   }, 60_000);
 
@@ -1143,9 +1359,10 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     // The count's true-up on the paid setting (CORE): no overlap with the setting lines.
     const trueUp = (month - 100) * 1000;
     expect(seen.trueUps).toEqual([[m1, m0, monthEnd(m0), month, trueUp, trueUp]]);
+    // The next month itself at the 100 active at its run (since 5a-4), CORE alone.
     expect(seen.invoices.map((i) => [i.start, i.total])).toEqual([
       [m0, 100 * 1000],
-      [m1, month * 1000 + byDaysOf(first * 3000, 10, n) + byDaysOf(second * 8000, 11, n) + trueUp],
+      [m1, 100 * 1000 + byDaysOf(first * 3000, 10, n) + byDaysOf(second * 8000, 11, n) + trueUp],
     ]);
   }, 60_000);
 
@@ -1264,7 +1481,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       [m1, 150 * 1000 + unit],
       [m2, 150 * 1000],
     ]);
-    // Its own lines' 150: the students active on its day, above the month before's average.
+    // Its own lines' 150: the students active on its day (since 5a-4 every in-advance invoice's).
     expect(seen.detail.studentsRule).toBe('INVOICE_DAY');
     expect(seen.detail.lines.find((l) => l.kind === 'CATCH_UP_STUDENTS')).toMatchObject({
       catchUp: {
@@ -1284,7 +1501,10 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     ]);
   }, 120_000);
 
-  it('the count true-up: none for a month whose average fell below its billed count (no credit); a NO_STUDENTS month at ৳0 with students after gets one, and stays final', async () => {
+  // The owner, 31 Dec 2026: "a shrinking school pays today's count". 300 active students to the
+  // 10th, 200 from the 11th: the next month bills 200, and the month that fell, billed in advance
+  // at its 300, gets no true-up and no credit.
+  it('a shrinking school pays today’s count: 300 to the 10th, 200 from the 11th, the next month bills 200, and the month that fell gets no true-up (no credit); a NO_STUDENTS month at ৳0 with students after gets one, and stays final (5a-4)', async () => {
     const falling = await school();
     const empty = await school();
     const seen = await rolledBack(async (tx) => {
@@ -1325,10 +1545,24 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     const { m0, m1 } = seen;
     const n = daysOf(m0);
     expect(seen.falling.trueUps).toEqual([]);
+    // The month's own average (234 in a 30-day month, 233 in a 31-day one) is below its 300: no
+    // line, no credit. The next month bills the 200 active at its run, not that average.
     const fell = Math.ceil((300 * 10 + 200 * (n - 10)) / n);
-    expect(seen.falling.invoices.map((i) => [i.start, i.total])).toEqual([
-      [m0, 300 * 1000],
-      [m1, fell * 1000],
+    expect(fell).toBeGreaterThan(200);
+    expect(fell).toBeLessThan(300);
+    expect(seen.falling.invoices).toEqual([
+      {
+        start: m0,
+        cycle: 'MONTHLY',
+        total: 300 * 1000,
+        lines: [['MODULE', 'CORE', 300, 300 * 1000]],
+      },
+      {
+        start: m1,
+        cycle: 'MONTHLY',
+        total: 200 * 1000,
+        lines: [['MODULE', 'CORE', 200, 200 * 1000]],
+      },
     ]);
     const average = Math.ceil((30 * (n - 10)) / n);
     expect(seen.empty.trueUps).toEqual([
@@ -1344,44 +1578,141 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     ]);
   }, 60_000);
 
-  it('the count true-up after the owner’s one-day drop: billed 291, the month’s own average 300, a true-up of the difference only', async () => {
-    const t = await school();
+  // The owner, 31 Dec 2026: "the drop-and-return dodge is still caught next month". 100 students
+  // switched off the day before the run and back the day after: the run bills the 200 active
+  // then; the month's own days keep the rest (the day of the drop records its count before it,
+  // the trigger, SS-5a2.10; the 1st, the job's 200; the 2nd, the return's 300), so the next
+  // invoice adds the month's average above 200. Every student off the same way: a ৳0 NO_STUDENTS
+  // month (final), and the next invoice adds its average. The run, the sweep and the button, on
+  // either month, bill each month and its true-up once.
+  it('the drop-and-return dodge is caught next month: 100 off the day before the run and back the day after bills 200, and the next invoice adds the month’s average above it; every student off, a ৳0 NO_STUDENTS month, the same; the run, the sweep and the button bill each month once (5a-4)', async () => {
+    const hundred = await school();
+    const all = await school();
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
       const m0 = addMonths(monthStart(today), -2);
       const m1 = addMonths(m0, 1);
       const m2 = addMonths(m1, 1);
       await listIn(tx, { CORE: 1000 });
-      await studentsIn(tx, t, 300);
-      await billedFromIn(tx, t, m1, { CORE: 1000 });
-      await daysIn(
-        tx,
-        t,
-        range(m0, plus(monthEnd(m0), -1), () => 300),
-      );
-      await daysIn(tx, t, [[monthEnd(m0), 0]]);
-      await statusOf(tx, t, 'INACTIVE', 'N', 1, 300);
-      await runFor(tx, m1); // the dodge: 0 now, the average ≈291
-      // All back after the run: 300 every day of the month.
-      await statusOf(tx, t, 'ACTIVE', 'N', 1, 300);
-      await daysIn(
-        tx,
-        t,
-        range(m1, monthEnd(m1), () => 300),
-      );
+      for (const t of [hundred, all]) {
+        await studentsIn(tx, t, 300);
+        await billedFromIn(tx, t, m1, { CORE: 1000 });
+        // 300 every day of the month before, its last too (the drop's day keeps its count before).
+        await daysIn(
+          tx,
+          t,
+          range(m0, monthEnd(m0), () => 300),
+        );
+      }
+      // The day before the run: 100 off (hundred), every student off (all).
+      await statusOf(tx, hundred, 'INACTIVE', 'N', 201, 300);
+      await statusOf(tx, all, 'INACTIVE', 'N', 1, 300);
+      const run = await runFor(tx, m1);
+      // Once: the button and the sweep on the same month find it billed.
+      await asPlatform(tx);
+      const [button] = await tx.$queryRaw<{ v: Run }[]>`
+        SELECT platform_generate_invoices(${m1}::date, NULL, '127.0.0.1') AS v`;
+      await firstInvoicesIn(tx);
+      const afterRun = {
+        hundred: { invoices: await invoicesIn(tx, hundred), ledger: await ledgerIn(tx, hundred) },
+        all: { invoices: await invoicesIn(tx, all), ledger: await ledgerIn(tx, all) },
+      };
+      // The day after the run: all back. The 1st recorded at the job's count, the rest at 300.
+      await statusOf(tx, hundred, 'ACTIVE', 'N', 201, 300);
+      await statusOf(tx, all, 'ACTIVE', 'N', 1, 300);
+      await daysIn(tx, hundred, [[m1, 200]]);
+      await daysIn(tx, all, [[m1, 0]]);
+      for (const t of [hundred, all]) {
+        await daysIn(
+          tx,
+          t,
+          range(plus(m1, 1), monthEnd(m1), () => 300),
+        );
+      }
+      // The next month: the run, the sweep, the button and the run again.
       await runFor(tx, m2);
-      return { m0, m1, m2, trueUps: await trueUpsIn(tx, t), invoices: await invoicesIn(tx, t) };
+      await firstInvoicesIn(tx);
+      await asPlatform(tx);
+      await tx.$queryRaw`SELECT platform_generate_invoices(${m2}::date, NULL, '127.0.0.1')::text`;
+      const again = await runFor(tx, m2);
+      return {
+        m1,
+        m2,
+        run,
+        button,
+        again,
+        afterRun,
+        hundred: {
+          invoices: await invoicesIn(tx, hundred),
+          trueUps: await trueUpsIn(tx, hundred),
+          ledger: await ledgerIn(tx, hundred),
+        },
+        all: {
+          invoices: await invoicesIn(tx, all),
+          trueUps: await trueUpsIn(tx, all),
+          ledger: await ledgerIn(tx, all),
+        },
+      };
     });
-    const { m0, m1, m2 } = seen;
-    const n = daysOf(m0);
-    const dropped = Math.ceil((300 * (n - 1)) / n);
-    const unit = (300 - dropped) * 1000;
-    expect(seen.trueUps).toEqual([[m2, m1, monthEnd(m1), 300, unit, unit]]);
-    expect(seen.invoices.map((i) => [i.start, i.total])).toEqual([
-      [m1, dropped * 1000],
-      [m2, 300 * 1000 + unit],
+    const { m1, m2 } = seen;
+    const n = daysOf(m1);
+    const month = (start: string, students: number) => ({
+      start,
+      cycle: 'MONTHLY',
+      total: students * 1000,
+      lines: [['MODULE', 'CORE', students, students * 1000]],
+    });
+    // The run bills the low count: 200, and every student off a ৳0 month (final, no invoice).
+    expect(seen.run.skipped['free']).toBeGreaterThanOrEqual(1);
+    expect(seen.afterRun).toEqual({
+      hundred: { invoices: [month(m1, 200)], ledger: [[m1, 200, null]] },
+      all: { invoices: [], ledger: [[m1, 0, 'NO_STUDENTS']] },
+    });
+    expect(seen.button.skipped['exists']).toBeGreaterThanOrEqual(2);
+    // The next month: 300 each, and the month's average above what it billed.
+    const hundredAverage = Math.ceil((200 + 300 * (n - 1)) / n);
+    const hundredUnit = (hundredAverage - 200) * 1000;
+    expect(seen.hundred.trueUps).toEqual([
+      [m2, m1, monthEnd(m1), hundredAverage, hundredUnit, hundredUnit],
     ]);
-  }, 60_000);
+    expect(seen.hundred.invoices).toEqual([
+      month(m1, 200),
+      {
+        start: m2,
+        cycle: 'MONTHLY',
+        total: 300 * 1000 + hundredUnit,
+        lines: [
+          ['MODULE', 'CORE', 300, 300 * 1000],
+          ['CATCH_UP_STUDENTS', null, hundredAverage, hundredUnit],
+        ],
+      },
+    ]);
+    const allAverage = Math.ceil((300 * (n - 1)) / n);
+    expect(seen.all.trueUps).toEqual([
+      [m2, m1, monthEnd(m1), allAverage, allAverage * 1000, allAverage * 1000],
+    ]);
+    expect(seen.all.invoices).toEqual([
+      {
+        start: m2,
+        cycle: 'MONTHLY',
+        total: 300 * 1000 + allAverage * 1000,
+        lines: [
+          ['MODULE', 'CORE', 300, 300 * 1000],
+          ['CATCH_UP_STUDENTS', null, allAverage, allAverage * 1000],
+        ],
+      },
+    ]);
+    // Each month in the ledger once; the ৳0 month as it was billed.
+    expect(seen.hundred.ledger).toEqual([
+      [m1, 200, null],
+      [m2, 300, null],
+    ]);
+    expect(seen.all.ledger).toEqual([
+      [m1, 0, 'NO_STUDENTS'],
+      [m2, 300, null],
+    ]);
+    expect(seen.again.skipped['exists']).toBeGreaterThanOrEqual(2);
+  }, 120_000);
 
   it('an admin-managed (platform-made) institute is billed as before: the students active now, whatever days it has', async () => {
     const t = await school();
