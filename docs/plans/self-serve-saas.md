@@ -403,7 +403,7 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
 
 **Tier C draft (the owner merges), stacked on 5a-5 (#222). Built 31 Dec 2026; after 5a-5 merged
 in, a sign-up's institute is self-serve from its insert (SS-6a.7), and the security review's two
-findings are fixed (SS-6a.8, SS-6a.10). Review round 1 (1 Jan 2027): SS-6a.17 to SS-6a.30; round 2: SS-6a.31 to SS-6a.36.** The first PR of step 6: the server side of sign-up. The `/start` pages are 6b; the platform's sign-up settings and
+findings are fixed (SS-6a.8, SS-6a.10). Review round 1 (1 Jan 2027): SS-6a.17 to SS-6a.30; round 2: SS-6a.31 to SS-6a.36; round 3: SS-6a.37 to SS-6a.39.** The first PR of step 6: the server side of sign-up. The `/start` pages are 6b; the platform's sign-up settings and
 requests pages (approve, reject, grant another trial) and the "self-serve, no plan" list are 6c.
 Sign-up stays **closed** until an admin opens it, so nothing changes for anyone when this merges.
 No price in code, no new role, no Docker or deploy change, no real SMS and no real Turnstile (the
@@ -651,7 +651,9 @@ nits. Each choice below is a default, owner to confirm (1 Jan 2027).
   The form's `429` may now reflect status codes sent (the day is full of them): a small oracle,
   accepted. `jantrik_platform` may insert only a queued admission code's row (those columns and
   the policy `platform_admission_code`); it reads no phone or body. Platform-made institutes are
-  unchanged. `platform_system_sms_ceiling` (round 1) is gone.
+  unchanged. `platform_system_sms_ceiling` (round 1) is gone. Round 3: a day full before any form
+  code answers the form `Retry-After: 86400` exactly (the share's whole window); this is inside
+  the same accepted oracle, so no change.
 - **SS-6a.32 Names: default-ignorables and stacks of marks** (A2 nits). `nameHasHiddenText` also
   refuses every default-ignorable code point but ZWNJ and ZWJ (U+034F, the variation selectors
   U+FE00–FE0F and U+E0100–E01EF, U+17B4/17B5, the Mongolian selectors…, which passed) and a run of
@@ -685,6 +687,36 @@ nits. Each choice below is a default, owner to confirm (1 Jan 2027).
   the phone receives later (an invitation to another institute), as a login code's session does
   today.
 
+**Review round 3 (1 Jan 2027).** One reviewer, on round 2's diff: no must-fix, two should-fixes
+and nits. Each choice below is a default, owner to confirm (1 Jan 2027).
+
+- **A self-serve institute's code rows, tested masked** (should-fix 1, no code change). Nothing
+  checked them: with the code in place of the mask (MMask) every test passed. Now the form's and
+  the status page's rows hold `••••••`, no `sms_logs` row holds either code, and the SMS sent hold
+  the real ones (`admission-trial-ceiling.e2e-spec.ts`).
+- **SS-6a.37 The Unicode check on any Node** (should-fix 2). `.nvmrc` and the images say Node 24,
+  which may move to a newer Unicode, and `engines` allows 22, so an exact check could fail
+  unrelated PRs. On any Node, `signup-names.test.ts` checks that every code point the database
+  refuses, the API refuses too (else a name the API accepts fails at the table, a 500): it holds
+  on a newer Unicode and fails on an older one. Exact parity is checked only when Node's Unicode
+  is the one the classes were made from, named in `signup_name_hidden`'s comment (17.0);
+  otherwise that test is skipped and says which version it found and that a migration should make
+  the classes again. Node is not pinned; CI and Docker are unchanged.
+- **SS-6a.38 Made now, never on a later Dhaka day** (nit). An insert at 23:59:30 Dhaka with a
+  `created_at` of 00:00:20, inside the minute's slack, passed the policy, and a registration run
+  after midnight then counted the trial from the next day. The policy now asks
+  `signup_made_now(created_at, statement_timestamp())`: within the minute, and on no later day in
+  Asia/Dhaka than the statement's. An insert sent across midnight by an API whose clock is ahead
+  may be refused: that step answers 503 and the retry resumes.
+- **SS-6a.39 A code's job never sends twice** (nit, from before round 2). A job run again (a
+  stalled one) on a row already SENT sent the code again. It now sends only while its row is
+  QUEUED, as `prepare()` does for the other SMS. Platform-made institutes get the same check
+  once the first run has written their row.
+- **Open for the owner (no change): the public can fill a trial's day with codes.** About 6
+  phones can take a trial's whole day (24 form codes and 6 status codes of 30), and then the
+  institute's own SMS (attendance among them) find no room that day. The admission codes' own
+  budget allowed this before (P3-D).
+
 **Tests:** `signup-requests.test.ts`, `schema-safety.test.ts`, `trial-lapse.test.ts`,
 `exit-classification.test.ts` (db); `otp.service.spec.ts`, `signup-tokens.spec.ts`,
 `platform-system.spec.ts`, `exit-queues.spec.ts` (API unit); `signup.e2e-spec.ts` (the whole
@@ -694,14 +726,16 @@ step and the nightly job finishing it, the 90-day deletion; review round 1: a pe
 account is not signed in, a retry after step 3, the names, Turnstile's actions, four submits at
 once, the masked log row, overlapping nightly runs; round 2: a teacher's retry after step 4 is
 still not signed in, M14); `admission-trial-ceiling.e2e-spec.ts` (SS-6a.17; round 2, SS-6a.31:
-the three orders and own SMS and codes at once each stop at 30, the status page's fifth, M5);
-`signup.test.ts`, `names.test.ts` (shared); `signup-names.test.ts` (db, every code point). Review round 1's database tests: the open's lock with two
+the three orders and own SMS and codes at once each stop at 30, the status page's fifth, M5;
+round 3: the masked rows, MMask, a job run again sends nothing); `signup.test.ts`, `names.test.ts`
+(shared); `signup-names.test.ts` (db, every code point; round 3: one direction on any Node). Review round 1's database tests: the open's lock with two
 connections (the same phone, an address's 4th, the daily cap, one link name), a failed try during
 the institute's insert, the trial's day, `user_created`, the resumable institute, the names and
 the reserved link names, the forgetting, the sweep's order, the SMS ceiling, the index and the
 masked log row. Round 2's: the admission code's row and its room, the insert made now in
 Asia/Dhaka and the trial never from a later day, step 2 on a forgotten request, the resumable
-request among another phone's newer one (M9), the names.
+request among another phone's newer one (M9), the names. Round 3's: `signup_made_now` at Dhaka's
+midnight, and the policy's call of it.
 
 ## Part 3. The free trial
 
@@ -3426,3 +3460,4 @@ review 2 a third (SS-5a4.5) and its review 3 a fourth (SS-5a4.6), "Part 4 as bui
 | SS-6a      | 6a's other defaults              | Default, owner to confirm: each marked in "Part 2 as built: sign-up, the server side (6a)" (SS-6a.1 to SS-6a.16), among them the institute self-serve from its insert (SS-6a.7), a plan row written before the registration (SS-6a.8), and before it no SMS and no choice on `/billing`, a self-serve institute with an empty ceiling sending none (SS-6a.10) | default                            |
 | SS-6a r1   | 6a's review round 1              | Default, owner to confirm (1 Jan 2027): admission codes under a self-serve institute's SMS ceiling, names without hidden characters, no sign-in for a person who had an account, a retry after step 3 resumes, the person forgotten 90 days after completion, a sign-up code's phone masked in the log, and the rest in SS-6a.17 to SS-6a.30                  | default                            |
 | SS-6a r2   | 6a's review round 2              | Default, owner to confirm (1 Jan 2027): every SMS of a self-serve institute's day under its ceiling (its own and both kinds of admission code), names without default-ignorables or stacks of marks, a sign-up's institute made now in Asia/Dhaka, and the rest in SS-6a.31 to SS-6a.36                                                                       | default                            |
+| SS-6a r3   | 6a's review round 3              | Default, owner to confirm (1 Jan 2027): the Unicode parity exact only on the classes' Unicode (one direction on any Node), made now never on a later Dhaka day, a code's job sends only a QUEUED row; SS-6a.37 to SS-6a.39                                                                                                                                    | default                            |

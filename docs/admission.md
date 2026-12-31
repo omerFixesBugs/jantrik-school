@@ -227,7 +227,9 @@ shows the address to share.
   re-encoded bytes reach the database.
 - **SMS** (decision P3-C, queue `admission-sms`, run by the worker in the institute's own
   context): the code is logged in the institute's `sms_logs` (`ADMISSION_OTP`, the code masked),
-  sent outside the institute's daily cap but counted in the day's total (P3-D); "application
+  sent outside the institute's daily cap but counted in the day's total (P3-D), and sent only
+  while that row is QUEUED (a job run again after its send sends nothing: 6a's review round 3,
+  SS-6a.39); "application
   received" (`ADMISSION_SUBMITTED`, S11) goes through the normal per-institute queue and is skipped
   over the cap (the slip is on screen). In development and tests the SMS go to the console, memory
   or outbox providers only.

@@ -3971,7 +3971,10 @@ left part-way.
   `jantrik_platform` only, whose class is generated from Unicode 17.0 to refuse exactly what the
   API's `nameHasHiddenText` refuses: the controls, the separators, every format character and
   default-ignorable code point but ZWNJ and ZWJ, the Hangul and braille blanks, and more than 4
-  combining marks in a row; `signup-names.test.ts` checks every code point); the partial index `signup_requests_unfinished_institute_idx` (`institute_id` where
+  combining marks in a row; `signup-names.test.ts` checks every code point: on any Node, all it
+  refuses the API refuses too; exact parity only on the Unicode its comment names, otherwise that
+  test is skipped and says a migration should make the class again, review round 3, SS-6a.37);
+  the partial index `signup_requests_unfinished_institute_idx` (`institute_id` where
   not `COMPLETED`: `/billing`'s check); and `platform_sms_logs_phone_bd_format` made again to let
   an `OTP` row keep the phone masked (`+8801dXXXXXddd`, a sign-up code's).
 - `20270101120100_signup_functions`: `signup_request_view(id)` (invoker, EXECUTE for
@@ -4036,9 +4039,11 @@ left part-way.
     before, or `SELF_SERVE` for the row whose `id` is the context's institute
     (`app_current_tenant_id()`) and whose `slug` is `signup_planned_slug()`: the link name a
     request in `USER_READY` planned for that institute, or NULL; and the row a `TRIAL` that is
-    not suspended, made now (`created_at <= statement_timestamp() + interval '1 minute'`: Prisma
-    fills `created_at` from the API's clock as it sends the insert) and in `Asia/Dhaka`, the only
-    zone at launch (review round 2, SS-6a.33: the trial counts from that day in that zone). That
+    not suspended, made now (`signup_made_now(created_at, statement_timestamp())`: at most a
+    minute after the statement's start, since Prisma fills `created_at` from the API's clock as it
+    sends the insert, and on no later Dhaka day than the statement's; a plain SQL function,
+    EXECUTE for `jantrik_app` only, review round 3, SS-6a.38) and in `Asia/Dhaka`, the only zone
+    at launch (review round 2, SS-6a.33: the trial counts from that day in that zone). That
     helper is a definer of `jantrik_platform` (the requests are its),
     `VOLATILE` (it reads the request `FOR KEY SHARE`, held until the insert's transaction ends),
     no parameter, pinned, EXECUTE for `jantrik_app` only (the policy runs as the inserting role);
