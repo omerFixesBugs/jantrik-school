@@ -1610,8 +1610,9 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       const run = await runFor(tx, m1);
       // Once: the button and the sweep on the same month find it billed.
       await asPlatform(tx);
-      const [button] = await tx.$queryRaw<{ v: Run }[]>`
+      const [buttonRow] = await tx.$queryRaw<{ v: Run }[]>`
         SELECT platform_generate_invoices(${m1}::date, NULL, '127.0.0.1') AS v`;
+      const button = buttonRow!.v;
       await firstInvoicesIn(tx);
       const afterRun = {
         hundred: { invoices: await invoicesIn(tx, hundred), ledger: await ledgerIn(tx, hundred) },
