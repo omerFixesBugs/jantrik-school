@@ -3,12 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { Prisma } from '@jantrik/db';
 import { describe, expect, it } from 'vitest';
 import { ALLOWED_WHEN_BILLING_LOCKED, billingLockAllows } from '../common/decorators.js';
-import {
-  BillingController,
-  billingState,
-  claimRefusal,
-  nextInvoiceOn,
-} from './billing.module.js';
+import { BillingController, billingState, claimRefusal, nextInvoiceOn } from './billing.module.js';
 
 // What /billing says comes next (the review of #215, round 1): never the next 1st while the
 // first invoice is still to come on the billing start's own day.
