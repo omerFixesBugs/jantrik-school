@@ -2386,7 +2386,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
         voided: await billedIn(tx, voided),
       };
     });
-    const { m0, m1, m2 } = seen;
+    const { m0, m2 } = seen;
     const n = daysOf(m0);
     expect(seen.m1Run.skipped['suspended']).toBeGreaterThanOrEqual(1);
     expect(seen.waiting).toEqual({ [m0]: null });
