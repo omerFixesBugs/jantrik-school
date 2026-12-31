@@ -1916,7 +1916,20 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
     trigger takes no lock but its own row of the tally, and the statements' path is unchanged (so
     is the cost below).
     No path changes an origin today; step 6's sign-up is the first. Tested both ways (the flip
-    after a write and first; the reverse; away and back), and the mark ignored fails them.
+    after a write and first; the reverse; away and back), and the mark ignored fails them. A flip
+    with no change of students marks the institute too: its commit records the level now (one
+    `CHANGE` row, no tally row left), a real level, and the start of its self-serve billing (the
+    review of #222, round 2, N-d; probe P3; tested). Only a real change of the origin marks: an
+    `UPDATE` of `tenants` that sets the origin it already has, or another column, adds no tally
+    row, so a later change of students keeps the level before (round 2, N-b; probe P4; tested,
+    and the mark on every update of `tenants` fails it).
+  - **A flip to self-serve and a student change at once** (the review of #222, round 2, N-c;
+    probe P5b; not handled): a student statement that ran while another transaction's flip to
+    self-serve was not yet committed saw a platform-made institute and added nothing to the
+    tally. If the flip commits first, that change is recorded at neither commit (from 300, 100
+    on: 300 recorded, 400 active); the days show the level before it until the next change or
+    the 23:00 sample. It can only under-count (an owner billed less, never more), and no path
+    flips an origin today. Left as is (default, owner to confirm).
   - **The day and the level** (5a-5; defaults, owner to confirm, each recording only a level the
     institute had): the day is the commit's Asia/Dhaka date (`clock_timestamp()` under the lock),
     the day the level is reached, not the day its transaction began. A commit whose trigger runs
@@ -2042,7 +2055,8 @@ KEY UPDATE` since 20261022010000, the billing and the exits take `FOR NO KEY UPD
   no login can write, the commit's day, READ COMMITTED only). Review round 1 (#222): an
   institute whose origin changes in the transaction records only the level its commit makes
   (S1); READ COMMITTED is checked before any lock (N3); the purge's safe orders are noted for X2b
-  (S2).
+  (S2). Review round 2: only a real change of the origin marks (N-b, tested); a flip with no
+  student change, and a flip and a student change at once, are noted (N-d, N-c).
 
 **Tests:** `student-days.test.ts` (the owner's three: a one-day drop, a mid-month swap through the
 trigger in both orders, a missed day; rounding up; an institute created inside the window; no
@@ -2061,7 +2075,9 @@ savepoint, two institutes in opposite orders, one transaction off and on again, 
 transaction, `SET CONSTRAINTS`, READ COMMITTED only; since #222's review round 1, an origin
 changed in the transaction both ways, a savepoint released, a commit trigger fired in a savepoint
 rolled back, a commit failing on a later deferred foreign key, no lock for a platform-made write,
-a REPEATABLE READ commit refused before any lock, and the purge's safe orders), the schema checks
+a REPEATABLE READ commit refused before any lock, and the purge's safe orders; since round 2, the
+same origin set again or another column changed, no mark, a flip with no student change, and the
+helpers' `forgetTally` refusing a real change), the schema checks
 (the writers, callers, grants, the column grant, the restrictive policy, the indexes and CHECKs,
 the trigger definers, the three triggers, the commit trigger and the origin's trigger enabled, the
 tally's grants, key and columns), the exit class of the tally, the job's schedule, the API's count

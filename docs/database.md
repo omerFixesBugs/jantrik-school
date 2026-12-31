@@ -3896,7 +3896,14 @@ reached. One migration, **`20270101110000_billing_student_days_at_commit`** (its
   none), so the commit records only the level it makes (changes made while the institute was
   platform-made are in no tally, so "the count less the change" could be a level it never had).
   It takes no lock but its own row of the tally. A definer of `jantrik_platform`, pinned,
-  EXECUTE for no one, in `TRIGGER_DEFINERS`.
+  EXECUTE for no one, in `TRIGGER_DEFINERS`. A flip with no change of students records the level
+  now (one `CHANGE` row, no tally row left): a real level, and the start of self-serve billing
+  (round 2, N-d; probe P3). An `UPDATE` that sets the origin it already has, or another column,
+  adds no tally row and no mark (round 2, N-b; probe P4). One edge, not handled (round 2, N-c;
+  probe P5b): a student statement that ran before another transaction's flip to self-serve
+  committed added nothing to the tally, so if the flip commits first that change is recorded at
+  neither commit, until the next change or the 23:00 sample. It can only under-count, and no path
+  flips an origin today (default, owner to confirm).
 - **`billing_student_days_commit()`** on **`billing_student_tallies_commit`**, a constraint
   trigger `AFTER INSERT` on the tally, `FOR EACH ROW`, `DEFERRABLE INITIALLY DEFERRED` (it fires at
   the commit, or at a `SET CONSTRAINTS … IMMEDIATE`; nothing is lost either way, but changes
@@ -3924,13 +3931,14 @@ reached. One migration, **`20270101110000_billing_student_days_at_commit`** (its
 - Tests: `student-days.test.ts` (with real commits on two or three connections: the off-and-on
   pair in both commit orders, two adds, a rollback and a savepoint, two institutes in opposite
   orders; one transaction off and on again, an import in one transaction, `SET CONSTRAINTS`, READ
-  COMMITTED only, refused before any lock; an origin changed in the transaction, both ways; a
+  COMMITTED only, refused before any lock; an origin changed in the transaction, both ways; the
+  same origin set again or another column changed, no mark; a flip with no student change; a
   savepoint released; a commit trigger fired in a savepoint rolled back; a commit failing on a
   later deferred foreign key; no lock for a platform-made write; the purge's safe orders; the
   tests that read the days inside a transaction pass a commit point first, and the helpers' own
-  flips are a test's history, `forgetTally`), `schema-safety.test.ts` (`TRIGGER_DEFINERS`, the
-  writers and callers, the commit and origin triggers, the tally's grants, key and columns),
-  `exit-classification.test.ts`.
+  flips are a test's history, `forgetTally`, which refuses a real change),
+  `schema-safety.test.ts` (`TRIGGER_DEFINERS`, the writers and callers, the commit and origin
+  triggers, the tally's grants, key and columns), `exit-classification.test.ts`.
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
