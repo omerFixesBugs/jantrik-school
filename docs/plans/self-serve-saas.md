@@ -737,6 +737,79 @@ Asia/Dhaka and the trial never from a later day, step 2 on a forgotten request, 
 request among another phone's newer one (M9), the names. Round 3's: `signup_made_now` at Dhaka's
 midnight, and the policy's call of it.
 
+### Part 2 as built: the /start pages (6b)
+
+**Tier C draft (the owner merges), stacked on 6a (#224). Built 1 Jan 2027.** The second PR of
+step 6: the public pages on the app host, `/start`, in Bangla first with English, light first, in
+the v3 kit. They use 6a's three routes as built, and one new read-only route for the form's
+choices. Sign-up stays **closed** until an admin opens it (6c's page), so nothing changes for
+anyone when this merges. No price in code, no new role, no migration, no `.env` line.
+
+- **The steps:** the phone with Turnstile (`signup-otp`) → the code (`one-time-code`, numeric) →
+  the form (loaded only when that step is reached: the person's name, the institute's two names,
+  the type, the link name, the modules, the students, the Terms) → the submit with Turnstile
+  (`signup-submit`), the honeypot `website` and 6a's form ticket. Each step's heading takes the
+  focus.
+- **API:** `GET /public/signup/options` (SS-6b.1).
+- **Web:** `src/app/(public)/start`, `lib/signup.ts` (the steps, the outcomes, the slug, the
+  starting set, the estimate; pure and tested), the module picker shared with `/billing`
+  (`components/billing/module-picker.tsx`), admission's Turnstile box made shared
+  (`components/turnstile.tsx`).
+- **Shared:** the link-name rules without zod (`slug.ts`: the format, the length,
+  `RESERVED_SLUGS`, the suggestion), `SignupOptions`, the Terms' new version.
+
+**Decisions** (Part 2 is the owner's approved design; SS-17 and SS-20 are the owner's of 28 Dec
+2026; everything else here is a default, owner to confirm, 1 Jan 2027):
+
+- **SS-6b.1 The form's choices** (6a's SS-6a.16 left this `GET` to 6b). `GET
+/public/signup/options`, no login: `open` (OPEN and APPROVAL alike: the page never says which,
+  nor any cap), the active institute types with each one's starting set, the list's module prices,
+  minimum, billing models and the packages on sale (the offer `/billing` reads,
+  `platform_system_billing_offer`, without its version), and the Terms' version. 60 a minute per
+  address; `Cache-Control: public, max-age=60`; no institute, phone or cap in it. Default.
+- **SS-6b.2 Where the starting sets live** (SS-17's sets, the owner's). Nowhere in the code had
+  them, so they are kept once, with the institute types' reference data
+  (`INSTITUTE_TYPES[].signupModules`, `packages/db`), and the options route reads them there. SS-17
+  calls them "a platform setting": a page for an admin to change them is not built (6c or later).
+  Default.
+- **SS-6b.3 The type sets the ticks.** Picking a type ticks its starting set (CORE is always on,
+  shown ticked and fixed), until the person ticks or unticks a module themselves; after that a new
+  type leaves their ticks alone. `/start?type=<key>` (SS-20) picks the type when it is an active
+  one. Default.
+- **SS-6b.4 Prices at ৳0** (the brief's default). While nothing is priced (every list price and the
+  minimum at 0, no package on sale: the offer's `onSale` false), no price line and no estimate. Once
+  something is priced, each module shows its price per student a month (৳0: "free"), the packages on
+  sale show with their bands, and the estimate "about ৳… a month after the trial" appears for a
+  student count above 0: build your own at the list's prices through `billingMonthly`, the
+  function `/billing` uses, only when the models allow modules and the total is above ৳0.
+- **SS-6b.5 The link name** is suggested from the English name with the existing rules (moved
+  without change to the zod-free `slug.ts`) until the person edits it. No live availability check
+  (an oracle); a taken name is refused at the submit, shown on the field, every value kept.
+  Default.
+- **SS-6b.6 The token** lives in the page's memory only (never storage, a URL or a log). An expired
+  one (`401`, or past its 30 minutes by the page's clock) sends the person back to the phone step
+  with every value kept; a new code gives a new token, and the same form is sent. A `503
+SIGNUP_UNFINISHED` keeps the token: "saved, try again", and the retry resumes (6a's stored
+  values). Default.
+- **SS-6b.7 The outcomes' words** (Part 2; SS-6a.35). `CREATED`: the session adopted as a login's
+  (`AuthClient.acceptLogin`), then `/setup/welcome`. `CREATED_SIGN_IN`: "Your institute is ready.
+  Sign in with a login code." and Sign in. Waiting for approval, whatever the reason: the request is
+  received and an SMS will follow. `SIGN_IN_INSTEAD`: this number has already had its free trial;
+  Sign in. Closed: one line, nothing asked. Default.
+- **SS-6b.8 No session restore on `/start` and `/terms`** (as `/apply`): no `/auth/refresh` call
+  there; a `CREATED` answer's session is the only one the page takes. Default.
+- **SS-6b.9 No trial length on the page.** The options carry no `trial_days`, so the page says
+  "free trial" without a number. Default.
+- **SS-6b.10 The Terms link** opens `/terms`, a small public page with the version, which says the
+  text is being finalised. The owner's item 7 (the legal text) puts the approved text there before
+  sign-up opens. Default.
+- **SS-6b.11 Playwright opens sign-up in its own database only.** No platform route sets
+  `signup_mode` before 6c, so the e2e global setup sets it `OPEN` on `jantrik_e2e` after the seed;
+  the closed page is tested with the options answer mocked. Default.
+- **SS-6b.12 The legal drafts** (the owner's item 7): Terms 3.1, the fees, trial and read-only
+  wording (section 9), and the custody agreement's "No public sign-up" row, each marked **draft,
+  owner to approve**; `SIGNUP_TERMS_VERSION` moves to `2027-01-01`.
+
 ## Part 3. The free trial
 
 - **Length:** a platform setting, `trial_days` (default 15, the owner's brief of 28 Dec 2026; any
