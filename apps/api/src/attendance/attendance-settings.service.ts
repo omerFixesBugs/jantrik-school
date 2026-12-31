@@ -219,16 +219,18 @@ export class AttendanceSettingsService {
   }
 
   /**
-   * The plan's SMS ceiling (tenant_subscriptions, written only by the platform). A self-serve
-   * institute with no plan row yet (a sign-up stopped before its trial was registered, self-serve
-   * step 6a) sends none until it has one: it never sends without a ceiling (the security review of
-   * 6a, finding 2). Zero, not the trial's ceiling: the institutes' role does not read the trial
-   * settings (4a's pin), and the registration that sets it follows within minutes, or that night
-   * (default, owner to confirm).
+   * The plan's SMS ceiling (tenant_subscriptions, written only by the platform). Closed on a
+   * missing ceiling, not only on a missing row (the security review of 6a, findings 2 and 3): a
+   * self-serve institute without one (no plan row yet, a sign-up stopped before its trial was
+   * registered; or a row whose ceiling is empty) sends none; only a platform-made institute may
+   * have no ceiling. Zero, not the trial's ceiling: the institutes' role does not read the trial
+   * settings (4a's pin), and the registration that writes it follows within minutes, or that
+   * night; an admin who wants a self-serve institute uncapped sets a high ceiling (default, owner
+   * to confirm).
    */
   async platformSmsCap(): Promise<number | null> {
     const plan = await this.db.tx.tenantSubscription.findFirst({ select: { smsDailyCap: true } });
-    if (plan) return plan.smsDailyCap ?? null;
+    if (plan?.smsDailyCap != null) return plan.smsDailyCap;
     const selfServe = await this.db.tx.$queryRaw<{ id: string }[]>`
       SELECT t.id::text AS id FROM public.tenants t
       WHERE t.id = (SELECT public.app_current_tenant_id()) AND t.origin = 'SELF_SERVE'`;
