@@ -1811,13 +1811,11 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       const m1 = addMonths(thisMonth, -1);
       await listIn(tx, { CORE: 1000 });
       // late: 100 every day of m1, which no run billed; 50 more joined since (150 active now).
+      // This month's 1st recorded at 60: a month priced by the year's rule (the lowest own
+      // average of the months after it too) would bill 60 (the review of #221, round 2, nit 5).
       await studentsIn(tx, late, 150);
       await billedFromIn(tx, late, m1, { CORE: 1000 });
-      await daysIn(
-        tx,
-        late,
-        range(m1, monthEnd(m1), () => 100),
-      );
+      await daysIn(tx, late, [...range(m1, monthEnd(m1), () => 100), [thisMonth, 60]]);
       // zero: none every day of m1, 30 now; floor: the same, with a ৳500 minimum.
       for (const t of [zero, floor]) {
         await studentsIn(tx, t, 30);
@@ -2000,8 +1998,11 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
   // once: the run locks that ISSUED carrier after the institute, so it waits for the void and then
   // takes the catch-up, once. Then this month billed again for the institute and the admin's
   // button on it at once: the button waits for the institute's lock and finds it billed, so the
-  // month and its catch-up are billed once.
-  it('two connections: a void and the next run at once, the run waits and carries the catch-up the void gave back; the month billed again and the button at once, billed once (5a-4, SS-5a4.2)', async () => {
+  // month and its catch-up are billed once. Then the lock order (the review of #221, round 2,
+  // C6): a payment holds the institute (as billing_record_payment does first), the next run waits
+  // for it, and the payment then locks the invoice carrying the catch-up: the run locks invoices
+  // only after the institute, so neither is a deadlock's victim (40P01).
+  it('two connections: a void and the next run at once, the run waits and carries the catch-up the void gave back; the month billed again and the button at once, billed once; a payment holding the institute, then its invoice, while the run waits: no deadlock (5a-4, SS-5a4.2)', async () => {
     const t = await school();
     const first = ownerClient();
     const second = ownerClient();
@@ -2137,6 +2138,39 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         trueUps: await trueUpsIn(tx, t),
         caughtUp: await caughtUpIn(tx, t),
       }));
+      // 3. A payment (rolled back) holds the institute; the next month's run (rolled back) waits
+      // for it; then the payment locks this month's invoice, which carries last month's true-up.
+      const payHolds = signal<number>();
+      const payNow = signal<void>();
+      unblock.push(() => payNow.set());
+      const runAgain = signal<number>();
+      const paying = rolledBackOn(first, async (tx) => {
+        await asOwnerRole(tx, t.id);
+        await tx.$executeRaw`SELECT 1 FROM tenants WHERE id = ${t.id}::uuid FOR NO KEY UPDATE`;
+        payHolds.set(await pid(tx));
+        await payNow.p;
+        const today = await todayOf(tx);
+        const carrier = (await billedIn(tx, t, thisMonth))!;
+        await asPlatform(tx);
+        await tx.$executeRaw`SELECT platform_record_payment(${carrier.id}::uuid,
+          ${carrier.total}::int, 'CASH', NULL, ${today}::date, '127.0.0.1')`;
+        await asOwnerRole(tx, t.id);
+        const [row] = await tx.$queryRaw<{ status: string }[]>`
+          SELECT status::text AS status FROM platform_invoices WHERE id = ${carrier.id}::uuid`;
+        return row!.status;
+      });
+      pending.push(paying);
+      const payPid = await payHolds.p;
+      const runningAgain = rolledBackOn(second, async (tx) => {
+        runAgain.set(await pid(tx));
+        await runFor(tx, next); // waits for the institute
+        return invoicesIn(tx, t);
+      });
+      pending.push(runningAgain);
+      await blockedBy(await runAgain.p, payPid);
+      payNow.set();
+      const paid = await paying;
+      const ranAfter = await runningAgain;
       const n = daysOf(m1);
       const average = Math.ceil((300 * (n - 1)) / n);
       const line = ['CATCH_UP_STUDENTS', null, average, average * 1000];
@@ -2168,6 +2202,23 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       expect(after.caughtUp).toEqual([
         [m1, thisMonth, 'ISSUED'],
         [thisMonth, null, null],
+      ]);
+      // 3: the payment went through while the run waited, and the run then billed next month
+      // (the true-up already carried by this month's invoice): no 40P01 on either side.
+      expect(paid).toBe('PAID');
+      expect(ranAfter).toEqual([
+        {
+          start: thisMonth,
+          cycle: 'MONTHLY',
+          total: 300 * 1000 + average * 1000,
+          lines: [['MODULE', 'CORE', 300, 300 * 1000], line],
+        },
+        {
+          start: next,
+          cycle: 'MONTHLY',
+          total: 300 * 1000,
+          lines: [['MODULE', 'CORE', 300, 300 * 1000]],
+        },
       ]);
     } finally {
       for (const go of unblock) go();
