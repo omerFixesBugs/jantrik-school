@@ -3815,6 +3815,65 @@ changed function keeps its signature (`CREATE OR REPLACE`).
   lock and counts), `schema-safety.test.ts` (the helpers' owner, settings, runners and callers, the
   claims table's writer, privileges, RLS and unique), `exit-classification.test.ts`.
 
+### Sign-up requests (self-serve step 6a)
+
+[plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 2 as built: sign-up, the server side
+(6a)" (SS-6a), Tier C. A person signs up their own institute with a proven phone; the request is
+written first and records how far its steps got, so a nightly job can finish a sign-up a submit
+left part-way.
+
+- `20270101120000_signup_requests`: the enums `signup_mode` (`OPEN`, `APPROVAL`, `CLOSED`) and
+  `signup_state` (`RECEIVED`, `USER_READY`, `INSTITUTE_READY`, `COMPLETED`, `PENDING_APPROVAL`,
+  `REJECTED`, `ABANDONED`); `platform_settings.signup_mode` (default `CLOSED`) and
+  `signup_daily_cap` (default 30, CHECK 0–1 000); the table **`signup_requests`**: a platform
+  table (no `tenant_id`, no RLS), `REVOKE ALL FROM PUBLIC`, `SELECT, INSERT, UPDATE, DELETE` for
+  `jantrik_platform` only (no login role reads it). It keeps the phone's HMAC (`phone_hash`, 64
+  hex digits), the phone itself only while the request is live (a CHECK: present in `RECEIVED`,
+  `USER_READY`, `INSTITUTE_READY` and `PENDING_APPROVAL`, NULL otherwise), the address, the
+  form's values (names, type, link name, modules with CORE, students, the Terms version), the
+  state, the queue's reason (`APPROVAL_MODE`, `ADDRESS_CAP`, `DAILY_CAP`), the user and the
+  planned institute id, the attempts and the last error code. CHECKs pin each state's columns. A
+  partial unique index `signup_requests_one_live_per_phone` (`phone_hash` where the state is not
+  `REJECTED` or `ABANDONED` and `trial_released_at` is NULL) keeps one live request, and so one
+  self-serve trial, per phone. `GRANT UPDATE (origin) ON tenants TO jantrik_platform`: the
+  registration marks the institute `SELF_SERVE`.
+- `20270101120100_signup_functions`: `signup_request_view(id)` (invoker, EXECUTE for
+  `jantrik_platform` only: the request as the API sees it). Definers owned by `jantrik_platform`,
+  `search_path` pinned, EXECUTE for `jantrik_platform_app` only (granted before `OWNER TO`), each
+  refusing a transaction that is not READ COMMITTED (MD-31):
+  - `platform_system_signup_mode()`;
+  - `platform_system_signup_open(...)`: under one advisory lock, the mode (`CLOSED`), the phone's
+    live request (`SIGN_IN_INSTEAD` for a completed one, `PENDING`, or `RESUME` with the stored
+    values), the type (`UNKNOWN_INSTITUTE_TYPE`), the link name (`SLUG_TAKEN`: an institute's, an
+    unfinished request's, or one waiting for approval under 7 days), then the queue (`APPROVAL`
+    mode; 3 automatic sign-ups from the address today, Dhaka's day; the daily cap) or `CREATE`.
+    Bad input (CORE or an unknown module among the picked, a malformed value) is
+    `PLATFORM_BAD_SIGNUP`;
+  - the steps: `platform_system_signup_user(request, user)` (`RECEIVED` → `USER_READY`),
+    `platform_system_signup_institute(request)` (→ `INSTITUTE_READY` once the institute with the
+    planned id, the link name and a later `created_at` exists),
+    `platform_system_register_institute(request)`: the institute locked, re-read and checked
+    (made by this request, `PLATFORM`, `TRIAL`, no subscription); the trial end (the institute's
+    today + `trial_days`) and the trial SMS ceiling into a new `tenant_subscriptions` row; origin
+    `SELF_SERVE`; a SYSTEM `INSTITUTE_CREATE` audit row with cause `SELF_SERVE_SIGNUP` and the
+    modules read from `tenant_modules`, never from the caller; the request `COMPLETED`, its phone
+    cleared. Idempotent: a completed request answers `registered: false`. It writes a priced
+    table without a setting-history row (the trial has no price; listed in `schema-safety`);
+  - `platform_system_signup_failed(request, code)`: attempts + 1 and the code; a link name lost
+    or a type gone before the institute exists abandons the request (phone cleared);
+  - `platform_system_signup_sweep()`: deletes `REJECTED` and `ABANDONED` requests untouched 90
+    days, abandons `PENDING_APPROVAL` ones untouched 90 days (`NOT_DECIDED`), and lists up to 200
+    unfinished ones untouched 15 minutes, oldest first;
+  - `platform_set_signup_settings(mode, cap, ip)`: an admin's session; audited `SETTINGS_SIGNUP`
+    with from and to.
+- `EXIT_TABLES`: `signup_requests` is `JANTRIK` (not exported, kept by Jantrik; its own 90 days).
+- Tests: `signup-requests.test.ts` (grants, no RLS, who may run each function, READ COMMITTED,
+  the settings and their setter, each outcome of the open, the row CHECKs, a whole sign-up
+  committed step by step with the modules read from the institute, the register's refusals, the
+  failure, the sweep), `schema-safety.test.ts` (`SYSTEM_PLATFORM`; the table's and the origin
+  column's only writers; the priced-table exception), `trial-lapse.test.ts` (the origin column's
+  grantees), `exit-classification.test.ts`.
+
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
 One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and

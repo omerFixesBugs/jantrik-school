@@ -77,7 +77,7 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 | 3    | System actor (shared, below)                                                | Merged (#212, 28 Dec 2026)                                                                                                                                                                                                                                                               | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
 | 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a merged (#213, 29 Dec 2026); 4b #214                                                                                                                                                                                                                                                   | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
 | 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | 5a (`/billing`, subscribing, the first invoice by days, the monthly job): built, Tier C draft stacked on #214; 5a-2 (the average daily student count): built, Tier C draft stacked on 5a; 5b (paying by bKash, checked by hand; the lift); 5c (the `UNPAID` grace, the invoice SMS) last | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
-| 6    | Self-serve sign-up with the module picker (part 2)                          | Not built                                                                                                                                                                                                                                                                                | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
+| 6    | Self-serve sign-up with the module picker (part 2)                          | 6a (the server side: the code, the token, the request and its steps, the nightly job): built, Tier C draft stacked on 5c (#220); 6b (`/start`) and 6c (the platform's pages) next                                                                                                        | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
 | 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                                                                                                                                                                                                                | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
 | –    | "Start free trial" on Jantrik's website (SS-20)                             | Not built                                                                                                                                                                                                                                                                                | none here if the website lives elsewhere; B if this repo gets a page          | the website and the domain                          | XS–S         |
 
@@ -398,6 +398,124 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
   - `signup_requests`, the two provisioning options, the sign-up settings and the requests page;
   - docs: auth.md's "No self-signup" rule changes, and the guide and legal text change with it.
 - **Size L**, in 2–3 PRs. It cannot go live before the SMS gateway and the domain exist.
+
+### Part 2 as built: sign-up, the server side (6a)
+
+**Tier C draft (the owner merges), stacked on 5c (#220). Built 31 Dec 2026.** The first PR of
+step 6: the server side of sign-up. The `/start` pages are 6b; the platform's sign-up settings and
+requests pages (approve, reject, grant another trial) and the "self-serve, no plan" list are 6c.
+Sign-up stays **closed** until an admin opens it, so nothing changes for anyone when this merges.
+No price in code, no new role, no Docker or deploy change, no real SMS and no real Turnstile (the
+memory SMS provider and the fake verifier in every test).
+
+- **Database:** two migrations. `20270101120000_signup_requests`: the enums, the two settings, the
+  table `signup_requests` (a platform table: `jantrik_platform` only, no RLS, classified
+  `JANTRIK`) with a CHECK per state, and the one-live-request-per-phone unique index; the column
+  grant `UPDATE (origin) ON tenants` to `jantrik_platform`. `20270101120100_signup_functions`:
+  `signup_request_view` (invoker), seven `platform_system_*` definers (the mode, the open, the
+  three steps, the failure, the sweep) and `platform_set_signup_settings` (an admin's). Details:
+  [database.md](../database.md) → "Sign-up requests".
+- **API:** `src/signup` (the routes, the token and ticket, the steps, the nightly job on the new
+  queue `platform-signups`), the `signup` code purpose in `OtpService`, two provisioning options,
+  `AuthService.loginAfterSignup`, the session delivery shared with the login
+  (`auth/auth-delivery.ts`). Routes: [auth.md](../auth.md) → "Self-serve sign-up".
+- **Shared:** the form's schema (`signup-schema.ts`), its values and the code's SMS text
+  (`signup.ts`).
+
+**Decisions** (Part 2 above is the owner's approved design, 28 Dec 2026; anything it does not say
+is a default, owner to confirm):
+
+- **SS-6a.1 The sign-up code** (Part 2). Its own purpose: Redis `otp:signup:<phone>`, MAC input
+  `signup:<phone>:<code>`, its own SMS text in the form's language (bn by default), its own
+  cooldown. It goes to any Bangladeshi mobile, known or not, and the answer is the same. Its
+  budgets (1 a minute; 5 per 15 minutes and 10 a day shared with the login and password codes)
+  are spent only by a code that is sent, all or none. Default: `platform_sms_logs` records it
+  with the purpose `OTP`, as the other codes.
+- **SS-6a.2 The sign-up token** (Part 2). HS256, key HKDF(`JWT_ACCESS_SECRET`,
+  `jantrik/signup-phone/v1`), `typ: signup-phone`, audience `jantrik-signup`, a `jti`, 30
+  minutes, in the `X-Signup-Token` header. Never an access, refresh or admission token, and none
+  of those is one (tested both ways).
+- **SS-6a.3 Abuse limits** (Part 2; the numbers not in it are defaults). Per address: 10 code
+  requests an hour, counted before the mode and Turnstile (Part 2); 30 code checks per 15 minutes
+  and 10 submits an hour (defaults). Turnstile actions `signup-otp` and `signup-submit`, failing
+  closed; the honeypot `website`; the form ticket's 15 s – 2 h window, its own HKDF key, bound to
+  the proven phone. JSON only and refused from other sites, as `/auth`.
+- **SS-6a.4 The switch** (Part 2). `signup_mode` is **`CLOSED` by default** (default: the safest
+  value; nothing can be signed up before an admin opens it, which needs 6c's page or a database
+  change by the owner), checked at the code and at the submit. `signup_daily_cap` 30 (Part 2),
+  0 to 1 000 (default). `platform_set_signup_settings` (an admin's session) audits
+  `SETTINGS_SIGNUP`; no route calls it yet (6c).
+- **SS-6a.5 The form.** The person's name (1–100); **both institute names required** (2–120;
+  default: Part 2 says "bn and en"; `tenants.name` is the Bangla one and the profile gets both);
+  the type key (an active `institute_types` row); the link name (the existing rules, reserved
+  names refused); the modules (lockable keys, each once; CORE is never sent and always added);
+  the students (optional, 1–100 000); the Terms version, which must be the current one
+  (`SIGNUP_TERMS_VERSION`, `2026-12-31`; default: the legal text comes with 6b and moves this
+  date). A strict object: any other field is refused (a trial length, a status, a price).
+- **SS-6a.6 The request** (Part 2). Written first. It keeps the phone's HMAC (key
+  HKDF(`OTP_PEPPER`, `jantrik/signup-phone-hash/v1`)), the phone only while the request is live
+  (cleared when completed, rejected or abandoned), the address (default: kept on a completed
+  request too, for the per-address count and abuse review), the form's values, the state and
+  how far it got, the attempts and the last error's code (never a message).
+- **SS-6a.7 The steps** (Part 2's order). 1. the request; 2. the person
+  (`app_find_or_create_user`; an existing person's names are never changed; default: a name with
+  Bangla letters is also their Bangla name); 3. the institute (`InstituteProvisioning.create`
+  with the request's planned id, the owner's membership ACTIVE with no invitation, the picked
+  modules and CORE, the profile's two names, the setup wizard, the institute's own audit entry
+  `via: signup`; default: the academic year is the calendar year, as the admin's create); 4. the
+  registration; 5. the sign-in and `next: /setup/welcome`. Each step is recorded on the request
+  by a system function, and each is safe to run again.
+- **SS-6a.8 The registration** (Part 2: "reads the modules from the institute, never from the
+  caller"). `platform_system_register_institute(request)` takes the request's id alone. It
+  re-reads the institute under a lock and refuses one this request did not make, one not
+  `PLATFORM` and `TRIAL`, or one with a subscription. The trial ends on the institute's today +
+  `trial_days` (default: the sign-up day is day 0, so the owner has the full 15 days after it),
+  the SMS ceiling is the trial's, origin `SELF_SERVE`; a SYSTEM `INSTITUTE_CREATE` row with cause
+  `SELF_SERVE_SIGNUP`. Default: it writes no billing setting-history row (the trial has no price;
+  `schema-safety.test.ts` lists it as the exception, and the first price comes with the owner's
+  choice on `/billing`, which writes its starting row).
+- **SS-6a.9 Signed in once** (default). The token's `jti` is spent when it signs the person in
+  (Redis, for the token's life); before that the same token may send the form again (after a
+  failure). A request queued for approval signs nobody in.
+- **SS-6a.10 A failure part-way** (Part 2: "the row records how far it got"). The submit answers
+  `503 SIGNUP_UNFINISHED`; the same token resumes it, with the request's stored values (default:
+  not the new form's). A link name taken or a type gone meanwhile, before the institute is made,
+  abandons the request (`409 SLUG_TAKEN`, `422 UNKNOWN_INSTITUTE_TYPE`) and the person may send
+  the form again. A failed sign-in after the registration leaves a whole institute; the owner
+  signs in with a login code.
+- **SS-6a.11 The nightly job** (Part 2; the times are defaults). 02:30 Asia/Dhaka on the queue
+  `platform-signups`: requests untouched for 15 minutes (a submit may still be running before
+  that), 200 a night, oldest first, each finished as the submit would. It also deletes and
+  expires (SS-6a.15). It logs counts only and fails the job (BullMQ retries) when any request
+  failed.
+- **SS-6a.12 The caps** (Part 2). An address's 4th sign-up of the day (Dhaka's day; 3 fixed in
+  the function, default) and any past `signup_daily_cap` go to the approval queue
+  (`PENDING_APPROVAL` with the reason `ADDRESS_CAP` or `DAILY_CAP`; `APPROVAL_MODE` in that
+  mode). Only the requests that went straight through count (default).
+- **SS-6a.13 One self-serve trial per phone** (Part 2, SS-6). A phone that owns an institute (an
+  ACTIVE owner, or a pending owner invitation, of an institute not deleted; default) is told to
+  sign in instead at the code check and at the submit (`409 SIGNUP_SIGN_IN_INSTEAD`). In the
+  database, one live request per phone's HMAC; a completed one stays live, so the phone never
+  gets a second self-serve trial until a platform admin releases it (`trial_released_at`, 6c).
+- **SS-6a.14 Link names** (Part 2: "reserved and taken names are refused, as today"). An
+  institute's, an unfinished request's, and one waiting for approval under 7 days (Part 2's
+  hold) are refused alike as `SLUG_TAKEN` (default: one answer, so a held name says nothing about
+  a request). Default: an admin's create does not see held names (6c may show them).
+- **SS-6a.15 Waiting and deletion** (Part 2: rejected and abandoned deleted after 90 days). Rejected
+  and abandoned requests are deleted 90 days after their last change. Default: a request waiting
+  for approval and untouched 90 days is abandoned (`NOT_DECIDED`), so it is deleted 90 days
+  later; a completed request is kept (no phone), as the record of the phone's trial.
+- **SS-6a.16 For later.** A `GET` for the form's choices (the types, each module's list price)
+  is 6b's, with the pages. The audit page's labels for `SELF_SERVE_SIGNUP` and `SETTINGS_SIGNUP`,
+  the settings and requests pages, approving (then an SMS) and rejecting, and the "self-serve, no
+  plan" list are 6c's; until then the audit page shows the two as their keys.
+
+**Tests:** `signup-requests.test.ts`, `schema-safety.test.ts`, `trial-lapse.test.ts`,
+`exit-classification.test.ts` (db); `otp.service.spec.ts`, `signup-tokens.spec.ts`,
+`platform-system.spec.ts`, `exit-queues.spec.ts` (API unit); `signup.e2e-spec.ts` (the whole
+flow in each mode, the caps, one trial per phone, the form's refusals, the honeypot, ticket and
+Turnstile, the per-address limit, the purposes and the tokens kept apart, a failure after each
+step and the nightly job finishing it, the 90-day deletion); `signup.test.ts` (shared).
 
 ## Part 3. The free trial
 
