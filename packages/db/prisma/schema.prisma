@@ -3574,17 +3574,21 @@ model TenantStudentDay {
 /// statement's change here (billing_students_changed); at the commit a deferred constraint trigger
 /// on this table (billing_student_days_commit) takes the transaction's rows, removes them, and
 /// records each institute's count under its lock: the larger of the count and the count less the
-/// change. So no row is ever committed. Jantrik's own working rows (`institute_id`, not
-/// `tenant_id`, like platform_invoice_reminders; no RLS; grants only: jantrik_platform SELECT,
-/// INSERT, UPDATE, DELETE): no login reads or writes it, so no SQL in a transaction can forge its
-/// change. Keyed by the transaction (`pg_current_xact_id()`) and the institute, so two
+/// change; the count alone for an institute whose origin the transaction changed (a trigger on
+/// tenants marks it, billing_tenants_origin_changed). So no row is ever committed. Jantrik's own
+/// working rows (`institute_id`, not `tenant_id`, like platform_invoice_reminders; no RLS; grants
+/// only: jantrik_platform SELECT, INSERT, UPDATE, DELETE): no login reads or writes it, so no SQL
+/// in a transaction can forge its change. Keyed by the transaction (`pg_current_xact_id()`) and the institute, so two
 /// transactions' rows never meet in a unique check. No foreign key: its check would lock the
 /// institute's row at each student statement.
 model BillingStudentTally {
-  xactId      BigInt @map("xact_id")
-  instituteId String @map("institute_id") @db.Uuid
+  xactId        BigInt  @map("xact_id")
+  instituteId   String  @map("institute_id") @db.Uuid
   /// Rows that entered "ACTIVE and not deleted" less those that left it, in this transaction.
-  net         Int
+  net           Int
+  /// The transaction changed the institute's origin (billing_tenants_origin_changed, the review
+  /// of #222, round 1, S1): its commit records only the level it makes.
+  originChanged Boolean @default(false) @map("origin_changed")
 
   @@id([xactId, instituteId])
   @@map("billing_student_tallies")

@@ -13,7 +13,8 @@
 -- it reached:
 --   * billing_student_tallies (new): a transaction's net change of each self-serve institute's
 --     active students (rows that entered "ACTIVE and not deleted" less those that left it), keyed
---     by (the transaction, the institute). Jantrik's working rows: no row is ever committed (the
+--     by (the transaction, the institute), and whether the transaction changed the institute's
+--     origin (`origin_changed`, the review of #222, round 1, S1: below). Jantrik's working rows: no row is ever committed (the
 --     commit removes its own; a rollback, of the transaction or a savepoint, removes them with
 --     it). No login has a grant (jantrik_platform's definers alone read and write it), so no SQL
 --     in a transaction can forge its change: a setting (set_config) could be set by any, as the
@@ -34,24 +35,42 @@
 --     shows "OR REPLACE", the declarations, and each branch's loop of the cover test, the count
 --     and billing_add_student_day turned into one INSERT … ON CONFLICT of the tally (the same
 --     grouping of the transition rows, `delta` for entered and left).
+--   * billing_tenants_origin_changed() (new; the review of #222, round 1, S1) on
+--     tenants_student_days_origin (new), a row trigger AFTER UPDATE OF origin ON tenants, WHEN
+--     the origin changes: it marks the institute in the transaction's tally (origin_changed, a
+--     row of net 0 if it had none). The statements check the origin as each runs, so changes made
+--     while the institute was platform-made are in no tally: an institute made self-serve after
+--     such a change had a "before" (the count less the tally's change) it never had (300
+--     committed, 100 on while platform-made, the flip, 50 off: 400 recorded, for levels of 300
+--     and then 350). For a marked institute the commit records only the level it makes: its
+--     levels before were a platform-made institute's (or, made platform-made and self-serve
+--     again, counted only in part), and a level it makes is one it has. Made platform-made, it is
+--     not covered at the commit, so nothing is recorded. The trigger takes no lock but its own
+--     row of the tally (the update holds the institute's row already). No path changes an origin
+--     today; step 6's sign-up is the first.
 --   * billing_student_days_commit() (new) on billing_student_tallies_commit (new): a constraint
 --     trigger, AFTER INSERT on the tally, FOR EACH ROW, DEFERRABLE INITIALLY DEFERRED, so it fires
 --     at the commit (or earlier, at a SET CONSTRAINTS … IMMEDIATE: then each statement records as
 --     it ends; nothing is lost either way). The transaction's first row of each institute queues
 --     one event; the first event takes the whole tally (DELETE … RETURNING), the rest find it gone
 --     and return. Then:
---       1. pg_advisory_xact_lock for every institute in the tally, in one order (its key,
+--       1. READ COMMITTED only (BILLING_READ_COMMITTED otherwise, as the daily job's
+--          PLATFORM_READ_COMMITTED): the count below must see every commit before the lock.
+--          Checked before any lock (the review of #222, round 1, N3), so such a commit fails at
+--          once and never waits behind another;
+--       2. pg_advisory_xact_lock for every institute in the tally, in one order (its key,
 --          hashtextextended('student-days:' || institute, 0), the app's naming of advisory keys),
 --          so two transactions never wait on each other's institute locks in a cycle;
---       2. READ COMMITTED only (BILLING_READ_COMMITTED otherwise, as the daily job's
---          PLATFORM_READ_COMMITTED): the count below must see every commit before the lock;
 --       3. the day: the commit's Asia/Dhaka date (clock_timestamp() under the locks: the level it
---          records is reached when it commits, not when its transaction began);
+--          records is reached when it commits, not when its transaction began; a commit whose
+--          trigger runs just before midnight and ends just after is dated the day before, by
+--          milliseconds; the review of #222, round 1, N5);
 --       4. for each covered institute (billing_student_days_covered, under the lock), its
 --          students counted in a new statement (billing_active_students: every transaction that
 --          committed before the lock, and its own changes), and one CHANGE row
 --          (billing_add_student_day, when it raises the day) at the larger of that count (the
---          level its commit makes) and that count less its own change (the level just before).
+--          level its commit makes) and that count less its own change (the level just before);
+--          for an institute whose origin the transaction changed, that count alone.
 --     Why that is exact: the lock is held to the end of the transaction, and a commit is visible
 --     before its locks are released, so no other commit of the institute's students comes
 --     between the "before" and the "after": every student-changing commit of a self-serve
@@ -63,16 +82,22 @@
 --     the institute's tenants row, which only FOR UPDATE (or a key update or delete) blocks, and
 --     no transaction that writes students takes one (platform_set_institute_status takes FOR NO
 --     KEY UPDATE since 20261022010000; the platform cannot write students). So a transaction
---     waiting for the lock holds nothing its holder needs. Two edges, neither on an app path: a
+--     waiting for the lock holds nothing its holder needs. A transaction that changed an
+--     institute's origin holds its row FOR NO KEY UPDATE (the update) when it waits, which a
+--     holder's KEY SHARE does not conflict with. Two edges, neither on an app path: a
 --     transaction that also wrote a table whose deferred check takes locks at its commit
 --     (payments, boarding and meal-plan dues, payroll) could fire that check after this one; no
 --     service that writes students writes those tables in its transaction. And a SET CONSTRAINTS
---     … IMMEDIATE holds the institute's lock from then to the transaction's end. Either could
---     only end in a deadlock error (40P01), never a hang.
+--     … IMMEDIATE holds the institute's lock from then to the transaction's end, so more writes
+--     after it, against another writer committing, can end in 40P01 (probe C2; the API answers
+--     409 BUSY). Either could only end in a deadlock error, never a hang. SET CONSTRAINTS …
+--     IMMEDIATE also makes each statement a commit point: changes undone later in the transaction
+--     (10 on, IMMEDIATE, 10 off) leave a row of a level never committed (310 for a level that
+--     stayed 300); no app code runs it.
 --     A definer owned by jantrik_platform (the role that writes the days and the tally), search
 --     path pinned, EXECUTE revoked from PUBLIC and granted to no login; it takes each institute
---     from the tally's rows, which only billing_students_changed wrote from students' rows, and
---     never reads the context. The trigger is made while the migration's role still owns it
+--     from the tally's rows, which only billing_students_changed (from students' rows) and
+--     billing_tenants_origin_changed (from tenants' rows) wrote, and never reads the context. The trigger is made while the migration's role still owns it
 --     (CREATE TRIGGER needs EXECUTE on it), as 20261230120100's.
 -- The 23:00 sample, the days' table, billing_add_student_day and every billing reading are
 -- unchanged. Deploy: the triggers change with the migration; the previous release writes students
@@ -85,6 +110,7 @@ CREATE TABLE "billing_student_tallies" (
     "xact_id" BIGINT NOT NULL,
     "institute_id" UUID NOT NULL,
     "net" INTEGER NOT NULL,
+    "origin_changed" BOOLEAN NOT NULL DEFAULT false,
 
     CONSTRAINT "billing_student_tallies_pkey" PRIMARY KEY ("xact_id","institute_id")
 );
@@ -99,6 +125,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp 
 DECLARE
   v_institutes uuid[];
   v_nets integer[];
+  v_marked boolean[];
   v_day date;
   v_after integer;
   i integer;
@@ -107,30 +134,35 @@ BEGIN
   WITH taken AS (
     DELETE FROM public.billing_student_tallies t
     WHERE t.xact_id = NEW.xact_id
-    RETURNING t.institute_id, t.net)
+    RETURNING t.institute_id, t.net, t.origin_changed)
   SELECT array_agg(k.institute_id ORDER BY k.lock_key, k.institute_id),
-         array_agg(k.net ORDER BY k.lock_key, k.institute_id)
-  INTO v_institutes, v_nets
-  FROM (SELECT taken.institute_id, taken.net,
+         array_agg(k.net ORDER BY k.lock_key, k.institute_id),
+         array_agg(k.origin_changed ORDER BY k.lock_key, k.institute_id)
+  INTO v_institutes, v_nets, v_marked
+  FROM (SELECT taken.institute_id, taken.net, taken.origin_changed,
                hashtextextended('student-days:' || taken.institute_id::text, 0) AS lock_key
         FROM taken) k;
   IF v_institutes IS NULL THEN
     RETURN NULL;
   END IF;
+  -- Before any lock: under another level it fails at once, never waiting behind a commit.
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'BILLING_READ_COMMITTED: a change of a self-serve institute''s students commits under READ COMMITTED only';
+  END IF;
   -- Every institute's lock before any count, in the one order (the keys').
   FOR i IN 1 .. cardinality(v_institutes) LOOP
     PERFORM pg_advisory_xact_lock(hashtextextended('student-days:' || v_institutes[i]::text, 0));
   END LOOP;
-  IF current_setting('transaction_isolation') <> 'read committed' THEN
-    RAISE EXCEPTION 'BILLING_READ_COMMITTED: a change of a self-serve institute''s students commits under READ COMMITTED only';
-  END IF;
   v_day := (clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date;
   FOR i IN 1 .. cardinality(v_institutes) LOOP
     IF public.billing_student_days_covered(v_institutes[i]) THEN
       -- A new statement after the locks: every commit before them, and this transaction's own.
       v_after := public.billing_active_students(v_institutes[i]);
+      -- Its origin changed in this transaction: the level it makes alone (its levels before were
+      -- not a self-serve institute's, or not all in the tally).
       PERFORM public.billing_add_student_day(v_institutes[i], v_day, 'CHANGE',
-                                             greatest(v_after, v_after - v_nets[i]));
+                                             CASE WHEN v_marked[i] THEN v_after
+                                                  ELSE greatest(v_after, v_after - v_nets[i]) END);
     END IF;
   END LOOP;
   RETURN NULL;
@@ -144,6 +176,27 @@ CREATE CONSTRAINT TRIGGER billing_student_tallies_commit
   FOR EACH ROW EXECUTE FUNCTION billing_student_days_commit();
 
 ALTER FUNCTION billing_student_days_commit() OWNER TO jantrik_platform;
+
+-- ─────────────────────────── The origin's mark ───────────────────────────
+
+CREATE FUNCTION billing_tenants_origin_changed() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  -- The institute marked in this transaction's tally: its commit records the level it makes.
+  INSERT INTO public.billing_student_tallies AS t (xact_id, institute_id, net, origin_changed)
+  VALUES (pg_current_xact_id()::text::bigint, NEW.id, 0, true)
+  ON CONFLICT (xact_id, institute_id) DO UPDATE SET origin_changed = true;
+  RETURN NULL;
+END $$;
+
+REVOKE ALL ON FUNCTION billing_tenants_origin_changed() FROM PUBLIC;
+
+CREATE TRIGGER tenants_student_days_origin
+  AFTER UPDATE OF origin ON tenants
+  FOR EACH ROW WHEN (OLD.origin IS DISTINCT FROM NEW.origin)
+  EXECUTE FUNCTION billing_tenants_origin_changed();
+
+ALTER FUNCTION billing_tenants_origin_changed() OWNER TO jantrik_platform;
 
 -- ─────────────────────────── The statements' tally ───────────────────────────
 -- Made again in place by its owner (the owner, its empty grants, its settings and its three
