@@ -259,6 +259,17 @@ describe('the exit classification of every table', () => {
     });
   });
 
+  it("the student tally is Jantrik's, never exported (self-serve 5a-5)", () => {
+    // A transaction's change of an institute's active students until its commit, which records the
+    // count and removes it: Jantrik's working rows, never committed, which no login may read.
+    expect(EXIT_TABLES['billing_student_tallies']?.class).toBe('JANTRIK');
+    expect(exportedTables()).not.toContain('billing_student_tallies');
+    expect(tables.find((t) => t.table === 'billing_student_tallies')).toEqual({
+      table: 'billing_student_tallies',
+      tenant: false,
+    });
+  });
+
   it('every exported table has a primary key, so the export reads it in a fixed order', async () => {
     const rows = await owner.$queryRaw<{ table: string }[]>`
       SELECT c.relname AS table FROM pg_class c

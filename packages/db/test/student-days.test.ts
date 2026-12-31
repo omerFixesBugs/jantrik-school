@@ -44,6 +44,12 @@ import {
 // students active when it is written; the month before it no longer counts. The days decide each
 // ended month's own average, which the next invoice trues up to (SS-5a2.9): the tests of the
 // window became tests of that defence.
+// Since 5a-5 (the owner, 31 Dec 2026: "Two student changes at the same instant: yes, fix it in its
+// own small PR.") a change is recorded when its transaction commits, under the institute's lock, so
+// every count recorded is a level the institute had once committed. A scenario here is one
+// transaction that is rolled back, standing for a run of commits: `commitPoint` fires the commit's
+// recording where a commit would be (each `live` change is one), and the tests of two transactions
+// at once commit for real, on institutes made inert again after.
 
 const DENIED = /permission denied/i;
 const ROLLBACK = new Error('rolled back on purpose');
@@ -161,8 +167,17 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     }
   };
   /**
+   * What a commit records for this transaction's student changes so far (5a-5), now: the commit
+   * trigger fired early (SET CONSTRAINTS … IMMEDIATE), then deferred again, as if the transaction
+   * committed here and the next change began another.
+   */
+  const commitPoint = async (tx: TenantTx) => {
+    await tx.$executeRaw`SET CONSTRAINTS public.billing_student_tallies_commit IMMEDIATE`;
+    await tx.$executeRaw`SET CONSTRAINTS public.billing_student_tallies_commit DEFERRED`;
+  };
+  /**
    * `count` students more, ACTIVE, their codes `prefix-1`…; the owner role, one statement. Unseen
-   * by the trigger unless `live`.
+   * by the trigger unless `live`: then committed (a commit point).
    */
   const studentsIn = async (tx: TenantTx, t: School, count: number, prefix = 'N', live = false) => {
     const insert = async () => {
@@ -171,12 +186,13 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         INSERT INTO students (id, tenant_id, student_code, name_en)
         SELECT gen_random_uuid(), ${t.id}::uuid, ${prefix} || '-' || n, 'Student ' || n
         FROM generate_series(1, ${count}::int) AS n`;
+      if (live) await commitPoint(tx);
     };
     await (live ? insert() : unseen(tx, t, insert));
   };
   /**
    * The students `prefix-from`…`prefix-to` leave (INACTIVE, GRADUATED…) or come back (ACTIVE), one
-   * statement. Unseen by the trigger unless `live`.
+   * statement. Unseen by the trigger unless `live`: then committed (a commit point).
    */
   const statusOf = async (
     tx: TenantTx,
@@ -193,6 +209,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         UPDATE students SET status = ${status}::student_status
         WHERE tenant_id = ${t.id}::uuid AND student_code IN (
           SELECT ${prefix} || '-' || n FROM generate_series(${from}::int, ${to}::int) AS n)`;
+      if (live) await commitPoint(tx);
     };
     await (live ? update() : unseen(tx, t, update));
   };
@@ -2680,6 +2697,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       await tx.$executeRaw`
         UPDATE students SET deleted_at = now()
         WHERE tenant_id = ${t.id}::uuid AND student_code = 'N-5'`;
+      await commitPoint(tx);
       const off = await recordedIn(tx, t);
       // The sample finds 5 and keeps the day's 10, at any time of the day.
       for (const time of ['00:05', '12:00', '23:00']) await recordAt(tx, at(today, time));
@@ -2721,7 +2739,9 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     ]);
   });
 
-  it('a change of another column, or between two statuses that are not active, writes nothing; a status change counts the students once', async () => {
+  // Since 5a-5 a statement counts nothing: it adds its change to the transaction's tally, and the
+  // commit counts each institute once, however many statements changed it.
+  it('a change of another column, or between two statuses that are not active, writes nothing; a status change counts the students once, at its commit (5a-5)', async () => {
     const t = await school();
     const seen = await rolledBack(async (tx) => {
       await selfServeIn(tx, t.id);
@@ -2744,40 +2764,64 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         UPDATE students SET status = 'DROPPED_OUT'
         WHERE tenant_id = ${t.id}::uuid AND student_code = 'N-1'`;
       const s2 = await scans();
+      await commitPoint(tx);
+      const s3 = await scans();
       const quiet = await recordedIn(tx, t);
       await asOwnerRole(tx, t.id);
-      const s3 = await scans();
+      const s4 = await scans();
       await tx.$executeRaw`
         UPDATE students SET status = 'INACTIVE'
         WHERE tenant_id = ${t.id}::uuid AND student_code = 'N-2'`;
-      const s4 = await scans();
+      const s5 = await scans();
+      await tx.$executeRaw`
+        UPDATE students SET status = 'INACTIVE'
+        WHERE tenant_id = ${t.id}::uuid AND student_code = 'N-3'`;
+      const s6 = await scans();
+      await commitPoint(tx);
+      const s7 = await scans();
       return {
         quiet,
         rows: await recordedIn(tx, t),
         today: await todayOf(tx),
         other: s1 - s0,
         notActive: s2 - s1,
-        status: s4 - s3,
+        quietCommit: s3 - s2,
+        status: [s5 - s4, s6 - s5],
+        commit: s7 - s6,
       };
     });
     expect(seen.quiet).toEqual([]);
-    // The statement's own lookup of the row, and for a status change one count of the students.
+    // Each statement's own lookup of its row, nothing more: no count while the transaction runs.
     expect(seen.other).toBe(1);
     expect(seen.notActive).toBe(1);
-    expect(seen.status).toBe(2);
+    expect(seen.status).toEqual([1, 1]);
+    // A commit with no change of the active students counts nothing; one with two status changes
+    // counts the students once, and records the count before them (5).
+    expect(seen.quietCommit).toBe(0);
+    expect(seen.commit).toBe(1);
     expect(seen.rows).toEqual([[seen.today, 5]]);
   });
 
-  it('the institute’s login can neither run the trigger’s function nor write the days; neither can the platform’s', async () => {
+  // Since 5a-5 the trigger's tally of a transaction's change (billing_student_tallies) is what its
+  // commit records the count before the change from: no login reads or writes it, so no SQL in
+  // the transaction can forge it (a setting could be set by any).
+  it('the institute’s login can neither run the triggers’ functions nor write the days or the tally; neither can the platform’s (5a-5)', async () => {
     const t = await school();
+    const xact = 'pg_current_xact_id()::text::bigint';
     const byApp = await withTenant(app, t.id, async (tx) => {
       const out: (string | null)[] = [];
       for (const sql of [
         'SELECT billing_students_changed()',
+        'SELECT billing_student_days_commit()',
         `SELECT billing_add_student_day(gen_random_uuid(), current_date, 'CHANGE', 1)`,
         `INSERT INTO tenant_student_days (id, tenant_id, day, kind, active_students)
          VALUES (gen_random_uuid(), '${t.id}', current_date, 'CHANGE', 1)`,
         `UPDATE tenant_student_days SET active_students = 1000 WHERE tenant_id = '${t.id}'`,
+        'SELECT 1 FROM billing_student_tallies',
+        `INSERT INTO billing_student_tallies (xact_id, institute_id, net)
+         VALUES (${xact}, '${t.id}', 1000)`,
+        `UPDATE billing_student_tallies SET net = 1000 WHERE institute_id = '${t.id}'`,
+        `DELETE FROM billing_student_tallies WHERE xact_id = ${xact}`,
       ]) {
         out.push(await attempt(tx, () => tx.$queryRawUnsafe(sql)));
       }
@@ -2786,7 +2830,9 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     expect(byApp).toEqual(byApp.map(() => expect.stringMatching(DENIED)));
     for (const sql of [
       'SELECT billing_students_changed()',
+      'SELECT billing_student_days_commit()',
       `SELECT billing_add_student_day(gen_random_uuid(), current_date, 'CHANGE', 1)`,
+      'SELECT 1 FROM billing_student_tallies',
     ]) {
       await expect(platform.$queryRawUnsafe(sql), sql).rejects.toThrow(DENIED);
     }
@@ -2810,11 +2856,13 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
           WHERE tenant_id = ${t.id}::uuid AND student_code = 'N-8'`;
       });
       // One statement each, in the institute's context (the owner role here; the app login's
-      // DELETE fires the same trigger).
+      // DELETE fires the same trigger), each committed.
       const deleteIn = async (codes: string[]) => {
         await asOwnerRole(tx, t.id);
-        return tx.$executeRaw`
+        const deleted = await tx.$executeRaw`
           DELETE FROM students WHERE tenant_id = ${t.id}::uuid AND student_code = ANY (${codes})`;
+        await commitPoint(tx);
+        return deleted;
       };
       const quiet = await deleteIn(['N-8', 'N-9', 'N-10']);
       const afterQuiet = await recordedIn(tx, t);
@@ -2861,10 +2909,11 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         await studentsIn(tx, s, 3, 'M', true);
         await statusOf(tx, s, 'INACTIVE', 'N', 1, 5, true);
       }
-      // The purge deletes the students (the owner role in the institute's context).
+      // The purge deletes the students (the owner role in the institute's context), and commits.
       await asOwnerRole(tx, purging.id);
       const deleted = await tx.$executeRaw`
         DELETE FROM students WHERE tenant_id = ${purging.id}::uuid`;
+      await commitPoint(tx);
       return {
         yesterday,
         deleted,
@@ -2914,7 +2963,9 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
   // the day, the import's next row waited for the section. Each change now inserts its own row,
   // so a student write never waits on another's billing row. Two connections on a committed
   // self-serve institute (its writes rolled back; the institute is made platform-made again
-  // after); the second's lock_timeout turns any wait into an error.
+  // after); the second's lock_timeout turns any wait into an error. Since 5a-5 a change records at
+  // its commit, under the institute's lock, the last lock its transaction takes: here the restore
+  // commits (a commit point) while the import is still open, holding no such lock.
   describe('two student writes at once (the review of #217, round 1, S1)', () => {
     let t: School;
     let sectionId: string;
@@ -2981,6 +3032,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
                 await setSignedContext(y, { tenantId: t.id });
                 await y.$executeRaw`SET LOCAL lock_timeout = '2s'`;
                 await then(y);
+                await commitPoint(y);
                 // Its own change's row (the first's is not committed, so not seen here).
                 out.rows = await y.$queryRaw`
                   SELECT kind::text, active_students AS n FROM tenant_student_days
@@ -3046,6 +3098,9 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
   // write self-serve, 0.36–0.42 ms platform-made, so the trigger adds about 0.8 ms a write at
   // 3,000–4,000 students (0.35–0.42 ms at 300–1,300: most of it is the count of the institute's
   // students, students_tenant_id_status_idx). The bound is generous, for CI.
+  // Since 5a-5 the count is taken at the commit: each insert here is followed by its commit point,
+  // as each admission is its own request (the plan's SS-5a2.10 gives the timings against 5a-2's
+  // trigger, with real commits).
   it('1,000 one-row inserts in an institute of 3,000 students: the trigger’s cost per write, and one row each', async () => {
     const t = await school();
     const p = await school();
@@ -3066,6 +3121,8 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
               FOR i IN ${round * 250 + 1}..${round * 250 + 250} LOOP
                 INSERT INTO students (id, tenant_id, student_code, name_en)
                 VALUES (gen_random_uuid(), app_current_tenant_id(), 'W-' || i, 'Student ' || i);
+                SET CONSTRAINTS public.billing_student_tallies_commit IMMEDIATE;
+                SET CONSTRAINTS public.billing_student_tallies_commit DEFERRED;
               END LOOP;
             END $$`);
           ms[name] += performance.now() - start;
@@ -3113,4 +3170,388 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     expect(seen.perWrite.selfServe).toBeLessThan(25);
     expect(seen.perWrite.platformMade).toBeLessThan(25);
   }, 120_000);
+
+  // ─────────────────────────── The count at commit (5a-5) ───────────────────────────
+
+  // The owner's decision of 31 Dec 2026, word for word: "Two student changes at the same instant:
+  // yes, fix it in its own small PR." (the review of #217, round 1, M1). Until 5a-5 each statement
+  // recorded the larger of the count before and after it as its own transaction saw it, without
+  // another's uncommitted rows: one switching 100 off while another added 100, both from N,
+  // recorded N and N + 100, though the committed levels were N, N − 100 and N. Now a statement
+  // adds its change to its transaction's tally (billing_student_tallies, which no login reads or
+  // writes), and the commit (a deferred constraint trigger) takes the lock of each institute it
+  // changed, in one order, counts its students in a new statement (every commit before the lock,
+  // and its own), and records the larger of that and that less its own change: the level just
+  // before its commit and the level its commit makes, between which no other commit of the
+  // institute can come.
+
+  it('one transaction that switches 100 off and on again records the level it started at; a 1,000-row import in one transaction writes one row (5a-5)', async () => {
+    const t = await school();
+    const u = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      for (const s of [t, u]) {
+        await selfServeIn(tx, s.id);
+        await studentsIn(tx, s, 300);
+      }
+      // t: 100 off, then on again, two statements of one transaction, then its commit.
+      await asOwnerRole(tx, t.id);
+      for (const status of ['INACTIVE', 'ACTIVE'] as const) {
+        await tx.$executeRaw`
+          UPDATE students SET status = ${status}::student_status
+          WHERE tenant_id = ${t.id}::uuid AND student_code IN (
+            SELECT 'N-' || n FROM generate_series(1, 100) AS n)`;
+      }
+      await commitPoint(tx);
+      // u: an import of 1,000 students, one statement each, in one transaction.
+      await asOwnerRole(tx, u.id);
+      await tx.$executeRawUnsafe(`
+        DO $$ BEGIN
+          FOR i IN 1..1000 LOOP
+            INSERT INTO students (id, tenant_id, student_code, name_en)
+            VALUES (gen_random_uuid(), app_current_tenant_id(), 'I-' || i, 'Student ' || i);
+          END LOOP;
+        END $$`);
+      await commitPoint(tx);
+      return { today, t: await rowsIn(tx, t), u: await rowsIn(tx, u) };
+    });
+    expect(seen.t).toEqual([[seen.today, 'CHANGE', 300]]);
+    expect(seen.u).toEqual([[seen.today, 'CHANGE', 1300]]);
+  });
+
+  // SET CONSTRAINTS is any login's to run: firing the commit trigger early records each change as
+  // its statement ends (its tally's row is written inside the statement, so its event is queued
+  // then), and the institute's lock is then held to the end. Nothing is lost either way.
+  it('SET CONSTRAINTS, which any login may run, loses no change: fired early, each statement records as it ends; deferred again, the commit records the rest (5a-5)', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      await selfServeIn(tx, t.id);
+      await studentsIn(tx, t, 50);
+      await asOwnerRole(tx, t.id);
+      await tx.$executeRaw`SET CONSTRAINTS ALL IMMEDIATE`;
+      await tx.$executeRaw`
+        INSERT INTO students (id, tenant_id, student_code, name_en)
+        SELECT gen_random_uuid(), ${t.id}::uuid, 'J-' || n, 'Student ' || n
+        FROM generate_series(1, 10) AS n`;
+      const early = await rowsIn(tx, t);
+      await asOwnerRole(tx, t.id);
+      await tx.$executeRaw`SET CONSTRAINTS ALL DEFERRED`;
+      await tx.$executeRaw`
+        UPDATE students SET status = 'INACTIVE'
+        WHERE tenant_id = ${t.id}::uuid AND student_code IN (
+          SELECT 'N-' || n FROM generate_series(1, 30) AS n)`;
+      await tx.$executeRaw`
+        INSERT INTO students (id, tenant_id, student_code, name_en)
+        SELECT gen_random_uuid(), ${t.id}::uuid, 'K-' || n, 'Student ' || n
+        FROM generate_series(1, 40) AS n`;
+      const deferred = await rowsIn(tx, t);
+      await commitPoint(tx);
+      return { today, early, deferred, rows: await rowsIn(tx, t) };
+    });
+    expect(seen.early).toEqual([[seen.today, 'CHANGE', 60]]);
+    // 60 − 30 + 40: the commit records 70 (its level before, 60, is recorded already).
+    expect(seen.deferred).toEqual([[seen.today, 'CHANGE', 60]]);
+    expect(seen.rows).toEqual([
+      [seen.today, 'CHANGE', 60],
+      [seen.today, 'CHANGE', 70],
+    ]);
+  });
+
+  // The commit counts in a new statement after the lock, which sees every commit before it only
+  // under READ COMMITTED (every app transaction's level, MD-31); a snapshot taken earlier could
+  // miss one and record a level that never was. Refused, as the daily job is.
+  it('a change of a self-serve institute’s students commits under READ COMMITTED only (5a-5)', async () => {
+    const t = await school();
+    let refused: string | null = null;
+    await owner
+      .$transaction(
+        async (raw) => {
+          const tx = raw as unknown as TenantTx;
+          await asOwnerRole(tx, t.id);
+          await tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${t.id}::uuid`;
+          await tx.$executeRaw`
+            INSERT INTO students (id, tenant_id, student_code, name_en)
+            VALUES (gen_random_uuid(), ${t.id}::uuid, 'RR-1', 'Student RR-1')`;
+          refused = await attempt(tx, () => commitPoint(tx));
+          throw ROLLBACK;
+        },
+        { isolationLevel: 'RepeatableRead', timeout: 30_000 },
+      )
+      .catch((error: unknown) => {
+        if (error !== ROLLBACK) throw error;
+      });
+    expect(refused).toMatch(/BILLING_READ_COMMITTED/);
+  });
+
+  // Two (or three) transactions at once, each committed for real, on institutes committed
+  // self-serve for the test and made platform-made again after (inert: the days of a platform-made
+  // institute are never read). A held transaction waits for its commit; `waiting` waits until a
+  // commit waits on a lock.
+  describe('two transactions at once, committed (5a-5)', () => {
+    let first: PrismaClient;
+    let second: PrismaClient;
+    let third: PrismaClient;
+    const made: School[] = [];
+    const held: { commit: () => Promise<string | null> }[] = [];
+
+    beforeAll(() => {
+      first = ownerClient();
+      second = ownerClient();
+      third = ownerClient();
+    });
+
+    afterAll(async () => {
+      // Every transaction ends, then every institute is platform-made again.
+      await Promise.allSettled(held.map((h) => h.commit()));
+      for (const t of made) {
+        await withTenant(
+          owner,
+          t.id,
+          (tx) => tx.$executeRaw`UPDATE tenants SET origin = 'PLATFORM' WHERE id = ${t.id}::uuid`,
+        );
+      }
+      await Promise.all([first.$disconnect(), second.$disconnect(), third.$disconnect()]);
+    });
+
+    /**
+     * An institute committed self-serve, with `active` students ACTIVE (`N-1`…) and `away`
+     * INACTIVE (`R-1`…), and no day recorded (they came while it was platform-made).
+     */
+    const committedSchool = async (active: number, away = 0) => {
+      const t = await school();
+      made.push(t);
+      await owner.$transaction(async (raw) => {
+        const tx = raw as unknown as TenantTx;
+        await asOwnerRole(tx, t.id);
+        await tx.$executeRaw`
+          INSERT INTO students (id, tenant_id, student_code, name_en, status)
+          SELECT gen_random_uuid(), ${t.id}::uuid, 'N-' || n, 'Student ' || n, 'ACTIVE'::student_status
+          FROM generate_series(1, ${active}::int) AS n
+          UNION ALL
+          SELECT gen_random_uuid(), ${t.id}::uuid, 'R-' || n, 'Student ' || n, 'INACTIVE'::student_status
+          FROM generate_series(1, ${away}::int) AS n`;
+        await tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${t.id}::uuid`;
+      });
+      return t;
+    };
+    /** The students `prefix-1`…`prefix-count` switched to `status`, one statement. */
+    const switchTo = (
+      tx: TenantTx,
+      t: School,
+      status: 'ACTIVE' | 'INACTIVE',
+      prefix: string,
+      count: number,
+    ) => tx.$executeRaw`
+      UPDATE students SET status = ${status}::student_status
+      WHERE tenant_id = ${t.id}::uuid AND student_code IN (
+        SELECT ${prefix} || '-' || n FROM generate_series(1, ${count}::int) AS n)`;
+    /** `count` new students, ACTIVE, `prefix-1`…, one statement (the owner role in `t`'s context). */
+    const admitIn = async (tx: TenantTx, t: School, prefix: string, count = 1) => {
+      await asOwnerRole(tx, t.id);
+      await tx.$executeRaw`
+        INSERT INTO students (id, tenant_id, student_code, name_en)
+        SELECT gen_random_uuid(), ${t.id}::uuid, ${prefix} || '-' || n, 'Student ' || n
+        FROM generate_series(1, ${count}::int) AS n`;
+    };
+    const signal = <T>() => {
+      let set!: (v: T) => void;
+      const p = new Promise<T>((r) => (set = r));
+      return { p, set };
+    };
+    /**
+     * `fn` in a transaction on `client` (the owner role in `t`'s context), held open: its backend,
+     * and `commit()`, which lets it commit and gives what its commit raised, or null.
+     */
+    const open = async (
+      client: PrismaClient,
+      t: School,
+      fn: (tx: TenantTx) => Promise<unknown>,
+    ) => {
+      const ready = signal<number>();
+      const go = signal<void>();
+      const done = client
+        .$transaction(
+          async (raw) => {
+            const tx = raw as unknown as TenantTx;
+            await asOwnerRole(tx, t.id);
+            await fn(tx);
+            const [row] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+            ready.set(row!.pid);
+            await go.p;
+          },
+          { timeout: 60_000 },
+        )
+        .then(
+          () => null,
+          (error: Error) => error.message,
+        );
+      const h = {
+        commit: () => {
+          go.set();
+          return done;
+        },
+      };
+      held.push(h);
+      const started = await Promise.race([
+        ready.p.then((pid) => ({ pid })),
+        done.then((error) => ({ error })),
+      ]);
+      if (!('pid' in started)) throw new Error(`it ended before its commit: ${started.error}`);
+      return { pid: started.pid, commit: h.commit };
+    };
+    /** Until the backend `pid` waits on a lock (or fails after 10 s). */
+    const waiting = async (pid: number) => {
+      for (let i = 0; ; i++) {
+        const [w] = await owner.$queryRaw<{ waiting: boolean }[]>`
+          SELECT cardinality(pg_blocking_pids(${pid}::int)) > 0 AS waiting`;
+        if (w!.waiting) return;
+        if (i > 400) throw new Error(`${pid} never waited`);
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    };
+    /** Today's rows of `t` (Asia/Dhaka), each count, lowest first. */
+    const countsToday = (t: School) =>
+      withTenant(owner, t.id, async (tx) => {
+        const rows = await tx.$queryRaw<{ n: number }[]>`
+          SELECT active_students AS n FROM tenant_student_days
+          WHERE tenant_id = ${t.id}::uuid AND day = (now() AT TIME ZONE 'Asia/Dhaka')::date
+          ORDER BY active_students`;
+        return rows.map((r) => r.n);
+      });
+    /** The tally's committed rows: none, ever (each commit removes its own). */
+    const talliesLeft = () =>
+      owner.$transaction(async (raw) => {
+        const tx = raw as unknown as TenantTx;
+        await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+        const [row] = await tx.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM billing_student_tallies`;
+        return row!.n;
+      });
+
+    // From N = 300 (and 100 away): A switches 100 off, B switches the 100 away on, both open at
+    // once; then they commit in the order given. A gate (a third transaction holding the
+    // institute's row FOR UPDATE) stops the first commit at its day's row (the row's foreign key
+    // takes KEY SHARE on it), after it has counted, while the second commits; then the gate ends.
+    // Before 5a-5, A's statement recorded 300 and B's 400 whatever the order; off first, 400 is a
+    // level the institute never had (300, 200, 300). A commit that counted before its lock, or took
+    // none, would record it too (the second counts while the first is not committed).
+    it('one switches 100 off while another switches 100 on, from N, in either commit order: every row is a level the institute had once committed, never above the highest (the review of #217, round 1, M1)', async () => {
+      const N = 300;
+      const out: Record<string, { levels: number[]; rows: number[]; errors: unknown[] }> = {};
+      for (const order of ['offFirst', 'onFirst'] as const) {
+        const t = await committedSchool(N, 100);
+        const a = await open(first, t, (tx) => switchTo(tx, t, 'INACTIVE', 'N', 100));
+        const b = await open(second, t, (tx) => switchTo(tx, t, 'ACTIVE', 'R', 100));
+        const gate = await open(
+          third,
+          t,
+          (tx) => tx.$queryRaw`SELECT 1 FROM tenants WHERE id = ${t.id}::uuid FOR UPDATE NOWAIT`,
+        );
+        const [x, y] = order === 'offFirst' ? [a, b] : [b, a];
+        const xDone = x.commit();
+        await waiting(x.pid);
+        const yDone = y.commit();
+        await waiting(y.pid);
+        const errors = [await gate.commit(), await xDone, await yDone];
+        out[order] = {
+          levels: order === 'offFirst' ? [N, N - 100, N] : [N, N + 100, N],
+          rows: await countsToday(t),
+          errors,
+        };
+      }
+      for (const { levels, rows, errors } of Object.values(out)) {
+        expect(errors).toEqual([null, null, null]);
+        for (const n of rows) expect(levels).toContain(n);
+        expect(Math.max(...rows)).toBe(Math.max(...levels));
+      }
+      // Off first: the day keeps the 300 it started at, and the second commit's 300 adds no row.
+      expect(out['offFirst']!.rows).toEqual([N]);
+      // On first: 400, which the institute had; the second commit's "before" is 400 too.
+      expect(out['onFirst']!.rows).toEqual([N + 100]);
+      expect(await talliesLeft()).toBe(0);
+    });
+
+    // Before 5a-5 each statement counted without the other's uncommitted 100: two rows of N + 100,
+    // and N + 200 recorded by no one until the next change or the 23:00 sample.
+    it('two transactions that each add 100, from N, record N + 100 and N + 200, never two N + 100s', async () => {
+      const N = 300;
+      const t = await committedSchool(N);
+      const a = await open(first, t, (tx) => admitIn(tx, t, 'A', 100));
+      const b = await open(second, t, (tx) => admitIn(tx, t, 'B', 100));
+      expect(await a.commit()).toBeNull();
+      expect(await b.commit()).toBeNull();
+      expect(await countsToday(t)).toEqual([N + 100, N + 200]);
+    });
+
+    it('a transaction that changes students and rolls back records nothing; a savepoint rolled back is no part of its transaction’s change', async () => {
+      const N = 300;
+      const t = await committedSchool(N, 100);
+      const rolled = await first
+        .$transaction(async (raw) => {
+          const tx = raw as unknown as TenantTx;
+          await asOwnerRole(tx, t.id);
+          await switchTo(tx, t, 'ACTIVE', 'R', 100);
+          throw ROLLBACK;
+        })
+        .then(
+          () => 'committed',
+          (error: unknown) => (error === ROLLBACK ? null : (error as Error).message),
+        );
+      const afterRollback = await countsToday(t);
+      // 100 on inside a savepoint it rolls back, then 50 off: the commit records N, the level
+      // before it (with the savepoint's 100 counted, it would take N − 50 + 100 − 50 = N − 50 for
+      // the level before, and lose N).
+      await first.$transaction(async (raw) => {
+        const tx = raw as unknown as TenantTx;
+        await asOwnerRole(tx, t.id);
+        await tx.$executeRaw`SAVEPOINT on_again`;
+        await switchTo(tx, t, 'ACTIVE', 'R', 100);
+        await tx.$executeRaw`ROLLBACK TO SAVEPOINT on_again`;
+        await switchTo(tx, t, 'INACTIVE', 'N', 50);
+      });
+      expect(rolled).toBeNull();
+      expect(afterRollback).toEqual([]);
+      expect(await countsToday(t)).toEqual([N]);
+      expect(await talliesLeft()).toBe(0);
+    });
+
+    // Two transactions change the students of institutes X and Y in opposite orders (the owner
+    // role, each institute in its own context, as the seed or a test may; the app writes one
+    // institute per transaction). Each commit takes its institutes' locks in one order, by their
+    // keys, so neither can hold one the other waits for while waiting for the other's. A gate
+    // holds the second key: T2 commits first and waits on it holding the first; T1 then waits on
+    // the first; the gate ends, T2 records and commits, then T1. Taken in the order each changed
+    // them, T2 would hold Y's lock and T1 X's, each waiting for the other (40P01).
+    it('two transactions that change two institutes in opposite orders both commit: the locks are taken in one order (no deadlock)', async () => {
+      const p = await committedSchool(10);
+      const q = await committedSchool(10);
+      const [order] = await owner.$queryRaw<{ less: boolean }[]>`
+        SELECT hashtextextended('student-days:' || ${p.id}::text, 0)
+             < hashtextextended('student-days:' || ${q.id}::text, 0) AS less`;
+      const [x, y] = order!.less ? [p, q] : [q, p];
+      const gate = await open(
+        third,
+        y,
+        (tx) =>
+          tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('student-days:' || ${y.id}::text, 0))`,
+      );
+      const t1 = await open(first, x, async (tx) => {
+        await admitIn(tx, x, 'T1');
+        await admitIn(tx, y, 'T1');
+      });
+      const t2 = await open(second, y, async (tx) => {
+        await admitIn(tx, y, 'T2');
+        await admitIn(tx, x, 'T2');
+      });
+      const t2Done = t2.commit();
+      await waiting(t2.pid);
+      const t1Done = t1.commit();
+      await waiting(t1.pid);
+      expect([await gate.commit(), await t2Done, await t1Done]).toEqual([null, null, null]);
+      expect(await countsToday(x)).toEqual([11, 12]);
+      expect(await countsToday(y)).toEqual([11, 12]);
+      expect(await talliesLeft()).toBe(0);
+    });
+  });
 });
