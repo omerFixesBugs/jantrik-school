@@ -3005,11 +3005,11 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         });
         return section.id;
       });
-      await withTenant(
-        owner,
-        t.id,
-        (tx) => tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${t.id}::uuid`,
-      );
+      // Self-serve since before the tests (a test's history: its flip is no mark, `forgetTally`).
+      await withTenant(owner, t.id, async (tx) => {
+        await tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${t.id}::uuid`;
+        await forgetTally(tx, t.id);
+      });
       second = ownerClient();
     });
 
@@ -3610,8 +3610,8 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
 
     /**
      * An institute committed self-serve, with `active` students ACTIVE (`N-1`…) and `away`
-     * INACTIVE (`R-1`…), added while it was platform-made. Since the review of #222, round 1
-     * (S1), its flip's commit records the level it makes, `active`: today's first row.
+     * INACTIVE (`R-1`…), and no day recorded (they came while it was platform-made, and its flip
+     * is a test's history, no mark: `forgetTally`).
      */
     const committedSchool = async (active: number, away = 0) => {
       const t = await school();
@@ -3627,6 +3627,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
           SELECT gen_random_uuid(), ${t.id}::uuid, 'R-' || n, 'Student ' || n, 'INACTIVE'::student_status
           FROM generate_series(1, ${away}::int) AS n`;
         await tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${t.id}::uuid`;
+        await forgetTally(tx, t.id);
       });
       return t;
     };
@@ -3760,10 +3761,10 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         for (const n of rows) expect(levels).toContain(n);
         expect(Math.max(...rows)).toBe(Math.max(...levels));
       }
-      // Off first: the day keeps the 300 its flip recorded, and the second commit's 300 adds no row.
+      // Off first: the day keeps the 300 it started at, and the second commit's 300 adds no row.
       expect(out['offFirst']!.rows).toEqual([N]);
       // On first: 400, which the institute had; the second commit's "before" is 400 too.
-      expect(out['onFirst']!.rows).toEqual([N, N + 100]);
+      expect(out['onFirst']!.rows).toEqual([N + 100]);
       expect(await talliesLeft()).toBe(0);
     });
 
@@ -3776,7 +3777,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       const b = await open(second, t, (tx) => admitIn(tx, t, 'B', 100));
       expect(await a.commit()).toBeNull();
       expect(await b.commit()).toBeNull();
-      expect(await countsToday(t)).toEqual([N, N + 100, N + 200]);
+      expect(await countsToday(t)).toEqual([N + 100, N + 200]);
     });
 
     it('a transaction that changes students and rolls back records nothing; a savepoint rolled back is no part of its transaction’s change', async () => {
@@ -3806,7 +3807,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         await switchTo(tx, t, 'INACTIVE', 'N', 50);
       });
       expect(rolled).toBeNull();
-      expect(afterRollback).toEqual([N]);
+      expect(afterRollback).toEqual([]);
       expect(await countsToday(t)).toEqual([N]);
       expect(await talliesLeft()).toBe(0);
     });
@@ -3844,8 +3845,8 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       const t1Done = t1.commit();
       await waiting(t1.pid);
       expect([await gate.commit(), await t2Done, await t1Done]).toEqual([null, null, null]);
-      expect(await countsToday(x)).toEqual([10, 11, 12]);
-      expect(await countsToday(y)).toEqual([10, 11, 12]);
+      expect(await countsToday(x)).toEqual([11, 12]);
+      expect(await countsToday(y)).toEqual([11, 12]);
       expect(await talliesLeft()).toBe(0);
     });
     // The review of #222, round 1, N3: the commit refuses a level other than READ COMMITTED before
@@ -3908,8 +3909,8 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
           WHERE tenant_id = ${t.id}::uuid AND status = 'ACTIVE' AND deleted_at IS NULL`,
       );
       expect(failed).toMatch(/ForeignKeyConstraintViolation|foreign key/i);
-      expect(before).toEqual([10]);
-      expect(await countsToday(t)).toEqual([10]);
+      expect(before).toEqual([]);
+      expect(await countsToday(t)).toEqual([]);
       expect(active!.n).toBe(10);
       expect(await talliesLeft()).toBe(0);
     });
