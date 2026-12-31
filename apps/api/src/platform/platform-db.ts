@@ -67,7 +67,7 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
   PLATFORM_INVOICE_HAS_PENDING_CLAIM: [
     409,
     'HAS_PENDING_CLAIM',
-    'This invoice has a bKash claim waiting. Approve or reject the claim first, then void the invoice.',
+    'This invoice has a bKash claim waiting. Reject the claim to void the invoice; once a claim is approved, the invoice has a payment and cannot be voided.',
   ],
   PLATFORM_AMOUNT_TOO_LARGE: [422, 'AMOUNT_TOO_LARGE', 'The invoice amount is too large'],
   PLATFORM_EXPORT_IN_PROGRESS: [409, 'EXPORT_IN_PROGRESS', 'An export is already being made'],

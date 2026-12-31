@@ -2023,7 +2023,7 @@
     "errorReferenceUsed": "A bKash payment with this TrxID is already recorded.",
     "errorReferenceShape": "Enter the bKash TrxID alone: 8 to 12 letters and digits.",
     "errorHasPayments": "An invoice with payments cannot be voided.",
-    "errorHasPendingClaim": "This invoice has a bKash claim waiting. Approve or reject the claim first, then void the invoice.",
+    "errorHasPendingClaim": "This invoice has a bKash claim waiting. Reject the claim to void the invoice; once a claim is approved, the invoice has a payment and cannot be voided.",
     "errorReason": "Write a reason (at least 3 characters).",
     "skipped_tooLarge": "Amount too large (check the prices): {count}",
     "skipped_noPackage": "On a package without bands: {count}",
