@@ -141,6 +141,22 @@ export async function pendingExits(
   }));
 }
 
+/**
+ * Whether the person with this phone owns an institute (self-serve step 6a, SS-6a.13: "sign in
+ * instead"): an ACTIVE OWNER membership, or a pending OWNER invitation, in an institute that is
+ * not a tombstone. No account: false.
+ */
+export async function ownsAnInstitute(prisma: PrismaClient, phone: string): Promise<boolean> {
+  const user = await findUserForLogin(prisma, { phone });
+  if (!user) return false;
+  const memberships = await listMembershipsFor(prisma, user.id);
+  return memberships.some(
+    (m) =>
+      m.tenant.status !== 'DELETED' &&
+      (m.roles.includes('OWNER') || (m.invitation?.roles.includes('OWNER') ?? false)),
+  );
+}
+
 /** `listMemberships` for a user outside a request transaction (login, refresh). */
 export function listMembershipsFor(
   prisma: PrismaClient,

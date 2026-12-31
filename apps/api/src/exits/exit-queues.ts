@@ -40,8 +40,9 @@ export const DROPPED_QUEUES = [
  * Kept on purpose: the export (what a read-only institute's owners are left with), this, the
  * daily log retention (its one job carries no institute; it runs for read-only institutes too),
  * the platform's daily trial job (self-serve step 4a: its one job names no institute; it makes
- * the lapsed trials read-only through this module), and the platform's monthly invoice job
- * (step 5a: its one job names no institute).
+ * the lapsed trials read-only through this module), the platform's monthly invoice job
+ * (step 5a: its one job names no institute) and the sign-up's nightly job (step 6a: its one job
+ * names no institute; it finishes sign-ups and deletes old requests).
  */
 export const KEPT_QUEUES = [
   'institute-exports',
@@ -49,6 +50,7 @@ export const KEPT_QUEUES = [
   'log-retention',
   'platform-trials',
   'platform-billing',
+  'platform-signups',
 ] as const;
 
 /**

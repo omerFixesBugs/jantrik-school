@@ -4,7 +4,10 @@ import type {
   BillingOffer,
   InvoiceReminderKind,
   IsoDate,
+  ModuleKey,
   PlatformGenerateResult,
+  SignupMode,
+  SignupQueueReason,
 } from '@jantrik/shared';
 import { PlatformPrismaService } from './platform-prisma.service.js';
 
@@ -26,6 +29,67 @@ const LIFT_TX_TIMEOUT_MS = 60_000;
 const UNPAID_LAPSE_TX_TIMEOUT_MS = 60_000;
 /** The invoice SMS' claim: one insert of the day's claims, no institute locked. */
 const INVOICE_REMINDERS_TX_TIMEOUT_MS = 30_000;
+/** A sign-up's step (self-serve step 6a): one request's row, and at most its institute, locked. */
+const SIGNUP_TX_TIMEOUT_MS = 15_000;
+/** The nightly sweep: deletes and abandons old requests in one statement each, then lists. */
+const SIGNUP_SWEEP_TX_TIMEOUT_MS = 60_000;
+
+/**
+ * A sign-up request as the steps read it (self-serve step 6a, SS-6a.6): its stored values, never
+ * the submit's form. `phone` is the E.164 phone while it is unfinished; `instituteId` the id its
+ * institute gets (chosen when it was written).
+ */
+export interface SignupRequestView {
+  id: string;
+  state: 'RECEIVED' | 'USER_READY' | 'INSTITUTE_READY' | 'COMPLETED';
+  phone: string;
+  locale: 'bn' | 'en';
+  ownerName: string;
+  instituteNameBn: string;
+  instituteNameEn: string;
+  instituteTypeKey: string;
+  slug: string;
+  /** CORE included, in module_key's order. */
+  modules: ModuleKey[];
+  studentCount: number | null;
+  userId: string | null;
+  instituteId: string;
+  attempts: number;
+  createdAt: string;
+}
+
+/** What the sign-up's form is written as (platform_system_signup_open's parameters). */
+export interface SignupOpenInput {
+  phone: string;
+  phoneHash: string;
+  ip: string;
+  locale: 'bn' | 'en';
+  ownerName: string;
+  instituteNameBn: string;
+  instituteNameEn: string;
+  instituteTypeKey: string;
+  slug: string;
+  /** Picked: lockable keys only (CORE is added by the database). */
+  modules: string[];
+  studentCount: number | null;
+  termsVersion: string;
+}
+
+/** platform_system_signup_open's answer (SS-6a.7 step 1). */
+export type SignupOpened =
+  | { outcome: 'CREATE' | 'RESUME'; request: SignupRequestView }
+  | { outcome: 'PENDING'; reason?: SignupQueueReason }
+  | { outcome: 'CLOSED' | 'SIGN_IN_INSTEAD' | 'UNKNOWN_INSTITUTE_TYPE' | 'SLUG_TAKEN' };
+
+/** What one nightly sweep did and left for the job (SS-6a.11). */
+export interface SignupSweep {
+  /** Rejected and abandoned requests deleted (90 days after). */
+  deleted: number;
+  /** Requests that waited 90 days for approval, now abandoned. */
+  expired: number;
+  /** Unfinished requests untouched for 15 minutes, oldest first (at most 200). */
+  unfinished: SignupRequestView[];
+}
 
 /** What one lift's safety run did (self-serve step 5b, SS-5b.11): the institutes it lifted. */
 export interface LiftRun {
@@ -113,8 +177,9 @@ export interface InvoiceReminder {
  * invoices. The lift (step 5b, SS-5b.11) runs with the payment that pays a lapsed trial's first
  * invoice, in its own transaction; its safety run here, in the daily trial job after the lapse,
  * finds any the payment's could not (a payment recorded while the previous release ran). The
- * other system functions (the self-serve sign-up, online payments) come with steps 6 and 7
- * (SS-3.7).
+ * self-serve sign-up (step 6a, src/signup) runs its steps here: the mode, the request, how far it
+ * got, the trial's registration, a failed try and the nightly sweep. Online payments come with
+ * step 7 (SS-3.7).
  */
 @Injectable()
 export class PlatformSystemService {
@@ -268,6 +333,82 @@ export class PlatformSystemService {
         SELECT public.platform_system_invoice_reminders() AS v`;
       return row!.v.reminders;
     }, INVOICE_REMINDERS_TX_TIMEOUT_MS);
+  }
+
+  // ── Sign-up (self-serve step 6a) ──
+
+  /** signup_mode (SS-6a.4): CLOSED when unset. */
+  async signupMode(): Promise<SignupMode> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ m: SignupMode }[]>`
+        SELECT public.platform_system_signup_mode() AS m`;
+      return row?.m ?? 'CLOSED';
+    }, SIGNUP_TX_TIMEOUT_MS);
+  }
+
+  /**
+   * Step 1 (SS-6a.7): the proven request written, or why not (CLOSED, the phone's trial had,
+   * its request waiting or unfinished, the type unknown, the link name taken or held, a cap).
+   */
+  async openSignup(input: SignupOpenInput): Promise<SignupOpened> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: SignupOpened }[]>`
+        SELECT public.platform_system_signup_open(${input.phone}, ${input.phoneHash},
+          ${input.ip}, ${input.locale}, ${input.ownerName}, ${input.instituteNameBn},
+          ${input.instituteNameEn}, ${input.instituteTypeKey}, ${input.slug},
+          ${input.modules}::text[], ${input.studentCount}::int, ${input.termsVersion}) AS v`;
+      return row!.v;
+    }, SIGNUP_TX_TIMEOUT_MS);
+  }
+
+  /** Step 2 recorded: the person found or made. */
+  async signupUserReady(requestId: string, userId: string): Promise<void> {
+    await this.run(
+      (tx) => tx.$queryRaw`
+        SELECT public.platform_system_signup_user(${requestId}::uuid, ${userId}::uuid)`,
+      SIGNUP_TX_TIMEOUT_MS,
+    );
+  }
+
+  /** Step 3 recorded: the institute made. */
+  async signupInstituteReady(requestId: string): Promise<void> {
+    await this.run(
+      (tx) => tx.$queryRaw`SELECT public.platform_system_signup_institute(${requestId}::uuid)`,
+      SIGNUP_TX_TIMEOUT_MS,
+    );
+  }
+
+  /**
+   * Step 4 (SS-6a.8): the request's institute gets its self-serve trial from the settings, its
+   * modules read from the institute. Only the request's id goes in. Again: registered false.
+   */
+  async registerInstitute(
+    requestId: string,
+  ): Promise<{ registered: boolean; tenantId: string; trialEndsOn?: IsoDate }> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<
+        { v: { registered: boolean; tenantId: string; trialEndsOn?: IsoDate } }[]
+      >`SELECT public.platform_system_register_institute(${requestId}::uuid) AS v`;
+      return row!.v;
+    }, SIGNUP_TX_TIMEOUT_MS);
+  }
+
+  /** A failed try counted with its code; answers the request's state (ABANDONED: never). */
+  async signupFailed(requestId: string, code: string): Promise<string> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ s: string }[]>`
+        SELECT public.platform_system_signup_failed(${requestId}::uuid, ${code}) AS s`;
+      return row!.s;
+    }, SIGNUP_TX_TIMEOUT_MS);
+  }
+
+  /** The nightly sweep (SS-6a.11): old requests deleted or abandoned, the stopped ones listed. */
+  async signupSweep(): Promise<SignupSweep> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: SignupSweep }[]>`
+        SELECT public.platform_system_signup_sweep() AS v`;
+      return row!.v;
+    }, SIGNUP_SWEEP_TX_TIMEOUT_MS);
   }
 
   /** A system function's own transaction on the platform login: READ COMMITTED, checked first. */
