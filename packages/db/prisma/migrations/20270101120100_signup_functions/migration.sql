@@ -280,8 +280,8 @@ CREATE POLICY app_insert_platform_origin ON "tenants" AS RESTRICTIVE FOR INSERT 
 -- (SS-4a.2), and the platform audit row (SYSTEM, INSTITUTE_CREATE, cause SELF_SERVE_SIGNUP) with
 -- the modules the institute has on. The request becomes COMPLETED and forgets the plain phone. Only
 -- from INSTITUTE_READY, for the request's SELF_SERVE TRIAL institute; a COMPLETED request answers
--- again with registered false (a retry). A plan row already there with a plan or a trial end (the
--- owner chose a plan on /billing after a stopped sign-up, or a platform admin set one) is kept:
+-- again with registered false (a retry). A plan row already there with a plan or a trial end (a
+-- platform admin set one after a stopped sign-up; the owner's /billing waits for this) is kept:
 -- the institute is billed or ends from it, so it gets no trial; its empty SMS ceiling becomes the
 -- trial's; the request is completed and the audit row says so (planBefore). A row of limits alone
 -- is no plan: it gets the trial. It never writes tenants. Locks the request, then the institute,
@@ -327,11 +327,12 @@ BEGIN
   -- an owner's choice off until this commits).
   SELECT s.plan_name, s.trial_ends_on, s.subscribed_at, s.sms_daily_cap INTO p
   FROM public.tenant_subscriptions s WHERE s.tenant_id = t.id FOR UPDATE;
-  -- A real plan or a trial end already there (the owner chose a plan on /billing after a stopped
-  -- sign-up, or a platform admin set one): billed or ending from it, so it is kept and no trial is
-  -- added; an SMS ceiling it has none of becomes the trial's (the security review of 6a, finding
-  -- 2: a self-serve institute never sends without one). Limits alone (platform_set_limits: no
-  -- plan, no trial end) are no plan (finding 1): the trial is set below, or it would never end.
+  -- A real plan or a trial end already there (a platform admin set one after a stopped sign-up;
+  -- the owner's /billing waits for this, finding 3): billed or ending from it, so it is kept and
+  -- no trial is added; an SMS ceiling it has none of becomes the trial's (the security review of
+  -- 6a, finding 2: a self-serve institute never sends without one). Limits alone
+  -- (platform_set_limits: no plan, no trial end) are no plan (finding 1): the trial is set below,
+  -- or it would never end.
   IF FOUND AND (p.plan_name IS NOT NULL OR p.trial_ends_on IS NOT NULL
                 OR p.subscribed_at IS NOT NULL) THEN
     UPDATE public.tenant_subscriptions
