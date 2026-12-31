@@ -39,6 +39,7 @@ describe('the queues dropped at read-only', () => {
       'log-retention',
       'platform-trials',
       'platform-billing',
+      'platform-signups',
     ]);
   });
 

@@ -78,6 +78,18 @@ describe('PlatformSystemService', () => {
       await expect(system.firstInvoices(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
       await expect(system.recordStudentDays(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
       await expect(system.lift(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
+      // Self-serve step 6a: the sign-up's steps and its nightly sweep.
+      const id = '0190e000-0000-7000-8000-000000000001';
+      for (const call of [
+        () => system.signupMode(),
+        () => system.signupUserReady(id, id),
+        () => system.signupInstituteReady(id),
+        () => system.registerInstitute(id),
+        () => system.signupFailed(id, 'INTERNAL'),
+        () => system.signupSweep(),
+      ]) {
+        await expect(call(), level).rejects.toThrow(/not READ COMMITTED.*MD-31/);
+      }
       expect(queries.some((q) => q.includes('platform_system_'))).toBe(false);
     }
   });
