@@ -24,7 +24,9 @@ import {
 // Self-serve step 6a (docs/plans/self-serve-saas.md → "Part 2 as built: sign-up, the server side
 // (6a)"): signup_requests (SS-6a.6), the mode and the caps (SS-6a.4, SS-6a.12), one trial per
 // phone (SS-6a.13), the link names (SS-6a.14), the steps and platform_system_register_institute
-// (SS-6a.7, SS-6a.8) and the nightly sweep (SS-6a.11).
+// (SS-6a.7, SS-6a.8) and the nightly sweep (SS-6a.11). The institute is SELF_SERVE from its
+// insert (SS-6a.7 step 3): nothing flips its origin, so 5a-5's commit-time count (SS-5a2.10)
+// records each level its students reach from the start.
 //
 // CI runs this file beside the API's tests on one database that is never wiped, and the API's
 // sign-up tests commit signup_mode. So this file never commits a settings change: each request it
@@ -211,20 +213,53 @@ describe('self-serve step 6a: sign-up requests', () => {
       SELECT platform_system_signup_user(${r.id}::uuid, ${userId}::uuid)`);
     return userId;
   };
-  /** Step 3 as InstituteProvisioning does it (the template copy, the request's modules). */
-  const instituteStep = async (r: Request) => {
-    await provisionTenant(app, {
-      id: r.instituteId!,
-      slug: r.slug,
+  /**
+   * Step 3's institute as InstituteProvisioning makes it (the template copy, the request's
+   * modules, SELF_SERVE from its insert); `over` changes what it is made with.
+   */
+  const provision = (
+    r: Request,
+    over: { id?: string; slug?: string; origin?: 'PLATFORM' | 'SELF_SERVE' } = {},
+  ) =>
+    provisionTenant(app, {
+      id: over.id ?? r.instituteId!,
+      slug: over.slug ?? r.slug,
       name: r.instituteNameBn,
       instituteTypeKey: r.instituteTypeKey,
       modules: r.modules as ModuleKey[],
       status: 'TRIAL',
+      origin: over.origin ?? 'SELF_SERVE',
       academicYear: yearRange(testYear()),
     });
+  /** Step 3 as the API does it: the institute, then the request's step. */
+  const instituteStep = async (r: Request) => {
+    await provision(r);
     await onPlatform((tx) => tx.$executeRaw`
       SELECT platform_system_signup_institute(${r.id}::uuid)`);
   };
+  /** `count` more ACTIVE students, committed in one transaction of the app (the institute's). */
+  const addStudents = (tenantId: string, count: number, prefix: string) =>
+    withTenant(app, tenantId, (tx) => tx.$executeRaw`
+      INSERT INTO students (id, tenant_id, student_code, name_en)
+      SELECT gen_random_uuid(), ${tenantId}::uuid, ${prefix} || '-' || n, 'Student ' || n
+      FROM generate_series(1, ${count}::int) AS n`);
+  /** The institute's recorded student days, as [kind, count] (the owner role, its context). */
+  const studentDays = (tenantId: string) =>
+    withTenant(owner, tenantId, async (tx) =>
+      (
+        await tx.$queryRaw<{ kind: string; n: number }[]>`
+          SELECT kind::text, active_students AS n FROM tenant_student_days
+          WHERE tenant_id = ${tenantId}::uuid ORDER BY created_at, active_students`
+      ).map((r) => [r.kind, r.n]),
+    );
+  const originOf = (tenantId: string) =>
+    withTenant(owner, tenantId, async (tx) => {
+      const [row] = await tx.$queryRaw<{ origin: string; plans: number }[]>`
+        SELECT t.origin::text,
+               (SELECT count(*)::int FROM tenant_subscriptions s WHERE s.tenant_id = t.id) AS plans
+        FROM tenants t WHERE t.id = ${tenantId}::uuid`;
+      return row;
+    });
   const registerOn = async (id: string) => {
     const [row] = await onPlatform((tx) =>
       tx.$queryRaw<{ v: { registered: boolean; tenantId: string; trialEndsOn?: string } }[]>`
@@ -566,6 +601,8 @@ describe('self-serve step 6a: sign-up requests', () => {
     ).rejects.toThrow(/PLATFORM_SIGNUP_NO_INSTITUTE/);
     await instituteStep(r);
     expect(await rowOf(owner, r.id)).toMatchObject({ state: 'INSTITUTE_READY' });
+    // Self-serve from its insert, with no plan until its trial is registered.
+    expect(await originOf(r.instituteId!)).toEqual({ origin: 'SELF_SERVE', plans: 0 });
     // The institute's modules change before the trial is registered (an owner's switch would):
     // the audit row says what the institute has, never what the request asked for.
     await withTenant(owner, r.instituteId!, (tx) =>
@@ -642,43 +679,111 @@ describe('self-serve step 6a: sign-up requests', () => {
     expect(again).toEqual({ outcome: 'SIGN_IN_INSTEAD' });
   });
 
-  it('register refuses an institute that is not the sign-up it expects', async () => {
-    // Made with another link name than the request's: never registered.
+  it('register refuses an institute that is not the sign-up it expects; a plan chosen meanwhile is kept', async () => {
+    // Made platform-made (as an admin's create), or with another link name than the request's:
+    // never the request's institute, never registered.
     const opened = await openCommitted(form());
     const r = opened.request!;
     await userStep(r);
-    await provisionTenant(app, {
-      id: r.instituteId!,
-      slug: randomSlug(),
-      name: r.instituteNameBn,
-      instituteTypeKey: r.instituteTypeKey,
-      status: 'TRIAL',
-      academicYear: yearRange(testYear()),
-    });
+    await provision(r, { origin: 'PLATFORM' });
     await expect(
       onPlatform((tx) => tx.$executeRaw`SELECT platform_system_signup_institute(${r.id}::uuid)`),
     ).rejects.toThrow(/PLATFORM_SIGNUP_NO_INSTITUTE/);
     await expect(registerOn(r.id)).rejects.toThrow(/PLATFORM_SIGNUP_STATE/);
-    // An institute that already has a plan row (the platform's) is never registered again.
+    const renamed = (await openCommitted(form())).request!;
+    await userStep(renamed);
+    await provision(renamed, { slug: randomSlug(), origin: 'PLATFORM' });
+    await expect(
+      onPlatform((tx) => tx.$executeRaw`
+        SELECT platform_system_signup_institute(${renamed.id}::uuid)`),
+    ).rejects.toThrow(/PLATFORM_SIGNUP_NO_INSTITUTE/);
+    // A plan row already there (the owner chose a plan on /billing after a stopped sign-up, or a
+    // platform admin set one): billed from it, so the request is finished without a trial, and
+    // the plan row is left as it was.
     const second = (await openCommitted(form())).request!;
     await userStep(second);
     await instituteStep(second);
-    await expect(
-      rolledBack(owner, async (tx) => {
-        await setSignedContext(tx, { tenantId: second.instituteId });
-        await tx.$executeRaw`
-          INSERT INTO tenant_subscriptions (id, tenant_id, plan_name)
-          VALUES (gen_random_uuid(), ${second.instituteId}::uuid, 'Standard')`;
-        await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
-        await tx.$queryRaw`SELECT platform_system_register_institute(${second.id}::uuid)`;
-      }),
-    ).rejects.toThrow(/PLATFORM_SIGNUP_STATE/);
+    const seen = await rolledBack(owner, async (tx) => {
+      await setSignedContext(tx, { tenantId: second.instituteId });
+      await tx.$executeRaw`
+        INSERT INTO tenant_subscriptions (id, tenant_id, plan_name)
+        VALUES (gen_random_uuid(), ${second.instituteId}::uuid, 'Standard')`;
+      await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+      const [row] = await tx.$queryRaw<{ v: unknown }[]>`
+        SELECT platform_system_register_institute(${second.id}::uuid) AS v`;
+      const plans = await tx.$queryRaw<{ plan: string | null; trial: string | null }[]>`
+        SELECT plan_name AS plan, trial_ends_on::text AS trial FROM tenant_subscriptions
+        WHERE tenant_id = ${second.instituteId}::uuid`;
+      const [audit] = await tx.$queryRaw<{ details: Record<string, unknown> }[]>`
+        SELECT details FROM platform_audit_logs
+        WHERE target_tenant_id = ${second.instituteId}::uuid AND action = 'INSTITUTE_CREATE'`;
+      return { result: row!.v, plans, audit: audit?.details, request: await rowOf(tx, second.id) };
+    });
+    expect(seen.result).toEqual({
+      registered: true,
+      tenantId: second.instituteId,
+      trialEndsOn: null,
+    });
+    expect(seen.plans).toEqual([{ plan: 'Standard', trial: null }]);
+    expect(seen.audit).toMatchObject({
+      cause: 'SELF_SERVE_SIGNUP',
+      signupRequestId: second.id,
+      trialEndsOn: null,
+      planBefore: true,
+    });
+    expect(seen.request).toMatchObject({ state: 'COMPLETED', phone: null });
     // Finished here, so no committed request is left unfinished by this file (the API's nightly
-    // job would try the mismatched one every night).
+    // job would try the mismatched ones every night).
     await registerOn(second.id);
     await owner.$executeRaw`
       UPDATE signup_requests SET state = 'ABANDONED', phone = NULL, last_error = 'TEST_DONE'
-      WHERE id = ${r.id}::uuid`;
+      WHERE id IN (${r.id}::uuid, ${renamed.id}::uuid)`;
+  });
+
+  it("the app inserts a SELF_SERVE institute only as the context's institute a sign-up planned, with its link name", async () => {
+    const r = (await openCommitted(form())).request!;
+    const RLS = /row-level security/i;
+    // Before the person's step (RECEIVED): no.
+    await expect(provision(r)).rejects.toThrow(RLS);
+    await userStep(r);
+    // Another link name, or another institute with this one: no.
+    await expect(provision(r, { slug: randomSlug() })).rejects.toThrow(RLS);
+    await expect(provision(r, { id: randomUUID() })).rejects.toThrow(RLS);
+    // In another institute's context, the planned id and link name: no (the row is not the
+    // context's institute).
+    const other = await createTenant(app);
+    await expect(
+      withTenant(app, other.id, (tx) => tx.$executeRaw`
+        INSERT INTO tenants (id, slug, name, institute_type_id, origin)
+        SELECT ${r.instituteId}::uuid, ${r.slug}, 'Mine', institute_type_id, 'SELF_SERVE'
+        FROM tenants WHERE id = ${other.id}::uuid`),
+    ).rejects.toThrow(RLS);
+    // The planned one: yes, once.
+    await instituteStep(r);
+    expect(await originOf(r.instituteId!)).toEqual({ origin: 'SELF_SERVE', plans: 0 });
+    // Once the request has moved on (INSTITUTE_READY), the helper names nothing.
+    const [planned] = await withTenant(app, r.instituteId!, (tx) =>
+      tx.$queryRaw<{ slug: string | null }[]>`SELECT signup_planned_slug() AS slug`,
+    );
+    expect(planned).toEqual({ slug: null });
+    await registerOn(r.id);
+  });
+
+  it('5a-5: a sign-up then its students: each commit records a level the institute had (no origin flip)', async () => {
+    const r = (await openCommitted(form())).request!;
+    await userStep(r);
+    await instituteStep(r);
+    // Students before the trial is registered (an owner signed in after a stopped sign-up), then
+    // after: covered from the insert (self-serve, in TRIAL), each commit its real level.
+    await addStudents(r.instituteId!, 3, 'A');
+    // Recorded at its own commit, not later by a flip of the origin.
+    expect(await studentDays(r.instituteId!)).toEqual([['CHANGE', 3]]);
+    await registerOn(r.id);
+    await addStudents(r.instituteId!, 2, 'B');
+    expect(await studentDays(r.instituteId!)).toEqual([
+      ['CHANGE', 3],
+      ['CHANGE', 5],
+    ]);
   });
 
   it('a failed try is counted; a link name lost before the institute was made abandons the request', async () => {

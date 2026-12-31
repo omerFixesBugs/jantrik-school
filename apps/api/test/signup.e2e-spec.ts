@@ -549,8 +549,9 @@ describe('self-serve sign-up (6a)', () => {
     await submit(c.token, body(c, { slug: sc })).expect(503);
     const cr = await requestOf(sc);
     expect(cr).toMatchObject({ state: 'INSTITUTE_READY', attempts: 1 });
+    // Self-serve from its insert (no origin flip later), with no plan until it is registered.
     expect(await instituteOf(cr!.institute_id!)).toMatchObject({
-      origin: 'PLATFORM',
+      origin: 'SELF_SERVE',
       status: 'TRIAL',
       trial: null,
       owners: [{ phone: c.phone, status: 'ACTIVE' }],

@@ -1145,7 +1145,13 @@ describe('schema safety net', () => {
     'billing_apply_subscription(text,text[],text,text)',
     'trial_module_platform_audit(module_key,boolean)',
   ];
-  it('only jantrik_platform_app may run functions owned by jantrik_platform (but the two jantrik_auth runs)', async () => {
+  // And one jantrik_app runs (self-serve step 6a, SS-6a.7): `signup_planned_slug()`, the link name
+  // a sign-up request in USER_READY planned for the context's institute (or NULL), read by the
+  // tenants insert policy `app_insert_platform_origin` alone, so a sign-up's institute is
+  // SELF_SERVE from its insert (no later flip of its origin). No parameter, nothing else of the
+  // request (pinned below, "sign-up: the institute is self-serve from its insert").
+  const APP_RUN_PLATFORM_FUNCTIONS = ['signup_planned_slug()'];
+  it('only jantrik_platform_app may run functions owned by jantrik_platform (but the two jantrik_auth runs and the one jantrik_app run)', async () => {
     const rows = await app.$queryRaw<
       {
         fn: string;
@@ -1186,9 +1192,22 @@ describe('schema safety net', () => {
       })),
     );
     const others = rows.filter(
-      (r) => !AUTH_RUN_PLATFORM_FUNCTIONS.includes(r.fn) && !triggers.includes(r),
+      (r) =>
+        !AUTH_RUN_PLATFORM_FUNCTIONS.includes(r.fn) &&
+        !APP_RUN_PLATFORM_FUNCTIONS.includes(r.fn) &&
+        !triggers.includes(r),
     );
     expect(others.filter((r) => r.app_exec || r.public_exec || !r.platform_exec)).toEqual([]);
+    expect(rows.filter((r) => APP_RUN_PLATFORM_FUNCTIONS.includes(r.fn))).toEqual(
+      APP_RUN_PLATFORM_FUNCTIONS.map((fn) => ({
+        fn,
+        app_exec: true,
+        platform_exec: false,
+        public_exec: false,
+        grantees: ['jantrik_app'],
+        runners: ['jantrik_app'],
+      })),
+    );
     expect(
       rows
         .filter((r) => AUTH_RUN_PLATFORM_FUNCTIONS.includes(r.fn))
@@ -2422,7 +2441,54 @@ describe('schema safety net', () => {
         AND p.prosrc ~* '(^|[^a-z_])"?origin"?\\s*='
         AND p.prosrc ~* 'update(\\s+only)?\\s+("?public"?\\.)?"?tenants\\M'
       ORDER BY 1`;
-    expect(origin.map((r) => r.fn)).toEqual(['function platform_system_register_institute(uuid)']);
+    // None: a sign-up's institute is SELF_SERVE from its insert (the policy below), so no function
+    // flips an origin (5a-5's commit-time count relies on it, SS-5a2.10).
+    expect(origin.map((r) => r.fn)).toEqual([]);
+  });
+
+  it('sign-up: the institute is self-serve from its insert, through one narrow policy and one helper', async () => {
+    // The helper: a definer of jantrik_platform (the requests are its), pinned, no parameter, run
+    // by jantrik_app (its grant) and read by the policy alone: no function calls it.
+    const [helper] = await app.$queryRaw<
+      {
+        owner: string;
+        definer: boolean;
+        volatile: string;
+        config: string[];
+        args: string;
+        result: string;
+        body: string;
+      }[]
+    >`
+      SELECT p.proowner::regrole::text AS owner, p.prosecdef AS definer, p.provolatile AS volatile,
+             p.proconfig AS config, pg_get_function_arguments(p.oid) AS args,
+             pg_get_function_result(p.oid) AS result, p.prosrc AS body
+      FROM pg_proc p
+      WHERE p.oid = 'public.signup_planned_slug()'::regprocedure`;
+    expect(helper).toMatchObject({
+      owner: 'jantrik_platform',
+      definer: true,
+      volatile: 's',
+      config: ['search_path=pg_catalog, public, pg_temp'],
+      args: '',
+      result: 'text',
+    });
+    // The context's institute only, a request in USER_READY only, its link name only.
+    expect(helper!.body).toContain('(SELECT public.app_current_tenant_id())');
+    expect(helper!.body).toContain("r.state = 'USER_READY'");
+    expect(helper!.body).toMatch(/^\s*SELECT r\.slug FROM public\.signup_requests r\s/);
+    expect(await callersOf(app, 'signup_planned_slug()', 'signup_planned_slug')).toEqual([
+      'policy app_insert_platform_origin on table tenants',
+    ]);
+    // The policy: still restrictive, for the app's inserts; a SELF_SERVE row must be the context's
+    // institute and carry the planned link name.
+    const policies = await app.$queryRaw<{ name: string; permissive: string; cmd: string }[]>`
+      SELECT policyname AS name, permissive, cmd FROM pg_policies
+      WHERE tablename = 'tenants' AND with_check ~ 'signup_planned_slug'
+      ORDER BY 1`;
+    expect(policies).toEqual([
+      { name: 'app_insert_platform_origin', permissive: 'RESTRICTIVE', cmd: 'INSERT' },
+    ]);
   });
 
   it('the writers and cancellers pins find UPDATE ONLY, DELETE FROM ONLY, MERGE INTO, quoted names and a SET tuple', async () => {
