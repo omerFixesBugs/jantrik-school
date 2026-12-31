@@ -3414,7 +3414,8 @@ p_offer_version text)`** (SS-5a.1 to SS-5a.5): the choice's writes, re-checked f
     that is not a uuid), an ACTIVE OWNER (`BILLING_NOT_OWNER`), then the institute's row locked
     `FOR NO KEY UPDATE` and its state (`BILLING_CLOSED`: not self-serve, another exit open, not
     TRIAL or ACTIVE (TRIAL or ARCHIVED while lapsed), a lapsed trial whose first invoice is
-    issued, an ACTIVE FLAT or yearly plan, or nothing on sale), a `TRIAL_LAPSED` exit written
+    issued, an ACTIVE FLAT or yearly plan, a sign-up not yet `COMPLETED` (6a), or nothing on
+    sale), a `TRIAL_LAPSED` exit written
     after the choice's transaction began (`BILLING_CHANGED`; step 5c, the owner, 31 Dec 2026), both
     versions (`BILLING_CHANGED`), the models and the package (`BILLING_BAD_CHOICE`; the list package held
     `FOR SHARE` while it is copied). Then the plan through `set_plan` (a first subscription copies
@@ -3987,7 +3988,11 @@ left part-way.
     SMS ceiling becomes the trial's; the audit row says `planBefore`): the security review of 6a.
     It never writes `tenants`. Idempotent: a completed request answers `registered: false`. It
     writes a priced table without a setting-history row (the trial has no price; listed in
-    `schema-safety`);
+    `schema-safety`). Until it, the owner's choice waits: `billing_apply_subscription` (made again
+    in 20270101120100, word for word 20261231140000's but this check) answers `BILLING_CLOSED`
+    while the institute has a sign-up request that is not `COMPLETED`; it reads the request after
+    the institute's lock without locking it, and the registration locks the request then the
+    institute, so the two never wait in a cycle (finding 3);
   - `platform_system_signup_failed(request, code)`: attempts + 1 and the code; a link name lost
     or a type gone before the institute exists abandons the request (phone cleared);
   - `platform_system_signup_sweep()`: deletes `REJECTED` and `ABANDONED` requests untouched 90

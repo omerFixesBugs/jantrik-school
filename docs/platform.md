@@ -375,7 +375,9 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   - **Student limit:** admissions and import rows are refused with 422 `STUDENT_LIMIT` once
     active students reach it, under a per-institute advisory lock.
   - **SMS ceiling:** the effective daily cap is the lower of the institute's own (or 2 × active
-    students) and the ceiling. The attendance settings page says so. "Send held SMS" may go past
+    students) and the ceiling. A self-serve institute without a ceiling (no row yet, or an empty
+    one) sends none; only a platform-made institute may go without one (self-serve 6a; default,
+    owner to confirm). The attendance settings page says so. "Send held SMS" may go past
     the institute's own cap, never past the ceiling: only what still fits is released (oldest
     first), the rest stay held, and the dashboard says why.
 - Institutes created before part 2 have no `tenant_subscriptions` row: no plan, no limits.
@@ -1081,9 +1083,10 @@ list, are 6c. The routes and the token: [auth.md](auth.md) → Self-serve sign-u
   ACTIVE, the profile's two names, the picked modules and CORE), the registration
   (`platform_system_register_institute`: the trial end and SMS ceiling from the trial settings
   into `tenant_subscriptions`, a SYSTEM `INSTITUTE_CREATE` row with cause `SELF_SERVE_SIGNUP`; a
-  plan an admin or the owner set meanwhile is kept, limits alone are no plan). The request
+  plan an admin set meanwhile is kept, limits alone are no plan). The request
   records each step, so a retry or the nightly job goes on from where it stopped. Until the
-  registration the institute is self-serve with no plan row, and sends no SMS.
+  registration the institute is self-serve with no plan row: it sends no SMS, and its owner's
+  choice on `/billing` answers `409 BILLING_CLOSED`.
 - **The nightly job** (`src/signup/signup-nightly.ts`, queue `platform-signups`, 02:30
   Asia/Dhaka): `platform_system_signup_sweep()` deletes rejected and abandoned requests 90 days
   after their last change, abandons a request waiting for approval 90 days, and lists the
