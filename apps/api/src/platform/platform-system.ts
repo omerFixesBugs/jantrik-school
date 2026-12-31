@@ -99,15 +99,15 @@ export interface SignupSweep {
 }
 
 /**
- * A self-serve institute's SMS ceiling and the day's other SMS (review round 1 of 6a, A1), for
- * its admission codes: ceiling null for a platform-made institute (its codes keep their own
- * budget).
+ * What the database found for an admission code (review round 1 of 6a, A1; round 2, A): a
+ * platform-made institute has no ceiling here (its codes keep their own budget, its job logs each);
+ * a self-serve one has its plan's, and the code's row (QUEUED) when the day's SMS of every kind
+ * had room for it, or null.
  */
-export interface SmsCeiling {
-  ceiling: number | null;
-  /** The day's queued or sent SMS that count against a cap, admission codes left out. */
-  used: number;
-}
+export type AdmissionCodeRoom = { ceiling: null } | { ceiling: number; smsLogId: string | null };
+
+/** The code's other budgets refused it: its row is rolled back. */
+class AdmissionCodeRefused extends Error {}
 
 /** What one lift's safety run did (self-serve step 5b, SS-5b.11): the institutes it lifted. */
 export interface LiftRun {
@@ -405,15 +405,34 @@ export class PlatformSystemService {
   }
 
   /**
-   * A self-serve institute's SMS ceiling and the day's other SMS (review round 1, A1), for the
-   * public admission path (no institute context). `day`: the institute's local date.
+   * An admission code from the public admission path (no institute context; review round 2 of
+   * 6a, A): a self-serve institute's is logged now, under the lock its own SMS take, if the day's
+   * SMS of every kind have room under its plan's ceiling (platform_system_admission_code). Then,
+   * in the same transaction, `budgets` spends the code's other budgets (Redis) with what was
+   * found: when it answers false, or throws (a 429), or the day had no room, the row is rolled
+   * back and nothing is sent. `day`: the institute's local date; `body`: the text with the code
+   * masked; `segments`: the real text's.
    */
-  async smsCeiling(tenantId: string, day: IsoDate): Promise<SmsCeiling> {
-    return this.run(async (tx) => {
-      const [row] = await tx.$queryRaw<{ v: SmsCeiling }[]>`
-        SELECT public.platform_system_sms_ceiling(${tenantId}::uuid, ${day}::date) AS v`;
-      return row!.v;
-    }, SIGNUP_TX_TIMEOUT_MS);
+  async admissionCode(
+    input: { tenantId: string; day: IsoDate; phone: string; body: string; segments: number },
+    budgets: (room: AdmissionCodeRoom) => Promise<boolean>,
+  ): Promise<{ sent: false } | { sent: true; smsLogId: string | null }> {
+    try {
+      return await this.run(async (tx) => {
+        const [row] = await tx.$queryRaw<{ v: AdmissionCodeRoom }[]>`
+          SELECT public.platform_system_admission_code(${input.tenantId}::uuid, ${input.day}::date,
+            ${input.phone}, ${input.body}, ${input.segments}::int) AS v`;
+        const room = row!.v;
+        const allowed = await budgets(room);
+        if (!allowed || (room.ceiling !== null && room.smsLogId === null)) {
+          throw new AdmissionCodeRefused();
+        }
+        return { sent: true, smsLogId: room.ceiling === null ? null : room.smsLogId } as const;
+      }, SIGNUP_TX_TIMEOUT_MS);
+    } catch (error) {
+      if (error instanceof AdmissionCodeRefused) return { sent: false };
+      throw error;
+    }
   }
 
   /** Step 3 recorded: the institute made. */

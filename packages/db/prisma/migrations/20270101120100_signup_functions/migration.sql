@@ -17,7 +17,8 @@
 --     phone's unfinished request, for the API's owner check to pass over.
 --   * signup_planned_slug() and the tenants insert policy app_insert_platform_origin made again
 --     (SS-6a.7 step 3): a sign-up's institute is SELF_SERVE from its insert, so nothing ever
---     flips an origin (5a-5's commit-time count, SS-5a2.10, records its levels from the start).
+--     flips an origin (5a-5's commit-time count, SS-5a2.10, records its levels from the start);
+--     made now (no later created_at) in Asia/Dhaka, the launch's only zone (review round 2, B).
 --   * platform_system_register_institute(request) (SS-6a.7 step 4, SS-6a.8): the trial from the
 --     settings and the audit row. Its only parameter is the request: the
 --     institute comes from the request, the modules from the institute, the trial from the
@@ -26,8 +27,9 @@
 --   * platform_system_signup_sweep() (SS-6a.11): the nightly job's deletions, the people of
 --     completed requests forgotten 90 days on (review round 1, B-S4), and its list of stopped
 --     requests to finish.
---   * platform_system_sms_ceiling(institute, day) (review round 1, A1): a self-serve institute's
---     SMS ceiling and the day's other SMS, for its admission codes.
+--   * platform_system_admission_code(institute, day, phone, body, segments) (review round 1, A1;
+--     round 2, A): a self-serve institute's admission code logged as it is issued, under the lock
+--     its own SMS take, only while the day's SMS of every kind are under its plan's ceiling.
 --   * platform_set_signup_settings(mode, cap, ip) (SS-6a.4, SS-6a.12): an admin's change, audited
 --     as SETTINGS_SIGNUP (its form is step 6c's).
 --   * billing_apply_subscription(…) made again (the security review of 6a, finding 3): an owner's
@@ -84,11 +86,11 @@ ALTER FUNCTION platform_system_signup_mode() OWNER TO jantrik_platform;
 --                           `request`.
 -- The modules are stored with CORE added, each once, in module_key's order. The values are
 -- checked here too, a bug if one fails (PLATFORM_BAD_SIGNUP, nothing written): the formats and
--- lengths, a control, direction or invisible character in a name (the table's
--- signup_requests_names class; review round 1, A2), and a reserved link name (RESERVED_SLUGS in
--- @jantrik/shared, the same list; signup-requests.test.ts checks each; B-N2). The zod schema
--- checks more: a name needs a letter, and its runs of spaces become one (a letter class here
--- would follow the database's locale).
+-- lengths, a hidden character or a stack of marks in a name (signup_name_hidden, on each name, as
+-- the table's signup_requests_names; review round 1, A2, and round 2: exactly what the zod schema
+-- refuses), and a reserved link name (RESERVED_SLUGS in @jantrik/shared, the same list;
+-- signup-requests.test.ts checks each; B-N2). The zod schema checks more: a name needs a letter,
+-- and its runs of spaces become one (a letter class here would follow the database's locale).
 CREATE FUNCTION platform_system_signup_open(
   p_phone text, p_phone_hash text, p_ip text, p_locale text, p_owner_name text,
   p_institute_name_bn text, p_institute_name_en text, p_institute_type_key text, p_slug text,
@@ -118,8 +120,9 @@ BEGIN
      OR p_slug !~ '^[a-z0-9]+(-[a-z0-9]+)*$'
      OR p_slug IN ('admin', 'api', 'app', 'assets', 'docs', 'help', 'jantrik', 'login', 'mail',
                    'platform', 'setup', 'static', 'status', 'support', 'www')
-     OR concat(p_owner_name, p_institute_name_bn, p_institute_name_en)
-        ~ '[\u0001-\u001F\u007F-\u009F\u00AD\u0600-\u0605\u061C\u06DD\u070F\u0890\u0891\u08E2\u115F\u1160\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u2064\u2066-\u206F\u2800\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0001\U000E0020-\U000E007F]'
+     OR public.signup_name_hidden(p_owner_name)
+     OR public.signup_name_hidden(p_institute_name_bn)
+     OR public.signup_name_hidden(p_institute_name_en)
      OR p_modules IS NULL
      OR EXISTS (SELECT 1 FROM unnest(p_modules) m
                 WHERE m IS NULL OR m = 'CORE'
@@ -204,7 +207,8 @@ ALTER FUNCTION platform_system_signup_open(text, text, text, text, text, text, t
 -- sign-up made them (p_user_created; review round 1, A3): the API signs in only a person it made,
 -- never one who had an account (a password or other ways in of their own). Recorded once, from
 -- RECEIVED; again with the same person, nothing (a retry, whatever it says it made); anything
--- else is a bug (PLATFORM_SIGNUP_STATE). Answers what is recorded.
+-- else is a bug (PLATFORM_SIGNUP_STATE), a forgotten request (no person kept) too (review round 2,
+-- B nit: IS NOT DISTINCT FROM, as a NULL never equals). Answers what is recorded.
 CREATE FUNCTION platform_system_signup_user(p_request_id uuid, p_user_id uuid,
                                             p_user_created boolean) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -227,7 +231,7 @@ BEGIN
     WHERE id = p_request_id;
     RETURN p_user_created;
   ELSIF NOT (r.state IN ('USER_READY', 'INSTITUTE_READY', 'COMPLETED')
-             AND r.user_id = p_user_id) THEN
+             AND r.user_id IS NOT DISTINCT FROM p_user_id) THEN
     RAISE EXCEPTION 'PLATFORM_SIGNUP_STATE';
   END IF;
   RETURN r.user_created;
@@ -273,9 +277,16 @@ ALTER FUNCTION platform_system_signup_institute(uuid) OWNER TO jantrik_platform;
 -- So the policy is made again: a PLATFORM row as before, or a SELF_SERVE row that is the
 -- context's institute (the one the app's transaction is for) with the link name a sign-up request
 -- in USER_READY planned for that id, and a TRIAL that is not suspended (review round 1, B-N1: the
--- registration needs a TRIAL; nothing else is a sign-up's). Only the API's sign-up step knows that
--- id (a random uuid the request holds). Still restrictive, for jantrik_app's inserts only;
--- jantrik_app still has no UPDATE on tenants, and no role any UPDATE on origin.
+-- registration needs a TRIAL; nothing else is a sign-up's), made now and in Asia/Dhaka (review
+-- round 2, B: jantrik_app may insert created_at and timezone, and the registration counts the
+-- trial from the day it was made in its zone; a created_at a year ahead gave a trial a year long,
+-- another zone moves the day by one either way. Asia/Dhaka is the only zone at launch; default,
+-- owner to confirm, SS-6a.33). "Now" has a minute's slack: Prisma fills created_at from the
+-- API's own clock as it sends the insert (its now() default is the client's), a little after the
+-- statement's start on the database's clock, and the two clocks may differ by a little; the
+-- registration counts from least(created_at, now()), so the slack never moves a trial by more
+-- than that minute. Only the API's sign-up step knows that id (a random uuid the request holds). Still restrictive, for jantrik_app's inserts only; jantrik_app still has no
+-- UPDATE on tenants, and no role any UPDATE on origin.
 --
 -- signup_planned_slug(): that request's link name, or NULL. A definer of jantrik_platform (the
 -- requests are its, and no login reads them), no parameter (the institute is the verified
@@ -286,6 +297,11 @@ ALTER FUNCTION platform_system_signup_institute(uuid) OWNER TO jantrik_platform;
 -- so VOLATILE: a failed try (platform_system_signup_failed, FOR UPDATE) waits for the institute's
 -- insert to commit or roll back, and then sees whether the institute exists. Never abandoned while
 -- its institute is being made.
+-- Any jantrik_app transaction in that planned institute's context may also call it directly
+-- (review round 2, B nit; no change): it learns the link name it would insert, and holds that one
+-- request until it ends, so that request's steps wait meanwhile, and nothing else. Only the
+-- sign-up's own step has that context (the institute's id is the request's secret uuid; no
+-- membership exists before it), so this is the step holding its own request.
 CREATE FUNCTION signup_planned_slug() RETURNS text
 LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT r.slug FROM public.signup_requests r
@@ -301,6 +317,8 @@ DROP POLICY app_insert_platform_origin ON "tenants";
 CREATE POLICY app_insert_platform_origin ON "tenants" AS RESTRICTIVE FOR INSERT TO jantrik_app
   WITH CHECK (origin = 'PLATFORM'
               OR (origin = 'SELF_SERVE' AND status = 'TRIAL' AND suspended_at IS NULL
+                  AND created_at <= statement_timestamp() + interval '1 minute'
+                  AND timezone = 'Asia/Dhaka'
                   AND id = (SELECT public.app_current_tenant_id())
                   AND slug = (SELECT public.signup_planned_slug())));
 
@@ -308,7 +326,8 @@ CREATE POLICY app_insert_platform_origin ON "tenants" AS RESTRICTIVE FOR INSERT 
 -- The request's institute (self-serve from its insert) gets its trial: a plan row with no plan
 -- name, trial_ends_on the day the institute was made (its own time zone; review round 1, B-S1: a
 -- request finished days later by the nightly job gets the same end as on its sign-up day, as its
--- owner could use it since) + trial_days, sms_daily_cap trial_sms_daily_cap
+-- owner could use it since; never a day after today, review round 2, B: least(created_at, now()),
+-- whatever wrote created_at) + trial_days, sms_daily_cap trial_sms_daily_cap
 -- (SS-4a.2), and the platform audit row (SYSTEM, INSTITUTE_CREATE, cause SELF_SERVE_SIGNUP) with
 -- the modules the institute has on. The request becomes COMPLETED and forgets the plain phone. Only
 -- from INSTITUTE_READY, for the request's SELF_SERVE TRIAL institute; a COMPLETED request answers
@@ -387,7 +406,7 @@ BEGIN
                               'trialEndsOn', p.trial_ends_on);
   END IF;
   IF t.status <> 'TRIAL' THEN RAISE EXCEPTION 'PLATFORM_SIGNUP_STATE'; END IF;
-  v_today := (t.created_at AT TIME ZONE t.timezone)::date;
+  v_today := (least(t.created_at, now()) AT TIME ZONE t.timezone)::date;
   v_ends := v_today + v_days;
   -- The trial, into a new row or a row of limits alone: the admin's limits stay, an SMS ceiling
   -- the admin set stays (default, owner to confirm), an empty one becomes the trial's.
@@ -529,44 +548,78 @@ REVOKE ALL ON FUNCTION platform_system_signup_resumable(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION platform_system_signup_resumable(text) TO jantrik_platform_app;
 ALTER FUNCTION platform_system_signup_resumable(text) OWNER TO jantrik_platform;
 
--- ─────────────────────────── A self-serve institute's SMS ceiling (review round 1, A1) ───────────────────────────
+-- ─────────────────────────── A self-serve institute's admission code (review round 1, A1; round 2, A) ───────────────────────────
 -- The public admission form's codes are sent outside the institute's own daily SMS cap (its
 -- applicants are not its people; ADMISSION_OTP_PER_TENANT_PER_DAY limits them), but a self-serve
--- institute's plan has a ceiling Jantrik pays for (a trial's is small, SS-4a.2), so its codes
--- count against that ceiling too. For the API's public admission path (no institute context):
---   ceiling  NULL for a platform-made institute (unchanged: its codes keep their own budget);
---            for a self-serve one, its plan's sms_daily_cap, or 0 without one (a sign-up before
---            its trial is registered), as AttendanceSettingsService.platformSmsCap.
---   used     the day's SMS other than admission codes that count against a cap (QUEUED or SENT).
---            The API counts the codes it sends itself, logged yet or not (a code's row is written
---            by its job), and sends one only while that count and this stay under the ceiling.
--- Nothing else of the institute. p_day is the institute's local date (sms_logs.local_date).
--- jantrik_platform reads sms_logs' counting columns already (20261022000000, 20261024000000);
--- the purpose joins them, to leave the admission codes out (no phone, no body).
-GRANT SELECT (purpose) ON sms_logs TO jantrik_platform;
-CREATE FUNCTION platform_system_sms_ceiling(p_tenant_id uuid, p_day date) RETURNS jsonb
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+-- institute's plan has a ceiling Jantrik pays for (a trial's is small, SS-4a.2): on any day its
+-- SMS of every kind (its own, the form's codes and the status page's) never pass it (review round
+-- 2, A; SS-6a.31). So its code is logged as it is issued, here, under the lock its own SMS take
+-- (TenantSmsService: pg_advisory_xact_lock on 'sms:' || its id), and only while the day's SMS that
+-- count (QUEUED or SENT, the codes included) are fewer than the ceiling: its own SMS then count
+-- the code at once, and an SMS and a code at once wait for each other. The code's job sends it
+-- and marks this row; it writes no other. For the API's public admission path (no institute
+-- context), in the transaction that also spends the code's other budgets (Redis), so a code they
+-- refuse leaves no row. Answers:
+--   {ceiling: null}                a platform-made institute: nothing written (unchanged: its job
+--                                  logs its code, which keeps its own budget);
+--   {ceiling: n, smsLogId: null}   a self-serve one with no room today; n is its plan's
+--                                  sms_daily_cap, or 0 without one (a sign-up before its trial is
+--                                  registered), as AttendanceSettingsService.platformSmsCap;
+--   {ceiling: n, smsLogId: id}     the code's row, QUEUED.
+-- p_day is the institute's local date (sms_logs.local_date), p_body the text with the code
+-- masked, p_segments the real text's. Nothing else of the institute is read or written.
+-- jantrik_platform reads sms_logs' counting columns already (20261022000000) and may now insert
+-- a queued admission code's row, and no other: these columns, and a policy for that kind of row.
+GRANT INSERT (id, tenant_id, phone, purpose, status, segments, body, local_date, send_after)
+  ON sms_logs TO jantrik_platform;
+CREATE POLICY platform_admission_code ON sms_logs FOR INSERT TO jantrik_platform
+  WITH CHECK (purpose = 'ADMISSION_OTP' AND status = 'QUEUED');
+CREATE FUNCTION platform_system_admission_code(p_tenant_id uuid, p_day date, p_phone text,
+                                               p_body text, p_segments integer) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   v_origin text;
   v_ceiling int;
+  v_used int;
+  v_id uuid;
 BEGIN
-  IF p_tenant_id IS NULL OR p_day IS NULL THEN RAISE EXCEPTION 'PLATFORM_BAD_REQUEST'; END IF;
-  SELECT t.origin::text, s.sms_daily_cap INTO v_origin, v_ceiling
-  FROM public.tenants t LEFT JOIN public.tenant_subscriptions s ON s.tenant_id = t.id
-  WHERE t.id = p_tenant_id;
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: admission codes are logged under READ COMMITTED only';
+  END IF;
+  IF p_tenant_id IS NULL OR p_day IS NULL
+     OR p_phone IS NULL OR p_phone !~ '^\+8801[3-9][0-9]{8}$'
+     OR p_body IS NULL OR char_length(p_body) NOT BETWEEN 1 AND 1000
+     OR p_segments IS NULL OR p_segments NOT BETWEEN 1 AND 10 THEN
+    RAISE EXCEPTION 'PLATFORM_BAD_REQUEST';
+  END IF;
+  SELECT t.origin::text INTO v_origin FROM public.tenants t WHERE t.id = p_tenant_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
   IF v_origin IS DISTINCT FROM 'SELF_SERVE' THEN
-    RETURN jsonb_build_object('ceiling', NULL, 'used', 0);
+    RETURN jsonb_build_object('ceiling', NULL);
   END IF;
-  RETURN jsonb_build_object(
-    'ceiling', coalesce(v_ceiling, 0),
-    'used', (SELECT count(*) FROM public.sms_logs l
-             WHERE l.tenant_id = p_tenant_id AND l.local_date = p_day
-               AND l.status IN ('QUEUED', 'SENT') AND l.purpose <> 'ADMISSION_OTP'));
+  -- The institute's SMS lock (TenantSmsService's queue, queueAll, releaseHeld, recordOutsideCap),
+  -- then the ceiling and the day's count: with the insert, one step for them. READ COMMITTED, so
+  -- each statement after the lock sees what its last holder committed.
+  PERFORM pg_advisory_xact_lock(hashtextextended('sms:' || p_tenant_id::text, 0));
+  SELECT coalesce((SELECT s.sms_daily_cap FROM public.tenant_subscriptions s
+                   WHERE s.tenant_id = p_tenant_id), 0)
+  INTO v_ceiling;
+  SELECT count(*) INTO v_used FROM public.sms_logs l
+  WHERE l.tenant_id = p_tenant_id AND l.local_date = p_day AND l.status IN ('QUEUED', 'SENT');
+  IF v_used >= v_ceiling THEN
+    RETURN jsonb_build_object('ceiling', v_ceiling, 'smsLogId', NULL);
+  END IF;
+  v_id := gen_random_uuid();
+  INSERT INTO public.sms_logs (id, tenant_id, phone, purpose, status, segments, body, local_date,
+                               send_after)
+  VALUES (v_id, p_tenant_id, p_phone, 'ADMISSION_OTP', 'QUEUED', p_segments, p_body, p_day, now());
+  RETURN jsonb_build_object('ceiling', v_ceiling, 'smsLogId', v_id);
 END $$;
-REVOKE ALL ON FUNCTION platform_system_sms_ceiling(uuid, date) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION platform_system_sms_ceiling(uuid, date) TO jantrik_platform_app;
-ALTER FUNCTION platform_system_sms_ceiling(uuid, date) OWNER TO jantrik_platform;
+REVOKE ALL ON FUNCTION platform_system_admission_code(uuid, date, text, text, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_system_admission_code(uuid, date, text, text, integer)
+  TO jantrik_platform_app;
+ALTER FUNCTION platform_system_admission_code(uuid, date, text, text, integer)
+  OWNER TO jantrik_platform;
 
 -- ─────────────────────────── An admin's settings (SS-6a.4, SS-6a.12) ───────────────────────────
 -- As platform_set_trial_settings: both values, audited as SETTINGS_SIGNUP with both before and

@@ -338,7 +338,7 @@ describe('self-serve step 6a: sign-up requests', () => {
       'platform_system_signup_failed(uuid,text)',
       'platform_system_signup_sweep()',
       'platform_system_signup_resumable(text)',
-      'platform_system_sms_ceiling(uuid,date)',
+      'platform_system_admission_code(uuid,date,text,text,integer)',
       'platform_set_signup_settings(text,integer,text)',
     ];
     for (const fn of fns) {
@@ -1435,49 +1435,6 @@ describe('self-serve step 6a: sign-up requests', () => {
     expect(seen.older).toBeGreaterThan(seen.newer);
   });
 
-  it("a self-serve institute's SMS ceiling and today's SMS, for its admission codes (A1)", async () => {
-    const ceiling = async (tenantId: string, day: string) => {
-      const [row] = await onPlatform(
-        (tx) =>
-          tx.$queryRaw<{ v: { ceiling: number | null; used: number } }[]>`
-          SELECT platform_system_sms_ceiling(${tenantId}::uuid, ${day}::date) AS v`,
-      );
-      return row!.v;
-    };
-    const today = await todayIn(owner);
-    // A platform-made institute: none (its admission codes keep their own budget).
-    const made = await createTenant(app);
-    expect(await ceiling(made.id, today)).toEqual({ ceiling: null, used: 0 });
-    // A sign-up's: 0 until its trial is registered, then the trial's.
-    const r = (await openCommitted(form())).request!;
-    await userStep(r);
-    await instituteStep(r);
-    expect(await ceiling(r.instituteId!, today)).toEqual({ ceiling: 0, used: 0 });
-    await registerOn(r.id);
-    const [trial] = await owner.$queryRaw<{ cap: number }[]>`
-      SELECT trial_sms_daily_cap AS cap FROM platform_settings`;
-    expect(await ceiling(r.instituteId!, today)).toEqual({ ceiling: trial!.cap, used: 0 });
-    // Today's other SMS that count against a cap (queued or sent). The admission codes are not
-    // read here: the caller counts every code it sends that day itself, logged yet or not.
-    await withTenant(
-      owner,
-      r.instituteId!,
-      (tx) => tx.$executeRaw`
-      INSERT INTO sms_logs (id, tenant_id, phone, purpose, status, segments, body, local_date,
-                            send_after)
-      SELECT gen_random_uuid(), ${r.instituteId}::uuid, '+8801711000000', p::sms_purpose,
-             s::sms_status, 1, 'x', ${today}::date, now()
-      FROM (VALUES ('ATTENDANCE_ABSENT', 'QUEUED'), ('BROADCAST', 'SENT'),
-                   ('FEE_RECEIPT', 'FAILED'), ('ADMISSION_OTP', 'SENT'),
-                   ('ADMISSION_OTP', 'QUEUED')) AS v(p, s)`,
-    );
-    expect(await ceiling(r.instituteId!, today)).toEqual({ ceiling: trial!.cap, used: 2 });
-    expect(await ceiling(r.instituteId!, plus(today, -1))).toEqual({
-      ceiling: trial!.cap,
-      used: 0,
-    });
-  });
-
   it('the requests an institute has unfinished are found by an index (B-N3)', async () => {
     const [index] = await owner.$queryRaw<{ def: string }[]>`
       SELECT indexdef AS def FROM pg_indexes
@@ -1556,11 +1513,15 @@ describe('self-serve step 6a: sign-up requests', () => {
           r.instituteTypeKey,
         );
       });
-    // As made: now, in Asia/Dhaka (the only zone at launch).
+    // As made: now, in Asia/Dhaka (the only zone at launch); Prisma's created_at is the API's
+    // clock as it sends the insert, a little after the statement's start (a minute's slack).
     await insert('now()', 'Asia/Dhaka');
-    // Made "a year from now" (B's probe: a trial that would end a year late), or a second on.
+    await insert(`statement_timestamp() + interval '50 seconds'`, 'Asia/Dhaka');
+    // Made "a year from now" (B's probe: a trial that would end a year late), or past the slack.
     await expect(insert(`now() + interval '365 days'`, 'Asia/Dhaka')).rejects.toThrow(RLS);
-    await expect(insert(`now() + interval '1 second'`, 'Asia/Dhaka')).rejects.toThrow(RLS);
+    await expect(
+      insert(`statement_timestamp() + interval '70 seconds'`, 'Asia/Dhaka'),
+    ).rejects.toThrow(RLS);
     // Another zone moves its first day by one either way.
     await expect(insert('now()', 'Asia/Kolkata')).rejects.toThrow(RLS);
     await expect(insert('now()', 'Pacific/Kiritimati')).rejects.toThrow(RLS);
@@ -1751,16 +1712,16 @@ describe('self-serve step 6a: sign-up requests', () => {
       },
     ]);
     // What is no code's row is refused.
-    for (const args of [
+    for (const [phone, body, segments] of [
       ['+880171100000', 'Code', 1],
       ['+8801711000000', '', 1],
       ['+8801711000000', 'Code', 0],
       ['+8801711000000', 'Code', 11],
       ['+8801711000000', 'x'.repeat(1001), 1],
-    ] as const) {
+    ] as [string, string, number][]) {
       await expect(
-        code(r.instituteId!, plus(today, 2), ...args),
-        JSON.stringify(args),
+        code(r.instituteId!, plus(today, 2), phone, body, segments),
+        JSON.stringify([phone, body.length, segments]),
       ).rejects.toThrow(/PLATFORM_BAD_REQUEST/);
     }
     await expect(code(randomUUID(), today)).rejects.toThrow(/PLATFORM_NOT_FOUND/);
@@ -1776,7 +1737,7 @@ describe('self-serve step 6a: sign-up requests', () => {
                    WHERE a.attrelid = 'sms_logs'::regclass AND a.attnum > 0 AND NOT a.attisdropped
                      AND has_column_privilege('jantrik_platform', 'sms_logs', a.attname, 'INSERT')
                    ORDER BY 1) AS columns,
-             (SELECT p.polcmd || ' ' || pg_get_expr(p.polwithcheck, p.polrelid)
+             (SELECT p.polcmd::text || ' ' || pg_get_expr(p.polwithcheck, p.polrelid)
               FROM pg_policy p WHERE p.polrelid = 'sms_logs'::regclass
                 AND p.polroles = ARRAY['jantrik_platform'::regrole::oid]
                 AND p.polcmd = 'a') AS policy`;

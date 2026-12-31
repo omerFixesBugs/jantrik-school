@@ -937,10 +937,12 @@ describe('schema safety net', () => {
     platform_system_signup_failed: 'p_request_id uuid, p_error text',
     platform_system_signup_sweep: '',
     // Review round 1 of 6a: the phone's unfinished request's institute (its owner check passes
-    // over it, A4), and a self-serve institute's SMS ceiling and today's SMS (its admission codes
-    // count against it, A1). Neither writes.
+    // over it, A4; it writes nothing). Round 2 (A): a self-serve institute's admission code,
+    // logged as it is issued while the day's SMS have room under its plan's ceiling (it writes
+    // only that code's sms_logs row).
     platform_system_signup_resumable: 'p_phone_hash text',
-    platform_system_sms_ceiling: 'p_tenant_id uuid, p_day date',
+    platform_system_admission_code:
+      'p_tenant_id uuid, p_day date, p_phone text, p_body text, p_segments integer',
   };
 
   it('every platform function is owned by jantrik_platform and (after login) needs a session', async () => {
