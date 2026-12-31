@@ -218,10 +218,21 @@ export class AttendanceSettingsService {
     return (await this.db.tx.student.count({ where: { status: 'ACTIVE', deletedAt: null } })) * 2;
   }
 
-  /** The plan's SMS ceiling (tenant_subscriptions, written only by the platform). */
+  /**
+   * The plan's SMS ceiling (tenant_subscriptions, written only by the platform). A self-serve
+   * institute with no plan row yet (a sign-up stopped before its trial was registered, self-serve
+   * step 6a) sends none until it has one: it never sends without a ceiling (the security review of
+   * 6a, finding 2). Zero, not the trial's ceiling: the institutes' role does not read the trial
+   * settings (4a's pin), and the registration that sets it follows within minutes, or that night
+   * (default, owner to confirm).
+   */
   async platformSmsCap(): Promise<number | null> {
     const plan = await this.db.tx.tenantSubscription.findFirst({ select: { smsDailyCap: true } });
-    return plan?.smsDailyCap ?? null;
+    if (plan) return plan.smsDailyCap ?? null;
+    const selfServe = await this.db.tx.$queryRaw<{ id: string }[]>`
+      SELECT t.id::text AS id FROM public.tenants t
+      WHERE t.id = (SELECT public.app_current_tenant_id()) AND t.origin = 'SELF_SERVE'`;
+    return selfServe.length > 0 ? 0 : null;
   }
 
   /** Why `date` is not a working day, or null when it is. */

@@ -277,16 +277,18 @@ CREATE POLICY app_insert_platform_origin ON "tenants" AS RESTRICTIVE FOR INSERT 
 -- (SS-4a.2), and the platform audit row (SYSTEM, INSTITUTE_CREATE, cause SELF_SERVE_SIGNUP) with
 -- the modules the institute has on. The request becomes COMPLETED and forgets the plain phone. Only
 -- from INSTITUTE_READY, for the request's SELF_SERVE TRIAL institute; a COMPLETED request answers
--- again with registered false (a retry). A plan row already there (the owner chose a plan on
--- /billing after a stopped sign-up, or a platform admin set one) is kept as it is: the institute
--- is billed from it, so it gets no trial; the request is completed and the audit row says so
--- (planBefore, no trial values). It never writes tenants. Locks the request, then the institute,
--- then reads both again.
+-- again with registered false (a retry). A plan row already there with a plan or a trial end (the
+-- owner chose a plan on /billing after a stopped sign-up, or a platform admin set one) is kept:
+-- the institute is billed or ends from it, so it gets no trial; its empty SMS ceiling becomes the
+-- trial's; the request is completed and the audit row says so (planBefore). A row of limits alone
+-- is no plan: it gets the trial. It never writes tenants. Locks the request, then the institute,
+-- then its plan row, and reads them again.
 CREATE FUNCTION platform_system_register_institute(p_request_id uuid) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   r record;
   t record;
+  p record;
   v_days int;
   v_cap int;
   v_today date;
@@ -312,31 +314,54 @@ BEGIN
   IF NOT FOUND OR t.slug <> r.slug OR t.created_at < r.created_at OR t.origin <> 'SELF_SERVE' THEN
     RAISE EXCEPTION 'PLATFORM_SIGNUP_STATE';
   END IF;
+  SELECT ps.trial_days, ps.trial_sms_daily_cap INTO v_days, v_cap
+  FROM public.platform_settings ps WHERE ps.id = 1;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_SETTINGS_MISSING'; END IF;
   -- What the institute has on: never the request's list, never the caller's.
   v_modules := ARRAY(SELECT m.module_key FROM public.tenant_modules m
                      WHERE m.tenant_id = t.id AND m.enabled ORDER BY m.module_key);
-  IF EXISTS (SELECT 1 FROM public.tenant_subscriptions s WHERE s.tenant_id = t.id) THEN
+  -- A plan row written meanwhile (the institute's row lock above holds every platform write and
+  -- an owner's choice off until this commits).
+  SELECT s.plan_name, s.trial_ends_on, s.subscribed_at, s.sms_daily_cap INTO p
+  FROM public.tenant_subscriptions s WHERE s.tenant_id = t.id FOR UPDATE;
+  -- A real plan or a trial end already there (the owner chose a plan on /billing after a stopped
+  -- sign-up, or a platform admin set one): billed or ending from it, so it is kept and no trial is
+  -- added; an SMS ceiling it has none of becomes the trial's (the security review of 6a, finding
+  -- 2: a self-serve institute never sends without one). Limits alone (platform_set_limits: no
+  -- plan, no trial end) are no plan (finding 1): the trial is set below, or it would never end.
+  IF FOUND AND (p.plan_name IS NOT NULL OR p.trial_ends_on IS NOT NULL
+                OR p.subscribed_at IS NOT NULL) THEN
+    UPDATE public.tenant_subscriptions
+    SET sms_daily_cap = coalesce(sms_daily_cap, v_cap), updated_at = now()
+    WHERE tenant_id = t.id
+    RETURNING sms_daily_cap INTO v_cap;
     INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,
                                             entity_id, details, ip)
     VALUES (gen_random_uuid(), NULL, 'SYSTEM', 'INSTITUTE_CREATE', t.id, 'tenant', t.id::text,
             jsonb_build_object('cause', 'SELF_SERVE_SIGNUP', 'signupRequestId', r.id,
                                'name', t.name, 'slug', t.slug, 'instituteType', t.type_key,
                                'modules', to_jsonb(v_modules), 'planBefore', true,
-                               'trialDays', NULL, 'trialEndsOn', NULL, 'smsDailyCap', NULL),
+                               'trialDays', NULL, 'trialEndsOn', p.trial_ends_on,
+                               'smsDailyCap', v_cap),
             NULL);
     UPDATE public.signup_requests
     SET state = 'COMPLETED', phone = NULL, completed_at = now(), updated_at = now()
     WHERE id = r.id;
-    RETURN jsonb_build_object('registered', true, 'tenantId', t.id, 'trialEndsOn', NULL);
+    RETURN jsonb_build_object('registered', true, 'tenantId', t.id,
+                              'trialEndsOn', p.trial_ends_on);
   END IF;
   IF t.status <> 'TRIAL' THEN RAISE EXCEPTION 'PLATFORM_SIGNUP_STATE'; END IF;
-  SELECT ps.trial_days, ps.trial_sms_daily_cap INTO v_days, v_cap
-  FROM public.platform_settings ps WHERE ps.id = 1;
-  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_SETTINGS_MISSING'; END IF;
   v_today := (now() AT TIME ZONE t.timezone)::date;
   v_ends := v_today + v_days;
-  INSERT INTO public.tenant_subscriptions (id, tenant_id, trial_ends_on, sms_daily_cap)
-  VALUES (gen_random_uuid(), t.id, v_ends, v_cap);
+  -- The trial, into a new row or a row of limits alone: the admin's limits stay, an SMS ceiling
+  -- the admin set stays (default, owner to confirm), an empty one becomes the trial's.
+  INSERT INTO public.tenant_subscriptions AS s (id, tenant_id, trial_ends_on, sms_daily_cap)
+  VALUES (gen_random_uuid(), t.id, v_ends, v_cap)
+  ON CONFLICT (tenant_id) DO UPDATE
+    SET trial_ends_on = excluded.trial_ends_on,
+        sms_daily_cap = coalesce(s.sms_daily_cap, excluded.sms_daily_cap),
+        updated_at = now()
+  RETURNING s.sms_daily_cap INTO v_cap;
   INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,
                                           entity_id, details, ip)
   VALUES (gen_random_uuid(), NULL, 'SYSTEM', 'INSTITUTE_CREATE', t.id, 'tenant', t.id::text,
