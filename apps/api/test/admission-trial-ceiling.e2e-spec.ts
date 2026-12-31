@@ -2,9 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { getQueueToken } from '@nestjs/bullmq';
 import { withTenant } from '@jantrik/db';
 import { todayIn } from '@jantrik/shared';
-import type { Queue } from 'bullmq';
+import type { Job, Queue } from 'bullmq';
 import { AttendanceSettingsService } from '../src/attendance/attendance-settings.service.js';
-import { ADMISSION_SMS_QUEUE } from '../src/admission/public/admission-otp.service.js';
+import { AdmissionSmsProcessor } from '../src/admission/admission-sms.processor.js';
+import {
+  ADMISSION_OTP_JOB,
+  ADMISSION_SMS_QUEUE,
+  type AdmissionOtpJob,
+} from '../src/admission/public/admission-otp.service.js';
 import { TURNSTILE_DUMMY_TOKEN } from '../src/admission/public/turnstile.js';
 import { SMS_QUEUE } from '../src/sms/sms.service.js';
 import { TenantSmsService } from '../src/sms/tenant-sms.service.js';
@@ -225,5 +230,67 @@ describe("admission codes and a self-serve institute's SMS ceiling (6a, A1)", ()
     expect(codes.filter((x) => x !== 202 && x !== 429)).toEqual([]);
     expect(codesSent + ownSent).toBe(30);
     expect(await sent(s)).toBe(30);
+  });
+
+  /** The institute's admission code rows (all its days). */
+  const codeRows = (s: AdmissionSchool) =>
+    withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.smsLog.findMany({
+        where: { purpose: 'ADMISSION_OTP' },
+        select: { id: true, phone: true, body: true, status: true },
+      }),
+    );
+  /** The code's job run again, as BullMQ runs a stalled one (the reviewer's P7). */
+  const runAgain = (s: AdmissionSchool, phone: string, smsLogId: string) =>
+    h.app.get(AdmissionSmsProcessor).process({
+      name: ADMISSION_OTP_JOB,
+      data: { tenantId: s.tenantId, phone, code: '000000', locale: 'en', smsLogId },
+      attemptsMade: 0,
+      opts: { attempts: 3 },
+      updateData: async () => undefined,
+    } as unknown as Job<AdmissionOtpJob>);
+
+  it("a self-serve institute's code rows are masked, the form's and the status page's; the codes are sent and stored nowhere (review round 3, should-fix 1)", async () => {
+    const s = await school(30, true);
+    const formPhone = randomPhone();
+    await askCode(s.slug, formPhone).expect(202);
+    const [app] = await applications(s, 1);
+    expect(await statusCodes(s, [app!], 1)).toBe(1);
+    await vi.waitFor(() => expect(codesTo(formPhone)).toHaveLength(1), {
+      timeout: 15_000,
+      interval: 100,
+    });
+    // The SMS sent have the real codes.
+    const codes = [formPhone, app!.phone].map((p) => CODE.exec(codesTo(p)[0]!)![1]!);
+    await settled();
+    const rows = await codeRows(s);
+    expect(rows.map((r) => r.phone).sort()).toEqual([formPhone, app!.phone].sort());
+    for (const r of rows) {
+      expect(r.body).toContain('••••••');
+      expect(r.body).not.toMatch(/\d{6}/);
+      expect(r.status).toBe('SENT');
+    }
+    const bodies = await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.smsLog.findMany({ select: { body: true } }),
+    );
+    for (const code of codes) expect(bodies.filter((b) => b.body.includes(code))).toEqual([]);
+  });
+
+  it('a code job run again after its SMS was sent sends nothing, for a self-serve institute and a platform-made one (review round 3, nit)', async () => {
+    for (const selfServe of [true, false]) {
+      const s = await school(30, selfServe);
+      const phone = randomPhone();
+      await askCode(s.slug, phone).expect(202);
+      await vi.waitFor(() => expect(codesTo(phone)).toHaveLength(1), {
+        timeout: 15_000,
+        interval: 100,
+      });
+      await settled();
+      const [row] = await codeRows(s);
+      expect(row).toMatchObject({ phone, status: 'SENT' });
+      await runAgain(s, phone, row!.id);
+      expect(h.sms.sentTo(phone), `self-serve: ${selfServe}`).toHaveLength(1);
+      expect(await codeRows(s)).toEqual([row]);
+    }
   });
 });

@@ -1543,6 +1543,37 @@ describe('self-serve step 6a: sign-up requests', () => {
     });
   });
 
+  it('made now never means a later Dhaka day: an insert at 23:59:30 with a created_at of 00:00:20 is refused (review round 3, nit)', async () => {
+    const madeNow = async (createdAt: string, statementAt: string) => {
+      const [row] = await app.$queryRaw<{ ok: boolean }[]>`
+        SELECT signup_made_now(${createdAt}::timestamptz, ${statementAt}::timestamptz) AS ok`;
+      return row!.ok;
+    };
+    // The reviewer's boundary: the statement at 23:59:30 Dhaka, created_at 50 s later, past
+    // midnight; a registration run after midnight would count the trial from the next day.
+    expect(await madeNow('2027-01-01T18:00:20Z', '2027-01-01T17:59:30Z')).toBe(false);
+    // The same 50 s inside one Dhaka day pass, before midnight and after it.
+    expect(await madeNow('2027-01-01T17:59:20Z', '2027-01-01T17:58:30Z')).toBe(true);
+    expect(await madeNow('2027-01-01T18:01:10Z', '2027-01-01T18:00:20Z')).toBe(true);
+    // Past the minute on the same day, refused as before; any earlier time passes.
+    expect(await madeNow('2027-01-01T10:01:01Z', '2027-01-01T10:00:00Z')).toBe(false);
+    expect(await madeNow('2026-12-31T10:00:00Z', '2027-01-01T10:00:00Z')).toBe(true);
+    // The policy asks it of each sign-up's insert, at the statement's start.
+    const [policy] = await owner.$queryRaw<{ check: string }[]>`
+      SELECT with_check AS check FROM pg_policies
+      WHERE tablename = 'tenants' AND policyname = 'app_insert_platform_origin'`;
+    expect(policy!.check).toContain('signup_made_now(created_at, statement_timestamp())');
+    // The policy runs as the inserting role: jantrik_app runs it, and no other login or PUBLIC.
+    const [who] = await owner.$queryRaw<{ who: string[] }[]>`
+      SELECT ARRAY(SELECT x FROM unnest(ARRAY['public', 'jantrik_app', 'jantrik_platform_app',
+                                              'jantrik_login_app', 'jantrik_ingest_app',
+                                              'jantrik_platform']) AS x
+                   WHERE has_function_privilege(x, 'signup_made_now(timestamptz, timestamptz)',
+                                                'EXECUTE')
+                   ORDER BY 1) AS who`;
+    expect(who!.who).toEqual(['jantrik_app']);
+  });
+
   it('step 2 on a forgotten request is refused, as on any finished one of another person (review round 2, B nit)', async () => {
     const tried = (userId: string) =>
       rolledBack(owner, async (tx) => {
