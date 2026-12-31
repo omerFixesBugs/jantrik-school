@@ -403,7 +403,7 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
 
 **Tier C draft (the owner merges), stacked on 5a-5 (#222). Built 31 Dec 2026; after 5a-5 merged
 in, a sign-up's institute is self-serve from its insert (SS-6a.7), and the security review's two
-findings are fixed (SS-6a.8, SS-6a.10). Review round 1 (1 Jan 2027): SS-6a.17 to SS-6a.30.** The first PR of step 6: the server side of sign-up. The `/start` pages are 6b; the platform's sign-up settings and
+findings are fixed (SS-6a.8, SS-6a.10). Review round 1 (1 Jan 2027): SS-6a.17 to SS-6a.30; round 2: SS-6a.31 to SS-6a.36.** The first PR of step 6: the server side of sign-up. The `/start` pages are 6b; the platform's sign-up settings and
 requests pages (approve, reject, grant another trial) and the "self-serve, no plan" list are 6c.
 Sign-up stays **closed** until an admin opens it, so nothing changes for anyone when this merges.
 No price in code, no new role, no Docker or deploy change, no real SMS and no real Turnstile (the
@@ -558,22 +558,22 @@ choice below is a default, owner to confirm (1 Jan 2027).
   admission codes count against its plan's SMS ceiling (`platformSmsCap`'s rule: the plan's
   `sms_daily_cap`, or 0 without one), as its own SMS do; before, they were outside every cap but
   `ADMISSION_OTP_PER_TENANT_PER_DAY` (300), so a trial with a ceiling of 30 could send 300 a day.
-  `platform_system_sms_ceiling(institute, day)` gives the ceiling and the day's other SMS (queued
-  or sent; the codes left out); the API counts its codes in Redis per local day, the ceiling less
-  those other SMS shared as the setting is (`admissionOtpCeilings`: the status page a fifth, the
-  form the rest, so neither reads the other's counter, the no-oracle rule of the admission
-  review). Past it the form's code is `429` with `Retry-After`, as the per-institute ceiling
-  answers; a status code is silently not sent. A platform-made institute is unchanged, whatever
-  ceiling an admin set. `jantrik_platform` reads `sms_logs.purpose` for it (a counting column, as
-  `segments`).
+  Round 1 counted the codes in Redis against the ceiling less the day's other SMS; round 2 found
+  the two sides could still pass it together, so SS-6a.31 replaces that count: the shares stay
+  (`admissionOtpCeilings`: the status page a fifth, the form the rest, so the status page keeps a
+  cap of its own), and every SMS of the day counts. Past it the form's code is `429` with
+  `Retry-After`, as the per-institute ceiling answers; a status code is silently not sent. A
+  platform-made institute is unchanged, whatever ceiling an admin set.
 - **SS-6a.18 Names** (A2). Every sign-up name, the platform's institute name and its owner's two
   names (`displayNameSchema`, `names.ts`): no control character (NUL, a newline, a bell, a tab),
-  no direction override or isolate, no invisible character (`hasUnsafeText`, the donations' rule:
-  every format character but ZWNJ and ZWJ, which Bangla needs; the Hangul and braille blanks);
-  trimmed, runs of spaces made one; at least one letter (`\p{L}`). A refused name is `422
-SIGNUP_INVALID`, never a `500` (a NUL used to reach the database). The function and the table
-  refuse the same characters (`signup_requests_names`; no letter rule there: a letter class in the
-  database follows its locale).
+  no direction override or isolate, no invisible character (`nameHasHiddenText`: every format
+  character and, since round 2, every default-ignorable code point but ZWNJ and ZWJ, which Bangla
+  needs; the Hangul and braille blanks; and, since round 2, no run of more than 4 combining marks,
+  SS-6a.32); trimmed, runs of spaces made one; at least one letter (`\p{L}`). A refused name is
+  `422 SIGNUP_INVALID`, never a `500` (a NUL used to reach the database). The function and the
+  table refuse exactly what the schema refuses (`signup_name_hidden`, each name alone; checked
+  for every code point, SS-6a.32; no letter rule there: a letter class in the database follows
+  its locale).
 - **SS-6a.19 Signed in only if the sign-up made the person** (A3). Step 2 records
   `user_created`: true when no account had the phone before it. Only then does the submit sign
   in (`201 CREATED`, as before). A person who had an account (a teacher elsewhere, a guardian…)
@@ -628,6 +628,63 @@ SIGNUP_CLOSED` in `CLOSED` too, before the code is checked (the code is not spen
   for 7 days only; after that another sign-up may take it, so an approval must check the name
   again (the open's `SLUG_TAKEN`) before it makes the institute.
 
+**Review round 2 (1 Jan 2027).** The same two reviewers: no must-fix, three should-fixes and
+nits. Each choice below is a default, owner to confirm (1 Jan 2027).
+
+- **SS-6a.31 Every SMS of the day under the ceiling** (A, should-fix 1). On any day a self-serve
+  institute's SMS of every kind (its own, the form's codes, the status page's codes) never pass its
+  plan's ceiling, in any order and at once: before, its own `queue()` counted only rows already
+  written and a code's row was written later by its job, so 6 status codes, 24 own SMS and 5 form
+  codes sent 35 under a ceiling of 30 (and 34 or 54 in other orders). A code is now sent only if
+  both hold: its side's count is under its share (`admissionOtpCeilings`, in Redis as before), and
+  the day's SMS that count (queued or sent, the codes included) + 1 ≤ the ceiling. Of the two ways
+  offered, the code's `sms_logs` row is written as it is issued (`platform_system_admission_code`,
+  QUEUED, the code masked) and its job sends it and marks that row; `queue()` adding the Redis
+  counters was not chosen: Redis and the database cannot be read in one step, a count of codes
+  issued includes the ones already logged, and four other services count the day's SMS
+  themselves. The definer takes the lock `queue()`, `queueAll()`, `releaseHeld()` and
+  `recordOutsideCap()` already take (`pg_advisory_xact_lock` on `'sms:' || id`), then reads the
+  ceiling and the count, then inserts: own SMS and codes at once wait for each other, so no
+  overshoot under a race. It runs in one transaction with the code's Redis budgets, spent after it
+  (a limit of 0 when the database found no room): a code they refuse leaves no row, and a full
+  day spends no budget. A code whose job is lost stays QUEUED and counts that day (the safe side).
+  The form's `429` may now reflect status codes sent (the day is full of them): a small oracle,
+  accepted. `jantrik_platform` may insert only a queued admission code's row (those columns and
+  the policy `platform_admission_code`); it reads no phone or body. Platform-made institutes are
+  unchanged. `platform_system_sms_ceiling` (round 1) is gone.
+- **SS-6a.32 Names: default-ignorables and stacks of marks** (A2 nits). `nameHasHiddenText` also
+  refuses every default-ignorable code point but ZWNJ and ZWJ (U+034F, the variation selectors
+  U+FE00–FE0F and U+E0100–E01EF, U+17B4/17B5, the Mongolian selectors…, which passed) and a run of
+  more than 4 combining marks (a letter with 119 passed). Real Bangla passes: conjuncts, a vowel
+  sign with candrabindu and a nukta (3 marks), the joiners. The database refuses exactly the same
+  (`signup_name_hidden`, used by the CHECK and the open function on each name alone, so a run
+  across two names is none): PostgreSQL's regexes have no Unicode properties, so its two classes
+  are generated from Unicode 17.0 (Node 24's) and `signup-names.test.ts` checks every code point,
+  alone and five times over, against the API's function. The 30 astral format characters the
+  round-1 class missed are in it. A Node with a newer Unicode fails that test until a migration
+  makes the class again (stated, so it is a reminder and not a surprise).
+- **SS-6a.33 A sign-up's institute made now, in Asia/Dhaka** (B, should-fix 3). `jantrik_app` may
+  insert `tenants.created_at` and `timezone`, and the trial counts from the day the institute was
+  made in its zone: a `created_at` a year ahead gave a trial ending 2028-01-16, another zone moves
+  the day by one. The insert policy now wants `created_at <= statement_timestamp() + 1 minute`
+  (the slack: Prisma fills `created_at` from the API's clock as it sends the insert, a few
+  milliseconds after the statement's start) and `timezone = 'Asia/Dhaka'`, the only zone at launch
+  (an institute elsewhere is a later decision, with its own migration). The registration counts
+  from `least(created_at, now())`, so no value of `created_at` gives a trial a day longer.
+- **SS-6a.34 Small fixes** (B nits). Step 2 on a forgotten request (its user cleared) is refused
+  like any finished one (`IS NOT DISTINCT FROM`). `signup_planned_slug()` can be called directly by
+  any `jantrik_app` transaction in the planned institute's context: it holds that one request (its
+  steps wait) and learns the link name it would insert; only the sign-up's own step has that
+  context, so no change (documented beside the function and in `database.md`).
+- **SS-6a.35 For 6b: the words of `CREATED_SIGN_IN`** (A3). A person made by an earlier try that
+  stopped before step 2 was recorded is counted as found (SS-6a.19) and told to sign in too, so
+  6b's page must not say "you already had an account"; it says what is true for both, e.g. "Your
+  institute is ready. Sign in with a login code." No code change.
+- **SS-6a.36 For the owner: a sign-up's session gains later memberships** (A3, no change). A phone
+  with no account gets a 30-day session from its sign-up, and that session gains any membership
+  the phone receives later (an invitation to another institute), as a login code's session does
+  today.
+
 **Tests:** `signup-requests.test.ts`, `schema-safety.test.ts`, `trial-lapse.test.ts`,
 `exit-classification.test.ts` (db); `otp.service.spec.ts`, `signup-tokens.spec.ts`,
 `platform-system.spec.ts`, `exit-queues.spec.ts` (API unit); `signup.e2e-spec.ts` (the whole
@@ -635,12 +692,16 @@ flow in each mode, the caps, one trial per phone, the form's refusals, the honey
 Turnstile, the per-address limit, the purposes and the tokens kept apart, a failure after each
 step and the nightly job finishing it, the 90-day deletion; review round 1: a person who had an
 account is not signed in, a retry after step 3, the names, Turnstile's actions, four submits at
-once, the masked log row, overlapping nightly runs); `admission-trial-ceiling.e2e-spec.ts`
-(SS-6a.17); `signup.test.ts` (shared). Review round 1's database tests: the open's lock with two
+once, the masked log row, overlapping nightly runs; round 2: a teacher's retry after step 4 is
+still not signed in, M14); `admission-trial-ceiling.e2e-spec.ts` (SS-6a.17; round 2, SS-6a.31:
+the three orders and own SMS and codes at once each stop at 30, the status page's fifth, M5);
+`signup.test.ts`, `names.test.ts` (shared); `signup-names.test.ts` (db, every code point). Review round 1's database tests: the open's lock with two
 connections (the same phone, an address's 4th, the daily cap, one link name), a failed try during
 the institute's insert, the trial's day, `user_created`, the resumable institute, the names and
 the reserved link names, the forgetting, the sweep's order, the SMS ceiling, the index and the
-masked log row.
+masked log row. Round 2's: the admission code's row and its room, the insert made now in
+Asia/Dhaka and the trial never from a later day, step 2 on a forgotten request, the resumable
+request among another phone's newer one (M9), the names.
 
 ## Part 3. The free trial
 
@@ -3364,3 +3425,4 @@ review 2 a third (SS-5a4.5) and its review 3 a fourth (SS-5a4.6), "Part 4 as bui
 | SS-6a.4    | The sign-up switch's default     | `CLOSED` until a platform admin opens it (6c's page); then SS-5's `OPEN` with caps                                                                                                                                                                                                                                                                            | owner, 31 Dec                      |
 | SS-6a      | 6a's other defaults              | Default, owner to confirm: each marked in "Part 2 as built: sign-up, the server side (6a)" (SS-6a.1 to SS-6a.16), among them the institute self-serve from its insert (SS-6a.7), a plan row written before the registration (SS-6a.8), and before it no SMS and no choice on `/billing`, a self-serve institute with an empty ceiling sending none (SS-6a.10) | default                            |
 | SS-6a r1   | 6a's review round 1              | Default, owner to confirm (1 Jan 2027): admission codes under a self-serve institute's SMS ceiling, names without hidden characters, no sign-in for a person who had an account, a retry after step 3 resumes, the person forgotten 90 days after completion, a sign-up code's phone masked in the log, and the rest in SS-6a.17 to SS-6a.30                  | default                            |
+| SS-6a r2   | 6a's review round 2              | Default, owner to confirm (1 Jan 2027): every SMS of a self-serve institute's day under its ceiling (its own and both kinds of admission code), names without default-ignorables or stacks of marks, a sign-up's institute made now in Asia/Dhaka, and the rest in SS-6a.31 to SS-6a.36                                                                       | default                            |

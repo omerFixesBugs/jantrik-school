@@ -198,10 +198,15 @@ shows the address to share.
   `ADMISSION_OTP_PER_TENANT_PER_DAY` (300) caps **all** of an institute's codes in a day: the
   status page has a fixed fifth (60), the form the rest (240), so the total never exceeds it
   (`admissionOtpCeilings`). A **self-serve** institute's codes also stay under its plan's SMS
-  ceiling (a trial's is small; self-serve step 6a, review round 1, SS-6a.17): the ceiling less the
-  day's other queued or sent SMS (`platform_system_sms_ceiling`), shared the same way (a fifth for
-  the status page), each side counting only its own codes in Redis; past it the form's code is
-  `429` as above. A platform-made institute's codes are unchanged.
+  ceiling (a trial's is small; self-serve step 6a, review rounds 1 and 2, SS-6a.17, SS-6a.31): on
+  any day its SMS of every kind (its own, the form's codes, the status page's) never pass it. A
+  code is logged as it is issued (`platform_system_admission_code`, under the lock the
+  institute's own SMS take), only while the day's queued or sent SMS are fewer than the ceiling,
+  and only within its side's share of the ceiling (Redis, shared as the setting is: a fifth for
+  the status page), in one transaction with the other budgets, so a refused code leaves no row;
+  the code's job sends it and marks that row. Past it the form's code is `429` as above (the day
+  may be full of the status page's codes too: a small oracle, accepted, SS-6a.31) and a status
+  code is silently not sent. A platform-made institute's codes are unchanged.
 - **The status page** asks for a code with the application number (`purpose: 'status'`): it
   works after the form closed, and the code is sent only when that phone made that application;
   the answer is the same either way, **in every budget state, and leaves no trace** (review

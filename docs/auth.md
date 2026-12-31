@@ -590,7 +590,12 @@ formTicket}`: 30 per 15 minutes per address; the mode (`403 SIGNUP_CLOSED`, the 
   never signed in by a sign-up code, which would pass over their own password: the institute is
   made and the answer is `201 {"outcome":"CREATED_SIGN_IN", "next": "/login", "tenant":
 {"slug": …}}`, with no session, no cookie and no token; they sign in as they always do (6b's
-  page says so). A step that fails leaves the request saved (`503 SIGNUP_UNFINISHED`): the same
+  page says so). That page must not say "you already had an account": a person made by an
+  earlier try that stopped before it was recorded is told the same (the safe side, SS-6a.19), so
+  it says only what is true for both, e.g. "Your institute is ready. Sign in with a login code."
+  (review round 2, SS-6a.35). A sign-up's session is a code login's: it gains any membership the
+  phone receives later, as a login code's session does today (SS-6a.36, no change, for the
+  owner). A step that fails leaves the request saved (`503 SIGNUP_UNFINISHED`): the same
   token resumes it, and a nightly job finishes it otherwise. The token's `jti` is claimed in Redis
   before the steps (freed if they fail, kept for the token's life once they finish), so one token
   runs the steps once at a time and signs a person in **once**; after that the phone owns an

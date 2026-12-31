@@ -49,7 +49,10 @@ export interface SignupVerifyResponse {
  *    before (a teacher elsewhere, a guardian…). Nobody is signed in (no session, no cookie, no
  *    token): their account may have a password of its own, which a sign-up code must not pass
  *    over. The page (6b) says the institute is made and sends them to `next`, the sign-in page,
- *    to sign in with a login code (or their password); the new institute is theirs there;
+ *    to sign in with a login code (or their password); the new institute is theirs there. Its
+ *    words must not say "you already had an account": a person made by an earlier try that
+ *    stopped before it was recorded gets this answer too (the safe side). For both, e.g. "Your
+ *    institute is ready. Sign in with a login code." (review round 2, SS-6a.35);
  *  - 202 PENDING_APPROVAL: the request waits for a platform admin.
  */
 export type SignupSubmitResponse =
