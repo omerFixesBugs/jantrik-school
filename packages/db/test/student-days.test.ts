@@ -3099,8 +3099,10 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
   // 3,000–4,000 students (0.35–0.42 ms at 300–1,300: most of it is the count of the institute's
   // students, students_tenant_id_status_idx). The bound is generous, for CI.
   // Since 5a-5 the count is taken at the commit: each insert here is followed by its commit point,
-  // as each admission is its own request (the plan's SS-5a2.10 gives the timings against 5a-2's
-  // trigger, with real commits).
+  // as each admission is its own request. With real commits, each insert its own transaction
+  // (31 Dec 2026, seven runs interleaved with 5a-2's trigger, and three with none; SS-5a2.10):
+  // 1.86–2.25 ms a write self-serve (5a-2's: 1.67–2.02), 0.31–0.42 ms platform-made (0.82–0.97),
+  // 0.22–0.29 ms with no trigger.
   it('1,000 one-row inserts in an institute of 3,000 students: the trigger’s cost per write, and one row each', async () => {
     const t = await school();
     const p = await school();

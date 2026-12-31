@@ -1667,7 +1667,9 @@ today's count at the run. No price in code, no new role, no new queue, no Docker
   and the one write of a day, `platform_invoices.students_rule` (which rule set an invoice's
   count), and `generate_invoices`, `billing_catch_up` and `platform_get_invoice` made again
   (`CREATE OR REPLACE`, signatures kept). `20261230120100_billing_student_days_trigger`: the
-  triggers on students (SS-5a2.10).
+  triggers on students (SS-5a2.10). Since 5a-5 a fourth,
+  `20270101110000_billing_student_days_at_commit`: the count taken at each change's commit
+  (SS-5a2.10, "Fixed in 5a-5").
 - **API:** the daily job (a second scheduler on the `platform-billing` queue), and `GET /billing`'s
   count from the same SQL.
 - **Web:** "average active students" on `/billing`; on the platform's invoice lines "average
@@ -1707,11 +1709,12 @@ owner, 31 Dec 2026)" with its check in a line; one that does not stays open and 
   deadlocked. Now each write adds its own row and never waits on another's. **A day's count is the
   largest of its rows.** No unique (institute, day), but one `SAMPLE` a day (a partial unique
   index); an index on (institute, day, count) makes a day's count, and the write's "is the day
-  already this high?", one index step (checked with `EXPLAIN`, tested). Rows: one per statement
-  that raises its day (each one-row admission that raises it: 1,000 admissions in a day are 1,000
-  rows), and one sample per institute a day; a statement that switches students off adds none
-  once its day already shows the count before it (as the day's first record it adds that count,
-  which is what defeats the dodge).
+  already this high?", one index step (checked with `EXPLAIN`, tested). Rows: one per change
+  that raises its day (since 5a-5 one per transaction, at its commit: 1,000 admissions in a day,
+  each its own request, are 1,000 rows; an import in one transaction is one), and one sample per
+  institute a day; a change that switches students off adds none once its day already shows the
+  count before it (as the day's first record it adds that count, which is what defeats the
+  dodge).
   A tenant table (forced RLS, `tenant_isolation`). `jantrik_platform` reads and inserts only (no
   `UPDATE` or `DELETE` grant, no update policy); `jantrik_app` reads past days' counts only, by
   column (SS-5a2.7). The ids are random (version 4, a CHECK), never time-ordered: the export
@@ -1724,11 +1727,12 @@ owner, 31 Dec 2026)" with its check in a line; one that does not stays open and 
   one count every bill uses, and `billing_add_student_day()`, the one write of the table, shared
   with the trigger (SS-5a2.10). One sample a day: a rerun that day adds none (`ON CONFLICT DO
 NOTHING` on the partial unique index). A day's count is its largest row, never lowered, as a
-  day's setting is its dearest at any moment (SS-5a.14). Not every count kept was ever committed:
-  two changes at once can record a little more than the day's true peak (below, "Open for the
-  owner"). With the trigger, the job records the level of a day with no change; a missed run
-  leaves the day to the day before's count. Defaults, confirmed (the owner, 31 Dec 2026: when and
-  for which institutes a count is taken; each records a count the institute had, once a day):
+  day's setting is its dearest at any moment (SS-5a.14). Since 5a-5 every count kept is a level
+  the institute had once committed (SS-5a2.10; before it, two changes at once could record a
+  little more than the day's true peak: "Fixed in 5a-5" below). With the trigger, the job
+  records the level of a day with no change; a missed run leaves the day to the day before's
+  count. Defaults, confirmed (the owner, 31 Dec 2026: when and for which institutes a count is
+  taken; each records a count the institute had, once a day):
   - **23:00 Asia/Dhaka** (`0 23 * * *`), so a month's last day is recorded before the next
     morning's 06:00 run, and the two never overlap; retried as the other jobs. (The first scan
     moved it to every hour at :30, the third to a random moment of each hour; the fourth brought
@@ -1854,22 +1858,53 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
   overlap a setting catch-up: that one is the setting's difference at its days' average, this one
   the count's difference at the paid setting.
 - **SS-5a2.10 The trigger on students** (the fourth scan; owner, 30 Dec 2026: "Recording at every change
-  plus 23:00 Dhaka"). Any sample can be planned around: a fixed time, or a random one an owner can see has
-  run. So each change of an institute's active students records today's count as it happens:
-  statement-level `AFTER` triggers on `students`, one each for `INSERT`, `UPDATE` and `DELETE`
-  (transition tables allow one event and no column list). For each institute the statement
-  touched, a `CHANGE` row records the larger of the count just before and just after it, when
-  that raises the day: after is the live count, before is after − the rows that entered "ACTIVE
-  and not deleted" + those that left it. An
-  `UPDATE` that moves no row in or out of it (a name, a status between two inactive ones) writes
-  nothing and counts nothing; one that does counts each institute's students once. So students
-  switched off and on within a day leave the day at its full count, whatever the time, and a
-  graduation (500 → 400) records 500 that day and 400 the next day from the daily job.
-  - **The function** (`billing_students_changed()`): a definer owned by `jantrik_platform` (the
-    role that writes the days, as the job's function), search_path pinned, EXECUTE revoked from
-    PUBLIC and granted to no login. It takes each institute from the statement's rows, which RLS
-    (or a trusted definer) checked as they were written, and never reads the context. It shares
-    the count (`billing_active_students`), the cover test and the write with the job.
+  plus 23:00 Dhaka"; at the change's commit since 5a-5, the owner, 31 Dec 2026: "Two student
+  changes at the same instant: yes, fix it in its own small PR."). Any sample can be planned
+  around: a fixed time, or a random one an owner can see has run. So each change of an
+  institute's active students records the count when its transaction commits. Statement-level
+  `AFTER` triggers on `students`, one each for `INSERT`, `UPDATE` and `DELETE` (transition tables
+  allow one event and no column list), add each statement's change to the transaction's tally:
+  for each self-serve institute it touched, the rows that entered "ACTIVE and not deleted" less
+  those that left it. At the commit, under the institute's lock, a `CHANGE` row records the
+  larger of the count just before and just after the commit, when that raises the day: after is
+  the count the commit makes, before is after − the transaction's change. So every count recorded
+  is a level the institute had once committed, and the day keeps the level it started at (its
+  first commit records it) and every level it reached. An `UPDATE` that moves no row in or out of
+  it (a name, a status between two inactive ones) adds nothing and counts nothing; a transaction
+  that does counts each institute's students once, at its commit, however many statements it ran
+  (an import in one transaction is one count and one row). So students switched off and on within
+  a day leave the day at its full count, whatever the time (in one transaction or two), and a
+  graduation (500 → 400) records 500 that day and 400 the next day from the daily job. A
+  rollback, or a savepoint rolled back, records nothing.
+  - **The tally** (`billing_student_tallies`, 5a-5): the transaction (`pg_current_xact_id()`), the
+    institute and its net change; one row per pair. No row is ever committed: the commit removes
+    its own, and a rollback removes them with it. No login has a grant (`jantrik_platform`'s two
+    definers alone read and write it), so no SQL in a transaction can forge its change. A setting
+    (`set_config`) could be set by any SQL, as the request context could before P1-J8; a
+    transaction that cleared its own would hide its additions from the count (an owner billed
+    less, never more). Default, owner to confirm: the table, not a setting. No RLS (Jantrik's
+    working rows, `institute_id`, as `platform_invoice_reminders`), no foreign key (its check would
+    lock the institute's row at every student statement). Exit class `JANTRIK`, never exported.
+  - **The functions:** `billing_students_changed()` (the statement triggers: the change into the
+    tally, for an institute whose `origin` is `SELF_SERVE`; no count, no row of the days) and
+    `billing_student_days_commit()` on `billing_student_tallies_commit`, a constraint trigger
+    `AFTER INSERT` on the tally, `FOR EACH ROW`, `DEFERRABLE INITIALLY DEFERRED`: it fires at the
+    commit, once a transaction (its first event takes the whole tally; the others find nothing).
+    It takes the advisory lock of every institute in the tally, in one order (the keys'), counts
+    each covered institute's students in a new statement (every commit before the lock, and its
+    own changes), and writes through `billing_add_student_day`. Both are definers owned by
+    `jantrik_platform` (the role that writes the days, as the job's function), search_path pinned,
+    EXECUTE revoked from PUBLIC and granted to no login. They take each institute from the
+    students' rows, which RLS (or a trusted definer) checked as they were written, and never read
+    the context. They share the count (`billing_active_students`), the cover test and the write
+    with the job. `SET CONSTRAINTS … IMMEDIATE`, which any login may run, fires it early: each
+    statement then records as it ends, and the commit records the rest; nothing is lost (tested).
+  - **The day and the level** (5a-5; defaults, owner to confirm, each recording only a level the
+    institute had): the day is the commit's Asia/Dhaka date (`clock_timestamp()` under the lock),
+    the day the level is reached, not the day its transaction began. A transaction that changes a
+    self-serve institute's students commits under READ COMMITTED only (`BILLING_READ_COMMITTED`
+    otherwise; every app transaction is, MD-31): an older snapshot could miss a commit made before
+    the lock and record a level that never was.
   - **The `DELETE` trigger** (the review of #217, round 1, N6): students are not deleted in use
     (deactivated, or soft-deleted with `deleted_at`), but `jantrik_app` may delete them, and "no
     code path does" is no rule the database keeps. A delete of rows that were ACTIVE and not
@@ -1880,40 +1915,48 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
   - **Who writes students:** the institute (`jantrik_app`) and the owner role (seed, tests), each
     in the institute's context. No platform or system path does: `jantrik_platform` and the
     platform login have no write on `students` (tested), so the trigger meets no writer without a
-    context, and would not need one.
-  - **Cost** (the review of #217, round 1, N1): the app writes one student per statement, so the
-    test times 1,000 one-row inserts in an institute of 3,000 students: **1.17–1.26 ms a write
-    self-serve, against 0.36–0.42 ms platform-made** (the trigger stops at the cover test), so
-    **about 0.8 ms more a write** at 3,000–4,000 students, and 0.35–0.42 ms at 300–1,300 (a
-    developer PC, five runs, interleaved). Most of it is the count of the institute's students
+    context, and would not need one. Only the owner role writes more than one institute's
+    students in one transaction (the seed writes one institute at a time; tests); the commit locks
+    them in one order (tested, two transactions in opposite orders).
+  - **Cost** (the review of #217, round 1, N1; measured again for 5a-5): the app writes one student
+    per statement, each request its own transaction, so the test times 1,000 one-row inserts in an
+    institute of 3,000 students. In 5a-2, inside one transaction: 1.17–1.26 ms a write self-serve,
+    0.36–0.42 ms platform-made. Since 5a-5, with a real commit after each insert (a developer PC,
+    31 Dec 2026; seven runs, each interleaving 5a-2's trigger and 5a-5's in four rounds of 250,
+    three of them with no trigger as well; `synchronous_commit` off, so the disk's flush does not
+    drown the difference): **self-serve 1.86–2.25 ms a write, against 1.67–2.02 ms with 5a-2's
+    trigger** (about 0.2 ms more: the tally's row, the deferred event and the lock);
+    **platform-made 0.31–0.42 ms, against 0.82–0.97 ms** (a statement checks the origin only; the
+    cover test runs at the commit, for a self-serve institute); 0.22–0.29 ms with no trigger. 250
+    one-row inserts in one transaction: self-serve 0.26–0.43 ms a write, against 0.77–1.03 ms (one
+    count at the commit, not one a statement), platform-made 0.23–0.28 against 0.22–0.36. Most of
+    a self-serve write's cost is still the count of the institute's students
     (`students_tenant_id_status_idx`), which grows with the institute; the day's look-up is one
-    index step. A one-row status change adds one count; a one-row change of another column adds
-    none (tested through the transaction's scan counts).
+    index step. A one-row status change adds one count at its commit; a one-row change of another
+    column adds none (tested through the transaction's scan counts).
   - **Locks:** none on the days (S1): a write inserts its own row, and the day's count is a
-    maximum read at billing, so no student write waits on another's, and the review's cycle (an
-    import's row, then a restore locking the same section) no longer deadlocks (tested, with two
-    connections, and two single inserts at once). The foreign key takes `KEY SHARE` on the
-    institute's row, as a student's own insert already does; it does not conflict with the
-    `FOR NO KEY UPDATE` the billing and the exits take on it.
+    maximum read at billing, so no student write waits on another's day, and the review's cycle
+    (an import's row, then a restore locking the same section) does not deadlock (tested, with two
+    connections, and two single inserts at once). Since 5a-5, one lock per institute, an advisory
+    transaction lock (`hashtextextended('student-days:' || institute, 0)`), taken at the commit
+    only: two transactions that changed one institute's students commit one after the other (the
+    second waits for the first's commit), never while their statements run. It is the last lock
+    its transaction takes, and a commit is visible before its locks are released, so no other
+    commit of the institute's students comes between the "before" and the "after". What its
+    holder still needs: the other institutes' locks (in the one order), the day row's insert (no
+    unique index a `CHANGE` row meets but its random id), and that row's foreign key, `KEY SHARE`
+    on the institute's `tenants` row, which only `FOR UPDATE` (or a key update or delete) blocks.
+    No transaction that writes students takes one: `platform_set_institute_status` takes `FOR NO
+KEY UPDATE` since 20261022010000, the billing and the exits take `FOR NO KEY UPDATE` or
+    `FOR SHARE`, and the platform writes no students. So a transaction waiting for the lock holds
+    nothing its holder needs (tested: two institutes in opposite orders, and the review's two
+    cases). Two edges, on no app path: a transaction that also wrote a table whose deferred check
+    takes locks at its commit (payments, boarding and meal-plan dues, payroll) could fire that
+    check after this one, and no service that writes students writes those tables in its
+    transaction; and `SET CONSTRAINTS … IMMEDIATE` holds the institute's lock from then to the
+    transaction's end. Either could end only in a deadlock error (40P01), never a hang.
 
 **Open for the owner** (none built):
-
-- **Two changes at the same moment can record a count that never existed** (the review of #217,
-  round 1, M1). Each statement on `students` counts the students "after" it as its own
-  transaction sees them, without another transaction's uncommitted rows. So if one transaction
-  switches 100 students off while another adds 100, both from N, the first records N and the
-  second N + 100, though the committed counts were only N, then N − 100, then N again. The other
-  way too: two transactions each adding 100, from N, both record N + 100 while the level becomes
-  N + 200; the next change's "before" or the 23:00 sample records N + 200, so the day is short
-  only when the two overlap after the sample and nothing changes before midnight, and then by at
-  most the smaller change. The error is small, either way, limited to that one day, and only while
-  two such changes overlap (an import beside a bulk status change); it moves the month's average
-  by at most the change ÷ the month's days. Default, owner to confirm: accepted. Closing it would need every student write to wait for
-  the others (a lock per institute), which is what the review's deadlock fix (SS-5a2.10, insert
-  only) removes. **Left open on 31 Dec 2026:** it does not meet the owner's condition of that day
-  (the day may count students the institute never had at once, so an honest owner may pay a
-  little for them). **The owner, 31 Dec 2026:** "Two student changes at the same instant: yes,
-  fix it in its own small PR." Coming next, after 5a-4; not built yet.
 
 - **A fall is billed a month late and never credited** (SS-5a2.4, the review of #217, round 1,
   S3): 300 students to the 10th, 200 from the 11th of a 30-day month bills the next month at 234
@@ -1945,6 +1988,26 @@ NOTHING` on the partial unique index). A day's count is its largest row, never l
   up to its own average at the yearly rate; the honest school's year billed 465 and nothing more
   (400 a month is below it: no line, no credit); since 5a-4 it bills 400 and nothing more.
 
+**Fixed in 5a-5 (the owner, 31 Dec 2026):**
+
+- **Two changes at the same moment could record a count that never existed** (the review of
+  #217, round 1, M1). Each statement on `students` counted the students "after" it as its own
+  transaction saw them, without another transaction's uncommitted rows. One transaction switching
+  100 students off while another added 100, both from N, recorded N and N + 100, though the
+  committed levels were N, N − 100 and N again; two adding 100 each recorded N + 100 twice while
+  the level became N + 200. It was left open on 31 Dec 2026: it did not meet the owner's
+  condition of that day (the day could count students the institute never had at once, so an
+  honest owner could pay a little for them). The owner, 31 Dec 2026: "Two student changes at the
+  same instant: yes, fix it in its own small PR." Built in 5a-5
+  (`20270101110000_billing_student_days_at_commit`, SS-5a2.10): the count is taken at each
+  change's commit, under the institute's lock, so every row is a level the institute had once
+  committed, and the day still keeps the level it started at and every level it reached. Tested
+  with real commits on two or three connections: the off-and-on pair in both commit orders, two
+  adds (N + 100, then N + 200), a rollback and a savepoint, two institutes in opposite orders
+  (no deadlock). It meets the condition: no row is above a level the institute had, and no
+  change is counted twice. Its three defaults wait for the owner (SS-5a2.10: the tally a table
+  no login can write, the commit's day, READ COMMITTED only).
+
 **Tests:** `student-days.test.ts` (the owner's three: a one-day drop, a mid-month swap through the
 trigger in both orders, a missed day; rounding up; an institute created inside the window; no
 rows; a first invoice after a trial; a yearly start; a catch-up line at its own days' average, two
@@ -1956,10 +2019,13 @@ the institutes it skips, no direct write, update or delete by a login, the app l
 without times or kinds; the trigger: switched off and on within a day, a graduation, another
 column, the scan counts, a delete, no login runs it, an institute whose leaving has started and a
 purge's delete, no platform or system writer, two writes at once (the review's deadlock, two
-single inserts), 1,000 one-row inserts and the days' index), the schema checks (the writers,
-callers, grants, the column grant, the restrictive policy, the indexes and CHECKs, the trigger
-definer and the three triggers enabled), the job's schedule, the API's count and the dialog's
-wording.
+single inserts), 1,000 one-row inserts and the days' index; since 5a-5, with real commits on two
+or three connections, the off-and-on pair in both commit orders, two adds, a rollback and a
+savepoint, two institutes in opposite orders, one transaction off and on again, an import in one
+transaction, `SET CONSTRAINTS`, READ COMMITTED only), the schema checks (the writers, callers,
+grants, the column grant, the restrictive policy, the indexes and CHECKs, the trigger definers,
+the three triggers and the commit trigger enabled, the tally's grants, key and columns), the exit
+class of the tally, the job's schedule, the API's count and the dialog's wording.
 
 ### Part 4 as built: paying by bKash, checked by hand (5b)
 
@@ -2776,7 +2842,8 @@ new role, no new queue, no Docker or deploy change.
     admin bills the voided year again from its own 1st before starting a later one); or let the
     button bill such months, each at its own average.
 - **Next** (the owner, 31 Dec 2026): "Two student changes at the same instant: yes, fix it in its
-  own small PR" (5a-2's "Open for the owner"); not in this PR.
+  own small PR" (5a-2's "Open for the owner"); not in this PR: built in 5a-5, stacked on it
+  (5a-2's "Fixed in 5a-5").
 
 **Tests:** `student-days.test.ts`: a shrinking school (300 to the 10th, 200 from the 11th) pays
 200 the next month with no true-up; the drop-and-return dodge (100 off the day before the run,
@@ -2922,13 +2989,14 @@ decisions"). 5a-2's and 5b's other defaults were confirmed as built on 31 Dec 20
 meet the owner's condition ("as long as no honest owner pays for something they did not have and
 nothing is charged twice"), each marked in its part. The two that did not meet it are the
 owner's since 31 Dec 2026 too: SS-5a2.4 changed to today's count (built in 5a-4), and two
-student changes at the same moment fixed in their own PR, next ("Part 4 as built: the student
-count, a daily average (5a-2)"). 5c's decisions of 31 Dec 2026 are below, and its other defaults
-were confirmed as built the same day, each checked against the same condition and marked in its
-part ("Part 4 as built: the unpaid grace and the invoice SMS (5c)"). 5a-4's review 1 adds two
-defaults that wait for the owner (SS-5a4.1, SS-5a4.2) and two points open for the owner's choice
-(SS-5a4.3, SS-5a4.4); its review 2 a third (SS-5a4.5) and its review 3 a fourth (SS-5a4.6),
-"Part 4 as built: today's count (5a-4)".
+student changes at the same moment fixed in their own PR, 5a-5 ("Part 4 as built: the student
+count, a daily average (5a-2)", "Fixed in 5a-5"; its three defaults wait for the owner, SS-5a5).
+5c's decisions of 31 Dec 2026 are below, and its other defaults were confirmed as built the same
+day, each checked against the same condition and marked in its part ("Part 4 as built: the
+unpaid grace and the invoice SMS (5c)"). 5a-4's review 1 adds two defaults that wait for the
+owner (SS-5a4.1, SS-5a4.2) and two points open for the owner's choice (SS-5a4.3, SS-5a4.4); its
+review 2 a third (SS-5a4.5) and its review 3 a fourth (SS-5a4.6), "Part 4 as built: today's count
+(5a-4)".
 
 | #          | Decision                         | Settled                                                                                                                                                                                                                                                                                                                              | By                                 |
 | ---------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
@@ -2965,7 +3033,7 @@ defaults that wait for the owner (SS-5a4.1, SS-5a4.2) and two points open for th
 | SS-5a.14   | The student count                | PER_STUDENT billed by the daily active student count, from a daily system job's records: catch-up and true-up lines at the average of their own days, rounded up (built in 5a-2); since 5a-4 an in-advance invoice at the students active now (SS-5a2.4) and a period billed after it ended at its own average (SS-5a4.1, open)      | owner, 30 Dec                      |
 | SS-5a2.4   | The in-advance count             | Every in-advance invoice bills the students active now (today's count); the true-up (SS-5a2.9) closes the dodge; built in 5a-4. Replaces the larger of the month before's average and the students active now (security scan, 30 Dec)                                                                                                | owner, 31 Dec                      |
 | SS-5a2.9   | The count true-up                | An ended month whose own average rose above its billed count adds the difference at its paid setting to the next invoice; never a credit (security scan, 30 Dec)                                                                                                                                                                     | owner, 30 Dec                      |
-| SS-5a2.10  | Recording the count              | Triggers on students add a row at each change that raises the day (the larger count, before or after), insert-only; one daily sample at 23:00; the institute sees no sample times (security scan, 30 Dec)                                                                                                                            | owner, 30 Dec                      |
+| SS-5a2.10  | Recording the count              | Triggers on students add a row at each change that raises the day (the larger count, before or after), insert-only; one daily sample at 23:00; the institute sees no sample times (security scan, 30 Dec). Since 5a-5 the count is taken at the change's commit, under the institute's lock: a level it had once committed           | owner, 30 Dec; 5a-5: owner, 31 Dec |
 | SS-5a2.11  | A yearly plan's count            | A month whose daily average is above the count the yearly invoice billed adds its extra students to the next invoice at the yearly per-month rate (with the yearly discount); no credit when the count falls; built in 5a-3 (SS-5a3.1 to SS-5a3.9)                                                                                   | owner, 30 Dec                      |
 | SS-5a3.3   | Where a top-up goes              | On the invoice the 1st's run issues to the institute (the year's last month: the next year's, or the monthly one); else on a small invoice of its own; a ৳0 top-up makes none; each month checked once (SS-5a3.4)                                                                                                                    | owner, 30 Dec                      |
 | SS-5b.1    | Jantrik's bKash number           | A platform setting, NULL until an admin sets it; while NULL, no claim (owner, 29 Dec: in the settings)                                                                                                                                                                                                                               | owner, 29 Dec                      |
@@ -2985,7 +3053,8 @@ defaults that wait for the owner (SS-5a4.1, SS-5a4.2) and two points open for th
 | SS-5c.7    | A yearly month read-only         | A month spent wholly read-only gets no extra-student top-up                                                                                                                                                                                                                                                                          | owner, 31 Dec                      |
 | SS-5c.7    | A suspension                     | Not read-only; the admin voids by hand if ever needed; no suspension history                                                                                                                                                                                                                                                         | owner, 31 Dec                      |
 | SS-5c      | 5c's other defaults              | Confirmed as built where no honest owner pays for what they did not have and nothing is charged twice: all of them (SS-5c.1 to .6, .8 to .12, the platform's owner's due date)                                                                                                                                                       | owner, 31 Dec                      |
-| SS-5a2     | Two student changes at once      | Fixed in its own small PR, after 5a-4                                                                                                                                                                                                                                                                                                | owner, 31 Dec                      |
+| SS-5a2     | Two student changes at once      | Fixed in its own small PR, after 5a-4: built in 5a-5 (the count at the commit, SS-5a2.10)                                                                                                                                                                                                                                            | owner, 31 Dec                      |
+| SS-5a5     | The count at commit's defaults   | Default, owner to confirm: the tally a table no login can read or write (not a setting, which any SQL could clear); the day of a count is its commit's (Asia/Dhaka); a change of a self-serve institute's students commits under READ COMMITTED only                                                                                 | default                            |
 | SS-5a4.1   | A period billed after it ended   | A month: its own average (`PERIOD_AVERAGE`), the true-up's measure. A year with months over: the lower of today's count and their lowest own average, each topped up to its own. A month or a year billed again after a void keeps its first count                                                                                   | default, owner to confirm (31 Dec) |
 | SS-5a4.2   | A voided catch-up                | The next invoice takes again a month's catch-up whose invoice was voided, once, under the run's lock; never one on an issued or paid invoice (a yearly top-up stays waived, SS-5a3.5)                                                                                                                                                | default, owner to confirm (31 Dec) |
 | SS-5a4.3   | A yearly year set at its run     | Open: keep as built; the window for yearly invoices only; or a ৳0 yearly month's true-up at the monthly rate                                                                                                                                                                                                                         | open                               |

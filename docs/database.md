@@ -3470,8 +3470,8 @@ Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Pa
 student count, a daily average (5a-2)" (SS-5a2.1 to SS-5a2.10; the owner's decision of 30 Dec
 2026, and four automated security scans' changes, each a default, confirmed as built by the
 owner on 31 Dec 2026 where it meets the condition "no honest owner pays for something they did
-not have and nothing is charged twice"; one stays open, and SS-5a2.4's fall billed a month late,
-the owner's own of 30 Dec, does not meet it, as the plan says). A
+not have and nothing is charged twice"; one stayed open, fixed in 5a-5 (below), and SS-5a2.4's
+fall billed a month late, the owner's own of 30 Dec, does not meet it, as the plan says). A
 self-serve institute's per-student lines bill the average daily count of its active students,
 rounded up; platform-made institutes are billed as before. Three migrations; one new tenant table,
 one invoice line kind, one invoice column and three triggers on `students`; no new role, and no
@@ -3535,7 +3535,9 @@ INSERT`, `REFERENCING NEW TABLE`), `students_student_days_update` (`AFTER UPDATE
   rows entered or left "ACTIVE and not deleted", it adds a `CHANGE` row of today at the larger
   of the count before and after the statement, when that raises the day (after: the live count;
   before: after − entered + left). It takes the institute from the rows, never the context; a
-  purging institute is not covered, so the purge's delete writes nothing.
+  purging institute is not covered, so the purge's delete writes nothing. Since 5a-5 it adds
+  each statement's change to the transaction's tally instead, and the commit records the count
+  (below, "The student count recorded at commit").
 - Tests: `student-days.test.ts`, `schema-safety.test.ts` (the writers and callers, the grants
   and the column grant, the restrictive policy, the indexes and CHECKs, `TRIGGER_DEFINERS`, the
   three triggers enabled), `platform-institutes.test.ts`,
@@ -3864,6 +3866,53 @@ end-of-month upward correction stays and closes the dodge."
   two connections), `yearly-top-up.test.ts` (every student off for a year's run; a whole year
   over), `billing-subscribe.test.ts` and `platform-billing.test.ts` (a voided invoice's catch-up
   on the next), `schema-safety.test.ts` (callers).
+
+### The student count recorded at commit (self-serve step 5a-5)
+
+Plan: [plans/self-serve-saas.md](plans/self-serve-saas.md) → SS-5a2.10 and "Fixed in 5a-5" in
+"Part 4 as built: the student count, a daily average (5a-2)". The owner, 31 Dec 2026: "Two student
+changes at the same instant: yes, fix it in its own small PR." Every count the days record is a
+level the institute had once committed; the day keeps the level it started at and every level it
+reached. One migration, **`20270101110000_billing_student_days_at_commit`** (its header gives the
+`diff` command for `billing_students_changed`); no new role, no queue, no Docker or deploy change.
+
+- **`billing_student_tallies`** (`xact_id` bigint, `institute_id` uuid, `net` integer; primary
+  key (`xact_id`, `institute_id`)): a transaction's net change of a self-serve institute's active
+  students (rows that entered "ACTIVE and not deleted" less those that left it). No row is ever
+  committed (the commit removes its own; a rollback, of the transaction or a savepoint, removes
+  them with it). Grants: `jantrik_platform` `SELECT, INSERT, UPDATE, DELETE`, no login any; no RLS
+  (Jantrik's working rows, `institute_id`, as `platform_invoice_reminders`), no foreign key (its
+  check would lock the institute's row at each student statement). A table, not a setting, so no
+  SQL in a transaction can forge its change (default, owner to confirm). Exit class `JANTRIK`,
+  never exported.
+- **`billing_students_changed()`** (made again in place by its owner, `jantrik_platform`: owner,
+  empty grants, settings and the three statement triggers kept): the same rows in and out per
+  institute, but no count and no row of the days: one `INSERT … ON CONFLICT DO UPDATE` of the
+  tally, for an institute whose `origin` is `SELF_SERVE`.
+- **`billing_student_days_commit()`** on **`billing_student_tallies_commit`**, a constraint
+  trigger `AFTER INSERT` on the tally, `FOR EACH ROW`, `DEFERRABLE INITIALLY DEFERRED` (it fires at
+  the commit, or at a `SET CONSTRAINTS … IMMEDIATE`; nothing is lost either way): the
+  transaction's first event takes its whole tally (`DELETE … RETURNING`); then the advisory lock
+  of each institute (`hashtextextended('student-days:' || institute, 0)`) in the keys' order;
+  READ COMMITTED only (`BILLING_READ_COMMITTED`); the day from `clock_timestamp()` (Asia/Dhaka)
+  under the locks (default, owner to confirm); and for each covered institute
+  (`billing_student_days_covered`) its count (`billing_active_students`, a new statement after
+  the lock) and one `CHANGE` row (`billing_add_student_day`) at the larger of the count and the
+  count less its change. A definer owned by `jantrik_platform`, search_path pinned, EXECUTE for
+  no one, in `TRIGGER_DEFINERS`; it never reads the context.
+- **Locks:** the institute's lock is its transaction's last, at its commit; its holder then needs
+  only the other institutes' locks (one order), the day row's insert and that row's `KEY SHARE`
+  on `tenants`, which no transaction that writes students blocks (none takes `FOR UPDATE` on
+  `tenants`). Two transactions writing one institute commit one after the other; no deadlock
+  (tested). The plan's SS-5a2.10 gives the edges and the cost (about 0.2 ms more a self-serve
+  write with its own commit; less for one transaction of many statements, and for platform-made
+  institutes).
+- Tests: `student-days.test.ts` (with real commits on two or three connections: the off-and-on
+  pair in both commit orders, two adds, a rollback and a savepoint, two institutes in opposite
+  orders; one transaction off and on again, an import in one transaction, `SET CONSTRAINTS`, READ
+  COMMITTED only; the tests that read the days inside a transaction pass a commit point first),
+  `schema-safety.test.ts` (`TRIGGER_DEFINERS`, the writers and callers, the commit trigger, the
+  tally's grants, key and columns), `exit-classification.test.ts`.
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
