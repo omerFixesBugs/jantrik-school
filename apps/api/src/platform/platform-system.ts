@@ -380,14 +380,15 @@ export class PlatformSystemService {
 
   /**
    * Step 4 (SS-6a.8): the request's institute gets its self-serve trial from the settings, its
-   * modules read from the institute. Only the request's id goes in. Again: registered false.
+   * modules read from the institute. Only the request's id goes in. Again: registered false. A
+   * plan chosen meanwhile is kept: registered, `trialEndsOn` null.
    */
   async registerInstitute(
     requestId: string,
-  ): Promise<{ registered: boolean; tenantId: string; trialEndsOn?: IsoDate }> {
+  ): Promise<{ registered: boolean; tenantId: string; trialEndsOn?: IsoDate | null }> {
     return this.run(async (tx) => {
       const [row] = await tx.$queryRaw<
-        { v: { registered: boolean; tenantId: string; trialEndsOn?: IsoDate } }[]
+        { v: { registered: boolean; tenantId: string; trialEndsOn?: IsoDate | null } }[]
       >`SELECT public.platform_system_register_institute(${requestId}::uuid) AS v`;
       return row!.v;
     }, SIGNUP_TX_TIMEOUT_MS);

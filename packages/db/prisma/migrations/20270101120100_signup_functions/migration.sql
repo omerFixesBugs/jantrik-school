@@ -12,8 +12,11 @@
 --     request: it sets no price, no status and no module of any institute.
 --   * platform_system_signup_user(request, user) and platform_system_signup_institute(request)
 --     (SS-6a.7 steps 2 and 3): how far it got.
+--   * signup_planned_slug() and the tenants insert policy app_insert_platform_origin made again
+--     (SS-6a.7 step 3): a sign-up's institute is SELF_SERVE from its insert, so nothing ever
+--     flips an origin (5a-5's commit-time count, SS-5a2.10, records its levels from the start).
 --   * platform_system_register_institute(request) (SS-6a.7 step 4, SS-6a.8): the trial from the
---     settings, the self-serve marker, the audit row. Its only parameter is the request: the
+--     settings and the audit row. Its only parameter is the request: the
 --     institute comes from the request, the modules from the institute, the trial from the
 --     settings; never anything from the caller.
 --   * platform_system_signup_failed(request, code) (SS-6a.7): a failed try, counted.
@@ -206,8 +209,9 @@ REVOKE ALL ON FUNCTION platform_system_signup_user(uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION platform_system_signup_user(uuid, uuid) TO jantrik_platform_app;
 ALTER FUNCTION platform_system_signup_user(uuid, uuid) OWNER TO jantrik_platform;
 
--- Step 3: the institute (made by InstituteProvisioning in the API, with the request's id for it).
--- Only once that institute exists, with the request's link name, made after the request.
+-- Step 3: the institute (made by InstituteProvisioning in the API, with the request's id for it,
+-- SELF_SERVE from its insert: the policy below). Only once that institute exists, self-serve,
+-- with the request's link name, made after the request.
 CREATE FUNCTION platform_system_signup_institute(p_request_id uuid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
@@ -222,7 +226,7 @@ BEGIN
   IF r.state IN ('INSTITUTE_READY', 'COMPLETED') THEN RETURN; END IF;
   IF r.state <> 'USER_READY' THEN RAISE EXCEPTION 'PLATFORM_SIGNUP_STATE'; END IF;
   IF NOT EXISTS (SELECT 1 FROM public.tenants t
-                 WHERE t.id = r.institute_id AND t.slug = r.slug
+                 WHERE t.id = r.institute_id AND t.slug = r.slug AND t.origin = 'SELF_SERVE'
                    AND t.created_at >= r.created_at) THEN
     RAISE EXCEPTION 'PLATFORM_SIGNUP_NO_INSTITUTE';
   END IF;
@@ -233,15 +237,51 @@ REVOKE ALL ON FUNCTION platform_system_signup_institute(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION platform_system_signup_institute(uuid) TO jantrik_platform_app;
 ALTER FUNCTION platform_system_signup_institute(uuid) OWNER TO jantrik_platform;
 
+-- ─────────────────────────── Step 3: self-serve from its insert (SS-6a.7) ───────────────────────────
+-- jantrik_app creates institutes (InstituteProvisioning), and a restrictive policy kept them
+-- PLATFORM (SS-4a.1, 20261228222051_trial_lapse_columns). A sign-up's institute is SELF_SERVE
+-- from its insert instead of flipped by its registration: 5a-5 records a self-serve institute's
+-- student levels at each commit and handles a transaction that flips an origin, but not a student
+-- statement running beside another transaction's flip (SS-5a2.10); with no flip there is none.
+-- So the policy is made again: a PLATFORM row as before, or a SELF_SERVE row that is the
+-- context's institute (the one the app's transaction is for) with the link name a sign-up request
+-- in USER_READY planned for that id. Only the API's sign-up step knows that id (a random uuid the
+-- request holds). Still restrictive, for jantrik_app's inserts only; jantrik_app still has no
+-- UPDATE on tenants, and no role any UPDATE on origin.
+--
+-- signup_planned_slug(): that request's link name, or NULL. A definer of jantrik_platform (the
+-- requests are its, and no login reads them), no parameter (the institute is the verified
+-- context's, app_current_tenant_id), nothing of the request but the name the caller is inserting.
+-- EXECUTE for jantrik_app only (the policy runs as the inserting role), granted before OWNER TO,
+-- pinned; the policy is its only user (schema-safety.test.ts).
+CREATE FUNCTION signup_planned_slug() RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT r.slug FROM public.signup_requests r
+  WHERE r.institute_id = (SELECT public.app_current_tenant_id()) AND r.state = 'USER_READY'
+  ORDER BY r.created_at LIMIT 1
+$$;
+REVOKE ALL ON FUNCTION signup_planned_slug() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION signup_planned_slug() TO jantrik_app;
+ALTER FUNCTION signup_planned_slug() OWNER TO jantrik_platform;
+
+DROP POLICY app_insert_platform_origin ON "tenants";
+CREATE POLICY app_insert_platform_origin ON "tenants" AS RESTRICTIVE FOR INSERT TO jantrik_app
+  WITH CHECK (origin = 'PLATFORM'
+              OR (origin = 'SELF_SERVE'
+                  AND id = (SELECT public.app_current_tenant_id())
+                  AND slug = (SELECT public.signup_planned_slug())));
+
 -- ─────────────────────────── Step 4: the trial (SS-6a.7, SS-6a.8) ───────────────────────────
--- The request's institute gets its self-serve trial: origin PLATFORM → SELF_SERVE (once; the only
--- function that writes origin, schema-safety.test.ts), a plan row with no plan name, trial_ends_on
--- the institute's own today + trial_days, sms_daily_cap trial_sms_daily_cap (SS-4a.2), and the
--- platform audit row (SYSTEM, INSTITUTE_CREATE, cause SELF_SERVE_SIGNUP) with the modules the
--- institute has on. The request becomes COMPLETED and forgets the plain phone. Only from
--- INSTITUTE_READY, for a TRIAL institute the platform has not registered; a COMPLETED request
--- answers again with registered false (a retry). Locks the request, then the institute, then
--- reads both again.
+-- The request's institute (self-serve from its insert) gets its trial: a plan row with no plan
+-- name, trial_ends_on the institute's own today + trial_days, sms_daily_cap trial_sms_daily_cap
+-- (SS-4a.2), and the platform audit row (SYSTEM, INSTITUTE_CREATE, cause SELF_SERVE_SIGNUP) with
+-- the modules the institute has on. The request becomes COMPLETED and forgets the plain phone. Only
+-- from INSTITUTE_READY, for the request's SELF_SERVE TRIAL institute; a COMPLETED request answers
+-- again with registered false (a retry). A plan row already there (the owner chose a plan on
+-- /billing after a stopped sign-up, or a platform admin set one) is kept as it is: the institute
+-- is billed from it, so it gets no trial; the request is completed and the audit row says so
+-- (planBefore, no trial values). It never writes tenants. Locks the request, then the institute,
+-- then reads both again.
 CREATE FUNCTION platform_system_register_institute(p_request_id uuid) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
@@ -269,20 +309,32 @@ BEGIN
   INTO t
   FROM public.tenants x JOIN public.institute_types it ON it.id = x.institute_type_id
   WHERE x.id = r.institute_id;
-  IF NOT FOUND OR t.slug <> r.slug OR t.created_at < r.created_at OR t.origin <> 'PLATFORM'
-     OR t.status <> 'TRIAL'
-     OR EXISTS (SELECT 1 FROM public.tenant_subscriptions s WHERE s.tenant_id = t.id) THEN
+  IF NOT FOUND OR t.slug <> r.slug OR t.created_at < r.created_at OR t.origin <> 'SELF_SERVE' THEN
     RAISE EXCEPTION 'PLATFORM_SIGNUP_STATE';
   END IF;
+  -- What the institute has on: never the request's list, never the caller's.
+  v_modules := ARRAY(SELECT m.module_key FROM public.tenant_modules m
+                     WHERE m.tenant_id = t.id AND m.enabled ORDER BY m.module_key);
+  IF EXISTS (SELECT 1 FROM public.tenant_subscriptions s WHERE s.tenant_id = t.id) THEN
+    INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,
+                                            entity_id, details, ip)
+    VALUES (gen_random_uuid(), NULL, 'SYSTEM', 'INSTITUTE_CREATE', t.id, 'tenant', t.id::text,
+            jsonb_build_object('cause', 'SELF_SERVE_SIGNUP', 'signupRequestId', r.id,
+                               'name', t.name, 'slug', t.slug, 'instituteType', t.type_key,
+                               'modules', to_jsonb(v_modules), 'planBefore', true,
+                               'trialDays', NULL, 'trialEndsOn', NULL, 'smsDailyCap', NULL),
+            NULL);
+    UPDATE public.signup_requests
+    SET state = 'COMPLETED', phone = NULL, completed_at = now(), updated_at = now()
+    WHERE id = r.id;
+    RETURN jsonb_build_object('registered', true, 'tenantId', t.id, 'trialEndsOn', NULL);
+  END IF;
+  IF t.status <> 'TRIAL' THEN RAISE EXCEPTION 'PLATFORM_SIGNUP_STATE'; END IF;
   SELECT ps.trial_days, ps.trial_sms_daily_cap INTO v_days, v_cap
   FROM public.platform_settings ps WHERE ps.id = 1;
   IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_SETTINGS_MISSING'; END IF;
   v_today := (now() AT TIME ZONE t.timezone)::date;
   v_ends := v_today + v_days;
-  -- What the institute has on: never the request's list, never the caller's.
-  v_modules := ARRAY(SELECT m.module_key FROM public.tenant_modules m
-                     WHERE m.tenant_id = t.id AND m.enabled ORDER BY m.module_key);
-  UPDATE public.tenants SET origin = 'SELF_SERVE', updated_at = now() WHERE id = t.id;
   INSERT INTO public.tenant_subscriptions (id, tenant_id, trial_ends_on, sms_daily_cap)
   VALUES (gen_random_uuid(), t.id, v_ends, v_cap);
   INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,

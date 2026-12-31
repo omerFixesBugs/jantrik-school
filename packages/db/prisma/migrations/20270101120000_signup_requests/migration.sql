@@ -15,9 +15,9 @@
 --     trial_released_at). No foreign key, as platform_trial_reminders: an institute's row is
 --     never deleted (the purge keeps a tombstone), and a user's id is only a progress note.
 --     Exit class JANTRIK (never exported).
---   * jantrik_platform gets UPDATE (origin) on tenants (SS-4a.1's promise): only
---     platform_system_register_institute writes it, PLATFORM → SELF_SERVE once
---     (schema-safety.test.ts pins that no other function does).
+--   * No role gets UPDATE on tenants.origin: a sign-up's institute is SELF_SERVE from its insert
+--     (the next migration's policy), so nothing ever flips an origin (5a-5's commit-time count,
+--     SS-5a2.10).
 
 -- CreateEnum
 CREATE TYPE "signup_mode" AS ENUM ('OPEN', 'APPROVAL', 'CLOSED');
@@ -120,6 +120,3 @@ ALTER TABLE "signup_requests"
 -- jantrik_app: the API reaches it only through the platform module's functions.
 REVOKE ALL ON "signup_requests" FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON "signup_requests" TO jantrik_platform;
-
--- ─────────────────────────── The self-serve marker (SS-4a.1, SS-6a.8) ───────────────────────────
-GRANT UPDATE (origin) ON "tenants" TO jantrik_platform;

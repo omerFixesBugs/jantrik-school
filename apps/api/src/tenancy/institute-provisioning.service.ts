@@ -69,9 +69,10 @@ export class InstituteProvisioning {
    * picked modules on (each a known key; CORE is always added). 409 SLUG_TAKEN on a clash, 422
    * UNKNOWN_MODULE for a key that is not one.
    *
-   * A sign-up's (self-serve step 6a, SS-6a.7): `ownerActive` (no invitation), the profile's two
-   * names, its audit entry `via: 'signup'` with the request. With an id given, an institute that
-   * already has it is not made again: a sign-up's step retried after its commit.
+   * A sign-up's (self-serve step 6a, SS-6a.7): SELF_SERVE from its insert, `ownerActive` (no
+   * invitation), the profile's two names, its audit entry `via: 'signup'` with the request. With
+   * an id given, an institute that already has it is not made again: a sign-up's step retried
+   * after its commit.
    */
   async create(
     input: NewInstitute,
@@ -93,6 +94,10 @@ export class InstituteProvisioning {
           instituteTypeKey: input.instituteTypeKey,
           modules: input.modules,
           status: 'TRIAL',
+          // A sign-up's institute is self-serve from its insert (SS-6a.7 step 3): nothing flips
+          // its origin later. The database lets the app insert it only as the institute the
+          // sign-up request planned (its id and link name).
+          ...('signupRequestId' in by ? { origin: 'SELF_SERVE' as const } : {}),
           academicYear: {
             name: input.academicYear.name,
             startDate: new Date(`${input.academicYear.startDate}T00:00:00Z`),

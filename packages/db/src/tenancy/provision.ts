@@ -3,6 +3,7 @@ import {
   ModuleKey,
   type Locale,
   type Tenant,
+  type TenantOrigin,
   type TenantStatus,
 } from '../generated/prisma/client.js';
 import type { PrismaClient } from '../client.js';
@@ -19,6 +20,12 @@ export interface ProvisionTenantInput {
   /** CORE is always enabled. */
   modules?: ModuleKey[];
   status?: TenantStatus;
+  /**
+   * PLATFORM by default. SELF_SERVE only for the institute a sign-up request planned (self-serve
+   * step 6a): the app's role may insert it only as the context's institute with that request's
+   * link name (the tenants policy `app_insert_platform_origin`).
+   */
+  origin?: TenantOrigin;
   timezone?: string;
   /** Defaults to the institute type's default locale. */
   defaultLocale?: Locale;
@@ -72,6 +79,7 @@ export async function provisionTenant(
           name: input.name,
           instituteTypeId: type.id,
           status: input.status ?? 'TRIAL',
+          origin: input.origin ?? 'PLATFORM',
           timezone: input.timezone ?? 'Asia/Dhaka',
           defaultLocale: input.defaultLocale ?? type.defaultLocale,
         },
