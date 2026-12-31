@@ -711,9 +711,11 @@ describe('self-serve step 6a: sign-up requests', () => {
       await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
       const [row] = await tx.$queryRaw<{ v: unknown }[]>`
         SELECT platform_system_register_institute(${second.id}::uuid) AS v`;
-      const plans = await tx.$queryRaw<{ plan: string | null; trial: string | null }[]>`
-        SELECT plan_name AS plan, trial_ends_on::text AS trial FROM tenant_subscriptions
-        WHERE tenant_id = ${second.instituteId}::uuid`;
+      const plans = await tx.$queryRaw<
+        { plan: string | null; trial: string | null; sms: number | null }[]
+      >`
+        SELECT plan_name AS plan, trial_ends_on::text AS trial, sms_daily_cap AS sms
+        FROM tenant_subscriptions WHERE tenant_id = ${second.instituteId}::uuid`;
       const [audit] = await tx.$queryRaw<{ details: Record<string, unknown> }[]>`
         SELECT details FROM platform_audit_logs
         WHERE target_tenant_id = ${second.instituteId}::uuid AND action = 'INSTITUTE_CREATE'`;
@@ -724,11 +726,16 @@ describe('self-serve step 6a: sign-up requests', () => {
       tenantId: second.instituteId,
       trialEndsOn: null,
     });
-    expect(seen.plans).toEqual([{ plan: 'Standard', trial: null }]);
+    // The plan kept, with the trial's SMS ceiling where it had none (the security review of 6a,
+    // finding 2): a self-serve institute never sends without one.
+    const [trial] = await owner.$queryRaw<{ cap: number }[]>`
+      SELECT trial_sms_daily_cap AS cap FROM platform_settings`;
+    expect(seen.plans).toEqual([{ plan: 'Standard', trial: null, sms: trial!.cap }]);
     expect(seen.audit).toMatchObject({
       cause: 'SELF_SERVE_SIGNUP',
       signupRequestId: second.id,
       trialEndsOn: null,
+      smsDailyCap: trial!.cap,
       planBefore: true,
     });
     expect(seen.request).toMatchObject({ state: 'COMPLETED', phone: null });
@@ -738,6 +745,53 @@ describe('self-serve step 6a: sign-up requests', () => {
     await owner.$executeRaw`
       UPDATE signup_requests SET state = 'ABANDONED', phone = NULL, last_error = 'TEST_DONE'
       WHERE id IN (${r.id}::uuid, ${renamed.id}::uuid)`;
+  });
+
+  it('register: limits an admin set before it (no plan, no trial end) never stand for a plan; the trial is set and ends', async () => {
+    // The security review of 6a, finding 1: a row of limits alone is no plan, so the institute
+    // gets its trial (else it would be a trial that never ends). The admin's limits stay; an SMS
+    // ceiling the admin left empty gets the trial's (finding 2).
+    const [settings] = await owner.$queryRaw<{ days: number; cap: number }[]>`
+      SELECT trial_days AS days, trial_sms_daily_cap AS cap FROM platform_settings`;
+    const today = await todayIn(owner);
+    const seen: unknown[] = [];
+    for (const smsCap of [null, 20]) {
+      const r = (await openCommitted(form())).request!;
+      await userStep(r);
+      await instituteStep(r);
+      await withPlatformSession(platform, session.tokenHash, (tx) =>
+        tx.$executeRaw`
+          SELECT platform_set_limits(${r.instituteId}::uuid, 50, ${smsCap}::int, NULL)`,
+      );
+      const result = await registerOn(r.id);
+      const [row] = await withTenant(owner, r.instituteId!, (tx) =>
+        tx.$queryRaw<
+          { plan: string | null; trial: string | null; sms: number | null; students: number | null }[]
+        >`
+          SELECT plan_name AS plan, trial_ends_on::text AS trial, sms_daily_cap AS sms,
+                 student_limit AS students
+          FROM tenant_subscriptions WHERE tenant_id = ${r.instituteId}::uuid`,
+      );
+      const [audit] = await owner.$queryRaw<{ details: Record<string, unknown> }[]>`
+        SELECT details FROM platform_audit_logs
+        WHERE target_tenant_id = ${r.instituteId}::uuid AND action = 'INSTITUTE_CREATE'`;
+      seen.push({ result, row, audit: audit!.details });
+      expect(result).toEqual({
+        registered: true,
+        tenantId: r.instituteId,
+        trialEndsOn: plus(today, settings!.days),
+      });
+    }
+    expect(seen).toMatchObject([
+      {
+        row: { plan: null, trial: plus(today, settings!.days), sms: settings!.cap, students: 50 },
+        audit: { trialEndsOn: plus(today, settings!.days), smsDailyCap: settings!.cap },
+      },
+      {
+        row: { plan: null, trial: plus(today, settings!.days), sms: 20, students: 50 },
+        audit: { trialEndsOn: plus(today, settings!.days), smsDailyCap: 20 },
+      },
+    ]);
   });
 
   it("the app inserts a SELF_SERVE institute only as the context's institute a sign-up planned, with its link name", async () => {

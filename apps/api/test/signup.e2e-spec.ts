@@ -557,6 +557,15 @@ describe('self-serve sign-up (6a)', () => {
       owners: [{ phone: c.phone, status: 'ACTIVE' }],
     });
 
+    // Its owner may sign in meanwhile (the membership is ACTIVE): the self-serve institute with no
+    // plan row yet is held to the trial's SMS ceiling (the security review of 6a, finding 2).
+    const early = await otpLogin(h, c.phone);
+    expect(early.tenant?.id).toBe(cr!.institute_id);
+    const capped = await http(h).get('/attendance/settings').set(bearer(early.accessToken));
+    expect(capped.status).toBe(200);
+    expect(capped.body.platformSmsCap).toBe((await trialSettings()).cap);
+    await sleep(1_100); // the phone's login code cooldown (1 s here) before its next sign-in
+
     // Not yet: a submit may still be running for 15 minutes.
     await nightly.run();
     expect((await requestOf(sb))!.state).toBe('USER_READY');
