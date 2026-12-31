@@ -844,9 +844,10 @@ next section).
   count the next invoice would bill: the students active now (`billing_active_students`). Platform-made institutes are billed as before. The platform's invoice dialog names a
   self-serve invoice's per-student and package counts by the rule kept with the invoice
   (`studentsRule`): "active students when billed" (every invoice since 5a-4 whose period was not
-  over), "average active students, billed after the period ended" (a period already over bills
-  its own average, so nothing is added later; since 5a-4's review 1, a default the owner is to
-  confirm), or "average active students" on an invoice billed from 5a-2 to 5a-4 when the average
+  over), "average active students, billed after the period ended" (a month already over bills
+  its own average, so nothing is added later; a year with months over, no more than their lowest
+  own average; since 5a-4's reviews 1 and 2, a default the owner is to confirm; a month or a year
+  billed again after a void keeps its first count and words), or "average active students" on an invoice billed from 5a-2 to 5a-4 when the average
   was more; a catch-up line's
   count is its days' average ("students" on an invoice with no rule). Its usage
   counts stay the students active now. The audit page labels the job "Student counts recorded", cause "Daily

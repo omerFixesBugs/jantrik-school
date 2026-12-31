@@ -3833,11 +3833,14 @@ end-of-month upward correction stays and closes the dodge."
     admin's button) bills it, through `generate_invoices`. A month billed again at its baseline
     keeps its first count and rule, as before.
   - **`generate_invoices`** (made again in place, same signature, owner, settings and grants; the
-    header gives the `diff` against 5c's body; the review of #221, round 1): **a period whose last
-    day is before the institute's today when it is billed** bills its own average
+    header gives the `diff` against 5c's body; the reviews of #221, rounds 1 and 2): **a month
+    whose last day is before the institute's today when it is billed** bills its own average
     (`billing_average_students` over its days, rule `PERIOD_AVERAGE`; SS-5a4.1), so its true-up
-    adds nothing; a whole year over, the lowest of its twelve months' averages, each month then
-    topped up to its own (`billing_year_top_ups`, once). **A void gives back a catch-up**
+    adds nothing; **a year with months over** bills the lower of today's count and their lowest
+    own average (`PERIOD_AVERAGE` when the average is lower), each ended month then topped up to
+    its own (`billing_year_top_ups`, once); **a year billed again after a void** (from the same
+    1st) keeps its first count and rule, read from `tenant_billing_year_months.active_students`
+    and the voided invoice's `students_rule`. **A void gives back a catch-up**
     (SS-5a4.2): the next invoice gathers again an ended ledger month whose `caught_up_by` is a
     `VOID` invoice and points it at itself; after the institute's lock it locks the `ISSUED`
     invoices carrying its months' catch-ups (the lock `platform_void_invoice` takes), so a void
