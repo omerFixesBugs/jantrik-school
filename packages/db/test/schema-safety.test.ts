@@ -423,8 +423,14 @@ describe('schema safety net', () => {
   // 5a-5 (the owner, 31 Dec 2026) the statement triggers add each change to the transaction's
   // tally, and a second, its commit's (billing_student_days_commit, a deferred constraint trigger
   // on the tally), records the count: it takes the institutes from the tally's rows, which only
-  // the first wrote.
-  const TRIGGER_DEFINERS = ['billing_student_days_commit', 'billing_students_changed'];
+  // the first wrote. Since the review of #222, round 1 (S1), a third marks in the tally an
+  // institute whose origin the transaction changes (billing_tenants_origin_changed, on tenants):
+  // its commit records only the level it makes.
+  const TRIGGER_DEFINERS = [
+    'billing_student_days_commit',
+    'billing_students_changed',
+    'billing_tenants_origin_changed',
+  ];
   const isTriggerDefiner = (fn: string) => TRIGGER_DEFINERS.includes(fn);
   // admission_submit takes a cycle class id: it is checked against the slug's institute inside
   // (another institute's class is CLOSED, admission-functions.test.ts).
@@ -1832,7 +1838,9 @@ describe('schema safety net', () => {
   // but a replica's, which no login may become; N4). Since 5a-5 (the owner, 31 Dec 2026) the
   // commit's function too, on the one deferred constraint trigger of the transactions' tally
   // (billing_student_tallies), enabled the same: a commit fires it whatever SET CONSTRAINTS said.
-  it('the trigger definers are exactly TRIGGER_DEFINERS: jantrik_platform’s, pinned, run by no login, never reading the context, on students’ statement triggers and the tally’s commit trigger only, each enabled', async () => {
+  // Since the review of #222, round 1 (S1), the origin's mark too: on one row trigger of tenants,
+  // after an update of `origin` that changes it.
+  it('the trigger definers are exactly TRIGGER_DEFINERS: jantrik_platform’s, pinned, run by no login, never reading the context, on students’ statement triggers, the tally’s commit trigger and the origin’s trigger only, each enabled', async () => {
     const rows = await app.$queryRaw<
       {
         fn: string;
@@ -1886,6 +1894,18 @@ describe('schema safety net', () => {
           'O CREATE TRIGGER students_student_days_update AFTER UPDATE ON public.students REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION billing_students_changed()',
         ],
       },
+      {
+        fn: 'billing_tenants_origin_changed',
+        owner: 'jantrik_platform',
+        temp_last: true,
+        args: '',
+        runners: [],
+        public_exec: false,
+        context: false,
+        triggers: [
+          'O CREATE TRIGGER tenants_student_days_origin AFTER UPDATE OF origin ON public.tenants FOR EACH ROW WHEN ((old.origin IS DISTINCT FROM new.origin)) EXECUTE FUNCTION billing_tenants_origin_changed()',
+        ],
+      },
     ]);
     expect(rows.map((r) => r.fn)).toEqual(TRIGGER_DEFINERS);
   });
@@ -1920,8 +1940,8 @@ describe('schema safety net', () => {
   // Self-serve step 5a-5 (the owner, 31 Dec 2026: "Two student changes at the same instant: yes,
   // fix it in its own small PR."): a transaction's change of each institute's active students,
   // kept until its commit records the count from it (the level before = the count − the change).
-  // Jantrik's working rows, never committed (the commit removes its own): written only by the two
-  // trigger definers, read and written by no login, so no SQL in a transaction can forge its
+  // Jantrik's working rows, never committed (the commit removes its own): written only by the
+  // trigger definers (since the review of #222, round 1, S1, three: the origin's mark too), read and written by no login, so no SQL in a transaction can forge its
   // change (a setting could be set by any). No row-level security (no login has a grant; an
   // institute's rows are not the institute's to read); its key, (transaction, institute), so two
   // transactions' rows never meet in a unique check.
@@ -1929,6 +1949,7 @@ describe('schema safety net', () => {
     expect(await tableWritersIn(app, 'billing_student_tallies')).toEqual([
       'function billing_student_days_commit()',
       'function billing_students_changed()',
+      'function billing_tenants_origin_changed()',
     ]);
     const [table] = await app.$queryRaw<
       { rls: boolean; privileges: string[]; indexes: string[]; columns: string[] }[]
@@ -1955,7 +1976,7 @@ describe('schema safety net', () => {
       indexes: [
         'CREATE UNIQUE INDEX billing_student_tallies_pkey ON public.billing_student_tallies USING btree (xact_id, institute_id)',
       ],
-      columns: ['xact_id bigint', 'institute_id uuid', 'net integer'],
+      columns: ['xact_id bigint', 'institute_id uuid', 'net integer', 'origin_changed boolean'],
     });
     for (const login of RUNTIME_LOGINS) {
       const [row] = await app.$queryRaw<{ any: boolean }[]>`

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { zeroModulePrices } from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -148,9 +149,24 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
   };
 
   /**
+   * A test's history, never the app's: as if this transaction's changes of `tenantId`'s students
+   * and origin so far were committed before it began. Its rows of the tally are removed (as
+   * jantrik_platform, which the owner role may become), so no commit point records them, and an
+   * origin changed here is no mark (since 5a-5's review, round 1, S1, a commit records only the
+   * level it makes for an institute whose origin its transaction changed).
+   */
+  const forgetTally = async (tx: TenantTx, tenantId: string) => {
+    await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+    await tx.$executeRaw`
+      DELETE FROM billing_student_tallies
+      WHERE xact_id = pg_current_xact_id()::text::bigint AND institute_id = ${tenantId}::uuid`;
+    await asOwnerRole(tx, tenantId);
+  };
+  /**
    * `fn`'s student changes out of the trigger's sight (SS-5a2.10): it adds a row on the real today,
    * which the scenarios' fixed dates must not see (a row on any day before their windows would
-   * carry its count into them), so a self-serve institute is platform-made while `fn` runs.
+   * carry its count into them), so a self-serve institute is platform-made while `fn` runs, and
+   * its flips leave no mark (`forgetTally`).
    */
   const unseen = async (tx: TenantTx, t: School, fn: () => Promise<unknown>) => {
     await asOwnerRole(tx, t.id);
@@ -164,6 +180,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     if (selfServe) {
       await asOwnerRole(tx, t.id);
       await tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${t.id}::uuid`;
+      await forgetTally(tx, t.id);
     }
   };
   /**
@@ -300,7 +317,10 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       NULL::uuid, NULL::timestamptz, ${p.cycle ?? 'MONTHLY'}, 0::int, 10::int, NULL::date,
       ${p.billingStartsOn}::date, '127.0.0.1')`;
   };
-  /** Self-serve (as step 6's sign-up will mark it), in a trial that ends on `trialEndsOn`. */
+  /**
+   * Self-serve (as step 6's sign-up will mark it), in a trial that ends on `trialEndsOn`; as if
+   * since before this transaction (`forgetTally`: the flip is no mark).
+   */
   const selfServeIn = async (tx: TenantTx, tenantId: string, trialEndsOn: string | null = null) => {
     await asOwnerRole(tx, tenantId);
     await tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${tenantId}::uuid`;
@@ -308,6 +328,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       INSERT INTO tenant_subscriptions (id, tenant_id, trial_ends_on)
       VALUES (gen_random_uuid(), ${tenantId}::uuid, ${trialEndsOn}::date)
       ON CONFLICT (tenant_id) DO UPDATE SET trial_ends_on = excluded.trial_ends_on`;
+    await forgetTally(tx, tenantId);
   };
   const offerVersionIn = async (tx: TenantTx) => {
     await asSystem(tx);
@@ -2805,7 +2826,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
   // Since 5a-5 the trigger's tally of a transaction's change (billing_student_tallies) is what its
   // commit records the count before the change from: no login reads or writes it, so no SQL in
   // the transaction can forge it (a setting could be set by any).
-  it('the institute’s login can neither run the triggers’ functions nor write the days or the tally; neither can the platform’s (5a-5)', async () => {
+  it('the institute’s login can neither run the triggers’ functions, change its origin, nor write the days or the tally; neither can the platform’s (5a-5)', async () => {
     const t = await school();
     const xact = 'pg_current_xact_id()::text::bigint';
     const byApp = await withTenant(app, t.id, async (tx) => {
@@ -2813,6 +2834,8 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       for (const sql of [
         'SELECT billing_students_changed()',
         'SELECT billing_student_days_commit()',
+        'SELECT billing_tenants_origin_changed()',
+        `UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = '${t.id}'`,
         `SELECT billing_add_student_day(gen_random_uuid(), current_date, 'CHANGE', 1)`,
         `INSERT INTO tenant_student_days (id, tenant_id, day, kind, active_students)
          VALUES (gen_random_uuid(), '${t.id}', current_date, 'CHANGE', 1)`,
@@ -2831,6 +2854,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     for (const sql of [
       'SELECT billing_students_changed()',
       'SELECT billing_student_days_commit()',
+      'SELECT billing_tenants_origin_changed()',
       `SELECT billing_add_student_day(gen_random_uuid(), current_date, 'CHANGE', 1)`,
       'SELECT 1 FROM billing_student_tallies',
     ]) {
@@ -3260,6 +3284,274 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     ]);
   });
 
+  // Helpers of the review of #222, round 1 (5a-5): raw statements, no helper's flip.
+  /** `active` students ACTIVE (`N-1`…) and `away` INACTIVE (`R-1`…), added while `s` is platform-made. */
+  const platformLevel = async (tx: TenantTx, s: School, active: number, away: number) => {
+    await asOwnerRole(tx, s.id);
+    await tx.$executeRaw`
+      INSERT INTO students (id, tenant_id, student_code, name_en, status)
+      SELECT gen_random_uuid(), ${s.id}::uuid, 'N-' || n, 'Student ' || n, 'ACTIVE'::student_status
+      FROM generate_series(1, ${active}::int) AS n
+      UNION ALL
+      SELECT gen_random_uuid(), ${s.id}::uuid, 'R-' || n, 'Student ' || n, 'INACTIVE'::student_status
+      FROM generate_series(1, ${away}::int) AS n`;
+  };
+  /** The students `prefix-from`…`prefix-to` switched to `status`, one statement. */
+  const switchIn = async (
+    tx: TenantTx,
+    s: School,
+    status: 'ACTIVE' | 'INACTIVE',
+    prefix: string,
+    from: number,
+    to: number,
+  ) => {
+    await asOwnerRole(tx, s.id);
+    await tx.$executeRaw`
+      UPDATE students SET status = ${status}::student_status
+      WHERE tenant_id = ${s.id}::uuid AND student_code IN (
+        SELECT ${prefix} || '-' || n FROM generate_series(${from}::int, ${to}::int) AS n)`;
+  };
+  /** The institute's origin set, as a sign-up or an admin would (a real flip: no `forgetTally`). */
+  const originOf = async (tx: TenantTx, s: School, origin: 'SELF_SERVE' | 'PLATFORM') => {
+    await asOwnerRole(tx, s.id);
+    await tx.$executeRaw`UPDATE tenants SET origin = ${origin}::tenant_origin WHERE id = ${s.id}::uuid`;
+  };
+  /** This transaction's rows of the tally (as jantrik_platform). */
+  const talliesHere = async (tx: TenantTx) => {
+    await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+    const [row] = await tx.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM billing_student_tallies
+      WHERE xact_id = pg_current_xact_id()::text::bigint`;
+    await tx.$executeRaw`SET LOCAL ROLE NONE`;
+    return row!.n;
+  };
+  /** The institute's rows of the days, every kind and day (the owner role in its context). */
+  const daysLeft = async (tx: TenantTx, id: string) => {
+    await asOwnerRole(tx, id);
+    const [row] = await tx.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM tenant_student_days WHERE tenant_id = ${id}::uuid`;
+    return row!.n;
+  };
+  /** The cover test of each institute, now (as jantrik_platform). */
+  const coveredNow = async (tx: TenantTx, schools: School[]) => {
+    await asSystem(tx);
+    const out: boolean[] = [];
+    for (const s of schools) {
+      const [row] = await tx.$queryRaw<{ c: boolean }[]>`
+        SELECT billing_student_days_covered(${s.id}::uuid) AS c`;
+      out.push(row!.c);
+    }
+    return out;
+  };
+  // The review of #222, round 1, S1 (probe D3): the statements check the institute's origin as each
+  // runs, and the commit's "before" is its count less the changes they added. An institute made
+  // self-serve inside the transaction had changes before the flip that no statement added, so that
+  // "before" was a level it never had: 300 committed, 100 on while platform-made, the flip, 50
+  // off: 400 recorded, for committed levels of 300 and then 350. Its levels before the flip were
+  // a platform-made institute's, so the commit records only the level it makes.
+  it('an institute made self-serve in the transaction that changes its students records only the level its commit makes (the review of #222, round 1, S1)', async () => {
+    const [t, u, v] = [await school(), await school(), await school()];
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      for (const s of [t, u, v]) await platformLevel(tx, s, 300, 100);
+      // t: 100 on while platform-made, then the flip, then 50 off (the levels: 300, then 350).
+      await switchIn(tx, t, 'ACTIVE', 'R', 1, 100);
+      await originOf(tx, t, 'SELF_SERVE');
+      await switchIn(tx, t, 'INACTIVE', 'N', 1, 50);
+      // u: the flip first, then 50 off (300, its level while platform-made, then 250).
+      await originOf(tx, u, 'SELF_SERVE');
+      await switchIn(tx, u, 'INACTIVE', 'N', 1, 50);
+      // v: the flip first, then 100 on and 50 off (300, then 350).
+      await originOf(tx, v, 'SELF_SERVE');
+      await switchIn(tx, v, 'ACTIVE', 'R', 1, 100);
+      await switchIn(tx, v, 'INACTIVE', 'N', 1, 50);
+      await commitPoint(tx);
+      // The next change of t in the same transaction is an ordinary one again: 20 more off records
+      // nothing (the day already shows 350, its level before).
+      await switchIn(tx, t, 'INACTIVE', 'N', 51, 70);
+      await commitPoint(tx);
+      return {
+        today,
+        t: await rowsIn(tx, t),
+        u: await rowsIn(tx, u),
+        v: await rowsIn(tx, v),
+        tallies: await talliesHere(tx),
+      };
+    });
+    expect(seen.t).toEqual([[seen.today, 'CHANGE', 350]]);
+    expect(seen.u).toEqual([[seen.today, 'CHANGE', 250]]);
+    expect(seen.v).toEqual([[seen.today, 'CHANGE', 350]]);
+    expect(seen.tallies).toBe(0);
+  });
+
+  // The reverse: a self-serve institute made platform-made in the transaction records nothing (its
+  // days are no longer read); made platform-made and self-serve again, the commit records the
+  // level it makes, never "before" from changes counted only in part.
+  it('an institute made platform-made in the transaction records nothing; made platform-made and self-serve again, the level its commit makes (the review of #222, round 1, S1)', async () => {
+    const [w, x] = [await school(), await school()];
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      for (const s of [w, x]) {
+        await platformLevel(tx, s, 300, 100);
+        await selfServeIn(tx, s.id);
+      }
+      // w: 20 on (self-serve), the flip to platform-made, 50 off (300, then 270, platform-made).
+      await switchIn(tx, w, 'ACTIVE', 'R', 1, 20);
+      await originOf(tx, w, 'PLATFORM');
+      await switchIn(tx, w, 'INACTIVE', 'N', 1, 50);
+      // x: 20 off, platform-made, 50 on, self-serve again (300, then 330: never 350).
+      await switchIn(tx, x, 'INACTIVE', 'N', 1, 20);
+      await originOf(tx, x, 'PLATFORM');
+      await switchIn(tx, x, 'ACTIVE', 'R', 1, 50);
+      await originOf(tx, x, 'SELF_SERVE');
+      await commitPoint(tx);
+      return { today, w: await rowsIn(tx, w), x: await rowsIn(tx, x) };
+    });
+    expect(seen.w).toEqual([]);
+    expect(seen.x).toEqual([[seen.today, 'CHANGE', 330]]);
+  });
+
+  // The reviewer's probes D1, D1b and D2 (the review of #222, round 1).
+  it('a savepoint released is part of its transaction’s change; a commit trigger fired inside a savepoint rolled back fires again at the commit (the review of #222, round 1)', async () => {
+    const [t, u] = [await school(), await school()];
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      for (const s of [t, u]) {
+        await platformLevel(tx, s, 300, 100);
+        await selfServeIn(tx, s.id);
+      }
+      // t: 100 off in a savepoint released, then 50 on: 300, then 250; the day keeps 300.
+      await asOwnerRole(tx, t.id);
+      await tx.$executeRaw`SAVEPOINT released`;
+      await switchIn(tx, t, 'INACTIVE', 'N', 1, 100);
+      await tx.$executeRaw`RELEASE SAVEPOINT released`;
+      await switchIn(tx, t, 'ACTIVE', 'R', 1, 50);
+      await commitPoint(tx);
+      // u: 100 on; fired inside a savepoint (400 recorded), rolled back to it (the row and the
+      // tally's removal undone), then the commit: 400 again.
+      await switchIn(tx, u, 'ACTIVE', 'R', 1, 100);
+      await tx.$executeRaw`SAVEPOINT fired`;
+      await tx.$executeRaw`SET CONSTRAINTS public.billing_student_tallies_commit IMMEDIATE`;
+      const inside = await rowsIn(tx, u);
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT fired`;
+      const rolledBackTo = await rowsIn(tx, u);
+      await commitPoint(tx);
+      return {
+        today,
+        t: await rowsIn(tx, t),
+        inside,
+        rolledBackTo,
+        u: await rowsIn(tx, u),
+        tallies: await talliesHere(tx),
+      };
+    });
+    expect(seen.t).toEqual([[seen.today, 'CHANGE', 300]]);
+    expect(seen.inside).toEqual([[seen.today, 'CHANGE', 400]]);
+    expect(seen.rolledBackTo).toEqual([]);
+    expect(seen.u).toEqual([[seen.today, 'CHANGE', 400]]);
+    expect(seen.tallies).toBe(0);
+  });
+
+  // A platform-made institute's write adds nothing to the tally, so its commit takes no lock (the
+  // statements' self-serve filter; the review of #222, round 1, mutant M8).
+  it('a platform-made institute’s student write takes no lock at its commit; a self-serve one’s takes its institute’s (the review of #222, round 1)', async () => {
+    const [p, t] = [await school(), await school()];
+    const seen = await rolledBack(async (tx) => {
+      await platformLevel(tx, p, 10, 0);
+      await platformLevel(tx, t, 10, 0);
+      await selfServeIn(tx, t.id);
+      const locks = async () => {
+        const [row] = await tx.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_locks
+          WHERE locktype = 'advisory' AND pid = pg_backend_pid()`;
+        return row!.n;
+      };
+      const before = await locks();
+      await asOwnerRole(tx, p.id);
+      await tx.$executeRaw`
+        INSERT INTO students (id, tenant_id, student_code, name_en)
+        VALUES (gen_random_uuid(), ${p.id}::uuid, 'P-1', 'Student P-1')`;
+      await commitPoint(tx);
+      const platformMade = await locks();
+      await asOwnerRole(tx, t.id);
+      await tx.$executeRaw`
+        INSERT INTO students (id, tenant_id, student_code, name_en)
+        VALUES (gen_random_uuid(), ${t.id}::uuid, 'S-1', 'Student S-1')`;
+      await commitPoint(tx);
+      return { before, platformMade, selfServe: await locks() };
+    });
+    expect(seen.platformMade).toBe(seen.before);
+    expect(seen.selfServe).toBe(seen.before + 1);
+  });
+
+  // The review of #222, round 1, S2 (the purge, X2b, not built): a purge that deletes a covered
+  // institute's students and then its days leaves a CHANGE row written at its commit, which a
+  // later delete of the institute's row meets (RESTRICT). These orders leave none: each makes the
+  // institute uncovered in the transaction that deletes its students, or deletes its row there.
+  it('the purge’s safe orders (X2b): the students, the days and the institute’s row in one transaction; or the exit marked deleted, or the status DELETED, in the transaction that deletes them: no row written (the review of #222, round 1, S2)', async () => {
+    const [a3, a4] = [await school(), await school()];
+    const seen = await rolledBack(async (tx) => {
+      // A1: a bare self-serve institute (no row refers to it but its students and days).
+      const a1 = randomUUID();
+      await asOwnerRole(tx, a3.id);
+      const [type] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT institute_type_id AS id FROM tenants WHERE id = ${a3.id}::uuid`;
+      await asOwnerRole(tx, a1);
+      await tx.$executeRaw`
+        INSERT INTO tenants (id, slug, name, institute_type_id, origin, status)
+        VALUES (${a1}::uuid, ${`p-${a1.slice(0, 8)}`}, 'Purged', ${type!.id}::uuid,
+                'SELF_SERVE', 'TRIAL')`;
+      const bare = { id: a1, ownerId: '' };
+      await studentsIn(tx, bare, 10, 'N', true);
+      const a1Before = await rowsIn(tx, bare);
+      await asOwnerRole(tx, a1);
+      await tx.$executeRaw`DELETE FROM students WHERE tenant_id = ${a1}::uuid`;
+      await tx.$executeRaw`DELETE FROM tenant_student_days WHERE tenant_id = ${a1}::uuid`;
+      await tx.$executeRaw`DELETE FROM tenants WHERE id = ${a1}::uuid`;
+      await commitPoint(tx);
+      const a1Days = await daysLeft(tx, a1);
+      // A3 and A4: a lapsed trial, still covered (its exit not deleted), 10 students.
+      const today = await todayOf(tx);
+      for (const s of [a3, a4]) {
+        await selfServeIn(tx, s.id);
+        await studentsIn(tx, s, 10, 'N', true);
+        await asOwnerRole(tx, s.id);
+        await tx.$executeRaw`
+          INSERT INTO tenant_exits (id, institute_id, kind, reason, access_ends_on, export_until,
+                                    delete_after)
+          VALUES (gen_random_uuid(), ${s.id}::uuid, 'TRIAL_LAPSED', 'Lapsed in the test.',
+                  ${today}::date, ${plus(today, 30)}::date, ${plus(today, 30)}::date)`;
+      }
+      const covered = await coveredNow(tx, [a3, a4]);
+      // A3: the students and the days deleted, then the exit marked deleted, one transaction.
+      // A4: the same, then the status DELETED (the tombstone).
+      for (const s of [a3, a4]) {
+        await asOwnerRole(tx, s.id);
+        await tx.$executeRaw`DELETE FROM students WHERE tenant_id = ${s.id}::uuid`;
+        await tx.$executeRaw`DELETE FROM tenant_student_days WHERE tenant_id = ${s.id}::uuid`;
+      }
+      await tx.$executeRaw`
+        UPDATE tenant_exits SET archived_at = now(), previous_status = 'TRIAL',
+                                deleted_at = now(), deleted_by = ${session.adminId}::uuid
+        WHERE institute_id = ${a3.id}::uuid`;
+      await asOwnerRole(tx, a4.id);
+      await tx.$executeRaw`UPDATE tenants SET status = 'DELETED' WHERE id = ${a4.id}::uuid`;
+      await commitPoint(tx);
+      return {
+        a1Before,
+        a1Days,
+        covered,
+        a3: await daysLeft(tx, a3.id),
+        a4: await daysLeft(tx, a4.id),
+        tallies: await talliesHere(tx),
+      };
+    });
+    expect(seen.a1Before).toHaveLength(1);
+    expect(seen.covered).toEqual([true, true]);
+    expect([seen.a1Days, seen.a3, seen.a4]).toEqual([0, 0, 0]);
+    expect(seen.tallies).toBe(0);
+  });
+
   // The commit counts in a new statement after the lock, which sees every commit before it only
   // under READ COMMITTED (every app transaction's level, MD-31); a snapshot taken earlier could
   // miss one and record a level that never was. Refused, as the daily job is.
@@ -3318,7 +3610,8 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
 
     /**
      * An institute committed self-serve, with `active` students ACTIVE (`N-1`…) and `away`
-     * INACTIVE (`R-1`…), and no day recorded (they came while it was platform-made).
+     * INACTIVE (`R-1`…), added while it was platform-made. Since the review of #222, round 1
+     * (S1), its flip's commit records the level it makes, `active`: today's first row.
      */
     const committedSchool = async (active: number, away = 0) => {
       const t = await school();
@@ -3467,10 +3760,10 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         for (const n of rows) expect(levels).toContain(n);
         expect(Math.max(...rows)).toBe(Math.max(...levels));
       }
-      // Off first: the day keeps the 300 it started at, and the second commit's 300 adds no row.
+      // Off first: the day keeps the 300 its flip recorded, and the second commit's 300 adds no row.
       expect(out['offFirst']!.rows).toEqual([N]);
       // On first: 400, which the institute had; the second commit's "before" is 400 too.
-      expect(out['onFirst']!.rows).toEqual([N + 100]);
+      expect(out['onFirst']!.rows).toEqual([N, N + 100]);
       expect(await talliesLeft()).toBe(0);
     });
 
@@ -3483,7 +3776,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       const b = await open(second, t, (tx) => admitIn(tx, t, 'B', 100));
       expect(await a.commit()).toBeNull();
       expect(await b.commit()).toBeNull();
-      expect(await countsToday(t)).toEqual([N + 100, N + 200]);
+      expect(await countsToday(t)).toEqual([N, N + 100, N + 200]);
     });
 
     it('a transaction that changes students and rolls back records nothing; a savepoint rolled back is no part of its transaction’s change', async () => {
@@ -3513,7 +3806,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         await switchTo(tx, t, 'INACTIVE', 'N', 50);
       });
       expect(rolled).toBeNull();
-      expect(afterRollback).toEqual([]);
+      expect(afterRollback).toEqual([N]);
       expect(await countsToday(t)).toEqual([N]);
       expect(await talliesLeft()).toBe(0);
     });
@@ -3551,8 +3844,73 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       const t1Done = t1.commit();
       await waiting(t1.pid);
       expect([await gate.commit(), await t2Done, await t1Done]).toEqual([null, null, null]);
-      expect(await countsToday(x)).toEqual([11, 12]);
-      expect(await countsToday(y)).toEqual([11, 12]);
+      expect(await countsToday(x)).toEqual([10, 11, 12]);
+      expect(await countsToday(y)).toEqual([10, 11, 12]);
+      expect(await talliesLeft()).toBe(0);
+    });
+    // The review of #222, round 1, N3: the commit refuses a level other than READ COMMITTED before
+    // it takes any lock, so a REPEATABLE READ commit fails at once, never waiting behind another
+    // commit of the institute (a gate holds its lock; the commit would otherwise wait for it).
+    it('a REPEATABLE READ commit is refused before any lock: it never waits behind another commit (the review of #222, round 1, N3)', async () => {
+      const t = await committedSchool(10);
+      const gate = await open(
+        third,
+        t,
+        (tx) =>
+          tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('student-days:' || ${t.id}::text, 0))`,
+      );
+      let refused: string | null = null;
+      await second
+        .$transaction(
+          async (raw) => {
+            const tx = raw as unknown as TenantTx;
+            await asOwnerRole(tx, t.id);
+            await tx.$executeRaw`SET LOCAL lock_timeout = '3s'`;
+            await admitIn(tx, t, 'RR');
+            refused = await attempt(tx, () => commitPoint(tx));
+            throw ROLLBACK;
+          },
+          { isolationLevel: 'RepeatableRead', timeout: 30_000 },
+        )
+        .catch((error: unknown) => {
+          if (error !== ROLLBACK) throw error;
+        });
+      expect(await gate.commit()).toBeNull();
+      expect(refused).toMatch(/BILLING_READ_COMMITTED/);
+    });
+
+    // The reviewer's probe D4: a commit that fails after the commit trigger ran (a deferred
+    // foreign key queued after the student write fails) takes its day's row and the tally's
+    // removal with it: no row, an empty tally, and the students not added.
+    it('a commit that fails for another reason after the commit trigger ran writes no row and leaves the tally empty (the review of #222, round 1)', async () => {
+      const t = await committedSchool(10);
+      const before = await countsToday(t);
+      const failed = await first
+        .$transaction(async (raw) => {
+          const tx = raw as unknown as TenantTx;
+          await asOwnerRole(tx, t.id);
+          await admitIn(tx, t, 'FK', 5);
+          await tx.$executeRaw`CREATE TEMP TABLE fk_parent (id int PRIMARY KEY) ON COMMIT DROP`;
+          await tx.$executeRaw`
+            CREATE TEMP TABLE fk_child (pid int REFERENCES fk_parent DEFERRABLE INITIALLY DEFERRED)
+            ON COMMIT DROP`;
+          await tx.$executeRaw`INSERT INTO fk_child VALUES (1)`;
+        })
+        .then(
+          () => null,
+          (error: Error) => error.message,
+        );
+      const [active] = await withTenant(
+        owner,
+        t.id,
+        (tx) => tx.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM students
+          WHERE tenant_id = ${t.id}::uuid AND status = 'ACTIVE' AND deleted_at IS NULL`,
+      );
+      expect(failed).toMatch(/ForeignKeyConstraintViolation|foreign key/i);
+      expect(before).toEqual([10]);
+      expect(await countsToday(t)).toEqual([10]);
+      expect(active!.n).toBe(10);
       expect(await talliesLeft()).toBe(0);
     });
   });
