@@ -973,6 +973,95 @@ describe('self-serve step 5a-3: a yearly plan’s monthly top-up', () => {
   // leaves it) makes a year at ৳0 (NO_STUDENTS). That is a ৳0 month, as 5a-3 decided (SS-5a3.6):
   // its first month alone recorded, final, topped up to its own average on the next invoice, and
   // the year tried again from the next 1st, at the students active then.
+  // The review of #221, round 1, S1 (default, owner to confirm, 31 Dec 2026): a period already over
+  // when it is billed bills its own average. A whole year over (the admin's button on a year never
+  // billed) bills the lowest of its twelve months' own averages (PERIOD_AVERAGE); the next invoice
+  // tops up every month above it (5a-3), once: each month paid at its own average, none above it,
+  // none twice. (A year still running bills today's count, as 5a-3 decided.)
+  it('a whole year already over bills the lowest of its months’ own averages; the next invoice tops each month up to its own, once (5a-4, SS-5a4.1)', async () => {
+    const t = await school();
+    const count = (k: number) => (k === 3 ? 12 : 20 + k);
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const thisMonth = monthStart(today);
+      const y0 = addMonths(thisMonth, -13); // its last month ended a month ago
+      await listIn(tx, { CORE: 1000 });
+      // 40 active now; month k of the year at 20 + k every day, its fourth at 12.
+      await subscriberIn(tx, t, {
+        start: y0,
+        students: 40,
+        cycle: 'YEARLY',
+        discount: 10,
+        before: () => 20,
+      });
+      for (let k = 0; k < 12; k++) {
+        const m = addMonths(y0, k);
+        await daysIn(
+          tx,
+          t,
+          range(m, monthEnd(m), () => count(k)),
+        );
+      }
+      await buttonIn(tx, y0);
+      const year = await invoicesIn(tx, t);
+      await asOwnerRole(tx, t.id);
+      const [rule] = await tx.$queryRaw<{ rule: string }[]>`
+        SELECT students_rule::text AS rule FROM platform_invoices
+        WHERE tenant_id = ${t.id}::uuid AND status <> 'VOID' AND NOT top_up`;
+      await sweepIn(tx); // the ended months' top-ups, on an invoice of their own
+      await sweepIn(tx);
+      const twice = await buttonIn(tx, y0);
+      return {
+        y0,
+        year,
+        rule: rule!.rule,
+        twice,
+        invoices: await invoicesIn(tx, t),
+        months: await monthsIn(tx, t),
+      };
+    });
+    const { y0 } = seen;
+    expect(seen.rule).toBe('PERIOD_AVERAGE');
+    expect(seen.year).toEqual([
+      expect.objectContaining({
+        start: y0,
+        cycle: 'YEARLY',
+        topUp: false,
+        total: 144_000 - 14_400,
+        lines: [
+          ['MODULE', 'CORE', 12, null, 1000, 144_000, null],
+          ['DISCOUNT', null, null, null, 0, -14_400, null],
+        ],
+      }),
+    ]);
+    const months = Array.from({ length: 12 }, (_, k) => addMonths(y0, k));
+    const unit = (k: number) => yearMonth(1000, count(k), 10) - yearMonth(1000, 12, 10);
+    const above = months.filter((_, k) => count(k) > 12);
+    expect(above).toHaveLength(11);
+    expect(seen.twice.skipped['exists']).toBeGreaterThanOrEqual(1);
+    expect(seen.invoices).toHaveLength(2);
+    expect(seen.invoices[1]).toMatchObject({
+      start: y0,
+      cycle: 'MONTHLY',
+      topUp: true,
+      total: months.reduce((sum, _, k) => sum + unit(k), 0),
+      lines: months.flatMap((m, k) => (count(k) > 12 ? [topUp(m, count(k), 12, unit(k))] : [])),
+    });
+    // Each month: the year's 12 and its top-up come to its own average at the yearly rate.
+    const [yearId, topUpId] = seen.invoices.map((i) => i.id);
+    expect(seen.months).toEqual(
+      months.map((month, k) => ({
+        month,
+        invoice: yearId,
+        free: null,
+        year: 12,
+        decided: true,
+        average: count(k),
+        by: count(k) > 12 ? topUpId : null,
+      })),
+    );
+  }, 120_000);
+
   it('every student off for a year’s run (5a-4): the year at ৳0 is a ৳0 month as 5a-3 decided; the next 1st bills a year at the students back, carrying that month’s top-up; no month twice', async () => {
     const dodge = await school();
     const seen = await rolledBack(async (tx) => {

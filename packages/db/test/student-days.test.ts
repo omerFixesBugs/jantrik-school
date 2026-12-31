@@ -272,11 +272,14 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       prices: Partial<Record<string, number>>;
       billingStartsOn: string | null;
       cycle?: 'MONTHLY' | 'YEARLY';
+      /** The monthly minimum, in paisa (none unless said). */
+      minimum?: number;
     },
   ) => {
     await asPlatform(tx);
     await tx.$executeRaw`SELECT platform_set_plan(${tenantId}::uuid, 'Standard', 'PER_STUDENT',
-      ${JSON.stringify({ ...zeroModulePrices(), ...p.prices })}::jsonb, 0::int, 10000::int,
+      ${JSON.stringify({ ...zeroModulePrices(), ...p.prices })}::jsonb, ${p.minimum ?? 0}::int,
+      10000::int,
       NULL::uuid, NULL::timestamptz, ${p.cycle ?? 'MONTHLY'}, 0::int, 10::int, NULL::date,
       ${p.billingStartsOn}::date, '127.0.0.1')`;
   };
@@ -348,10 +351,11 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     t: School,
     start: string,
     prices: Partial<Record<string, number>>,
+    minimum = 0,
   ) => {
     await selfServeIn(tx, t.id);
     await changeAt(tx, t.id, at(plus(start, -1)), () =>
-      planIn(tx, t.id, { prices, billingStartsOn: start }),
+      planIn(tx, t.id, { prices, billingStartsOn: start, minimum }),
     );
   };
   /** The owner's change on /billing, as if made at `moment`. */
@@ -597,8 +601,12 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       await statusOf(tx, back, 'INACTIVE', 'N', 1, 300);
       await statusOf(tx, back, 'ACTIVE', 'N', 1, 300);
       await recordAt(tx, at(end, '23:00'));
-      // dodge: every student INACTIVE at 05:59 on the 1st; the run at 06:00 counts none.
+      // dodge: every student INACTIVE at 05:59 on the 1st; the run at 06:00 counts none. The clock
+      // cannot move: m1 is over when this test bills it, so it bills its own days (SS-5a4.1), and
+      // a row of 0 on its 1st, written before the run, stands for the count the run on the 1st
+      // took (today's count, 0); the month's days come after it.
       await statusOf(tx, dodge, 'INACTIVE', 'N', 1, 300);
+      await daysIn(tx, dodge, [[m1, 0]]);
       const run = await runFor(tx, m1);
       const afterRun = { invoices: await invoicesIn(tx, dodge), ledger: await ledgerIn(tx, dodge) };
       // 06:01: all back. The 1st records 300 (the trigger's count before the drop, and after the
@@ -1121,7 +1129,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     const falling = await school();
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
-      const m0 = addMonths(monthStart(today), -2);
+      const m0 = addMonths(monthStart(today), -1); // the second run is this month's
       const m1 = addMonths(m0, 1);
       await listIn(tx, { CORE: 1000 });
       // rising: billed at the 100 active at its month's run; 100, 150, then 200 through the
@@ -1195,7 +1203,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     const made = await school();
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
-      const m0 = addMonths(monthStart(today), -2);
+      const m0 = addMonths(monthStart(today), -1); // the second run is this month's
       const m1 = addMonths(m0, 1);
       await listIn(tx, { CORE: 1000 });
       for (const t of [rising, falling, fresh]) await billedFromIn(tx, t, m1, { CORE: 1000 });
@@ -1278,7 +1286,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     const t = await school();
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
-      const m0 = addMonths(monthStart(today), -2);
+      const m0 = addMonths(monthStart(today), -1); // the second run is this month's
       const m1 = addMonths(m0, 1);
       await studentsIn(tx, t, 100);
       await listIn(tx, { CORE: 1000 });
@@ -1320,7 +1328,7 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
     const t = await school();
     const seen = await rolledBack(async (tx) => {
       const today = await todayOf(tx);
-      const m0 = addMonths(monthStart(today), -2);
+      const m0 = addMonths(monthStart(today), -1); // the second run is this month's
       const m1 = addMonths(m0, 1);
       await studentsIn(tx, t, 100);
       await listIn(tx, { CORE: 1000 });
@@ -1481,8 +1489,9 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       [m1, 150 * 1000 + unit],
       [m2, 150 * 1000],
     ]);
-    // Its own lines' 150: the students active on its day (since 5a-4 every in-advance invoice's).
-    expect(seen.detail.studentsRule).toBe('INVOICE_DAY');
+    // Its own lines' 150: billed here after its month was over (the clock cannot move), at its
+    // own average (SS-5a4.1: its days carry m0's last, 150); in advance it is today's count.
+    expect(seen.detail.studentsRule).toBe('PERIOD_AVERAGE');
     expect(seen.detail.lines.find((l) => l.kind === 'CATCH_UP_STUDENTS')).toMatchObject({
       catchUp: {
         from: m0,
@@ -1604,9 +1613,14 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
           range(m0, monthEnd(m0), () => 300),
         );
       }
-      // The day before the run: 100 off (hundred), every student off (all).
+      // The day before the run: 100 off (hundred), every student off (all). The clock cannot
+      // move: m1 is over when this test bills it, so it bills its own days (SS-5a4.1); its 1st,
+      // written before the run at the job's count, stands for the count the run on the 1st took
+      // (today's count: 200, and 0); the rest of its days come after it.
       await statusOf(tx, hundred, 'INACTIVE', 'N', 201, 300);
       await statusOf(tx, all, 'INACTIVE', 'N', 1, 300);
+      await daysIn(tx, hundred, [[m1, 200]]);
+      await daysIn(tx, all, [[m1, 0]]);
       const run = await runFor(tx, m1);
       // Once: the button and the sweep on the same month find it billed.
       await asPlatform(tx);
@@ -1618,11 +1632,9 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
         hundred: { invoices: await invoicesIn(tx, hundred), ledger: await ledgerIn(tx, hundred) },
         all: { invoices: await invoicesIn(tx, all), ledger: await ledgerIn(tx, all) },
       };
-      // The day after the run: all back. The 1st recorded at the job's count, the rest at 300.
+      // The day after the run: all back, the rest of the month at 300.
       await statusOf(tx, hundred, 'ACTIVE', 'N', 201, 300);
       await statusOf(tx, all, 'ACTIVE', 'N', 1, 300);
-      await daysIn(tx, hundred, [[m1, 200]]);
-      await daysIn(tx, all, [[m1, 0]]);
       for (const t of [hundred, all]) {
         await daysIn(
           tx,
@@ -1741,6 +1753,448 @@ describe('self-serve step 5a-2: the student count, a daily average', () => {
       },
     ]);
   }, 120_000);
+
+  // ──────────── A period billed after it was over; a void's catch-up (5a-4, review 1) ────────────
+
+  /** The live (not top-up) invoice of `month`: its id, total and rule (the owner role). */
+  const billedIn = async (tx: TenantTx, t: School, month: string) => {
+    await asOwnerRole(tx, t.id);
+    const [row] = await tx.$queryRaw<{ id: string; total: number; rule: string | null }[]>`
+      SELECT id::text, total_paisa AS total, students_rule::text AS rule FROM platform_invoices
+      WHERE tenant_id = ${t.id}::uuid AND period_start = ${month}::date AND status <> 'VOID'
+        AND NOT top_up`;
+    return row ?? null;
+  };
+  /** The admin's button for `month` (the test admin's session). */
+  const buttonIn = async (tx: TenantTx, month: string) => {
+    await asPlatform(tx);
+    const [row] = await tx.$queryRaw<{ v: Run }[]>`
+      SELECT platform_generate_invoices(${month}::date, NULL, '127.0.0.1') AS v`;
+    return row!.v;
+  };
+  const voidIn = async (tx: TenantTx, invoiceId: string) => {
+    await asPlatform(tx);
+    await tx.$executeRaw`
+      SELECT platform_void_invoice(${invoiceId}::uuid, 'issued by mistake', NULL)`;
+  };
+  /** The first invoices for one institute alone, as the system writes them (no other is billed). */
+  const firstFor = async (tx: TenantTx, t: School) => {
+    await asSystem(tx);
+    const [row] = await tx.$queryRaw<{ v: Run }[]>`
+      SELECT generate_invoices(NULL, NULL, NULL, NULL, 'SYSTEM', 'FIRST_INVOICE', true,
+                               ${t.id}::uuid) AS v`;
+    return row!.v;
+  };
+  /** Each ledger period: [first day, the month of the invoice that caught it up, its status]. */
+  const caughtUpIn = async (tx: TenantTx, t: School) => {
+    await asOwnerRole(tx, t.id);
+    const rows = await tx.$queryRaw<{ v: (string | null)[] }[]>`
+      SELECT ARRAY[b.period_start::text, c.period_start::text, c.status::text] AS v
+      FROM tenant_billing_periods b
+      LEFT JOIN platform_invoices c ON c.id = b.caught_up_by
+      WHERE b.tenant_id = ${t.id}::uuid ORDER BY b.period_start`;
+    return rows.map((r) => r.v);
+  };
+
+  // The review of #221, round 1, S1 (default, owner to confirm, 31 Dec 2026): the admin's button on
+  // a month never billed charged today's count, so 50 students who joined after it raised a month
+  // of 100 every day to 150, and no true-up gives that back. A period already over when it is
+  // billed bills its own average daily count (the true-up's measure: its true-up adds nothing),
+  // PERIOD_AVERAGE; a period not over keeps today's count. A month billed again keeps its first.
+  it('a month already over bills its own average: never billed, 100 every day, it bills 100 though 150 are active now, and its true-up adds nothing; this month bills today’s 150; voided and billed again, its first count; at 0 a ৳0 month, with a minimum the minimum (5a-4, SS-5a4.1)', async () => {
+    const late = await school();
+    const zero = await school();
+    const floor = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const thisMonth = monthStart(today);
+      const m1 = addMonths(thisMonth, -1);
+      await listIn(tx, { CORE: 1000 });
+      // late: 100 every day of m1, which no run billed; 50 more joined since (150 active now).
+      await studentsIn(tx, late, 150);
+      await billedFromIn(tx, late, m1, { CORE: 1000 });
+      await daysIn(
+        tx,
+        late,
+        range(m1, monthEnd(m1), () => 100),
+      );
+      // zero: none every day of m1, 30 now; floor: the same, with a ৳500 minimum.
+      for (const t of [zero, floor]) {
+        await studentsIn(tx, t, 30);
+        await billedFromIn(tx, t, m1, { CORE: 1000 }, t === floor ? 50_000 : 0);
+        await daysIn(
+          tx,
+          t,
+          range(m1, monthEnd(m1), () => 0),
+        );
+      }
+      await buttonIn(tx, m1);
+      const first = (await billedIn(tx, late, m1))!;
+      // This month's run: today's count, and m1's true-up (none: billed at its own average).
+      await runFor(tx, thisMonth);
+      const now = (await billedIn(tx, late, thisMonth))!;
+      // m1 voided; its days rise to 200 since (rows only add); billed again: its first count.
+      await voidIn(tx, first.id);
+      await daysIn(
+        tx,
+        late,
+        range(m1, monthEnd(m1), () => 200),
+      );
+      await buttonIn(tx, m1);
+      const again = (await billedIn(tx, late, m1))!;
+      const of = async (t: School) => ({
+        invoices: await invoicesIn(tx, t),
+        trueUps: await trueUpsIn(tx, t),
+        ledger: await ledgerIn(tx, t),
+      });
+      return {
+        m1,
+        thisMonth,
+        rules: [first.rule, now.rule, again.rule],
+        late: await of(late),
+        zero: await of(zero),
+        floor: await of(floor),
+      };
+    });
+    const { m1, thisMonth } = seen;
+    const month = (start: string, students: number, extra: unknown[][] = []) => ({
+      start,
+      cycle: 'MONTHLY',
+      total: Math.max(students * 1000, extra.length > 0 ? 50_000 : 0),
+      lines: [['MODULE', 'CORE', students, students * 1000], ...extra],
+    });
+    expect(seen.rules).toEqual(['PERIOD_AVERAGE', 'INVOICE_DAY', 'PERIOD_AVERAGE']);
+    expect(seen.late).toEqual({
+      invoices: [month(m1, 100), month(thisMonth, 150)],
+      trueUps: [],
+      ledger: [
+        [m1, 100, null],
+        [thisMonth, 150, null],
+      ],
+    });
+    // At 0 with no minimum: a ৳0 NO_STUDENTS month, as before; its true-up: none (its days are 0).
+    expect(seen.zero).toEqual({
+      invoices: [month(thisMonth, 30)],
+      trueUps: [],
+      ledger: [
+        [m1, 0, 'NO_STUDENTS'],
+        [thisMonth, 30, null],
+      ],
+    });
+    // With a minimum: the minimum, as always.
+    expect(seen.floor).toEqual({
+      invoices: [
+        month(m1, 0, [['MINIMUM', null, null, 50_000]]),
+        month(thisMonth, 30, [['MINIMUM', null, null, 20_000]]),
+      ],
+      trueUps: [],
+      ledger: [
+        [m1, 0, null],
+        [thisMonth, 30, null],
+      ],
+    });
+  }, 120_000);
+
+  // The review of #221, round 1, S2 (default, owner to confirm, 31 Dec 2026): `caught_up_by` was
+  // set once and never cleared, so voiding the invoice that carried a month's catch-up lost it (a
+  // ৳0 NO_STUDENTS month's true-up on this month's invoice, gone when that invoice was voided and
+  // billed again). Since 5a-4 a VOID carrier's periods are gathered again by the next invoice
+  // written, once; a PAID or ISSUED carrier keeps them.
+  it('a void gives back the catch-up its invoice carried: a ৳0 month’s true-up on this month’s invoice, voided and billed again twice, is billed once, on the live one; the run, the sweep and the button add nothing; an ISSUED or PAID carrier keeps it, so next month’s invoice never takes it again (5a-4, SS-5a4.2)', async () => {
+    const voided = await school();
+    const issued = await school();
+    const paid = await school();
+    const all = [voided, issued, paid];
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const thisMonth = monthStart(today);
+      const m1 = addMonths(thisMonth, -1);
+      const next = addMonths(thisMonth, 1);
+      await listIn(tx, { CORE: 1000 });
+      for (const t of all) {
+        await studentsIn(tx, t, 300);
+        await billedFromIn(tx, t, m1, { CORE: 1000 });
+        // m1 at ৳0 (NO_STUDENTS): its 1st at 0 when it is billed (the count the run on the 1st
+        // took; the clock cannot move), 300 from the 2nd.
+        await daysIn(tx, t, [[m1, 0]]);
+      }
+      await runFor(tx, m1);
+      for (const t of all) {
+        await daysIn(
+          tx,
+          t,
+          range(plus(m1, 1), monthEnd(m1), () => 300),
+        );
+      }
+      await runFor(tx, thisMonth); // 300 each, and m1's true-up
+      // voided: its carrier voided and billed again by the button, twice.
+      for (let k = 0; k < 2; k++) {
+        await voidIn(tx, (await billedIn(tx, voided, thisMonth))!.id);
+        await buttonIn(tx, thisMonth);
+      }
+      // The run, the sweep and the button on the same month: billed already.
+      const run = await runFor(tx, thisMonth);
+      await firstInvoicesIn(tx);
+      const button = await buttonIn(tx, thisMonth);
+      // paid: its carrier paid in full; issued: not paid. Next month's invoice, written early.
+      const carrier = (await billedIn(tx, paid, thisMonth))!;
+      await asPlatform(tx);
+      await tx.$executeRaw`SELECT platform_record_payment(${carrier.id}::uuid, ${carrier.total}::int,
+        'CASH', NULL, ${today}::date, '127.0.0.1')`;
+      await runFor(tx, next);
+      const of = async (t: School) => ({
+        invoices: await invoicesIn(tx, t),
+        trueUps: await trueUpsIn(tx, t),
+        caughtUp: await caughtUpIn(tx, t),
+      });
+      return {
+        m1,
+        thisMonth,
+        next,
+        run,
+        button,
+        voided: await of(voided),
+        issued: await of(issued),
+        paid: await of(paid),
+      };
+    });
+    const { m1, thisMonth, next } = seen;
+    const n = daysOf(m1);
+    const average = Math.ceil((300 * (n - 1)) / n);
+    const trueUp = [thisMonth, m1, monthEnd(m1), average, average * 1000, average * 1000];
+    const plain = (start: string) => ({
+      start,
+      cycle: 'MONTHLY',
+      total: 300 * 1000,
+      lines: [['MODULE', 'CORE', 300, 300 * 1000]],
+    });
+    const carrying = {
+      start: thisMonth,
+      cycle: 'MONTHLY',
+      total: 300 * 1000 + average * 1000,
+      lines: [
+        ['MODULE', 'CORE', 300, 300 * 1000],
+        ['CATCH_UP_STUDENTS', null, average, average * 1000],
+      ],
+    };
+    expect(seen.run.skipped['exists']).toBeGreaterThanOrEqual(1);
+    expect(seen.button.skipped['exists']).toBeGreaterThanOrEqual(1);
+    for (const [name, status] of [
+      ['voided', 'ISSUED'],
+      ['issued', 'ISSUED'],
+      ['paid', 'PAID'],
+    ] as const) {
+      expect(seen[name].invoices, name).toEqual([carrying, plain(next)]);
+      expect(seen[name].trueUps, name).toEqual([trueUp]);
+      expect(seen[name].caughtUp, name).toEqual([
+        [m1, thisMonth, status],
+        [thisMonth, null, null],
+        [next, null, null],
+      ]);
+    }
+  }, 120_000);
+
+  // The same on two connections, committed (as unpaid-grace.test.ts's races: the db tests' billing
+  // lock held for the whole window; the institute left platform-made with no plan and its
+  // invoices void). A void of the invoice that carries a month's catch-up and the next run at
+  // once: the run locks that ISSUED carrier after the institute, so it waits for the void and then
+  // takes the catch-up, once. Then this month billed again for the institute and the admin's
+  // button on it at once: the button waits for the institute's lock and finds it billed, so the
+  // month and its catch-up are billed once.
+  it('two connections: a void and the next run at once, the run waits and carries the catch-up the void gave back; the month billed again and the button at once, billed once (5a-4, SS-5a4.2)', async () => {
+    const t = await school();
+    const first = ownerClient();
+    const second = ownerClient();
+    let release!: () => void;
+    const done = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => (locked = r));
+    const gate = owner.$transaction(
+      async (tx) => {
+        await serializeBillingRuns(tx as unknown as TenantTx);
+        locked();
+        await done;
+      },
+      { timeout: BILLING_RUN_TIMEOUT + 240_000 },
+    );
+    await holding;
+    const signal = <T>() => {
+      let set!: (v: T) => void;
+      const p = new Promise<T>((r) => (set = r));
+      return { p, set };
+    };
+    const pid = async (tx: TenantTx) =>
+      (await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`)[0]!.pid;
+    /** Until `waiter` waits on `holder`'s lock (or fails after 10 s). */
+    const blockedBy = async (waiter: number, holder: number) => {
+      for (let i = 0; ; i++) {
+        const [w] = await owner.$queryRaw<{ waiting: boolean }[]>`
+          SELECT ${holder}::int = ANY (pg_blocking_pids(${waiter}::int)) AS waiting`;
+        if (w!.waiting) return;
+        if (i > 400) throw new Error('it never waited');
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    };
+    // On a failure, the holders commit and every transaction ends before the clean-up.
+    const unblock: (() => void)[] = [];
+    const pending: Promise<unknown>[] = [];
+    /** `fn` in a transaction on `client` that is always rolled back; what `fn` returned. */
+    const rolledBackOn = async <T>(client: PrismaClient, fn: (tx: TenantTx) => Promise<T>) => {
+      let out: { v: T } | undefined;
+      await client
+        .$transaction(
+          async (raw) => {
+            out = { v: await fn(raw as unknown as TenantTx) };
+            throw ROLLBACK;
+          },
+          { timeout: 120_000 },
+        )
+        .catch((error: unknown) => {
+          if (error !== ROLLBACK) throw error;
+        });
+      return out!.v;
+    };
+    try {
+      // Committed: self-serve from last month's 1st with 300 students; last month at ৳0 by its
+      // first invoice (its 1st at 0 when billed), 300 from its 2nd; then its billing moved to this
+      // month's 1st, whose first invoice bills 300 and last month's true-up.
+      const setup = await owner.$transaction(
+        async (raw) => {
+          const tx = raw as unknown as TenantTx;
+          const today = await todayOf(tx);
+          const thisMonth = monthStart(today);
+          const m1 = addMonths(thisMonth, -1);
+          await studentsIn(tx, t, 300);
+          await billedFromIn(tx, t, m1, { CORE: 1000 });
+          await daysIn(tx, t, [[m1, 0]]);
+          await firstFor(tx, t);
+          await daysIn(
+            tx,
+            t,
+            range(plus(m1, 1), monthEnd(m1), () => 300),
+          );
+          await planIn(tx, t.id, { prices: { CORE: 1000 }, billingStartsOn: thisMonth });
+          await firstFor(tx, t);
+          return { m1, thisMonth, carrier: (await billedIn(tx, t, thisMonth))!.id };
+        },
+        { timeout: 60_000 },
+      );
+      const { m1, thisMonth } = setup;
+      const next = addMonths(thisMonth, 1);
+      // 1. The void (committed) and the next month's run (rolled back) at once.
+      const voidHolds = signal<number>();
+      const commitVoid = signal<void>();
+      unblock.push(() => commitVoid.set());
+      const runStarted = signal<number>();
+      const voiding = first.$transaction(
+        async (raw) => {
+          const tx = raw as unknown as TenantTx;
+          await voidIn(tx, setup.carrier);
+          voidHolds.set(await pid(tx));
+          await commitVoid.p;
+        },
+        { timeout: 60_000 },
+      );
+      pending.push(voiding);
+      const voidPid = await voidHolds.p;
+      const running = rolledBackOn(second, async (tx) => {
+        runStarted.set(await pid(tx));
+        await runFor(tx, next); // waits for the void
+        return { invoices: await invoicesIn(tx, t), trueUps: await trueUpsIn(tx, t) };
+      });
+      pending.push(running);
+      await blockedBy(await runStarted.p, voidPid);
+      commitVoid.set();
+      await voiding;
+      const raced = await running;
+      // 2. This month billed again for the institute (committed) and the button (rolled back).
+      const billHolds = signal<number>();
+      const commitBill = signal<void>();
+      unblock.push(() => commitBill.set());
+      const buttonStarted = signal<number>();
+      const billing = first.$transaction(
+        async (raw) => {
+          const tx = raw as unknown as TenantTx;
+          await firstFor(tx, t);
+          billHolds.set(await pid(tx));
+          await commitBill.p;
+        },
+        { timeout: 60_000 },
+      );
+      pending.push(billing);
+      const billPid = await billHolds.p;
+      const pressing = rolledBackOn(second, async (tx) => {
+        buttonStarted.set(await pid(tx));
+        return buttonIn(tx, thisMonth); // waits for the institute's lock
+      });
+      pending.push(pressing);
+      await blockedBy(await buttonStarted.p, billPid);
+      commitBill.set();
+      await billing;
+      const button = await pressing;
+      const after = await rolledBackOn(owner, async (tx) => ({
+        invoices: await invoicesIn(tx, t),
+        trueUps: await trueUpsIn(tx, t),
+        caughtUp: await caughtUpIn(tx, t),
+      }));
+      const n = daysOf(m1);
+      const average = Math.ceil((300 * (n - 1)) / n);
+      const line = ['CATCH_UP_STUDENTS', null, average, average * 1000];
+      // 1: the run waited for the void, then took last month's true-up, once.
+      expect(raced.invoices).toEqual([
+        {
+          start: next,
+          cycle: 'MONTHLY',
+          total: 300 * 1000 + average * 1000,
+          lines: [['MODULE', 'CORE', 300, 300 * 1000], line],
+        },
+      ]);
+      expect(raced.trueUps).toEqual([
+        [next, m1, monthEnd(m1), average, average * 1000, average * 1000],
+      ]);
+      // 2: billed once: the institute's own invoice, with the true-up; the button found it billed.
+      expect(button.skipped['exists']).toBeGreaterThanOrEqual(1);
+      expect(after.invoices).toEqual([
+        {
+          start: thisMonth,
+          cycle: 'MONTHLY',
+          total: 300 * 1000 + average * 1000,
+          lines: [['MODULE', 'CORE', 300, 300 * 1000], line],
+        },
+      ]);
+      expect(after.trueUps).toEqual([
+        [thisMonth, m1, monthEnd(m1), average, average * 1000, average * 1000],
+      ]);
+      expect(after.caughtUp).toEqual([
+        [m1, thisMonth, 'ISSUED'],
+        [thisMonth, null, null],
+      ]);
+    } finally {
+      for (const go of unblock) go();
+      await Promise.allSettled(pending);
+      try {
+        // Inert again for every other file: its live invoices void, no plan, platform-made.
+        await owner.$transaction(async (raw) => {
+          const tx = raw as unknown as TenantTx;
+          await asOwnerRole(tx, t.id);
+          const live = await tx.$queryRaw<{ id: string }[]>`
+            SELECT id::text FROM platform_invoices
+            WHERE tenant_id = ${t.id}::uuid AND status = 'ISSUED'`;
+          for (const { id } of live) await voidIn(tx, id);
+          await asPlatform(tx);
+          await tx.$executeRaw`SELECT platform_set_plan(${t.id}::uuid, NULL, 'PER_STUDENT',
+            ${JSON.stringify(zeroModulePrices())}::jsonb, 0::int, 0::int, NULL::uuid,
+            NULL::timestamptz, 'MONTHLY', 0::int, 10::int, NULL::date, NULL::date, '127.0.0.1')`;
+          await asOwnerRole(tx, t.id);
+          await tx.$executeRaw`UPDATE tenants SET origin = 'PLATFORM' WHERE id = ${t.id}::uuid`;
+        });
+      } finally {
+        release();
+        await gate;
+        await Promise.all([first.$disconnect(), second.$disconnect()]);
+      }
+    }
+  }, 300_000);
 
   // ─────────────────────────── The daily job (SS-5a2.2) ───────────────────────────
 

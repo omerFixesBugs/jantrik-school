@@ -1559,14 +1559,15 @@ describe('schema safety net', () => {
       await callersOf(app, 'billing_advance_students(uuid, date)', 'billing_advance_students'),
     ).toEqual([billingHelper]);
     // Since 5a-4 an in-advance invoice bills the students active now (SS-5a2.4): no function
-    // averages a window any more, and the true-up and the top-up read the days themselves.
+    // averages a window any more, and the true-up and the top-up read the days themselves. The
+    // average's one caller: a period billed after it was over, at its own average (SS-5a4.1).
     expect(
       await callersOf(
         app,
         'billing_average_students(uuid, date, date)',
         'billing_average_students',
       ),
-    ).toEqual([]);
+    ).toEqual([billingHelper]);
     expect(
       await callersOf(app, 'billing_student_days(uuid, date, date)', 'billing_student_days'),
     ).toEqual([

@@ -2342,7 +2342,7 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
     expect(seen.caughtUp).toEqual({ [m0]: m1, [m1]: null, [m2]: null });
   }, 60_000);
 
-  it('a skipped run keeps the catch-up waiting for the next invoice written, once; a month with no live invoice of its own gets none, and a void takes its catch-up with it', async () => {
+  it('a skipped run keeps the catch-up waiting for the next invoice written, once; a month with no live invoice of its own gets none, and since 5a-4 a void gives the catch-up it carried to the next invoice, once (SS-5a4.2)', async () => {
     // skipped: suspended at m1's run (no invoice), active again for m2's.
     const skipped = await school({ status: 'ACTIVE', students: S });
     // voided: m1's invoice (with m0's catch-up) voided by an admin.
@@ -2399,15 +2399,19 @@ describe('self-serve step 5a: subscribing and the first invoice by days', () => 
       [m2, S * 1000 + byDaysOf(S * 5000, 11, n)],
     ]);
     expect(seen.skipped.caughtUp).toEqual({ [m0]: m2, [m2]: null });
-    // The voided invoice carried m0's catch-up; its void leaves m0 caught up (by it) and m1
-    // without a catch-up of its own (default, owner to confirm).
+    // The voided invoice carried m0's catch-up. Since 5a-4 (SS-5a4.2, default, owner to confirm:
+    // the review of #221, round 1, S2) its void gives that catch-up to the next invoice written
+    // (m2's), once through m2's rerun; m1 still gets none of its own (its own invoice is void).
+    // Before, the void lost it (default, owner to confirm, 5a).
     expect(seen.carrierLines).toEqual(['MODULE', 'CATCH_UP']);
-    expect(seen.voided.catchUps).toEqual([]);
+    expect(linesOf(seen.voided.catchUps)).toEqual([
+      [m2, plus(m0, 9), plus(m0, 19), S * 5000, byDaysOf(S * 5000, 11, n)],
+    ]);
     expect(totalsOf(seen.voided.invoices)).toEqual([
       [m0, S * 1000],
-      [m2, S * 1000],
+      [m2, S * 1000 + byDaysOf(S * 5000, 11, n)],
     ]);
-    expect(seen.voided.caughtUp).toEqual({ [m0]: m1, [m2]: null });
+    expect(seen.voided.caughtUp).toEqual({ [m0]: m2, [m2]: null });
   }, 60_000);
 
   it('a catch-up waiting goes on the next invoice written, a yearly one too: undiscounted, once (the security review of #215)', async () => {
