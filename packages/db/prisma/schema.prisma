@@ -3546,8 +3546,9 @@ model TenantBillingSetting {
 /// a lapsed trial's voided first invoice chosen again by its owner, SF4, is settled anew at the
 /// new choice). And whether its catch-up (the days a dearer setting was in force, billed on the
 /// next invoice written once the period is over) has been billed:
-/// `caught_up_by`, set once and never cleared, so a void, a reissue or a rerun never bills it
-/// twice. Written only by generate_invoices.
+/// `caught_up_by`, set once, so a reissue or a rerun never bills it twice; since self-serve step
+/// 5a-4 (SS-5a4.2) a void of that invoice lets the next invoice take it again, once. Written only
+/// by generate_invoices.
 model TenantBillingPeriod {
   id             String            @id @default(uuid(7)) @db.Uuid
   tenantId       String            @map("tenant_id") @db.Uuid
@@ -3558,10 +3559,11 @@ model TenantBillingPeriod {
   /// The setting the period was billed at (its paid setting, as
   /// `tenant_billing_settings.setting`).
   setting        Json
-  /// The active students its invoice billed (its baseline): the students active at the run, or
-  /// since self-serve step 5a-2 the average daily count over the month before the period, or the
-  /// students active then if more (billing_advance_students). Its catch-up prices each line at its
-  /// own days' average, and at this count for days the job never recorded.
+  /// The active students its invoice billed (its baseline): the students active at the run; from
+  /// self-serve step 5a-2 to 5a-4 the larger of the average daily count over the month before the
+  /// period and the students active then; since 5a-4 the students active then, or a period
+  /// already over its own average (SS-5a4.1). Its catch-up prices each line at its own days'
+  /// average, and at this count for days the job never recorded.
   activeStudents Int               @map("active_students")
   /// The invoice that billed it (the latest written: a voided one leaves its period unbilled, and
   /// its catch-up is not billed). NULL: it came to ৳0, and `freeReason` says why.
@@ -3569,7 +3571,8 @@ model TenantBillingPeriod {
   /// Why it came to ৳0 (information only: either way it is final): SETTING_FREE (the setting
   /// prices to ৳0) or NO_STUDENTS (no student was active).
   freeReason     FreePeriodReason? @map("free_reason")
-  /// The invoice that billed its catch-up, once, lines or not. NULL: not yet.
+  /// The invoice that billed its catch-up, once, lines or not. NULL: not yet; a VOID one: taken
+  /// again by the next invoice (SS-5a4.2).
   caughtUpBy     String?           @map("caught_up_by") @db.Uuid
   createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -3588,8 +3591,9 @@ model TenantBillingPeriod {
 /// that invoice's baseline: its setting, count and yearly discount. Once the month is over, its own
 /// average daily count is weighed against the baseline, once (`decidedAt`): a top-up line on the
 /// next invoice when it bills more, none otherwise. A year billed again after a void takes the new
-/// invoice's baseline; a decided month stays decided. Written only by generate_invoices and its
-/// top-up invoice.
+/// invoice's setting and discount, keeps its count (since self-serve step 5a-4, SS-5a4.1; from
+/// the same 1st), and its months are decided anew (SS-5a3.5). Written only by generate_invoices
+/// and its top-up invoice.
 model TenantBillingYearMonth {
   id              String            @id @default(uuid(7)) @db.Uuid
   tenantId        String            @map("tenant_id") @db.Uuid
@@ -3600,7 +3604,9 @@ model TenantBillingYearMonth {
   freeReason      FreePeriodReason? @map("free_reason")
   /// The setting the year billed (as `tenant_billing_settings.setting`).
   setting         Json
-  /// The count the year billed (billing_advance_students when it was issued).
+  /// The count the year billed: billing_advance_students when it was issued (today's count), or
+  /// since 5a-4 the lowest own average among its months already over when lower (SS-5a4.1); a
+  /// year billed again after a void keeps it, read from here.
   activeStudents  Int               @map("active_students")
   /// The yearly discount the year was billed with (percent).
   discountPercent Int               @map("discount_percent")
@@ -3626,8 +3632,9 @@ model TenantBillingYearMonth {
 /// Dec 2026: bill per student on the average daily active count). Inserted only, never updated or
 /// deleted (the review of #217, round 1, S1: no student write waits on another's row), by
 /// billing_add_student_day: a CHANGE row from the trigger on students at each change that raises
-/// the day (the larger count, before or after it), a SAMPLE row from the daily job at 23:00 Dhaka
-/// (one per institute and day). A day's count is the largest of its rows; a missing day takes the
+/// the day (the larger count, before or after it; since 5a-5 at the change's commit, under the
+/// institute's lock, so a level it had once committed), a SAMPLE row from the daily job at 23:00
+/// Dhaka (one per institute and day). A day's count is the largest of its rows; a missing day takes the
 /// latest earlier day's (billing_student_days). The institute reads its past days' counts only:
 /// never `kind`, `createdAt` or today's rows. Its id is random (version 4, a CHECK): never a time.
 model TenantStudentDay {
@@ -3646,6 +3653,32 @@ model TenantStudentDay {
   @@map("tenant_student_days")
 }
 
+/// A transaction's net change of a self-serve institute's active students, until it commits
+/// (self-serve step 5a-5; the owner's decision of 31 Dec 2026: "Two student changes at the same
+/// instant: yes, fix it in its own small PR."). The statement triggers on students add each
+/// statement's change here (billing_students_changed); at the commit a deferred constraint trigger
+/// on this table (billing_student_days_commit) takes the transaction's rows, removes them, and
+/// records each institute's count under its lock: the larger of the count and the count less the
+/// change; the count alone for an institute whose origin the transaction changed (a trigger on
+/// tenants marks it, billing_tenants_origin_changed). So no row is ever committed. Jantrik's own
+/// working rows (`institute_id`, not `tenant_id`, like platform_invoice_reminders; no RLS; grants
+/// only: jantrik_platform SELECT, INSERT, UPDATE, DELETE): no login reads or writes it, so no SQL
+/// in a transaction can forge its change. Keyed by the transaction (`pg_current_xact_id()`) and the institute, so two
+/// transactions' rows never meet in a unique check. No foreign key: its check would lock the
+/// institute's row at each student statement.
+model BillingStudentTally {
+  xactId        BigInt  @map("xact_id")
+  instituteId   String  @map("institute_id") @db.Uuid
+  /// Rows that entered "ACTIVE and not deleted" less those that left it, in this transaction.
+  net           Int
+  /// The transaction changed the institute's origin (billing_tenants_origin_changed, the review
+  /// of #222, round 1, S1): its commit records only the level it makes.
+  originChanged Boolean @default(false) @map("origin_changed")
+
+  @@id([xactId, instituteId])
+  @@map("billing_student_tallies")
+}
+
 /// What recorded a row of tenant_student_days (self-serve step 5a-2).
 enum StudentDayKind {
   /// The trigger on students: a change that raised the day (its larger count, before or after).
@@ -3659,10 +3692,17 @@ enum StudentDayKind {
 /// Which rule set a self-serve invoice's count (`platform_invoices.students_rule`, the review of
 /// #217, round 1, N5; billing_advance_students).
 enum InvoiceStudentsRule {
-  /// The average daily active students over the month before the invoice's first day.
+  /// The average daily active students over the month before the invoice's first day: an invoice
+  /// billed between self-serve steps 5a-2 and 5a-4, and a month billed again from one.
   DAILY_AVERAGE
-  /// The students active on the day it was issued: more than the average, or no day recorded.
+  /// The students active on the day it was issued: every self-serve invoice since 5a-4 whose
+  /// period was not over yet (before, when more than the average, or with no day recorded).
   INVOICE_DAY
+  /// An average over days already over (self-serve step 5a-4, SS-5a4.1): a self-serve month billed
+  /// after it was over (the button on a month never billed, or a first part month from last
+  /// month), its own average; a year billed with months over, the lowest own average among its
+  /// ended months when below today's count (else INVOICE_DAY). Kept when billed again after a void.
+  PERIOD_AVERAGE
 
   @@map("invoice_students_rule")
 }
@@ -3823,9 +3863,12 @@ model PlatformInvoice {
   voidReason   String?              @map("void_reason")
   voidedAt     DateTime?            @map("voided_at") @db.Timestamptz(3)
   /// Which rule set a self-serve institute's count (self-serve step 5a-2; the review of #217,
-  /// round 1, N5): the average over the month before it, or the students active on the day it was
-  /// issued (more, or nothing recorded). NULL: a platform-made institute's, or an invoice before
-  /// 5a-2 (the students counted at the run). A month billed again keeps its first settlement's.
+  /// round 1, N5): since 5a-4 the students active on the day it was issued (INVOICE_DAY), or an
+  /// average over days already over (PERIOD_AVERAGE, SS-5a4.1: a month's own, a year's lowest
+  /// ended month's when below today's count); from 5a-2 to 5a-4 also the
+  /// average over the month before it (DAILY_AVERAGE). NULL: a platform-made institute's, or an
+  /// invoice before 5a-2 (the students counted at the run). A month billed again keeps its first
+  /// settlement's, and a year billed again after a void its first year's.
   studentsRule InvoiceStudentsRule? @map("students_rule")
   /// A yearly plan's top-up invoice (self-serve step 5a-3, SS-5a3.7): its lines are the top-ups of
   /// ended months alone, and its period runs from the first of them to the last. It never makes a

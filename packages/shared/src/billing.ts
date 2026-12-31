@@ -234,8 +234,9 @@ export interface BillingView {
   billingStartsOn: IsoDate | null;
   /**
    * The students the next invoice will bill, as the database counts them (self-serve step 5a-2,
-   * SS-5a2.7): the average daily active count over the month before it, or the students active
-   * now if more (billing_advance_students). A platform-made institute's: active now.
+   * SS-5a2.7): since 5a-4 (SS-5a2.4) every institute's students active now
+   * (billing_active_students); a month whose own average comes out higher adds the difference to
+   * the next invoice (SS-5a2.9).
    */
   activeStudents: number;
   /** The modules on besides CORE, in the modules' order. */

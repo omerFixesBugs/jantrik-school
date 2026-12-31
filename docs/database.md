@@ -3470,8 +3470,8 @@ Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Pa
 student count, a daily average (5a-2)" (SS-5a2.1 to SS-5a2.10; the owner's decision of 30 Dec
 2026, and four automated security scans' changes, each a default, confirmed as built by the
 owner on 31 Dec 2026 where it meets the condition "no honest owner pays for something they did
-not have and nothing is charged twice"; one stays open, and SS-5a2.4's fall billed a month late,
-the owner's own of 30 Dec, does not meet it, as the plan says). A
+not have and nothing is charged twice"; one stayed open, fixed in 5a-5 (below), and SS-5a2.4's
+fall billed a month late, the owner's own of 30 Dec, does not meet it, as the plan says). A
 self-serve institute's per-student lines bill the average daily count of its active students,
 rounded up; platform-made institutes are billed as before. Three migrations; one new tenant table,
 one invoice line kind, one invoice column and three triggers on `students`; no new role, and no
@@ -3494,7 +3494,8 @@ Docker or deploy change.
     restrictive policy `app_past_days` hides today's rows (Asia/Dhaka) from it. Exit class
     `JANTRIK_ACCOUNTS` (the export leaves out `kind` and `created_at`).
   - **`platform_invoices.students_rule`** (enum `invoice_students_rule`: `DAILY_AVERAGE`,
-    `INVOICE_DAY`; nullable; the review of #217, round 1, N5): which rule set a self-serve
+    `INVOICE_DAY`, and since 5a-4 `PERIOD_AVERAGE`, below; nullable; the review of #217, round 1,
+    N5): which rule set a self-serve
     invoice's count; NULL for a platform-made institute's and every earlier invoice. The
     invoices' grants are unchanged (the app reads every column; the export carries it).
   - **The count's functions** (invokers, search_path pinned): `billing_active_students(tenant)`
@@ -3504,8 +3505,8 @@ to)` (each day's largest row, a missing day the latest earlier day's, NULL befor
     row), `billing_advance_students(tenant, start)` (an in-advance invoice's count, OUT
     `students`, and its `rule`: the larger of the average over `[start − 1 month, start − 1]` and
     the live count; `DAILY_AVERAGE` when a day is recorded and the average is not below the live
-    count). EXECUTE for `jantrik_platform` and `jantrik_app` (GET /billing's estimate, under its
-    RLS).
+    count; since 5a-4 the live count and `INVOICE_DAY`, below). EXECUTE for `jantrik_platform`
+    and `jantrik_app` (GET /billing's estimate, under its RLS).
   - **The days' writes** (EXECUTE for `jantrik_platform` only): `billing_student_days_covered(
 tenant)` (self-serve, in trial, active, suspended, or read-only under a lapse or UNPAID exit;
     never deleted, closing by an admin, or purging) and `billing_add_student_day(tenant, day,
@@ -3534,7 +3535,9 @@ INSERT`, `REFERENCING NEW TABLE`), `students_student_days_update` (`AFTER UPDATE
   rows entered or left "ACTIVE and not deleted", it adds a `CHANGE` row of today at the larger
   of the count before and after the statement, when that raises the day (after: the live count;
   before: after − entered + left). It takes the institute from the rows, never the context; a
-  purging institute is not covered, so the purge's delete writes nothing.
+  purging institute is not covered, so the purge's delete writes nothing. Since 5a-5 it adds
+  each statement's change to the transaction's tally instead, and the commit records the count
+  (below, "The student count recorded at commit").
 - Tests: `student-days.test.ts`, `schema-safety.test.ts` (the writers and callers, the grants
   and the column grant, the restrictive policy, the indexes and CHECKs, `TRIGGER_DEFINERS`, the
   three triggers enabled), `platform-institutes.test.ts`,
@@ -3815,6 +3818,127 @@ changed function keeps its signature (`CREATE OR REPLACE`).
   lock and counts), `schema-safety.test.ts` (the helpers' owner, settings, runners and callers, the
   claims table's writer, privileges, RLS and unique), `exit-classification.test.ts`.
 
+### Today's count (self-serve step 5a-4)
+
+Plan: [plans/self-serve-saas.md](plans/self-serve-saas.md) → SS-5a2.4 and "Part 4 as built:
+today's count (5a-4)". The owner, 31 Dec 2026: "The advance invoice bills today's count. The
+end-of-month upward correction stays and closes the dodge."
+
+- Migrations `20270101095900_invoice_students_rule_period_average` (the enum value
+  `PERIOD_AVERAGE` of `invoice_students_rule`, on its own: a new value cannot be used in the
+  transaction that adds it) and `20270101100000_billing_advance_today_count`. Nothing is
+  dropped.
+  - **`billing_advance_students(tenant, start)`** (made again: same signature, OUT columns,
+    owner, settings and grants): `students` is `billing_active_students(tenant)` (ACTIVE and not
+    deleted, now) and `rule` is always `INVOICE_DAY`; `start` is no longer read. Every in-advance
+    invoice of a self-serve institute (the 1st's run, a first invoice, a yearly invoice, the
+    admin's button) bills it, through `generate_invoices`. A month billed again at its baseline
+    keeps its first count and rule, as before.
+  - **`generate_invoices`** (made again in place, same signature, owner, settings and grants; the
+    header gives the `diff` against 5c's body; the reviews of #221, rounds 1 and 2): **a month
+    whose last day is before the institute's today when it is billed** bills its own average
+    (`billing_average_students` over its days, rule `PERIOD_AVERAGE`; SS-5a4.1), so its true-up
+    adds nothing; **a year with months over** bills the lower of today's count and their lowest
+    own average (`PERIOD_AVERAGE` when the average is lower), each ended month then topped up to
+    its own (`billing_year_top_ups`, once); **a year billed again after a void** (from the same
+    1st) keeps its first count and rule, read from `tenant_billing_year_months.active_students`
+    and the voided invoice's `students_rule`. **A void gives back a catch-up**
+    (SS-5a4.2): the next invoice gathers again an ended ledger month whose `caught_up_by` is a
+    `VOID` invoice and points it at itself; after the institute's lock it locks the `ISSUED`
+    invoices carrying its months' catch-ups (the lock `platform_void_invoice` takes), so a void
+    and a run at once never both see the carrier live. A carrier `ISSUED` or `PAID` keeps them.
+    Both defaults wait for the owner. The comment at the count's call is corrected.
+  - The true-up is unchanged and already covers every ended month the ledger holds, a ৳0 one
+    (`NO_STUDENTS` or `SETTING_FREE`, no invoice) too: `billing_catch_up` adds the month's own
+    average above its baseline, by days, never a credit. A yearly month's top-up
+    (`billing_year_top_ups`) is unchanged.
+  - `billing_average_students`'s one caller is `generate_invoices` (the schema-safety test pins
+    it); its grants stay, as does `jantrik_app`'s EXECUTE on `billing_advance_students` (the
+    previous release's GET /billing calls it until it is replaced). `platform_invoices.students_rule`
+    keeps every value: `DAILY_AVERAGE` stays on the invoices billed from 5a-2 to 5a-4; a new
+    self-serve invoice is `INVOICE_DAY`, or `PERIOD_AVERAGE` when its period was over.
+- `GET /billing`'s `activeStudents` reads `billing_active_students` under the institute's login
+  (RLS), the same count the next invoice bills.
+- Tests: `student-days.test.ts` (a shrinking school; the drop and return, one hundred students and
+  all of them; a growing school; a trial's import after the choice; a yearly plan; a voided month
+  billed again; the run, the sweep and the button in the same month; a month billed after it
+  ended at its own average, with a minimum, at 0; a void of a catch-up's carrier, twice, and on
+  two connections), `yearly-top-up.test.ts` (every student off for a year's run; a whole year
+  over), `billing-subscribe.test.ts` and `platform-billing.test.ts` (a voided invoice's catch-up
+  on the next), `schema-safety.test.ts` (callers).
+
+### The student count recorded at commit (self-serve step 5a-5)
+
+Plan: [plans/self-serve-saas.md](plans/self-serve-saas.md) → SS-5a2.10 and "Fixed in 5a-5" in
+"Part 4 as built: the student count, a daily average (5a-2)". The owner, 31 Dec 2026: "Two student
+changes at the same instant: yes, fix it in its own small PR." Every count the days record is a
+level the institute had once committed; the day keeps the level it started at and every level it
+reached. One migration, **`20270101110000_billing_student_days_at_commit`** (its header gives the
+`diff` command for `billing_students_changed`); no new role, no queue, no Docker or deploy change.
+
+- **`billing_student_tallies`** (`xact_id` bigint, `institute_id` uuid, `net` integer,
+  `origin_changed` boolean default false; primary key (`xact_id`, `institute_id`)): a
+  transaction's net change of a self-serve institute's active students (rows that entered "ACTIVE
+  and not deleted" less those that left it), and whether it changed the institute's origin. No
+  row is ever committed (the commit removes its own; a rollback, of the transaction or a
+  savepoint, removes them with it). Grants: `jantrik_platform` `SELECT, INSERT, UPDATE, DELETE`, no
+  login any; no RLS (Jantrik's working rows, `institute_id`, as `platform_invoice_reminders`), no
+  foreign key (its check would lock the institute's row at each student statement). A table, not a
+  setting, so no SQL in a transaction can forge its change (default, owner to confirm). Exit class
+  `JANTRIK`, never exported.
+- **`billing_students_changed()`** (made again in place by its owner, `jantrik_platform`: owner,
+  empty grants, settings and the three statement triggers kept): the same rows in and out per
+  institute, but no count and no row of the days: one `INSERT … ON CONFLICT DO UPDATE` of the
+  tally, for an institute whose `origin` is `SELF_SERVE`.
+- **`billing_tenants_origin_changed()`** on **`tenants_student_days_origin`** (the review of
+  #222, round 1, S1), a row trigger `AFTER UPDATE OF origin ON tenants`, `WHEN` the origin
+  changes: it marks the institute in the transaction's tally (`origin_changed`; a row of net 0 if
+  none), so the commit records only the level it makes (changes made while the institute was
+  platform-made are in no tally, so "the count less the change" could be a level it never had).
+  It takes no lock but its own row of the tally. A definer of `jantrik_platform`, pinned,
+  EXECUTE for no one, in `TRIGGER_DEFINERS`. A flip with no change of students records the level
+  now (one `CHANGE` row, no tally row left): a real level, and the start of self-serve billing
+  (round 2, N-d; probe P3). An `UPDATE` that sets the origin it already has, or another column,
+  adds no tally row and no mark (round 2, N-b; probe P4). One edge, not handled (round 2, N-c;
+  probe P5b): a student statement that ran before another transaction's flip to self-serve
+  committed added nothing to the tally, so if the flip commits first that change is recorded at
+  neither commit, until the next change or the 23:00 sample. It can only under-count, and no path
+  flips an origin today (default, owner to confirm).
+- **`billing_student_days_commit()`** on **`billing_student_tallies_commit`**, a constraint
+  trigger `AFTER INSERT` on the tally, `FOR EACH ROW`, `DEFERRABLE INITIALLY DEFERRED` (it fires at
+  the commit, or at a `SET CONSTRAINTS … IMMEDIATE`; nothing is lost either way, but changes
+  undone after an early fire leave a row of a level never committed: 10 on, `IMMEDIATE`, 10 off
+  records 310 for a level that stayed 300; no app code runs it): the transaction's first event
+  takes its whole tally (`DELETE … RETURNING`); then READ COMMITTED only
+  (`BILLING_READ_COMMITTED`; default, owner to confirm), checked before any lock so such a commit
+  fails at once; the advisory lock of each institute in the keys' order (the key
+  `hashtextextended('student-days:' || institute, 0)`); the day from `clock_timestamp()`
+  (Asia/Dhaka) under the locks (default, owner to confirm); and for each covered institute
+  (`billing_student_days_covered`) its count (`billing_active_students`, a new statement after
+  the lock) and one `CHANGE` row (`billing_add_student_day`) at the larger of the count and the
+  count less its change, or the count alone when the transaction changed its origin. A definer
+  owned by `jantrik_platform`, search_path pinned, EXECUTE for no one, in `TRIGGER_DEFINERS`; it
+  never reads the context.
+- **Locks:** the institute's lock is its transaction's last, at its commit; its holder then needs
+  only the other institutes' locks (one order), the day row's insert and that row's `KEY SHARE`
+  on `tenants`, which no transaction that writes students blocks (none takes `FOR UPDATE` on
+  `tenants`). Two transactions writing one institute commit one after the other; no deadlock
+  (tested). `SET CONSTRAINTS … IMMEDIATE` followed by more writes, against another writer
+  committing, can end in 40P01 (the API's 409 `BUSY`), never a hang. The plan's SS-5a2.10 gives
+  the edges, the purge's safe orders for X2b, and the cost (about 0.2 ms more a self-serve
+  write with its own commit; less for one transaction of many statements, and for platform-made
+  institutes).
+- Tests: `student-days.test.ts` (with real commits on two or three connections: the off-and-on
+  pair in both commit orders, two adds, a rollback and a savepoint, two institutes in opposite
+  orders; one transaction off and on again, an import in one transaction, `SET CONSTRAINTS`, READ
+  COMMITTED only, refused before any lock; an origin changed in the transaction, both ways; the
+  same origin set again or another column changed, no mark; a flip with no student change; a
+  savepoint released; a commit trigger fired in a savepoint rolled back; a commit failing on a
+  later deferred foreign key; no lock for a platform-made write; the purge's safe orders; the
+  tests that read the days inside a transaction pass a commit point first, and the helpers' own
+  flips are a test's history, `forgetTally`, which refuses a real change),
+  `schema-safety.test.ts` (`TRIGGER_DEFINERS`, the writers and callers, the commit and origin
+  triggers, the tally's grants, key and columns), `exit-classification.test.ts`.
 ### Sign-up requests (self-serve step 6a)
 
 [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 2 as built: sign-up, the server side

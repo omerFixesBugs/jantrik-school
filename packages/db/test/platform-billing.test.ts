@@ -1940,7 +1940,7 @@ describe('platform billing', () => {
 
   // SS-5a.14 (charging by days, the owner's decisions of 29 Dec 2026): the button writes the same
   // invoices as the system run, the catch-up too, and marks each month caught up once.
-  it('charging by days: the button bills a month’s catch-up once, through its rerun and a month voided and billed again; the invoice names its days', async () => {
+  it('charging by days: the button bills a month’s catch-up once, through its rerun and a month voided and billed again (since 5a-4 the new invoice carries it again, SS-5a4.2); the invoice names its days', async () => {
     const [m0, m1] = [month(-2), month(-1)];
     const day = (k: number) => `${m0.slice(0, 8)}${String(k).padStart(2, '0')} 12:00:00+06`;
     const x = await subscriber({ students: 2 });
@@ -2011,10 +2011,20 @@ describe('platform billing', () => {
     ]);
     expect(seen.rerun.skipped['exists']).toBeGreaterThanOrEqual(1);
     expect(seen.again.created).toBeGreaterThanOrEqual(1);
-    // Billed again after the void: its own month only; m0's days went with the voided invoice
-    // (default, owner to confirm), never billed twice.
+    // Billed again after the void: since 5a-4 (SS-5a4.2, default, owner to confirm: the review of
+    // #221, round 1, S2) m0's days come back with it, once, on the one live invoice; before, they
+    // went with the voided invoice (5a's default). Never billed twice.
     expect(seen.after).toHaveLength(1);
-    expect((seen.after[0]!['lines'] as { kind: string }[]).map((l) => l.kind)).toEqual(['MODULE']);
+    expect(seen.after[0]).toMatchObject({ periodStart: m1, totalPaisa: 2000 + amount });
+    expect(
+      (seen.after[0]!['lines'] as Record<string, unknown>[]).map((l) => [
+        l['kind'],
+        l['amountPaisa'],
+      ]),
+    ).toEqual([
+      ['MODULE', 2000],
+      ['CATCH_UP', amount],
+    ]);
   });
 
   // The security review of #215 (scans 3 to 5): the billing ledger, tenant_billing_periods, one
@@ -2234,11 +2244,12 @@ describe('platform billing', () => {
   });
 
   // The review of #215, round 2 (N3): a month whose own setting is ৳0 is invoiced when it carries
-  // an earlier month's catch-up. Voided, its baseline comes to ৳0 again at the button (the catch-up
-  // stays billed by the voided invoice: SS-5a.14's "a void never resets it"), so no invoice is
-  // issued: its row becomes a ৳0 row (final), and its own catch-up is still billed, once.
-  it('charging by days: a voided month billed again at ৳0 becomes a ৳0 month, final, and its own catch-up is still billed once (the review of #215, round 2, N3)', async () => {
-    const [ma, m0, m1] = [month(-3), month(-2), month(-1)];
+  // an earlier month's catch-up. Voided, its baseline comes to ৳0 again at the button once that
+  // catch-up has gone on another invoice (since 5a-4 a void gives it to the next invoice written,
+  // SS-5a4.2: here the system's run of the month after), so no invoice is issued: its row becomes
+  // a ৳0 row (final), and its own catch-up is still billed, once.
+  it('charging by days: a voided month billed again at ৳0 becomes a ৳0 month, final, and its own catch-up is still billed once (the review of #215, round 2, N3; 5a-4)', async () => {
+    const [ma, m0, m1, m2] = [month(-3), month(-2), month(-1), month(0)];
     const t = await subscriber({ students: 2 });
     const seen = await rolledBack(owner, async (tx) => {
       await asAdminIn(tx);
@@ -2252,17 +2263,20 @@ describe('platform billing', () => {
       await feesIn(tx, t.id, true, dayOf(m0, 5));
       await feesIn(tx, t.id, false, dayOf(m0, 15));
       await voidIn(tx, t.id, m0);
+      // m1: ৳0 of its own, and ma's catch-up again (its carrier void); m0's waits (its own void).
+      await systemRunIn(tx, m1);
+      const moved = await billedOf(tx, t.id);
       await asAdminIn(tx);
       await buttonIn(tx, m0);
       const reissued = await billedOf(tx, t.id);
-      // Final: neither the month's run nor the button bills it again. m1 by the system's run:
+      // Final: neither the month's run nor the button bills it again. m2 by the system's run:
       // the button, which locks every institute with a plan, again only at the end (the review
       // of #215, round 3, SF4).
       await systemRunIn(tx, m0);
-      await systemRunIn(tx, m1); // m1: ৳0 of its own, and m0's catch-up
+      await systemRunIn(tx, m2); // m2: ৳0 of its own, and m0's catch-up
       await asAdminIn(tx);
       const final = await buttonIn(tx, m0);
-      return { issued, reissued, final, after: await billedOf(tx, t.id) };
+      return { issued, moved, reissued, final, after: await billedOf(tx, t.id) };
     });
     expect(seen.issued).toEqual({
       ledger: [
@@ -2271,22 +2285,35 @@ describe('platform billing', () => {
       ],
       invoices: [[m0, feesByDays(ma, 11), ['CATCH_UP']]],
     });
+    expect(seen.moved).toEqual({
+      ledger: [
+        [ma, 'SETTING_FREE', m1, null, null],
+        [m0, null, null, m0, 'VOID'],
+        [m1, null, null, m1, 'ISSUED'],
+      ],
+      invoices: [[m1, feesByDays(ma, 11), ['CATCH_UP']]],
+    });
     expect(seen.final.skipped['exists']).toBeGreaterThanOrEqual(1);
     // Billed again at ৳0: no invoice, the row at ৳0 (its catch-up not billed yet).
     expect(seen.reissued).toEqual({
       ledger: [
-        [ma, 'SETTING_FREE', m0, null, null],
+        [ma, 'SETTING_FREE', m1, null, null],
         [m0, 'SETTING_FREE', null, null, null],
+        [m1, null, null, m1, 'ISSUED'],
       ],
-      invoices: [],
+      invoices: [[m1, feesByDays(ma, 11), ['CATCH_UP']]],
     });
     expect(seen.after).toEqual({
       ledger: [
-        [ma, 'SETTING_FREE', m0, null, null],
-        [m0, 'SETTING_FREE', m1, null, null],
-        [m1, null, null, m1, 'ISSUED'],
+        [ma, 'SETTING_FREE', m1, null, null],
+        [m0, 'SETTING_FREE', m2, null, null],
+        [m1, null, m2, m1, 'ISSUED'],
+        [m2, null, null, m2, 'ISSUED'],
       ],
-      invoices: [[m1, feesByDays(m0, 11), ['CATCH_UP']]],
+      invoices: [
+        [m1, feesByDays(ma, 11), ['CATCH_UP']],
+        [m2, feesByDays(m0, 11), ['CATCH_UP']],
+      ],
     });
   });
 
