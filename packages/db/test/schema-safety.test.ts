@@ -908,6 +908,21 @@ describe('schema safety net', () => {
     // for the same job.
     platform_system_unpaid_lapse: '',
     platform_system_invoice_reminders: '',
+    // Self-serve step 6a (SS-6a.4 to SS-6a.15): sign-up. The mode; a proven request written (the
+    // form's values, recorded in the request only: no price, status or module of any institute);
+    // how far it got; the trial registered (the request alone: the institute from the request,
+    // its modules from the institute, the trial from the settings); a failed try; the nightly
+    // sweep.
+    platform_system_signup_mode: '',
+    platform_system_signup_open:
+      'p_phone text, p_phone_hash text, p_ip text, p_locale text, p_owner_name text, ' +
+      'p_institute_name_bn text, p_institute_name_en text, p_institute_type_key text, ' +
+      'p_slug text, p_modules text[], p_student_count integer, p_terms_version text',
+    platform_system_signup_user: 'p_request_id uuid, p_user_id uuid',
+    platform_system_signup_institute: 'p_request_id uuid',
+    platform_system_register_institute: 'p_request_id uuid',
+    platform_system_signup_failed: 'p_request_id uuid, p_error text',
+    platform_system_signup_sweep: '',
   };
 
   it('every platform function is owned by jantrik_platform and (after login) needs a session', async () => {
@@ -2293,6 +2308,28 @@ describe('schema safety net', () => {
     });
   });
 
+  // Self-serve step 6a (SS-6a.6, SS-6a.8): the sign-up requests are written by the sign-up
+  // functions alone, and the self-serve marker by platform_system_register_institute alone (the
+  // only function whose body sets tenants.origin; jantrik_platform's column grant is for it).
+  it('sign-up: signup_requests and tenants.origin have exactly their writers', async () => {
+    expect(await tableWritersIn(app, 'signup_requests')).toEqual([
+      'function platform_system_register_institute(uuid)',
+      'function platform_system_signup_failed(uuid,text)',
+      'function platform_system_signup_institute(uuid)',
+      'function platform_system_signup_open(text,text,text,text,text,text,text,text,text,text[],integer,text)',
+      'function platform_system_signup_sweep()',
+      'function platform_system_signup_user(uuid,uuid)',
+    ]);
+    const origin = await app.$queryRaw<{ fn: string }[]>`
+      SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+        AND p.prosrc ~* '(^|[^a-z_])"?origin"?\\s*='
+        AND p.prosrc ~* 'update(\\s+only)?\\s+("?public"?\\.)?"?tenants\\M'
+      ORDER BY 1`;
+    expect(origin.map((r) => r.fn)).toEqual(['function platform_system_register_institute(uuid)']);
+  });
+
   it('the writers and cancellers pins find UPDATE ONLY, DELETE FROM ONLY, MERGE INTO, quoted names and a SET tuple', async () => {
     const owner = ownerClient();
     class Rollback extends Error {}
@@ -2379,7 +2416,8 @@ describe('schema safety net', () => {
       // stays (billing_paid: any recorded row would end it).
       { fn: 'function billing_lift(uuid)', records: false },
       // Exception: registers a platform-made institute, for which nothing is recorded (only a
-      // self-serve institute has a history; step 6's sign-up will mark one, with its own row).
+      // self-serve institute has a history; step 6a's sign-up registers one with
+      // platform_system_register_institute, its own exception below).
       {
         fn: 'function platform_register_institute(uuid,text,text,jsonb,integer,integer,uuid,timestamp with time zone,text,integer,integer,date,integer,integer,jsonb,text)',
         records: false,
@@ -2389,6 +2427,11 @@ describe('schema safety net', () => {
       // Exception: the student and staff limits, which no price reads.
       { fn: 'function platform_set_limits(uuid,integer,integer,text)', records: false },
       { fn: 'function platform_set_module(uuid,text,boolean,text)', records: true },
+      // Exception (self-serve step 6a, SS-6a.8): a sign-up's plan row, a self-serve TRIAL with
+      // no price, no plan name and no package (its trial end and SMS ceiling only). As for
+      // trial_set_module below: no trial day is billed, and every way out into billing (a
+      // subscription, an activation, a lapsed trial's choice) writes a starting row.
+      { fn: 'function platform_system_register_institute(uuid)', records: false },
       // Exception: an invoker whose two callers (platform_set_plan, billing_apply_subscription,
       // pinned above) record once after it, so no step between is ever in force.
       {

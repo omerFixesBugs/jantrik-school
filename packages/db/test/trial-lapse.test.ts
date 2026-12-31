@@ -171,21 +171,23 @@ describe('self-serve step 4a: the trial lapse', () => {
     await expect(
       withTenant(app, id, (tx) => tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE'`),
     ).rejects.toThrow(DENIED);
-    // Nor may the platform functions' owner (step 6's sign-up function gets its own grant).
-    await expect(
-      rolledBack(owner, async (tx) => {
-        await asPlatformRole(tx);
-        await tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE' WHERE id = ${id}::uuid`;
-      }),
-    ).rejects.toThrow(DENIED);
-    // By the catalogue: nobody but the tables' owner may update the column, and the policy holds
-    // every insert of the app's role, whatever other policy allows.
+    // By the catalogue: no login role may update the column. Since self-serve step 6a (SS-6a.8)
+    // the platform functions' owner (a NOLOGIN role) may, for platform_system_register_institute
+    // alone (schema-safety.test.ts pins the function); and the policy holds every insert of the
+    // app's role, whatever other policy allows.
     const writers = await owner.$queryRaw<{ grantee: string }[]>`
       SELECT grantee FROM information_schema.column_privileges
       WHERE table_name = 'tenants' AND column_name = 'origin' AND privilege_type = 'UPDATE'
         AND grantee <> 'jantrik_owner'
       ORDER BY 1`;
-    expect(writers).toEqual([]);
+    expect(writers).toEqual([{ grantee: 'jantrik_platform' }]);
+    const [logins] = await owner.$queryRaw<{ who: string[] }[]>`
+      SELECT ARRAY(SELECT r.rolname::text FROM pg_roles r
+                   WHERE r.rolcanlogin
+                     AND has_column_privilege(r.oid, 'tenants', 'origin', 'UPDATE')
+                     AND NOT r.rolsuper AND r.rolname <> 'jantrik_owner'
+                   ORDER BY 1) AS who`;
+    expect(logins!.who).toEqual([]);
     const [policy] = await owner.$queryRaw<
       { permissive: string; roles: string[]; cmd: string; check: string }[]
     >`
