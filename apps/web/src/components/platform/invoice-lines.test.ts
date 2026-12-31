@@ -180,6 +180,46 @@ describe('the invoice dialog’s lines', () => {
     );
   });
 
+  // Self-serve step 5a-4 (SS-5a4.1): a period billed after it ended bills its own average, and
+  // its own lines say so; a catch-up line on it is still an average of its days.
+  it('billed after its period ended (its own average), its own lines say so; a catch-up line is still an average of its days', () => {
+    const html = render(
+      invoice('PERIOD_AVERAGE', [
+        line({}),
+        line({
+          kind: 'PACKAGE',
+          module: null,
+          package: { nameBn: 'মান', nameEn: 'Standard', fromStudents: 101, toStudents: 500 },
+          unitPaisa: 300_000,
+          amountPaisa: 300_000,
+        }),
+        line({
+          kind: 'CATCH_UP',
+          module: null,
+          catchUp: {
+            from: '2027-03-10',
+            to: '2027-03-31',
+            pricing: 'FLAT',
+            packageNameBn: null,
+            packageNameEn: null,
+          },
+          activeStudents: 117,
+          unitPaisa: 50_000,
+          amountPaisa: 35_484,
+        }),
+      ]),
+    );
+    expect(html).toContain(
+      'platformBilling.lineDetail(students=128,unit=৳10,months=1,count=periodAverage)',
+    );
+    expect(html).toMatch(
+      /platformBilling\.lineDetailPackage\(band=[^)]*\),students=128,unit=৳3,000,months=1,count=periodAverage\)/,
+    );
+    expect(html).toContain(
+      'platformBilling.lineDetailCatchUp(unit=৳500,students=117,count=average)',
+    );
+  });
+
   it('on an invoice with no rule (a month first billed before 5a-2, billed again after it), a true-up line is still an average and a catch-up line says only “students”', () => {
     const catchUp = {
       from: '2027-03-10',

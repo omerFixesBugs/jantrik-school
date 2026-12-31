@@ -835,22 +835,29 @@ next section).
   each day's count is the largest of its rows in `tenant_student_days`, added by triggers on
   `students` at each change that raises the day (the larger count, before or after it; inserted
   only, so no student write waits on another's) and by the daily job's one sample at 23:00 (a day
-  with no change); a missing day takes the day before's. An in-advance invoice bills the larger of the average over
-  the month before its period and the students active now; a setting catch-up line, the average
-  of its own days; and an ended month whose own average bills more than its invoice counted adds
-  the difference on the next invoice (`CATCH_UP_STUDENTS`, "Students above the billed count",
-  never a credit). `GET /billing`'s `activeStudents` is the count the next invoice would bill,
-  from the same SQL as the institute's login sees it (past days only, never when a count was
-  taken). Platform-made institutes are billed as before. The platform's invoice dialog names a
+  with no change); a missing day takes the day before's. An in-advance invoice bills the
+  students active when it is issued (self-serve step 5a-4, the owner, 31 Dec 2026; before it, the
+  larger of the average over the month before and the students active now); a setting catch-up
+  line, the average of its own days; and an ended month whose own average bills more than its
+  invoice counted adds the difference on the next invoice (`CATCH_UP_STUDENTS`, "Students above
+  the billed count", never a credit; a ৳0 month too). `GET /billing`'s `activeStudents` is the
+  count the next invoice would bill: the students active now (`billing_active_students`). Platform-made institutes are billed as before. The platform's invoice dialog names a
   self-serve invoice's per-student and package counts by the rule kept with the invoice
-  (`studentsRule`): "average active students", or "active students when billed" when that count
-  was more (or no day was recorded); a catch-up line's count is its days' average ("students" on an
-  invoice with no rule). Its usage
+  (`studentsRule`): "active students when billed" (every invoice since 5a-4 whose period was not
+  over), "average active students, billed after the period ended" (a month already over bills
+  its own average, so nothing is added later; a year with months over, no more than their lowest
+  own average; since 5a-4's reviews 1 and 2, a default the owner is to confirm; a month or a year
+  billed again after a void keeps its first count and words), or "average active students" on an invoice billed from 5a-2 to 5a-4 when the average
+  was more; a catch-up line's
+  count is its days' average ("students" on an invoice with no rule). Its usage
   counts stay the students active now. The audit page labels the job "Student counts recorded", cause "Daily
   student count". Each scan-made rule was a default; the owner confirmed them as built on 31 Dec
   2026 where they meet the condition "no honest owner pays for something they did not have and
-  nothing is charged twice"; two changes at the same moment stay open, and SS-5a2.4's fall billed
-  a month late, the owner's own of 30 Dec, does not meet that condition (the plan).
+  nothing is charged twice". SS-5a2.4's fall billed a month late did not meet that condition;
+  the owner changed it on 31 Dec 2026 (5a-4, above). Two changes at the same moment get their own
+  fix next (the owner, 31 Dec 2026). Voiding an invoice that carried a month's catch-up or
+  true-up gives it back: the next invoice carries it, once (since 5a-4's review 1, a default the
+  owner is to confirm); a voided yearly top-up stays waived (SS-5a3.5).
 - **A yearly plan's monthly top-up** (self-serve step 5a-3; [plans/self-serve-saas.md](plans/self-serve-saas.md)
   → "Part 4 as built: a yearly plan's monthly top-up (5a-3)"; tables and functions:
   [database.md](database.md) → "A yearly plan's monthly top-up (self-serve step 5a-3)"). The

@@ -1558,13 +1558,16 @@ describe('schema safety net', () => {
     expect(
       await callersOf(app, 'billing_advance_students(uuid, date)', 'billing_advance_students'),
     ).toEqual([billingHelper]);
+    // Since 5a-4 an in-advance invoice bills the students active now (SS-5a2.4): no function
+    // averages a window any more, and the true-up and the top-up read the days themselves. The
+    // average's one caller: a period billed after it was over, at its own average (SS-5a4.1).
     expect(
       await callersOf(
         app,
         'billing_average_students(uuid, date, date)',
         'billing_average_students',
       ),
-    ).toEqual(['function billing_advance_students(uuid,date)']);
+    ).toEqual([billingHelper]);
     expect(
       await callersOf(app, 'billing_student_days(uuid, date, date)', 'billing_student_days'),
     ).toEqual([
@@ -1597,8 +1600,10 @@ describe('schema safety net', () => {
                           'billing_record_student_days', 'billing_add_student_day',
                           'billing_student_days_covered')
       ORDER BY 1`;
-    // GET /billing runs billing_advance_students as the app login (its own institute's days and
+    // GET /billing ran billing_advance_students as the app login (its own institute's days and
     // students, under RLS), so it and what it calls are the app's to run; the job's write is not.
+    // Since 5a-4 it runs billing_active_students, the same count; the grants are kept, for the
+    // previous release during a deploy.
     const read = { definer: false, temp_last: true, runners: ['jantrik_app'], platform: true };
     const write = { definer: false, temp_last: true, runners: [], platform: true };
     expect(fns).toEqual([

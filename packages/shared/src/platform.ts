@@ -684,16 +684,19 @@ export interface PlatformPayment {
 }
 
 /** platform_invoices.students_rule (self-serve step 5a-2, N5). */
-export type InvoiceStudentsRule = 'DAILY_AVERAGE' | 'INVOICE_DAY';
+export type InvoiceStudentsRule = 'DAILY_AVERAGE' | 'INVOICE_DAY' | 'PERIOD_AVERAGE';
 
 export interface PlatformInvoiceDetail extends PlatformInvoiceListItem {
   voidReason: string | null;
   voidedAt: string | null;
   /**
    * Which rule set the count the invoice's own per-student and package lines bill (self-serve step
-   * 5a-2, SS-5a2.7; the review of #217, round 1, N5), kept with the invoice: DAILY_AVERAGE, a
-   * self-serve institute's average daily active students over the month before it; INVOICE_DAY,
-   * its students active on the day it was issued (more than the average, or none recorded); null,
+   * 5a-2, SS-5a2.7; the review of #217, round 1, N5), kept with the invoice: INVOICE_DAY, a
+   * self-serve institute's students active on the day it was issued (every invoice since 5a-4
+   * whose period was not over); PERIOD_AVERAGE, an average over days already over (since 5a-4,
+   * SS-5a4.1: a month billed after it was over, its own; a year billed with months over, the
+   * lowest of theirs when below today's count);
+   * DAILY_AVERAGE, the average over the month before it (invoices from 5a-2 to 5a-4); null,
    * a platform-made institute's or an invoice before 5a-2 (the students counted at the run). A
    * catch-up line's count is always the average of its own days.
    */

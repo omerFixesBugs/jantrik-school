@@ -134,7 +134,11 @@ export function InvoiceDialog({ id, onClose }: { id: string; onClose: () => void
  * An invoice's lines, the total and what is paid. Each detail names its count (`count`; self-serve
  * 5a-2, SS-5a2.7; the review of #217, round 1, N5): a self-serve institute's per-student and
  * package lines bill the count its invoice's rule set (`studentsRule`): the average daily active
- * students (`average`), or the students active when it was billed (`invoiceDay`); a catch-up or
+ * students (`average`, only invoices billed from 5a-2 to 5a-4), or the students active when it
+ * was billed (`invoiceDay`, a self-serve invoice since 5a-4 whose period was not over, SS-5a2.4),
+ * or an average over days already over (`periodAverage`, SS-5a4.1: a month billed after it
+ * ended, its own; a year billed with months over, their lowest when below today's count); a
+ * catch-up or
  * true-up line, the average of its own days; a platform-made institute's or an earlier invoice's,
  * the students counted at the run (`counted`), and on such an invoice a catch-up line just
  * "students".
@@ -154,7 +158,9 @@ export function InvoiceLines({
       ? 'average'
       : inv.studentsRule === 'INVOICE_DAY'
         ? 'invoiceDay'
-        : 'counted';
+        : inv.studentsRule === 'PERIOD_AVERAGE'
+          ? 'periodAverage'
+          : 'counted';
   // A true-up line is always its days' average (only 5a-2 makes one). A catch-up line is too,
   // but on an invoice with no rule (a month first billed before 5a-2 and billed again after it)
   // it may be either, so it says only "students" (the review of #217, round 2, nit 4).

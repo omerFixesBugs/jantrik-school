@@ -3494,7 +3494,8 @@ Docker or deploy change.
     restrictive policy `app_past_days` hides today's rows (Asia/Dhaka) from it. Exit class
     `JANTRIK_ACCOUNTS` (the export leaves out `kind` and `created_at`).
   - **`platform_invoices.students_rule`** (enum `invoice_students_rule`: `DAILY_AVERAGE`,
-    `INVOICE_DAY`; nullable; the review of #217, round 1, N5): which rule set a self-serve
+    `INVOICE_DAY`, and since 5a-4 `PERIOD_AVERAGE`, below; nullable; the review of #217, round 1,
+    N5): which rule set a self-serve
     invoice's count; NULL for a platform-made institute's and every earlier invoice. The
     invoices' grants are unchanged (the app reads every column; the export carries it).
   - **The count's functions** (invokers, search_path pinned): `billing_active_students(tenant)`
@@ -3504,8 +3505,8 @@ to)` (each day's largest row, a missing day the latest earlier day's, NULL befor
     row), `billing_advance_students(tenant, start)` (an in-advance invoice's count, OUT
     `students`, and its `rule`: the larger of the average over `[start − 1 month, start − 1]` and
     the live count; `DAILY_AVERAGE` when a day is recorded and the average is not below the live
-    count). EXECUTE for `jantrik_platform` and `jantrik_app` (GET /billing's estimate, under its
-    RLS).
+    count; since 5a-4 the live count and `INVOICE_DAY`, below). EXECUTE for `jantrik_platform`
+    and `jantrik_app` (GET /billing's estimate, under its RLS).
   - **The days' writes** (EXECUTE for `jantrik_platform` only): `billing_student_days_covered(
 tenant)` (self-serve, in trial, active, suspended, or read-only under a lapse or UNPAID exit;
     never deleted, closing by an admin, or purging) and `billing_add_student_day(tenant, day,
@@ -3814,6 +3815,55 @@ changed function keeps its signature (`CREATE OR REPLACE`).
   before the lapse committed, refused; begun while the lapse's transaction was open, waits on the
   lock and counts), `schema-safety.test.ts` (the helpers' owner, settings, runners and callers, the
   claims table's writer, privileges, RLS and unique), `exit-classification.test.ts`.
+
+### Today's count (self-serve step 5a-4)
+
+Plan: [plans/self-serve-saas.md](plans/self-serve-saas.md) → SS-5a2.4 and "Part 4 as built:
+today's count (5a-4)". The owner, 31 Dec 2026: "The advance invoice bills today's count. The
+end-of-month upward correction stays and closes the dodge."
+
+- Migrations `20270101095900_invoice_students_rule_period_average` (the enum value
+  `PERIOD_AVERAGE` of `invoice_students_rule`, on its own: a new value cannot be used in the
+  transaction that adds it) and `20270101100000_billing_advance_today_count`. Nothing is
+  dropped.
+  - **`billing_advance_students(tenant, start)`** (made again: same signature, OUT columns,
+    owner, settings and grants): `students` is `billing_active_students(tenant)` (ACTIVE and not
+    deleted, now) and `rule` is always `INVOICE_DAY`; `start` is no longer read. Every in-advance
+    invoice of a self-serve institute (the 1st's run, a first invoice, a yearly invoice, the
+    admin's button) bills it, through `generate_invoices`. A month billed again at its baseline
+    keeps its first count and rule, as before.
+  - **`generate_invoices`** (made again in place, same signature, owner, settings and grants; the
+    header gives the `diff` against 5c's body; the reviews of #221, rounds 1 and 2): **a month
+    whose last day is before the institute's today when it is billed** bills its own average
+    (`billing_average_students` over its days, rule `PERIOD_AVERAGE`; SS-5a4.1), so its true-up
+    adds nothing; **a year with months over** bills the lower of today's count and their lowest
+    own average (`PERIOD_AVERAGE` when the average is lower), each ended month then topped up to
+    its own (`billing_year_top_ups`, once); **a year billed again after a void** (from the same
+    1st) keeps its first count and rule, read from `tenant_billing_year_months.active_students`
+    and the voided invoice's `students_rule`. **A void gives back a catch-up**
+    (SS-5a4.2): the next invoice gathers again an ended ledger month whose `caught_up_by` is a
+    `VOID` invoice and points it at itself; after the institute's lock it locks the `ISSUED`
+    invoices carrying its months' catch-ups (the lock `platform_void_invoice` takes), so a void
+    and a run at once never both see the carrier live. A carrier `ISSUED` or `PAID` keeps them.
+    Both defaults wait for the owner. The comment at the count's call is corrected.
+  - The true-up is unchanged and already covers every ended month the ledger holds, a ৳0 one
+    (`NO_STUDENTS` or `SETTING_FREE`, no invoice) too: `billing_catch_up` adds the month's own
+    average above its baseline, by days, never a credit. A yearly month's top-up
+    (`billing_year_top_ups`) is unchanged.
+  - `billing_average_students`'s one caller is `generate_invoices` (the schema-safety test pins
+    it); its grants stay, as does `jantrik_app`'s EXECUTE on `billing_advance_students` (the
+    previous release's GET /billing calls it until it is replaced). `platform_invoices.students_rule`
+    keeps every value: `DAILY_AVERAGE` stays on the invoices billed from 5a-2 to 5a-4; a new
+    self-serve invoice is `INVOICE_DAY`, or `PERIOD_AVERAGE` when its period was over.
+- `GET /billing`'s `activeStudents` reads `billing_active_students` under the institute's login
+  (RLS), the same count the next invoice bills.
+- Tests: `student-days.test.ts` (a shrinking school; the drop and return, one hundred students and
+  all of them; a growing school; a trial's import after the choice; a yearly plan; a voided month
+  billed again; the run, the sweep and the button in the same month; a month billed after it
+  ended at its own average, with a minimum, at 0; a void of a catch-up's carrier, twice, and on
+  two connections), `yearly-top-up.test.ts` (every student off for a year's run; a whole year
+  over), `billing-subscribe.test.ts` and `platform-billing.test.ts` (a voided invoice's catch-up
+  on the next), `schema-safety.test.ts` (callers).
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
