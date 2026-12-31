@@ -136,8 +136,9 @@ export function InvoiceDialog({ id, onClose }: { id: string; onClose: () => void
  * package lines bill the count its invoice's rule set (`studentsRule`): the average daily active
  * students (`average`, only invoices billed from 5a-2 to 5a-4), or the students active when it
  * was billed (`invoiceDay`, a self-serve invoice since 5a-4 whose period was not over, SS-5a2.4),
- * or, billed after its period ended, that period's own average (`periodAverage`, SS-5a4.1; a
- * whole year, the lowest of its months' averages); a catch-up or
+ * or an average over days already over (`periodAverage`, SS-5a4.1: a month billed after it
+ * ended, its own; a year billed with months over, their lowest when below today's count); a
+ * catch-up or
  * true-up line, the average of its own days; a platform-made institute's or an earlier invoice's,
  * the students counted at the run (`counted`), and on such an invoice a catch-up line just
  * "students".

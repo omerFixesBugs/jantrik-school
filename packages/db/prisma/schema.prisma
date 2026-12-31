@@ -3506,8 +3506,9 @@ model TenantBillingPeriod {
 /// that invoice's baseline: its setting, count and yearly discount. Once the month is over, its own
 /// average daily count is weighed against the baseline, once (`decidedAt`): a top-up line on the
 /// next invoice when it bills more, none otherwise. A year billed again after a void takes the new
-/// invoice's baseline; a decided month stays decided. Written only by generate_invoices and its
-/// top-up invoice.
+/// invoice's setting and discount, keeps its count (since self-serve step 5a-4, SS-5a4.1; from
+/// the same 1st), and its months are decided anew (SS-5a3.5). Written only by generate_invoices
+/// and its top-up invoice.
 model TenantBillingYearMonth {
   id              String            @id @default(uuid(7)) @db.Uuid
   tenantId        String            @map("tenant_id") @db.Uuid
@@ -3518,7 +3519,9 @@ model TenantBillingYearMonth {
   freeReason      FreePeriodReason? @map("free_reason")
   /// The setting the year billed (as `tenant_billing_settings.setting`).
   setting         Json
-  /// The count the year billed (billing_advance_students when it was issued).
+  /// The count the year billed: billing_advance_students when it was issued (today's count), or
+  /// since 5a-4 the lowest own average among its months already over when lower (SS-5a4.1); a
+  /// year billed again after a void keeps it, read from here.
   activeStudents  Int               @map("active_students")
   /// The yearly discount the year was billed with (percent).
   discountPercent Int               @map("discount_percent")
@@ -3583,9 +3586,10 @@ enum InvoiceStudentsRule {
   /// The students active on the day it was issued: every self-serve invoice since 5a-4 whose
   /// period was not over yet (before, when more than the average, or with no day recorded).
   INVOICE_DAY
-  /// The period's own average daily active students: a self-serve invoice written after its
-  /// period was over (self-serve step 5a-4, SS-5a4.1: the button on a month never billed, or a
-  /// first part month from last month); a year with months over, the lowest of their averages.
+  /// An average over days already over (self-serve step 5a-4, SS-5a4.1): a self-serve month billed
+  /// after it was over (the button on a month never billed, or a first part month from last
+  /// month), its own average; a year billed with months over, the lowest own average among its
+  /// ended months when below today's count (else INVOICE_DAY). Kept when billed again after a void.
   PERIOD_AVERAGE
 
   @@map("invoice_students_rule")
@@ -3747,11 +3751,12 @@ model PlatformInvoice {
   voidReason   String?              @map("void_reason")
   voidedAt     DateTime?            @map("voided_at") @db.Timestamptz(3)
   /// Which rule set a self-serve institute's count (self-serve step 5a-2; the review of #217,
-  /// round 1, N5): since 5a-4 the students active on the day it was issued (INVOICE_DAY), or for a
-  /// period already over its own average (PERIOD_AVERAGE, SS-5a4.1); from 5a-2 to 5a-4 also the
+  /// round 1, N5): since 5a-4 the students active on the day it was issued (INVOICE_DAY), or an
+  /// average over days already over (PERIOD_AVERAGE, SS-5a4.1: a month's own, a year's lowest
+  /// ended month's when below today's count); from 5a-2 to 5a-4 also the
   /// average over the month before it (DAILY_AVERAGE). NULL: a platform-made institute's, or an
   /// invoice before 5a-2 (the students counted at the run). A month billed again keeps its first
-  /// settlement's.
+  /// settlement's, and a year billed again after a void its first year's.
   studentsRule InvoiceStudentsRule? @map("students_rule")
   /// A yearly plan's top-up invoice (self-serve step 5a-3, SS-5a3.7): its lines are the top-ups of
   /// ended months alone, and its period runs from the first of them to the last. It never makes a

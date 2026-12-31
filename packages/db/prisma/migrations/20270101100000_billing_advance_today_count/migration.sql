@@ -18,18 +18,28 @@
 --            <(sed -n '/^CREATE OR REPLACE FUNCTION billing_advance_students(/,/^\$\$;/p' \
 --                20270101100000_billing_advance_today_count/migration.sql)
 --   * generate_invoices: made again in place (CREATE OR REPLACE: the signature, the owner, the
---     grants and the settings kept), 20261231140000's but three changes (the review of #221,
---     round 1; each a default, owner to confirm):
---       - SS-5a4.1 (S1): a self-serve period already over by the institute's today when it is
---         billed (the admin's button on a month never billed, or a first part month from last
---         month) bills its own average daily active students (billing_average_students, the
---         true-up's measure, so its true-up adds nothing; a ৳0 NO_STUDENTS month at 0, the
---         minimum as always), with the rule PERIOD_AVERAGE; a whole year over, the lowest of
---         its twelve months' own averages, so each month is paid at its own average through its
---         top-up (5a-3) on the next invoice (a year still running: today's count). A month billed
---         again keeps its first count and rule (the ledger row wins), and a period not over bills
---         today's count. Before, such a period billed today's count: 50 students who joined in
---         December raised a never-billed November from 100 to 150, and no true-up gave it back.
+--     grants and the settings kept), 20261231140000's but three changes (the reviews of #221,
+--     rounds 1 and 2; each a default, owner to confirm):
+--       - SS-5a4.1 (S1, round 2's SF1): a self-serve month already over by the institute's today
+--         when it is billed (the admin's button on a month never billed, or a first part month
+--         from last month) bills its own average daily active students
+--         (billing_average_students, the true-up's measure, so its true-up adds nothing; a ৳0
+--         NO_STUDENTS month at 0, the minimum as always), with the rule PERIOD_AVERAGE. A year
+--         with one or more months over when it is billed (late, by the button or the sweep) bills
+--         the lower of today's count and the lowest own average among its ended months, with the
+--         rule PERIOD_AVERAGE when that average is the lower (else INVOICE_DAY); each ended month
+--         is then topped up to its own average, once (5a-3), so none is paid above it; a whole
+--         year over is the lowest of its twelve. A year with every month to come, and a month not
+--         over, bill today's count. The two branches are exclusive (a month never takes the
+--         year's). A month billed again keeps its first count and rule (the ledger row wins); a
+--         year billed again after a void (from the same 1st) keeps its first count and rule too,
+--         read from its months (tenant_billing_year_months.active_students, set from the year's
+--         invoice and never changed while it is live; the voided invoice's students_rule), with
+--         the setting and discount in force now and its months decided anew (SS-5a3.5). Before,
+--         such a period billed today's count: 50 students who joined in December raised a
+--         never-billed November from 100 to 150 (a month, or a year's first month), a voided year
+--         billed again repriced its ended months at today's count, and no true-up or top-up gave
+--         it back.
 --       - SS-5a4.2 (S2): a past period whose catch-up was carried by an invoice now VOID is
 --         gathered again (its `caught_up_by` points at the new invoice), under the institute's
 --         lock and the lock of that ISSUED carrying invoice (a void of it waits, then is seen).
@@ -120,6 +130,11 @@ DECLARE
   v_row_caught uuid;
   -- The rule its first settlement's count came from (that invoice's students_rule; N5).
   v_row_rule public.invoice_students_rule;
+  -- A year's lowest own average among its ended months (SS-5a4.1), and a voided year's first
+  -- count and rule (the review of #221, round 2, SF1).
+  v_floor bigint;
+  v_year_count int;
+  v_year_rule public.invoice_students_rule;
   -- SF4's exception (below): a lapsed trial's voided first invoice, settled anew by its owner.
   v_resettle boolean;
   -- The active students the invoice's own lines bill: those counted now, or the row's.
@@ -398,29 +413,33 @@ BEGIN
     IF v_reason IS NULL THEN
       -- The students an invoice bills. A self-serve institute's: since self-serve step 5a-4 its
       -- students active now, INVOICE_DAY (billing_advance_students; SS-5a2.4, the owner, 31 Dec
-      -- 2026: "The advance invoice bills today's count"). But a period already over by its own
+      -- 2026: "The advance invoice bills today's count"). But a month already over by its own
       -- today, billed late (the button, or a first part month from last month; SS-5a4.1, default,
-      -- owner to confirm: the review of #221, round 1, S1): its own average daily count
+      -- owner to confirm: the reviews of #221, rounds 1 and 2): its own average daily count
       -- (billing_average_students: the true-up's measure, so its true-up adds nothing),
-      -- PERIOD_AVERAGE. A whole year over: the lowest of its twelve months' own averages, so each
-      -- month is paid at its own average with its top-up (5a-3: the next invoice tops up every
-      -- month above it, once) and none above it. A year still running bills today's count, as
-      -- 5a-3 decided. A month billed again keeps its first count and rule (the row, below). A
-      -- platform-made institute's: its students active now, as before (SS-5a2.6). One count
-      -- (billing_active_students), the job's too.
+      -- PERIOD_AVERAGE. A year with one or more months over: the lower of today's count and the
+      -- lowest own average among its ended months (PERIOD_AVERAGE when that average is the
+      -- lower), so no ended month is paid above its own average, and the next invoice tops each
+      -- one up to its own, once (5a-3); a whole year over is the lowest of its twelve. A year with
+      -- every month to come keeps today's count. A month or a year billed again after a void
+      -- keeps its first count and rule (below). A platform-made institute's: its students active
+      -- now, as before (SS-5a2.6). One count (billing_active_students), the job's too.
       IF c.origin = 'SELF_SERVE' THEN
         SELECT a.students, a.rule INTO v_active, v_rule
         FROM public.billing_advance_students(c.id, v_start) a;
-        IF v_end < c.today AND v_months = 1 THEN
+        IF v_months = 1 AND v_end < c.today THEN
           v_active := public.billing_average_students(c.id, v_start, v_end);
           v_rule := 'PERIOD_AVERAGE';
-        ELSIF v_end < c.today THEN -- a year starts on a 1st
-          SELECT min(public.billing_average_students(c.id, g.m,
-                                                     (g.m + interval '1 month - 1 day')::date))
-          INTO v_active
-          FROM (SELECT (v_start + make_interval(months => k))::date AS m
-                FROM generate_series(0, 11) AS k) g;
-          v_rule := 'PERIOD_AVERAGE';
+        ELSIF v_months = 12 THEN -- a year starts on a 1st
+          SELECT min(public.billing_average_students(c.id, g.m, g.e)) INTO v_floor
+          FROM (SELECT (v_start + make_interval(months => k))::date AS m,
+                       (v_start + make_interval(months => k + 1) - interval '1 day')::date AS e
+                FROM generate_series(0, 11) AS k) g
+          WHERE g.e < c.today;
+          IF v_floor < v_active THEN
+            v_active := v_floor;
+            v_rule := 'PERIOD_AVERAGE';
+          END IF;
         END IF;
       ELSE
         v_active := public.billing_active_students(c.id);
@@ -447,6 +466,22 @@ BEGIN
         FROM public.tenant_billing_periods b
         WHERE b.tenant_id = c.id AND b.period_start <= v_end AND b.period_end >= v_start;
       END IF;
+      -- A year billed again after a void (the review of #221, round 2, SF1): the voided year's
+      -- first count and rule, kept with its months (tenant_billing_year_months, set from the
+      -- year's invoice and never changed while it is not VOID), as a voided month keeps its
+      -- row's: a void and the button never reprice a period. The same year only (from the same
+      -- 1st): a year from a later month of it is a new year, at the count above. Its setting and
+      -- discount are those in force now, as 5a-3 decided (SS-5a3.5), and its months are decided
+      -- anew against it.
+      v_year_count := NULL;
+      v_year_rule := NULL;
+      IF c.origin = 'SELF_SERVE' AND v_months = 12 THEN
+        SELECT y.active_students, i.students_rule INTO v_year_count, v_year_rule
+        FROM public.tenant_billing_year_months y
+        JOIN public.platform_invoices i ON i.tenant_id = y.tenant_id AND i.id = y.invoice_id
+        WHERE y.tenant_id = c.id AND y.month_start = v_start AND i.status = 'VOID'
+          AND i.period_start = v_start;
+      END IF;
       v_resettle := v_row_setting IS NOT NULL AND p_tenant IS NOT NULL AND v_row_caught IS NULL;
       IF v_row_setting IS NOT NULL AND NOT v_resettle THEN
         v_setting := v_row_setting;
@@ -460,6 +495,10 @@ BEGIN
         -- The month's lines of the setting in force now (SS-5a.14: its paid setting).
         v_setting := public.billing_setting(c.id);
         v_billed := v_active;
+        IF v_year_count IS NOT NULL THEN
+          v_billed := v_year_count;
+          v_rule := v_year_rule;
+        END IF;
       END IF;
       v_lines := public.billing_setting_lines(v_setting, v_billed);
       IF v_lines IS NULL THEN

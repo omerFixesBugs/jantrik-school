@@ -3,10 +3,11 @@
 -- cannot be used in the transaction that adds it, so generate_invoices
 -- (20270101100000_billing_advance_today_count) comes after.
 --
--- invoice_students_rule PERIOD_AVERAGE: a self-serve invoice whose period was already over by the
--- institute's today when it was written (the admin's button, or a first part month from last
--- month) bills that period's own average daily active students; a year with months over, the
--- lowest of their own averages. The platform's invoice dialog names it "average active students
--- over the billed days".
+-- invoice_students_rule PERIOD_AVERAGE: a self-serve month billed after it was over by the
+-- institute's today (the admin's button, or a first part month from last month): its own average
+-- daily active students; a self-serve year billed with one or more of its months over, when the
+-- lowest own average among its ended months is below today's count: that average (else
+-- INVOICE_DAY). A month or a year billed again after a void keeps its first rule. The platform's
+-- invoice dialog names it "average active students, billed after the period ended".
 -- AlterEnum
 ALTER TYPE "invoice_students_rule" ADD VALUE 'PERIOD_AVERAGE';
