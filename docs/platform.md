@@ -680,10 +680,10 @@ trial lapse (4a)" (SS-4a.1 to SS-4a.9). Tier C. Reminders and `trial_set_module`
 next section); sign-up is step 6; subscribing, paying and lifting are step 5.
 
 - **The marker** (`tenants.origin`: `PLATFORM`, the default, or `SELF_SERVE`; SS-4a.1): only a
-  self-serve institute's trial lapses. No login role can set `SELF_SERVE`: the app's role
-  inserts only `PLATFORM` (a restrictive policy, `app_insert_platform_origin`) and only
-  `jantrik_platform` may update the column, through `platform_system_register_institute`, the
-  sign-up's last step (self-serve step 6a; `schema-safety.test.ts` pins it as the only writer). The list and the institute page show it
+  self-serve institute's trial lapses. No role may update the column, and the app's role inserts
+  only `PLATFORM` institutes (a restrictive policy, `app_insert_platform_origin`) but for one: the
+  institute a sign-up request planned, which its step 3 inserts `SELF_SERVE` (self-serve step 6a:
+  the context's institute with the planned link name; nothing ever flips an origin). The list and the institute page show it
   ("Institutes" above).
 - **The trial settings** (`PUT /platform/settings/trial {trialDays, trialSmsDailyCap}`, on
   `/platform/settings`; SS-4a.2): a self-serve trial's length, 7 to 60 days (15 to start), and its
@@ -1077,11 +1077,13 @@ list, are 6c. The routes and the token: [auth.md](auth.md) → Self-serve sign-u
   for approval, held 7 days); then the queue: `APPROVAL` mode, the address's 4th sign-up of the
   day, or past the daily cap → `PENDING_APPROVAL` (nothing made, nobody signed in). Otherwise the
   steps run: the person (`app_find_or_create_user`), the institute
-  (`InstituteProvisioning.create` with the planned id, the owner ACTIVE, the profile's two
-  names, the picked modules and CORE), the registration (`platform_system_register_institute`:
-  the trial end and SMS ceiling from the trial settings into `tenant_subscriptions`, origin
-  `SELF_SERVE`, a SYSTEM `INSTITUTE_CREATE` row with cause `SELF_SERVE_SIGNUP`). The request
-  records each step, so a retry or the nightly job goes on from where it stopped.
+  (`InstituteProvisioning.create` with the planned id, `SELF_SERVE` from its insert, the owner
+  ACTIVE, the profile's two names, the picked modules and CORE), the registration
+  (`platform_system_register_institute`: the trial end and SMS ceiling from the trial settings
+  into `tenant_subscriptions`, a SYSTEM `INSTITUTE_CREATE` row with cause `SELF_SERVE_SIGNUP`; a
+  plan an admin or the owner set meanwhile is kept, limits alone are no plan). The request
+  records each step, so a retry or the nightly job goes on from where it stopped. Until the
+  registration the institute is self-serve with no plan row, and sends no SMS.
 - **The nightly job** (`src/signup/signup-nightly.ts`, queue `platform-signups`, 02:30
   Asia/Dhaka): `platform_system_signup_sweep()` deletes rejected and abandoned requests 90 days
   after their last change, abandons a request waiting for approval 90 days, and lists the

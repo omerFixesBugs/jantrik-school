@@ -3939,6 +3939,7 @@ reached. One migration, **`20270101110000_billing_student_days_at_commit`** (its
   flips are a test's history, `forgetTally`, which refuses a real change),
   `schema-safety.test.ts` (`TRIGGER_DEFINERS`, the writers and callers, the commit and origin
   triggers, the tally's grants, key and columns), `exit-classification.test.ts`.
+
 ### Sign-up requests (self-serve step 6a)
 
 [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 2 as built: sign-up, the server side
@@ -3959,8 +3960,8 @@ left part-way.
   planned institute id, the attempts and the last error code. CHECKs pin each state's columns. A
   partial unique index `signup_requests_one_live_per_phone` (`phone_hash` where the state is not
   `REJECTED` or `ABANDONED` and `trial_released_at` is NULL) keeps one live request, and so one
-  self-serve trial, per phone. `GRANT UPDATE (origin) ON tenants TO jantrik_platform`: the
-  registration marks the institute `SELF_SERVE`.
+  self-serve trial, per phone. No role gets `UPDATE` on `tenants.origin` (4a's pins hold): the
+  institute is `SELF_SERVE` from its insert (next migration).
 - `20270101120100_signup_functions`: `signup_request_view(id)` (invoker, EXECUTE for
   `jantrik_platform` only: the request as the API sees it). Definers owned by `jantrik_platform`,
   `search_path` pinned, EXECUTE for `jantrik_platform_app` only (granted before `OWNER TO`), each
@@ -3975,28 +3976,43 @@ left part-way.
     `PLATFORM_BAD_SIGNUP`;
   - the steps: `platform_system_signup_user(request, user)` (`RECEIVED` → `USER_READY`),
     `platform_system_signup_institute(request)` (→ `INSTITUTE_READY` once the institute with the
-    planned id, the link name and a later `created_at` exists),
-    `platform_system_register_institute(request)`: the institute locked, re-read and checked
-    (made by this request, `PLATFORM`, `TRIAL`, no subscription); the trial end (the institute's
-    today + `trial_days`) and the trial SMS ceiling into a new `tenant_subscriptions` row; origin
-    `SELF_SERVE`; a SYSTEM `INSTITUTE_CREATE` audit row with cause `SELF_SERVE_SIGNUP` and the
-    modules read from `tenant_modules`, never from the caller; the request `COMPLETED`, its phone
-    cleared. Idempotent: a completed request answers `registered: false`. It writes a priced
-    table without a setting-history row (the trial has no price; listed in `schema-safety`);
+    planned id, the link name, `SELF_SERVE` and a later `created_at` exists),
+    `platform_system_register_institute(request)`: the institute and its plan row locked, re-read
+    and checked (made by this request, `SELF_SERVE`); the trial end (the institute's today +
+    `trial_days`) and the trial SMS ceiling into its `tenant_subscriptions` row (a new one, or a
+    row of an admin's limits alone, whose student limit and SMS ceiling stay); a SYSTEM
+    `INSTITUTE_CREATE` audit row with cause `SELF_SERVE_SIGNUP` and the modules read from
+    `tenant_modules`, never from the caller; the request `COMPLETED`, its phone cleared. A row
+    with a plan name, a trial end or an owner's choice already there is kept (no trial; an empty
+    SMS ceiling becomes the trial's; the audit row says `planBefore`): the security review of 6a.
+    It never writes `tenants`. Idempotent: a completed request answers `registered: false`. It
+    writes a priced table without a setting-history row (the trial has no price; listed in
+    `schema-safety`);
   - `platform_system_signup_failed(request, code)`: attempts + 1 and the code; a link name lost
     or a type gone before the institute exists abandons the request (phone cleared);
   - `platform_system_signup_sweep()`: deletes `REJECTED` and `ABANDONED` requests untouched 90
     days, abandons `PENDING_APPROVAL` ones untouched 90 days (`NOT_DECIDED`), and lists up to 200
     unfinished ones untouched 15 minutes, oldest first;
   - `platform_set_signup_settings(mode, cap, ip)`: an admin's session; audited `SETTINGS_SIGNUP`
-    with from and to.
+    with from and to;
+  - **self-serve from its insert** (SS-6a.7): the restrictive tenants insert policy
+    `app_insert_platform_origin` is made again (`DROP` and `CREATE`): `origin = 'PLATFORM'` as
+    before, or `SELF_SERVE` for the row whose `id` is the context's institute
+    (`app_current_tenant_id()`) and whose `slug` is `signup_planned_slug()`: the link name a
+    request in `USER_READY` planned for that institute, or NULL. That helper is a definer of
+    `jantrik_platform` (the requests are its), `STABLE`, no parameter, pinned, EXECUTE for
+    `jantrik_app` only (the policy runs as the inserting role); the policy is its only user. So
+    nothing ever flips an origin, and 5a-5's commit-time count records a sign-up's student levels
+    from its first commit (SS-5a2.10).
 - `EXIT_TABLES`: `signup_requests` is `JANTRIK` (not exported, kept by Jantrik; its own 90 days).
 - Tests: `signup-requests.test.ts` (grants, no RLS, who may run each function, READ COMMITTED,
   the settings and their setter, each outcome of the open, the row CHECKs, a whole sign-up
   committed step by step with the modules read from the institute, the register's refusals, the
-  failure, the sweep), `schema-safety.test.ts` (`SYSTEM_PLATFORM`; the table's and the origin
-  column's only writers; the priced-table exception), `trial-lapse.test.ts` (the origin column's
-  grantees), `exit-classification.test.ts`.
+  failure, the sweep; the self-serve insert's refusals, a plan or limits row before the
+  registration, and students before and after it each recorded at their own commit),
+  `schema-safety.test.ts` (`SYSTEM_PLATFORM`; the table's writers and no writer of the origin
+  column; the helper and the policy; the priced-table exception), `trial-lapse.test.ts` (no role
+  updates the origin; the policy's exact check), `exit-classification.test.ts`.
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 

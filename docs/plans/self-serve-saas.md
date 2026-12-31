@@ -77,7 +77,7 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 | 3    | System actor (shared, below)                                                | Merged (#212, 28 Dec 2026)                                                                                                                                                                                                                                                               | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
 | 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a merged (#213, 29 Dec 2026); 4b #214                                                                                                                                                                                                                                                   | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
 | 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | 5a (`/billing`, subscribing, the first invoice by days, the monthly job): built, Tier C draft stacked on #214; 5a-2 (the average daily student count): built, Tier C draft stacked on 5a; 5b (paying by bKash, checked by hand; the lift); 5c (the `UNPAID` grace, the invoice SMS) last | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
-| 6    | Self-serve sign-up with the module picker (part 2)                          | 6a (the server side: the code, the token, the request and its steps, the nightly job): built, Tier C draft stacked on 5c (#220); 6b (`/start`) and 6c (the platform's pages) next                                                                                                        | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
+| 6    | Self-serve sign-up with the module picker (part 2)                          | 6a (the server side: the code, the token, the request and its steps, the nightly job): built, Tier C draft stacked on 5a-5 (#222); 6b (`/start`) and 6c (the platform's pages) next                                                                                                      | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
 | 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                                                                                                                                                                                                                | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
 | –    | "Start free trial" on Jantrik's website (SS-20)                             | Not built                                                                                                                                                                                                                                                                                | none here if the website lives elsewhere; B if this repo gets a page          | the website and the domain                          | XS–S         |
 
@@ -401,8 +401,9 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
 
 ### Part 2 as built: sign-up, the server side (6a)
 
-**Tier C draft (the owner merges), stacked on 5c (#220). Built 31 Dec 2026.** The first PR of
-step 6: the server side of sign-up. The `/start` pages are 6b; the platform's sign-up settings and
+**Tier C draft (the owner merges), stacked on 5a-5 (#222). Built 31 Dec 2026; after 5a-5 merged
+in, a sign-up's institute is self-serve from its insert (SS-6a.7), and the security review's two
+findings are fixed (SS-6a.8, SS-6a.10).** The first PR of step 6: the server side of sign-up. The `/start` pages are 6b; the platform's sign-up settings and
 requests pages (approve, reject, grant another trial) and the "self-serve, no plan" list are 6c.
 Sign-up stays **closed** until an admin opens it, so nothing changes for anyone when this merges.
 No price in code, no new role, no Docker or deploy change, no real SMS and no real Turnstile (the
@@ -410,11 +411,13 @@ memory SMS provider and the fake verifier in every test).
 
 - **Database:** two migrations. `20270101120000_signup_requests`: the enums, the two settings, the
   table `signup_requests` (a platform table: `jantrik_platform` only, no RLS, classified
-  `JANTRIK`) with a CHECK per state, and the one-live-request-per-phone unique index; the column
-  grant `UPDATE (origin) ON tenants` to `jantrik_platform`. `20270101120100_signup_functions`:
-  `signup_request_view` (invoker), seven `platform_system_*` definers (the mode, the open, the
-  three steps, the failure, the sweep) and `platform_set_signup_settings` (an admin's). Details:
-  [database.md](../database.md) → "Sign-up requests".
+  `JANTRIK`) with a CHECK per state, and the one-live-request-per-phone unique index.
+  `20270101120100_signup_functions`: `signup_request_view` (invoker), seven `platform_system_*`
+  definers (the mode, the open, the three steps, the failure, the sweep),
+  `platform_set_signup_settings` (an admin's), and the tenants insert policy
+  `app_insert_platform_origin` made again with its helper `signup_planned_slug()` (SS-6a.7). No
+  role gets UPDATE on `tenants.origin`. Details: [database.md](../database.md) → "Sign-up
+  requests".
 - **API:** `src/signup` (the routes, the token and ticket, the steps, the nightly job on the new
   queue `platform-signups`), the `signup` code purpose in `OtpService`, two provisioning options,
   `AuthService.loginAfterSignup`, the session delivery shared with the login
@@ -440,9 +443,10 @@ is a default, owner to confirm):
   and 10 submits an hour (defaults). Turnstile actions `signup-otp` and `signup-submit`, failing
   closed; the honeypot `website`; the form ticket's 15 s – 2 h window, its own HKDF key, bound to
   the proven phone. JSON only and refused from other sites, as `/auth`.
-- **SS-6a.4 The switch** (Part 2). `signup_mode` is **`CLOSED` by default** (default: the safest
-  value; nothing can be signed up before an admin opens it, which needs 6c's page or a database
-  change by the owner), checked at the code and at the submit. `signup_daily_cap` 30 (Part 2),
+- **SS-6a.4 The switch** (Part 2). `signup_mode` is **`CLOSED` by default: the owner's decision
+  (31 Dec 2026)** ("Sign-up switch CLOSED by default: confirmed"). Nothing can be signed up before
+  an admin opens it, which needs 6c's page or a database change by the owner. It is checked at
+  the code and at the submit. `signup_daily_cap` 30 (Part 2),
   0 to 1 000 (default). `platform_set_signup_settings` (an admin's session) audits
   `SETTINGS_SIGNUP`; no route calls it yet (6c).
 - **SS-6a.5 The form.** The person's name (1–100); **both institute names required** (2–120;
@@ -465,13 +469,34 @@ is a default, owner to confirm):
   `via: signup`; default: the academic year is the calendar year, as the admin's create); 4. the
   registration; 5. the sign-in and `next: /setup/welcome`. Each step is recorded on the request
   by a system function, and each is safe to run again.
+  **The institute is `SELF_SERVE` from its insert** (changed when 5a-5 merged in, 31 Dec 2026;
+  default, owner to confirm). 5a-5 records a self-serve
+  institute's student levels at each commit and handles a transaction that flips an origin, but
+  not a student statement running beside another transaction's flip (SS-5a2.10: "no path flips
+  an origin today"). So nothing flips one: step 3 inserts the institute self-serve, and the
+  registration never writes `tenants`. The app's role still inserts only `PLATFORM` institutes,
+  but for one: the restrictive policy `app_insert_platform_origin` now also passes a `SELF_SERVE`
+  row that is the transaction's own institute (its signed context) with the link name a request
+  in `USER_READY` planned for that id. `signup_planned_slug()` says which: a `jantrik_platform`
+  definer run by `jantrik_app` (no parameter, the context's institute only, nothing of the
+  request but that name; the policy is its only user). Only the sign-up's step knows the id (a
+  random uuid in the request). `jantrik_platform`'s `UPDATE (origin)` grant, which 4a foresaw
+  for this step, is not needed: no role may update the column (4a's pins restored). Until the
+  registration the institute is self-serve with no plan row: Part 2's "self-serve, no plan".
 - **SS-6a.8 The registration** (Part 2: "reads the modules from the institute, never from the
   caller"). `platform_system_register_institute(request)` takes the request's id alone. It
-  re-reads the institute under a lock and refuses one this request did not make, one not
-  `PLATFORM` and `TRIAL`, or one with a subscription. The trial ends on the institute's today +
-  `trial_days` (default: the sign-up day is day 0, so the owner has the full 15 days after it),
-  the SMS ceiling is the trial's, origin `SELF_SERVE`; a SYSTEM `INSTITUTE_CREATE` row with cause
-  `SELF_SERVE_SIGNUP`. Default: it writes no billing setting-history row (the trial has no price;
+  re-reads the institute and its plan row under locks and refuses an institute this request did
+  not make or one not `SELF_SERVE`. The trial ends on the institute's today + `trial_days`
+  (default: the sign-up day is day 0, so the owner has the full 15 days after it), the SMS
+  ceiling is the trial's; a SYSTEM `INSTITUTE_CREATE` row with cause `SELF_SERVE_SIGNUP`. **A plan
+  row written before it** (defaults, owner to confirm; the security review of 6a): a row with a
+  plan name, a trial end or an owner's choice (`subscribed_at`) is kept (the owner chose a plan
+  on `/billing` after a stopped sign-up, or an admin set one: billed or ending from it), the
+  request is completed with no trial, an empty SMS ceiling becomes the trial's, and the audit row
+  says `planBefore`. A row of limits alone (`platform_set_limits`: no plan, no trial end) is no
+  plan (finding 1: keeping it made a trial that never ends): the institute gets its trial in that
+  row, the admin's student limit and SMS ceiling kept, an empty ceiling the trial's (finding 2).
+  Anything else not in `TRIAL` is refused. Default: it writes no billing setting-history row (the trial has no price;
   `schema-safety.test.ts` lists it as the exception, and the first price comes with the owner's
   choice on `/billing`, which writes its starting row).
 - **SS-6a.9 Signed in once** (default). The token's `jti` is spent when it signs the person in
@@ -482,7 +507,11 @@ is a default, owner to confirm):
   not the new form's). A link name taken or a type gone meanwhile, before the institute is made,
   abandons the request (`409 SLUG_TAKEN`, `422 UNKNOWN_INSTITUTE_TYPE`) and the person may send
   the form again. A failed sign-in after the registration leaves a whole institute; the owner
-  signs in with a login code.
+  signs in with a login code. Default, owner to confirm (the security review of 6a, finding 2):
+  until its trial is registered, a stopped sign-up's institute (self-serve, no plan row) sends no
+  SMS at all (the API's `platformSmsCap` is 0 for it): the trial's ceiling would need the
+  institutes' role to read the trial settings, which 4a pins it never does, and the registration
+  follows within minutes or that night.
 - **SS-6a.11 The nightly job** (Part 2; the times are defaults). 02:30 Asia/Dhaka on the queue
   `platform-signups`: requests untouched for 15 minutes (a submit may still be running before
   that), 200 a night, oldest first, each finished as the submit would. It also deletes and
@@ -3235,3 +3264,5 @@ review 2 a third (SS-5a4.5) and its review 3 a fourth (SS-5a4.6), "Part 4 as bui
 | SS-5a4.4   | Leaving after a ৳0 month         | Open: accept; or a final invoice for the outstanding true-ups when the exit is requested (exits code, Tier C, its own PR)                                                                                                                                                                                                            | open                               |
 | SS-5a4.5   | A void and a pending bKash claim | Open: refuse the void while a claim on the invoice is pending (the admin decides the claim first), in its own small PR; or reject the claim in the void's transaction                                                                                                                                                                | open                               |
 | SS-5a4.6   | A voided year, a later year      | Open: accept (the admin bills the voided year again from its own 1st first); or the button bills the months a voided year left before a later new year, each at its own average                                                                                                                                                      | open                               |
+| SS-6a.4    | The sign-up switch's default     | `CLOSED` until a platform admin opens it (6c's page); then SS-5's `OPEN` with caps                                                                                                                                                                                                                                                   | owner, 31 Dec                      |
+| SS-6a      | 6a's other defaults              | Default, owner to confirm: each marked in "Part 2 as built: sign-up, the server side (6a)" (SS-6a.1 to SS-6a.16), among them the institute self-serve from its insert (SS-6a.7), a plan row written before the registration (SS-6a.8) and no SMS before it (SS-6a.10)                                                                | default                            |
