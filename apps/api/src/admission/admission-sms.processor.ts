@@ -27,7 +27,8 @@ const isLastAttempt = (job: Job): boolean => job.attemptsMade + 1 >= (job.opts.a
  * - the code: logged in the institute's sms_logs with the code masked, outside its daily cap but
  *   counted in the day's total (P3-D), then sent. A self-serve institute's row comes with the job
  *   (written as the code was issued, under its plan's ceiling: 6a's review round 2, A); a
- *   platform-made one's is written here;
+ *   platform-made one's is written here; a row no longer QUEUED (sent, or failed for good) is
+ *   not sent again;
  * - "application received" (S11): through TenantSmsService.queue, skipped over the cap.
  */
 @Processor(ADMISSION_SMS_QUEUE)
@@ -67,6 +68,15 @@ export class AdmissionSmsProcessor extends WorkerHost {
     // a failed send reuses it (its id is kept on the job).
     let logId = job.data.smsLogId;
     const text = await this.runner.run(tenantId, async () => {
+      if (logId) {
+        // Sent only while its row is QUEUED, as prepare() does for the other SMS: a job run again
+        // after its send (a stalled one) sends nothing (6a's review round 3, SS-6a.39).
+        const row = await this.db.tx.smsLog.findUnique({
+          where: { id: logId },
+          select: { status: true },
+        });
+        if (row?.status !== 'QUEUED') return null;
+      }
       const institute = await this.instituteName(locale);
       const real = admissionCodeText(locale, institute, code);
       if (!logId) {
@@ -81,6 +91,7 @@ export class AdmissionSmsProcessor extends WorkerHost {
       }
       return real;
     });
+    if (text === null) return;
     await job.updateData({ ...job.data, smsLogId: logId });
     try {
       await this.provider.send(phone, text);

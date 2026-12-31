@@ -104,8 +104,10 @@ CREATE UNIQUE INDEX "signup_requests_one_live_per_phone" ON "signup_requests"("p
 -- properties, so both classes are listed: generated from Unicode 17.0's tables (Node 24's), by
 -- testing every code point but the surrogates with the API's own expressions and writing each run
 -- as a range (\u for the first plane, \U beyond it). signup-names.test.ts checks every code point
--- against nameHasHiddenText, alone and five times over; a Node with a newer Unicode fails it until
--- a migration makes this again. Run by jantrik_platform (its functions write the table) and by the
+-- against nameHasHiddenText, alone and five times over: on any Node, all this refuses the API
+-- refuses too; exact parity only on the Unicode this was made from, which the function's comment
+-- names (review round 3, SS-6a.37; on another one that test is skipped and says that a migration
+-- should make this again). Run by jantrik_platform (its functions write the table) and by the
 -- table's owner; no login.
 CREATE FUNCTION signup_name_hidden(p_name text) RETURNS boolean
 LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog, public, pg_temp AS $$
@@ -113,6 +115,8 @@ SELECT p_name ~ '[\u0001-\u001F\u007F-\u009F\u00AD\u034F\u0600-\u0605\u061C\u06D
 $$;
 REVOKE ALL ON FUNCTION signup_name_hidden(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION signup_name_hidden(text) TO jantrik_platform;
+COMMENT ON FUNCTION signup_name_hidden(text) IS
+  'Its classes are generated from Unicode 17.0 (Node 24); signup-names.test.ts checks them.';
 
 -- What a row may hold. The functions check the same before they write; these hold it for any
 -- later writer.

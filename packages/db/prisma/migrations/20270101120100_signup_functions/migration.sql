@@ -18,7 +18,8 @@
 --   * signup_planned_slug() and the tenants insert policy app_insert_platform_origin made again
 --     (SS-6a.7 step 3): a sign-up's institute is SELF_SERVE from its insert, so nothing ever
 --     flips an origin (5a-5's commit-time count, SS-5a2.10, records its levels from the start);
---     made now (no later created_at) in Asia/Dhaka, the launch's only zone (review round 2, B).
+--     made now (no later created_at) in Asia/Dhaka, the launch's only zone (review round 2, B):
+--     signup_made_now(created_at, statement start), never a later Dhaka day (review round 3).
 --   * platform_system_register_institute(request) (SS-6a.7 step 4, SS-6a.8): the trial from the
 --     settings and the audit row. Its only parameter is the request: the
 --     institute comes from the request, the modules from the institute, the trial from the
@@ -285,8 +286,13 @@ ALTER FUNCTION platform_system_signup_institute(uuid) OWNER TO jantrik_platform;
 -- API's own clock as it sends the insert (its now() default is the client's), a little after the
 -- statement's start on the database's clock, and the two clocks may differ by a little; the
 -- registration counts from least(created_at, now()), so the slack never moves a trial by more
--- than that minute. Only the API's sign-up step knows that id (a random uuid the request holds). Still restrictive, for jantrik_app's inserts only; jantrik_app still has no
--- UPDATE on tenants, and no role any UPDATE on origin.
+-- than that minute; and never on a later Dhaka day than the statement's (review round 3: an insert
+-- at 23:59:30 with a created_at of 00:00:20, inside the minute, made a registration run after
+-- midnight count the trial from the next day; default, owner to confirm, SS-6a.38). Both are
+-- signup_made_now(created_at, statement_timestamp()), tested at that boundary. Only the API's
+-- sign-up step knows that id (a random uuid the request holds). Still restrictive, for
+-- jantrik_app's inserts only; jantrik_app still has no UPDATE on tenants, and no role any UPDATE
+-- on origin.
 --
 -- signup_planned_slug(): that request's link name, or NULL. A definer of jantrik_platform (the
 -- requests are its, and no login reads them), no parameter (the institute is the verified
@@ -313,11 +319,23 @@ REVOKE ALL ON FUNCTION signup_planned_slug() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION signup_planned_slug() TO jantrik_app;
 ALTER FUNCTION signup_planned_slug() OWNER TO jantrik_platform;
 
+-- signup_made_now(created_at, now): a sign-up's institute's created_at is now (review rounds 2
+-- and 3, SS-6a.33, SS-6a.38): at most a minute after the statement's start, and on no later day
+-- in Asia/Dhaka. Not a definer (it reads nothing); EXECUTE for jantrik_app, the role the policy
+-- runs as.
+CREATE FUNCTION signup_made_now(p_created_at timestamptz, p_now timestamptz) RETURNS boolean
+LANGUAGE sql STABLE PARALLEL SAFE SET search_path = pg_catalog, public, pg_temp AS $$
+SELECT p_created_at <= p_now + interval '1 minute'
+   AND (p_created_at AT TIME ZONE 'Asia/Dhaka')::date <= (p_now AT TIME ZONE 'Asia/Dhaka')::date
+$$;
+REVOKE ALL ON FUNCTION signup_made_now(timestamptz, timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION signup_made_now(timestamptz, timestamptz) TO jantrik_app;
+
 DROP POLICY app_insert_platform_origin ON "tenants";
 CREATE POLICY app_insert_platform_origin ON "tenants" AS RESTRICTIVE FOR INSERT TO jantrik_app
   WITH CHECK (origin = 'PLATFORM'
               OR (origin = 'SELF_SERVE' AND status = 'TRIAL' AND suspended_at IS NULL
-                  AND created_at <= statement_timestamp() + interval '1 minute'
+                  AND public.signup_made_now(created_at, statement_timestamp())
                   AND timezone = 'Asia/Dhaka'
                   AND id = (SELECT public.app_current_tenant_id())
                   AND slug = (SELECT public.signup_planned_slug())));
