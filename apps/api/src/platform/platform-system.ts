@@ -53,6 +53,11 @@ export interface SignupRequestView {
   modules: ModuleKey[];
   studentCount: number | null;
   userId: string | null;
+  /**
+   * Whether step 2 made the person (review round 1, A3): null before step 2. Only a person the
+   * sign-up made is signed in by it.
+   */
+  userCreated: boolean | null;
   instituteId: string;
   attempts: number;
   createdAt: string;
@@ -87,8 +92,21 @@ export interface SignupSweep {
   deleted: number;
   /** Requests that waited 90 days for approval, now abandoned. */
   expired: number;
-  /** Unfinished requests untouched for 15 minutes, oldest first (at most 200). */
+  /** Completed requests whose person was forgotten, 90 days on (review round 1, B-S4). */
+  forgotten: number;
+  /** Unfinished requests untouched for 15 minutes, least recently tried first (at most 200). */
   unfinished: SignupRequestView[];
+}
+
+/**
+ * A self-serve institute's SMS ceiling and the day's other SMS (review round 1 of 6a, A1), for
+ * its admission codes: ceiling null for a platform-made institute (its codes keep their own
+ * budget).
+ */
+export interface SmsCeiling {
+  ceiling: number | null;
+  /** The day's queued or sent SMS that count against a cap, admission codes left out. */
+  used: number;
 }
 
 /** What one lift's safety run did (self-serve step 5b, SS-5b.11): the institutes it lifted. */
@@ -361,14 +379,41 @@ export class PlatformSystemService {
     }, SIGNUP_TX_TIMEOUT_MS);
   }
 
-  /** Step 2 recorded: the person found or made. */
-  async signupUserReady(requestId: string, userId: string): Promise<void> {
-    await this.run(
-      // $executeRaw: the function returns void, which $queryRaw cannot read.
-      (tx) => tx.$executeRaw`
-        SELECT public.platform_system_signup_user(${requestId}::uuid, ${userId}::uuid)`,
-      SIGNUP_TX_TIMEOUT_MS,
-    );
+  /**
+   * Step 2 recorded: the person found or made, and whether this sign-up made them. Answers what
+   * the request holds (the first try's, on a retry).
+   */
+  async signupUserReady(requestId: string, userId: string, userCreated: boolean): Promise<boolean> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ created: boolean }[]>`
+        SELECT public.platform_system_signup_user(${requestId}::uuid, ${userId}::uuid,
+                                                  ${userCreated}) AS created`;
+      return row!.created;
+    }, SIGNUP_TX_TIMEOUT_MS);
+  }
+
+  /**
+   * The institute of the phone's unfinished request, or null (review round 1, A4): the owner
+   * check passes over it, so a retry goes on with the request.
+   */
+  async signupResumable(phoneHash: string): Promise<string | null> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ id: string | null }[]>`
+        SELECT public.platform_system_signup_resumable(${phoneHash})::text AS id`;
+      return row?.id ?? null;
+    }, SIGNUP_TX_TIMEOUT_MS);
+  }
+
+  /**
+   * A self-serve institute's SMS ceiling and the day's other SMS (review round 1, A1), for the
+   * public admission path (no institute context). `day`: the institute's local date.
+   */
+  async smsCeiling(tenantId: string, day: IsoDate): Promise<SmsCeiling> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ v: SmsCeiling }[]>`
+        SELECT public.platform_system_sms_ceiling(${tenantId}::uuid, ${day}::date) AS v`;
+      return row!.v;
+    }, SIGNUP_TX_TIMEOUT_MS);
   }
 
   /** Step 3 recorded: the institute made. */

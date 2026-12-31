@@ -21,7 +21,12 @@ import { PlatformSystemService } from '../platform/platform-system.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RateLimiter } from '../redis/rate-limiter.service.js';
 import { REDIS } from '../redis/redis.constants.js';
-import { ABANDONING_FAILURES, failureCode, SignupSteps } from './signup-steps.js';
+import {
+  ABANDONING_FAILURES,
+  failureCode,
+  SignupSteps,
+  type SignupFinished,
+} from './signup-steps.js';
 import { SignupTokens } from './signup-tokens.js';
 
 /** Per address, before anything that costs (the database, Cloudflare, an SMS): SS-6a.3. */
@@ -39,6 +44,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 /** What the submit answers: the controller sets the status and the cookie. */
 export type SignupSubmitted =
   | { status: 201; client: AuthClient; auth: AuthResponse }
+  | { status: 201; signIn: false; slug: string }
   | { status: 202; body: Extract<SignupSubmitResponse, { outcome: 'PENDING_APPROVAL' }> };
 
 /**
@@ -47,11 +53,14 @@ export type SignupSubmitted =
  * other sites (app.setup.ts):
  *  - the code (SS-6a.1, SS-6a.3): any Bangladeshi mobile, after the address's limit, the mode and
  *    Turnstile; the phone's budgets spent only by a code that is sent;
- *  - the code's check: a sign-up token (SS-6a.2) and the form's ticket, or "sign in instead" for
- *    a phone that owns an institute;
+ *  - the code's check: the mode (closed: no token; review round 1), then a sign-up token
+ *    (SS-6a.2) and the form's ticket, or "sign in instead" for a phone that owns an institute;
  *  - the submit: the token, the mode, the honeypot and the ticket, Turnstile, the form, the owner
- *    check; then the request (platform_system_signup_open), its steps (SignupSteps) and the
- *    owner's sign-in (the token used once), or its place in the approval queue.
+ *    check; then the request (platform_system_signup_open), its steps (SignupSteps), one try at a
+ *    time per token, and the owner's sign-in (the token used once), or its place in the approval
+ *    queue. The owner check passes over the institute of the phone's own unfinished sign-up
+ *    (review round 1, A4), so a retry goes on with it. Only a person the sign-up made is signed
+ *    in; one who had an account is sent to sign in as they always do (A3).
  * The database decides the mode, the caps, one trial per phone and the link names; nothing here
  * reads or writes signup_requests but through the platform's system functions.
  */
@@ -94,11 +103,13 @@ export class SignupService {
       windowSec: 900,
     });
     const parsed = signupVerifySchema.safeParse(body ?? {});
+    // Closed: no token, as no code (review round 1); the code is not spent.
+    if ((await this.system.signupMode()) === 'CLOSED') throw closed();
     if (!parsed.success || !(await this.otp.verifySignup(parsed.data.phone, parsed.data.code))) {
       throw apiError(422, 'SIGNUP_CODE_INVALID', 'The code is not right');
     }
     const { phone } = parsed.data;
-    if (await ownsAnInstitute(this.prisma.client, phone)) throw signInInstead();
+    if (await this.ownsAnotherInstitute(phone)) throw signInInstead();
     return {
       signupToken: this.tokens.sign(phone),
       expiresIn: SIGNUP_TOKEN_TTL_SEC,
@@ -144,8 +155,9 @@ export class SignupService {
         ],
       });
     }
-    // One self-serve trial per phone (SS-6a.13): a phone that owns an institute signs in.
-    if (await ownsAnInstitute(this.prisma.client, phone)) throw signInInstead();
+    // One self-serve trial per phone (SS-6a.13): a phone that owns an institute signs in; its own
+    // unfinished sign-up's institute aside (A4).
+    if (await this.ownsAnotherInstitute(phone)) throw signInInstead();
     const f = form.data;
     const opened = await this.system.openSignup({
       phone,
@@ -180,10 +192,18 @@ export class SignupService {
       case 'RESUME':
         break;
     }
-    let tenantId: string;
+    // The token goes through the steps once at a time, and signs a person in once (SS-6a.9):
+    // claimed before the steps, so submits at once with one token run them once (A-M8); freed
+    // when they fail, so a retry with it goes on (the claim lasts as long as the token).
+    const used = `signup-token-used:${proven.jti}`;
+    if ((await this.redis.set(used, '1', 'EX', SIGNUP_TOKEN_TTL_SEC, 'NX')) !== 'OK') {
+      throw apiError(401, 'SIGNUP_TOKEN_INVALID', 'Verify the phone again');
+    }
+    let done: SignupFinished;
     try {
-      ({ tenantId } = await this.steps.finish(opened.request));
+      done = await this.steps.finish(opened.request);
     } catch (error) {
+      await this.redis.del(used).catch(() => undefined);
       // The link name taken, or the type gone, meanwhile: the request is abandoned; the person
       // may send the form again with another.
       if (ABANDONING_FAILURES.has(failureCode(error))) throw error;
@@ -191,11 +211,16 @@ export class SignupService {
       // nightly job finishes it otherwise.
       throw apiError(503, 'SIGNUP_UNFINISHED', 'Your sign-up is saved; try again in a minute');
     }
-    // The token signs a person in once (SS-6a.9).
-    const first = await this.redis.set(`signup-token-used:${proven.jti}`, '1', 'EX', 1800, 'NX');
-    if (first !== 'OK') throw apiError(401, 'SIGNUP_TOKEN_INVALID', 'Verify the phone again');
-    const auth = await this.auth.loginAfterSignup(phone, tenantId, as.data, meta);
+    // A person who had an account signs in as they always do (A3): no session here.
+    if (!done.userCreated) return { status: 201, signIn: false, slug: opened.request.slug };
+    const auth = await this.auth.loginAfterSignup(phone, done.tenantId, as.data, meta);
     return { status: 201, client: as.data, auth };
+  }
+
+  /** "Sign in instead": an institute the phone owns, its own unfinished sign-up's aside (A4). */
+  private async ownsAnotherInstitute(phone: string): Promise<boolean> {
+    const own = await this.system.signupResumable(this.tokens.phoneHash(phone));
+    return ownsAnInstitute(this.prisma.client, phone, own);
   }
 
   private async passTurnstile(token: unknown, ip: string, action: string): Promise<void> {

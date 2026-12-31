@@ -4,8 +4,10 @@ import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
+import type { IsoDate } from '@jantrik/shared';
 import type { Env } from '../../config/env.js';
-import { RateLimiter } from '../../redis/rate-limiter.service.js';
+import { PlatformSystemService } from '../../platform/platform-system.js';
+import { RateLimiter, type RateLimitRule } from '../../redis/rate-limiter.service.js';
 import { REDIS } from '../../redis/redis.constants.js';
 
 export const ADMISSION_SMS_QUEUE = 'admission-sms';
@@ -63,8 +65,12 @@ const attemptsKey = (purpose: AdmissionCodePurpose, tenantId: string, phone: str
  * use even under races (the delete wins), like the login code; but any valid Bangladeshi mobile may
  * get one (applicants have no account). Limits (review focus 1): per phone one a minute and five a
  * day, per address 20 an hour, and per institute ADMISSION_OTP_PER_TENANT_PER_DAY a day whatever
- * the phones and addresses (both kinds of code together, admissionOtpCeilings). The caller checks
- * Turnstile first, so a refused token uses no counter.
+ * the phones and addresses (both kinds of code together, admissionOtpCeilings). A self-serve
+ * institute's codes also stay under its plan's SMS ceiling (review round 1 of self-serve step 6a,
+ * A1; a trial's is small): the ceiling less the day's other SMS, shared between the form and the
+ * status page as admissionOtpCeilings shares the setting, each counting only its own codes. A
+ * platform-made institute's are unchanged. The caller checks Turnstile first, so a refused token
+ * uses no counter.
  */
 @Injectable()
 export class AdmissionOtpService {
@@ -72,6 +78,7 @@ export class AdmissionOtpService {
     @Inject(REDIS) private readonly redis: Redis,
     private readonly limiter: RateLimiter,
     private readonly config: ConfigService<Env, true>,
+    private readonly system: PlatformSystemService,
     @InjectQueue(ADMISSION_SMS_QUEUE) private readonly queue: Queue<AdmissionOtpJob>,
   ) {}
 
@@ -109,6 +116,7 @@ export class AdmissionOtpService {
     const ceiling = admissionOtpCeilings(
       this.config.get('ADMISSION_OTP_PER_TENANT_PER_DAY', { infer: true }),
     )[purpose];
+    const plan = await this.planCeiling(tenantId, input.today, purpose);
     if (purpose === 'status') {
       const sent = await this.limiter.tryConsume(
         {
@@ -121,12 +129,14 @@ export class AdmissionOtpService {
           limit: ceiling,
           windowSec: 86_400,
         },
+        ...plan,
       );
       if (!sent) return false;
     } else {
       await this.limiter.consumeIfAllowed(
         { key: `adm-otp-phone-day:${phone}`, limit: 5, windowSec: 86_400 },
         { key: `adm-otp-tenant:${tenantId}:${input.today}`, limit: ceiling, windowSec: 86_400 },
+        ...plan,
       );
     }
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
@@ -151,6 +161,29 @@ export class AdmissionOtpService {
       },
     );
     return true;
+  }
+
+  /**
+   * A self-serve institute's SMS ceiling as one more rule for its codes (A1), or none for a
+   * platform-made one: the ceiling less the day's other SMS (queued or sent), this purpose's share
+   * of it (admissionOtpCeilings), counted by its own key per local day. The codes' own rows are not
+   * read (a code is logged by its job, after this); this counter holds them instead, so codes at
+   * once cannot pass the ceiling together.
+   */
+  private async planCeiling(
+    tenantId: string,
+    today: string,
+    purpose: AdmissionCodePurpose,
+  ): Promise<RateLimitRule[]> {
+    const { ceiling, used } = await this.system.smsCeiling(tenantId, today as IsoDate);
+    if (ceiling === null) return [];
+    return [
+      {
+        key: `adm-otp-plan-${purpose}:${tenantId}:${today}`,
+        limit: admissionOtpCeilings(Math.max(0, ceiling - used))[purpose],
+        windowSec: 86_400,
+      },
+    ];
   }
 
   /** True once for a correct code; every failure looks the same. */

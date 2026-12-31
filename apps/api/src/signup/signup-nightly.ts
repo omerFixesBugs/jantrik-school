@@ -24,7 +24,10 @@ export interface SignupNightlyResult {
   deleted: number;
   /** Requests that waited 90 days for approval, abandoned. */
   expired: number;
-  /** Stopped requests finished (their trial registered). */
+  /** Completed requests whose person was forgotten, 90 days on (review round 1, B-S4). */
+  forgotten: number;
+  /** Stopped requests this run finished (it registered their trial; review round 1: not one
+   * another run, or a submit, registered meanwhile). */
   finished: number;
   /** Stopped requests abandoned now (their link name taken meanwhile). */
   abandoned: number;
@@ -34,8 +37,9 @@ export interface SignupNightlyResult {
 
 /**
  * The nightly job (SS-6a.11), as SYSTEM: platform_system_signup_sweep deletes rejected and
- * abandoned requests 90 days on, abandons a request that waited 90 days for approval, and lists
- * the requests a submit left part-way (untouched for 15 minutes); each is finished here by the
+ * abandoned requests 90 days on, abandons a request that waited 90 days for approval, forgets the
+ * person of a request completed 90 days ago (review round 1, B-S4), and lists the requests a
+ * submit left part-way (untouched for 15 minutes); each is finished here by the
  * submit's own steps (SignupSteps), so no institute is left without its trial end. Logs counts
  * only: never a phone, a name or an institute.
  */
@@ -52,6 +56,7 @@ export class SignupNightlyService {
     const result: SignupNightlyResult = {
       deleted: 0,
       expired: 0,
+      forgotten: 0,
       finished: 0,
       abandoned: 0,
       failures: 0,
@@ -61,6 +66,7 @@ export class SignupNightlyService {
       ({
         deleted: result.deleted,
         expired: result.expired,
+        forgotten: result.forgotten,
         unfinished,
       } = await this.system.signupSweep());
     } catch (error) {
@@ -69,8 +75,7 @@ export class SignupNightlyService {
     }
     for (const request of unfinished) {
       try {
-        await this.steps.finish(request);
-        result.finished++;
+        if ((await this.steps.finish(request)).registered) result.finished++;
       } catch (error) {
         // Counted on the request by the steps; one whose link name was taken meanwhile is
         // abandoned there and never tried again.
@@ -83,7 +88,8 @@ export class SignupNightlyService {
     }
     this.logger.log(
       `Sign-ups: ${result.finished} finished, ${result.abandoned} abandoned, ` +
-        `${result.deleted} deleted, ${result.expired} expired; ${result.failures} failures`,
+        `${result.deleted} deleted, ${result.expired} expired, ${result.forgotten} forgotten; ` +
+        `${result.failures} failures`,
     );
     return result;
   }

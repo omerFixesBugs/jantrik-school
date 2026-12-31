@@ -1,6 +1,7 @@
 /** Sign-up's request schemas (self-serve step 6a, SS-6a.5); its values and texts: signup.ts. */
 import { z } from 'zod';
 import { authClientSchema } from './auth.js';
+import { displayNameSchema } from './names.js';
 import { bdPhoneSchema } from './phone-schema.js';
 import { instituteSlugSchema } from './platform.js';
 import { LOCKABLE_MODULES } from './self-serve.js';
@@ -27,12 +28,13 @@ export type SignupVerifyInput = z.input<typeof signupVerifySchema>;
  * it is an active one); the link name (as an admin's create: reserved names refused here, taken
  * and held ones by the database); the modules picked (lockable keys only, each once: CORE is not
  * picked, it is always added); roughly how many students (optional); and the Terms accepted, by
- * their version. Nothing else.
+ * their version. Nothing else. Every name is a displayNameSchema (review round 1, A2): no control,
+ * direction or invisible character (ZWJ and ZWNJ allowed), a letter, its runs of spaces made one.
  */
 export const signupFormSchema = z.strictObject({
-  ownerName: z.string().trim().min(1).max(100),
-  instituteNameBn: z.string().trim().min(2).max(120),
-  instituteNameEn: z.string().trim().min(2).max(120),
+  ownerName: displayNameSchema(1, 100),
+  instituteNameBn: displayNameSchema(2, 120),
+  instituteNameEn: displayNameSchema(2, 120),
   instituteTypeKey: z
     .string()
     .trim()

@@ -2,6 +2,7 @@ import { Body, Controller, Header, Headers, HttpCode, Post, Req, Res } from '@ne
 import { ConfigService } from '@nestjs/config';
 import {
   SIGNUP_NEXT_PATH,
+  SIGNUP_SIGN_IN_PATH,
   SIGNUP_TOKEN_HEADER,
   type SignupSubmitResponse,
   type SignupVerifyResponse,
@@ -39,8 +40,10 @@ export class SignupController {
   }
 
   /**
-   * 201: the institute made and its owner signed in (the refresh cookie on the web), with where
-   * to go; 202: the request waits for a platform admin.
+   * 201 CREATED: the institute made and its owner signed in (the refresh cookie on the web), with
+   * where to go; 201 CREATED_SIGN_IN: made for a person who had an account, nobody signed in (no
+   * cookie), the sign-in page next (review round 1, A3); 202: the request waits for a platform
+   * admin.
    */
   @Post('submit')
   @Header('Cache-Control', 'no-store')
@@ -53,6 +56,9 @@ export class SignupController {
     const done = await this.signup.submit(token, body, req.ip ?? 'unknown', sessionMeta(req));
     res.status(done.status);
     if (done.status === 202) return done.body;
+    if ('signIn' in done) {
+      return { outcome: 'CREATED_SIGN_IN', next: SIGNUP_SIGN_IN_PATH, tenant: { slug: done.slug } };
+    }
     return {
       outcome: 'CREATED',
       next: SIGNUP_NEXT_PATH,

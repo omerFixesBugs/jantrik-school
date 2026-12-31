@@ -3093,13 +3093,14 @@ model SignupRequest {
   /// The E.164 phone, while the request is RECEIVED, USER_READY, INSTITUTE_READY or
   /// PENDING_APPROVAL; NULL once it is finished (CHECK signup_requests_phone).
   phone            String?
-  /// The address the submit came from (the per-address cap).
-  ip               String
+  /// The address the submit came from (the per-address cap). The address and the three names are
+  /// cleared 90 days after the request is COMPLETED (forgottenAt; CHECK signup_requests_forgotten).
+  ip               String?
   /// The page's language (the SMS of an approval, step 6c).
   locale           Locale      @default(bn)
-  ownerName        String      @map("owner_name")
-  instituteNameBn  String      @map("institute_name_bn")
-  instituteNameEn  String      @map("institute_name_en")
+  ownerName        String?     @map("owner_name")
+  instituteNameBn  String?     @map("institute_name_bn")
+  instituteNameEn  String?     @map("institute_name_en")
   instituteTypeKey String      @map("institute_type_key")
   /// The link name asked for: held while the request is unfinished, and for 7 days while it
   /// waits for approval (SS-6a.14).
@@ -3113,8 +3114,11 @@ model SignupRequest {
   /// Why it waits for approval: APPROVAL_MODE, ADDRESS_CAP or DAILY_CAP; NULL when it went
   /// through by itself.
   queuedReason     String?     @map("queued_reason")
-  /// The person (step 2); NULL before.
+  /// The person (step 2); NULL before, and once forgotten.
   userId           String?     @map("user_id") @db.Uuid
+  /// Whether step 2 made the person (true) or found an account (false): only a person the
+  /// sign-up made is signed in by it (review round 1, A3). NULL before step 2.
+  userCreated      Boolean?    @map("user_created")
   /// The institute's id, chosen by the database when the request is written (OPEN), so every
   /// step and the nightly job make the same institute; NULL while it waits for approval.
   instituteId      String?     @map("institute_id") @db.Uuid
@@ -3127,12 +3131,15 @@ model SignupRequest {
   createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime    @default(now()) @map("updated_at") @db.Timestamptz(3)
   completedAt      DateTime?   @map("completed_at") @db.Timestamptz(3)
+  /// When the nightly sweep forgot the person, 90 days after completedAt (review round 1, B-S4).
+  forgottenAt      DateTime?   @map("forgotten_at") @db.Timestamptz(3)
 
   @@unique([phoneHash], map: "signup_requests_one_live_per_phone", where: raw("((state <> ALL (ARRAY['REJECTED'::signup_state, 'ABANDONED'::signup_state])) AND (trial_released_at IS NULL))"))
   @@index([slug])
   @@index([createdAt])
   @@index([ip, createdAt])
   @@index([state, updatedAt])
+  @@index([instituteId], map: "signup_requests_unfinished_institute_idx", where: raw("(state <> 'COMPLETED'::signup_state)"))
   @@map("signup_requests")
 }
 

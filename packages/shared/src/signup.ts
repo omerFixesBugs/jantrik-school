@@ -28,6 +28,12 @@ export const SIGNUP_TOKEN_HEADER = 'x-signup-token';
 /** Where a new owner goes after the sign-up (SS-6a.7 step 5): the setup wizard. */
 export const SIGNUP_NEXT_PATH = '/setup/welcome';
 
+/**
+ * Where a person who had an account goes after their sign-up made the institute (review round 1,
+ * A3): the sign-in page, to sign in as they always do (a login code, or their password).
+ */
+export const SIGNUP_SIGN_IN_PATH = '/login';
+
 /** POST /public/signup/otp/verify's answer: the token, and the form's ticket (SS-6a.3). */
 export interface SignupVerifyResponse {
   signupToken: string;
@@ -36,11 +42,19 @@ export interface SignupVerifyResponse {
 }
 
 /**
- * POST /public/signup/submit's answer (SS-6a.7): the institute made and its owner signed in (the
- * normal sign-in answer, the refresh cookie on the web), or the request waiting for approval.
+ * POST /public/signup/submit's answer (SS-6a.7):
+ *  - 201 CREATED: the institute made and its owner, whom this sign-up made, signed in (the normal
+ *    sign-in answer, the refresh cookie on the web);
+ *  - 201 CREATED_SIGN_IN (review round 1, A3): the institute made for a person who had an account
+ *    before (a teacher elsewhere, a guardian…). Nobody is signed in (no session, no cookie, no
+ *    token): their account may have a password of its own, which a sign-up code must not pass
+ *    over. The page (6b) says the institute is made and sends them to `next`, the sign-in page,
+ *    to sign in with a login code (or their password); the new institute is theirs there;
+ *  - 202 PENDING_APPROVAL: the request waits for a platform admin.
  */
 export type SignupSubmitResponse =
   | ({ outcome: 'CREATED'; next: typeof SIGNUP_NEXT_PATH } & AuthResponse)
+  | { outcome: 'CREATED_SIGN_IN'; next: typeof SIGNUP_SIGN_IN_PATH; tenant: { slug: string } }
   | { outcome: 'PENDING_APPROVAL' };
 
 /**

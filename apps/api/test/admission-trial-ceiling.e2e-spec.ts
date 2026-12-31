@@ -8,9 +8,11 @@ import { ownerClient, platform, platformAdminCookie } from './support/platform.j
 /**
  * Review round 1 of self-serve step 6a, A1: a self-serve institute's admission codes count
  * against its plan's SMS ceiling (a trial's is small), the way the institute's own SMS do; past
- * it a code is refused as the institute's daily ceiling of codes refuses one (429). A
- * platform-made institute keeps its own budget of codes (ADMISSION_OTP_PER_TENANT_PER_DAY, 300 by
- * default here), whatever its ceiling. The clock is inside the fixture cycle's window.
+ * it a code is refused as the institute's daily ceiling of codes refuses one (429). The ceiling
+ * is shared as ADMISSION_OTP_PER_TENANT_PER_DAY is (admissionOtpCeilings): the status page keeps
+ * a fifth, the form the rest, so neither reads the other's counter. A platform-made institute
+ * keeps its own budget of codes (300 a day by default here), whatever its ceiling. The clock is
+ * inside the fixture cycle's window.
  */
 describe("admission codes and a self-serve institute's SMS ceiling (6a, A1)", () => {
   const clock = new FakeClock('2026-11-20T06:00:00.000Z');
@@ -50,11 +52,11 @@ describe("admission codes and a self-serve institute's SMS ceiling (6a, A1)", ()
   });
   afterAll(() => h.close());
 
-  it('a trial with a ceiling of 30 sends 30 codes; the 31st is refused, and nothing is sent', async () => {
+  it("a trial with a ceiling of 30 sends the form's 24 codes (the status page keeps 6); the 25th is refused, and nothing is sent", async () => {
     const s = await school(30, true);
     const statuses: number[] = [];
-    for (let i = 0; i < 30; i++) statuses.push((await askCode(s.slug)).status);
-    expect(statuses.filter((x) => x === 202)).toHaveLength(30);
+    for (let i = 0; i < 24; i++) statuses.push((await askCode(s.slug)).status);
+    expect(statuses.filter((x) => x === 202)).toHaveLength(24);
     const phone = randomPhone();
     const refused = await askCode(s.slug, phone);
     expect(refused.status).toBe(429);

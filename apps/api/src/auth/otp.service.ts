@@ -100,7 +100,8 @@ export class OtpService {
       { key: `otp-phone-day:${phone}`, limit: cfg('OTP_PER_PHONE_PER_DAY'), windowSec: 86_400 },
     );
     const code = await this.store(phone, 'signup');
-    await this.sms.send(phone, signupCodeSmsText(code, locale));
+    // Its log row keeps the phone masked (review round 1 of 6a): anyone may ask for one.
+    await this.sms.send(phone, signupCodeSmsText(code, locale), 'OTP', { maskLog: true });
   }
 
   /** The user for a correct code, or undefined. Every failure looks the same to the caller. */

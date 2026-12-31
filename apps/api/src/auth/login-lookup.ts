@@ -144,14 +144,20 @@ export async function pendingExits(
 /**
  * Whether the person with this phone owns an institute (self-serve step 6a, SS-6a.13: "sign in
  * instead"): an ACTIVE OWNER membership, or a pending OWNER invitation, in an institute that is
- * not a tombstone. No account: false.
+ * not a tombstone. No account: false. `except`: the institute of the phone's own unfinished
+ * sign-up (review round 1 of 6a, A4), which a retry goes on with.
  */
-export async function ownsAnInstitute(prisma: PrismaClient, phone: string): Promise<boolean> {
+export async function ownsAnInstitute(
+  prisma: PrismaClient,
+  phone: string,
+  except: string | null = null,
+): Promise<boolean> {
   const user = await findUserForLogin(prisma, { phone });
   if (!user) return false;
   const memberships = await listMembershipsFor(prisma, user.id);
   return memberships.some(
     (m) =>
+      m.tenant.id !== except &&
       m.tenant.status !== 'DELETED' &&
       (m.roles.includes('OWNER') || (m.invitation?.roles.includes('OWNER') ?? false)),
   );

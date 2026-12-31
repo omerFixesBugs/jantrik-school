@@ -10,8 +10,11 @@
 --   * platform_system_signup_open(...) (SS-6a.7 step 1, SS-6a.12, SS-6a.13, SS-6a.14): writes the
 --     proven request, or says why not. It takes the form's values only to record them in the
 --     request: it sets no price, no status and no module of any institute.
---   * platform_system_signup_user(request, user) and platform_system_signup_institute(request)
---     (SS-6a.7 steps 2 and 3): how far it got.
+--   * platform_system_signup_user(request, user, created) and
+--     platform_system_signup_institute(request) (SS-6a.7 steps 2 and 3): how far it got; step 2
+--     records whether it made the person (review round 1, A3).
+--   * platform_system_signup_resumable(phone hash) (review round 1, A4): the institute of the
+--     phone's unfinished request, for the API's owner check to pass over.
 --   * signup_planned_slug() and the tenants insert policy app_insert_platform_origin made again
 --     (SS-6a.7 step 3): a sign-up's institute is SELF_SERVE from its insert, so nothing ever
 --     flips an origin (5a-5's commit-time count, SS-5a2.10, records its levels from the start).
@@ -20,8 +23,11 @@
 --     institute comes from the request, the modules from the institute, the trial from the
 --     settings; never anything from the caller.
 --   * platform_system_signup_failed(request, code) (SS-6a.7): a failed try, counted.
---   * platform_system_signup_sweep() (SS-6a.11): the nightly job's deletions and its list of
---     stopped requests to finish.
+--   * platform_system_signup_sweep() (SS-6a.11): the nightly job's deletions, the people of
+--     completed requests forgotten 90 days on (review round 1, B-S4), and its list of stopped
+--     requests to finish.
+--   * platform_system_sms_ceiling(institute, day) (review round 1, A1): a self-serve institute's
+--     SMS ceiling and the day's other SMS, for its admission codes.
 --   * platform_set_signup_settings(mode, cap, ip) (SS-6a.4, SS-6a.12): an admin's change, audited
 --     as SETTINGS_SIGNUP (its form is step 6c's).
 --   * billing_apply_subscription(…) made again (the security review of 6a, finding 3): an owner's
@@ -39,8 +45,8 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
     'ownerName', r.owner_name, 'instituteNameBn', r.institute_name_bn,
     'instituteNameEn', r.institute_name_en, 'instituteTypeKey', r.institute_type_key,
     'slug', r.slug, 'modules', to_jsonb(r.modules), 'studentCount', r.student_count,
-    'userId', r.user_id, 'instituteId', r.institute_id, 'attempts', r.attempts,
-    'createdAt', r.created_at)
+    'userId', r.user_id, 'userCreated', r.user_created, 'instituteId', r.institute_id,
+    'attempts', r.attempts, 'createdAt', r.created_at)
   FROM public.signup_requests r WHERE r.id = p_id
 $$;
 REVOKE ALL ON FUNCTION signup_request_view(uuid) FROM PUBLIC;
@@ -76,8 +82,13 @@ ALTER FUNCTION platform_system_signup_mode() OWNER TO jantrik_platform;
 --                           signup_daily_cap (DAILY_CAP), SS-6a.12. Today is Dhaka's.
 --   CREATE                  written as RECEIVED with the institute's id chosen now, with
 --                           `request`.
--- The modules are stored with CORE added, each once, in module_key's order. A value the zod
--- schema refuses is refused here too (PLATFORM_BAD_SIGNUP): a bug, nothing written.
+-- The modules are stored with CORE added, each once, in module_key's order. The values are
+-- checked here too, a bug if one fails (PLATFORM_BAD_SIGNUP, nothing written): the formats and
+-- lengths, a control, direction or invisible character in a name (the table's
+-- signup_requests_names class; review round 1, A2), and a reserved link name (RESERVED_SLUGS in
+-- @jantrik/shared, the same list; signup-requests.test.ts checks each; B-N2). The zod schema
+-- checks more: a name needs a letter, and its runs of spaces become one (a letter class here
+-- would follow the database's locale).
 CREATE FUNCTION platform_system_signup_open(
   p_phone text, p_phone_hash text, p_ip text, p_locale text, p_owner_name text,
   p_institute_name_bn text, p_institute_name_en text, p_institute_type_key text, p_slug text,
@@ -105,6 +116,10 @@ BEGIN
      OR p_institute_type_key IS NULL OR char_length(p_institute_type_key) NOT BETWEEN 1 AND 64
      OR p_slug IS NULL OR char_length(p_slug) NOT BETWEEN 3 AND 40
      OR p_slug !~ '^[a-z0-9]+(-[a-z0-9]+)*$'
+     OR p_slug IN ('admin', 'api', 'app', 'assets', 'docs', 'help', 'jantrik', 'login', 'mail',
+                   'platform', 'setup', 'static', 'status', 'support', 'www')
+     OR concat(p_owner_name, p_institute_name_bn, p_institute_name_en)
+        ~ '[\u0001-\u001F\u007F-\u009F\u00AD\u0600-\u0605\u061C\u06DD\u070F\u0890\u0891\u08E2\u115F\u1160\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u2064\u2066-\u206F\u2800\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0001\U000E0020-\U000E007F]'
      OR p_modules IS NULL
      OR EXISTS (SELECT 1 FROM unnest(p_modules) m
                 WHERE m IS NULL OR m = 'CORE'
@@ -185,9 +200,13 @@ ALTER FUNCTION platform_system_signup_open(text, text, text, text, text, text, t
                                            text[], integer, text) OWNER TO jantrik_platform;
 
 -- ─────────────────────────── Steps 2 and 3: how far it got (SS-6a.7) ───────────────────────────
--- Step 2: the person (found or made by app_find_or_create_user in the API). Again with the same
--- person, nothing (a retry); anything else is a bug (PLATFORM_SIGNUP_STATE).
-CREATE FUNCTION platform_system_signup_user(p_request_id uuid, p_user_id uuid) RETURNS void
+-- Step 2: the person (found or made by app_find_or_create_user in the API), and whether this
+-- sign-up made them (p_user_created; review round 1, A3): the API signs in only a person it made,
+-- never one who had an account (a password or other ways in of their own). Recorded once, from
+-- RECEIVED; again with the same person, nothing (a retry, whatever it says it made); anything
+-- else is a bug (PLATFORM_SIGNUP_STATE). Answers what is recorded.
+CREATE FUNCTION platform_system_signup_user(p_request_id uuid, p_user_id uuid,
+                                            p_user_created boolean) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   r record;
@@ -195,22 +214,27 @@ BEGIN
   IF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: sign-ups move under READ COMMITTED only';
   END IF;
-  IF p_request_id IS NULL OR p_user_id IS NULL THEN RAISE EXCEPTION 'PLATFORM_BAD_SIGNUP'; END IF;
-  SELECT s.state::text AS state, s.user_id INTO r
+  IF p_request_id IS NULL OR p_user_id IS NULL OR p_user_created IS NULL THEN
+    RAISE EXCEPTION 'PLATFORM_BAD_SIGNUP';
+  END IF;
+  SELECT s.state::text AS state, s.user_id, s.user_created INTO r
   FROM public.signup_requests s WHERE s.id = p_request_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
   IF r.state = 'RECEIVED' THEN
     UPDATE public.signup_requests
-    SET state = 'USER_READY', user_id = p_user_id, updated_at = now()
+    SET state = 'USER_READY', user_id = p_user_id, user_created = p_user_created,
+        updated_at = now()
     WHERE id = p_request_id;
+    RETURN p_user_created;
   ELSIF NOT (r.state IN ('USER_READY', 'INSTITUTE_READY', 'COMPLETED')
              AND r.user_id = p_user_id) THEN
     RAISE EXCEPTION 'PLATFORM_SIGNUP_STATE';
   END IF;
+  RETURN r.user_created;
 END $$;
-REVOKE ALL ON FUNCTION platform_system_signup_user(uuid, uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION platform_system_signup_user(uuid, uuid) TO jantrik_platform_app;
-ALTER FUNCTION platform_system_signup_user(uuid, uuid) OWNER TO jantrik_platform;
+REVOKE ALL ON FUNCTION platform_system_signup_user(uuid, uuid, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_system_signup_user(uuid, uuid, boolean) TO jantrik_platform_app;
+ALTER FUNCTION platform_system_signup_user(uuid, uuid, boolean) OWNER TO jantrik_platform;
 
 -- Step 3: the institute (made by InstituteProvisioning in the API, with the request's id for it,
 -- SELF_SERVE from its insert: the policy below). Only once that institute exists, self-serve,
@@ -248,20 +272,26 @@ ALTER FUNCTION platform_system_signup_institute(uuid) OWNER TO jantrik_platform;
 -- statement running beside another transaction's flip (SS-5a2.10); with no flip there is none.
 -- So the policy is made again: a PLATFORM row as before, or a SELF_SERVE row that is the
 -- context's institute (the one the app's transaction is for) with the link name a sign-up request
--- in USER_READY planned for that id. Only the API's sign-up step knows that id (a random uuid the
--- request holds). Still restrictive, for jantrik_app's inserts only; jantrik_app still has no
--- UPDATE on tenants, and no role any UPDATE on origin.
+-- in USER_READY planned for that id, and a TRIAL that is not suspended (review round 1, B-N1: the
+-- registration needs a TRIAL; nothing else is a sign-up's). Only the API's sign-up step knows that
+-- id (a random uuid the request holds). Still restrictive, for jantrik_app's inserts only;
+-- jantrik_app still has no UPDATE on tenants, and no role any UPDATE on origin.
 --
 -- signup_planned_slug(): that request's link name, or NULL. A definer of jantrik_platform (the
 -- requests are its, and no login reads them), no parameter (the institute is the verified
 -- context's, app_current_tenant_id), nothing of the request but the name the caller is inserting.
 -- EXECUTE for jantrik_app only (the policy runs as the inserting role), granted before OWNER TO,
 -- pinned; the policy is its only user (schema-safety.test.ts).
+-- It holds the request FOR KEY SHARE until the insert's transaction ends (review round 1, B-S3),
+-- so VOLATILE: a failed try (platform_system_signup_failed, FOR UPDATE) waits for the institute's
+-- insert to commit or roll back, and then sees whether the institute exists. Never abandoned while
+-- its institute is being made.
 CREATE FUNCTION signup_planned_slug() RETURNS text
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT r.slug FROM public.signup_requests r
   WHERE r.institute_id = (SELECT public.app_current_tenant_id()) AND r.state = 'USER_READY'
   ORDER BY r.created_at LIMIT 1
+  FOR KEY SHARE
 $$;
 REVOKE ALL ON FUNCTION signup_planned_slug() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION signup_planned_slug() TO jantrik_app;
@@ -270,13 +300,15 @@ ALTER FUNCTION signup_planned_slug() OWNER TO jantrik_platform;
 DROP POLICY app_insert_platform_origin ON "tenants";
 CREATE POLICY app_insert_platform_origin ON "tenants" AS RESTRICTIVE FOR INSERT TO jantrik_app
   WITH CHECK (origin = 'PLATFORM'
-              OR (origin = 'SELF_SERVE'
+              OR (origin = 'SELF_SERVE' AND status = 'TRIAL' AND suspended_at IS NULL
                   AND id = (SELECT public.app_current_tenant_id())
                   AND slug = (SELECT public.signup_planned_slug())));
 
 -- ─────────────────────────── Step 4: the trial (SS-6a.7, SS-6a.8) ───────────────────────────
 -- The request's institute (self-serve from its insert) gets its trial: a plan row with no plan
--- name, trial_ends_on the institute's own today + trial_days, sms_daily_cap trial_sms_daily_cap
+-- name, trial_ends_on the day the institute was made (its own time zone; review round 1, B-S1: a
+-- request finished days later by the nightly job gets the same end as on its sign-up day, as its
+-- owner could use it since) + trial_days, sms_daily_cap trial_sms_daily_cap
 -- (SS-4a.2), and the platform audit row (SYSTEM, INSTITUTE_CREATE, cause SELF_SERVE_SIGNUP) with
 -- the modules the institute has on. The request becomes COMPLETED and forgets the plain phone. Only
 -- from INSTITUTE_READY, for the request's SELF_SERVE TRIAL institute; a COMPLETED request answers
@@ -355,7 +387,7 @@ BEGIN
                               'trialEndsOn', p.trial_ends_on);
   END IF;
   IF t.status <> 'TRIAL' THEN RAISE EXCEPTION 'PLATFORM_SIGNUP_STATE'; END IF;
-  v_today := (now() AT TIME ZONE t.timezone)::date;
+  v_today := (t.created_at AT TIME ZONE t.timezone)::date;
   v_ends := v_today + v_days;
   -- The trial, into a new row or a row of limits alone: the admin's limits stay, an SMS ceiling
   -- the admin set stays (default, owner to confirm), an empty one becomes the trial's.
@@ -386,7 +418,10 @@ ALTER FUNCTION platform_system_register_institute(uuid) OWNER TO jantrik_platfor
 -- Counts it on an unfinished request with its code (an API error code, or UNKNOWN). The link name
 -- taken by another institute, or the type gone, before this request's institute was made, can
 -- never succeed: the request is ABANDONED (the phone forgotten, the phone and the name free).
--- Answers the request's state; a finished request is left as it is.
+-- Answers the request's state; a finished request is left as it is. Never while its institute is
+-- being made (review round 1, B-S3): that insert holds the request FOR KEY SHARE until it commits
+-- (signup_planned_slug), so the FOR UPDATE below waits for it, and the check after it sees the
+-- institute.
 CREATE FUNCTION platform_system_signup_failed(p_request_id uuid, p_error text) RETURNS text
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
@@ -419,14 +454,20 @@ ALTER FUNCTION platform_system_signup_failed(uuid, text) OWNER TO jantrik_platfo
 
 -- ─────────────────────────── The nightly sweep (SS-6a.11) ───────────────────────────
 -- Deletes REJECTED and ABANDONED requests 90 days after they were decided; abandons a request that
--- waited 90 days for approval (the phone forgotten; deleted 90 days later). Returns the counts and
--- the unfinished requests untouched for 15 minutes (a submit still running is left alone), oldest
--- first, at most 200 a night, for the job to finish.
+-- waited 90 days for approval (the phone forgotten; deleted 90 days later); forgets the person of
+-- a request COMPLETED 90 days ago (review round 1, B-S4, default, owner to confirm): its names, its
+-- address and the user's id cleared, forgotten_at set. What stays is the platform's record of an
+-- institute it made: the institute's id, the link name, the type, the modules, the Terms version,
+-- the dates, user_created and the phone's hash (one trial per phone, SS-6a.13). Returns the counts
+-- and the unfinished requests untouched for 15 minutes (a submit still running is left alone), the
+-- least recently tried first (B-N6: one that keeps failing does not hold the others back), at
+-- most 200 a night, for the job to finish.
 CREATE FUNCTION platform_system_signup_sweep() RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   v_deleted int;
   v_expired int;
+  v_forgotten int;
   v_unfinished jsonb;
 BEGIN
   IF current_setting('transaction_isolation') <> 'read committed' THEN
@@ -443,20 +484,89 @@ BEGIN
     WHERE state = 'PENDING_APPROVAL' AND updated_at < now() - interval '90 days'
     RETURNING 1)
   SELECT count(*) INTO v_expired FROM a;
-  SELECT coalesce(jsonb_agg(public.signup_request_view(u.id) ORDER BY u.created_at, u.id),
+  WITH f AS (
+    UPDATE public.signup_requests
+    SET owner_name = NULL, institute_name_bn = NULL, institute_name_en = NULL, ip = NULL,
+        user_id = NULL, forgotten_at = now(), updated_at = now()
+    WHERE state = 'COMPLETED' AND forgotten_at IS NULL
+      AND completed_at < now() - interval '90 days'
+    RETURNING 1)
+  SELECT count(*) INTO v_forgotten FROM f;
+  SELECT coalesce(jsonb_agg(public.signup_request_view(u.id) ORDER BY u.updated_at, u.created_at,
+                                                                      u.id),
                   '[]'::jsonb)
   INTO v_unfinished
-  FROM (SELECT s.id, s.created_at FROM public.signup_requests s
+  FROM (SELECT s.id, s.updated_at, s.created_at FROM public.signup_requests s
         WHERE s.state IN ('RECEIVED', 'USER_READY', 'INSTITUTE_READY')
           AND s.updated_at < now() - interval '15 minutes'
-        ORDER BY s.created_at, s.id
+        ORDER BY s.updated_at, s.created_at, s.id
         LIMIT 200) u;
   RETURN jsonb_build_object('deleted', v_deleted, 'expired', v_expired,
-                            'unfinished', v_unfinished);
+                            'forgotten', v_forgotten, 'unfinished', v_unfinished);
 END $$;
 REVOKE ALL ON FUNCTION platform_system_signup_sweep() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION platform_system_signup_sweep() TO jantrik_platform_app;
 ALTER FUNCTION platform_system_signup_sweep() OWNER TO jantrik_platform;
+
+-- ─────────────────────────── The phone's unfinished request (review round 1, A4) ───────────────────────────
+-- The institute of the phone's request that stopped part-way (RECEIVED, USER_READY or
+-- INSTITUTE_READY), or NULL. Its owner is the phone's person from step 3 on, so the API's check
+-- "this phone owns an institute: sign in instead" passes over this one institute: a retry (the
+-- same token, or a new code) goes on with the request instead of being sent away while its
+-- institute has no trial yet. Nothing else of the request. A hash that is not one is a bug.
+CREATE FUNCTION platform_system_signup_resumable(p_phone_hash text) RETURNS uuid
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF p_phone_hash IS NULL OR p_phone_hash !~ '^[0-9a-f]{64}$' THEN
+    RAISE EXCEPTION 'PLATFORM_BAD_SIGNUP';
+  END IF;
+  RETURN (SELECT r.institute_id FROM public.signup_requests r
+          WHERE r.phone_hash = p_phone_hash
+            AND r.state IN ('RECEIVED', 'USER_READY', 'INSTITUTE_READY')
+            AND r.trial_released_at IS NULL);
+END $$;
+REVOKE ALL ON FUNCTION platform_system_signup_resumable(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_system_signup_resumable(text) TO jantrik_platform_app;
+ALTER FUNCTION platform_system_signup_resumable(text) OWNER TO jantrik_platform;
+
+-- ─────────────────────────── A self-serve institute's SMS ceiling (review round 1, A1) ───────────────────────────
+-- The public admission form's codes are sent outside the institute's own daily SMS cap (its
+-- applicants are not its people; ADMISSION_OTP_PER_TENANT_PER_DAY limits them), but a self-serve
+-- institute's plan has a ceiling Jantrik pays for (a trial's is small, SS-4a.2), so its codes
+-- count against that ceiling too. For the API's public admission path (no institute context):
+--   ceiling  NULL for a platform-made institute (unchanged: its codes keep their own budget);
+--            for a self-serve one, its plan's sms_daily_cap, or 0 without one (a sign-up before
+--            its trial is registered), as AttendanceSettingsService.platformSmsCap.
+--   used     the day's SMS other than admission codes that count against a cap (QUEUED or SENT).
+--            The API counts the codes it sends itself, logged yet or not (a code's row is written
+--            by its job), and sends one only while that count and this stay under the ceiling.
+-- Nothing else of the institute. p_day is the institute's local date (sms_logs.local_date).
+-- jantrik_platform reads sms_logs' counting columns already (20261022000000, 20261024000000);
+-- the purpose joins them, to leave the admission codes out (no phone, no body).
+GRANT SELECT (purpose) ON sms_logs TO jantrik_platform;
+CREATE FUNCTION platform_system_sms_ceiling(p_tenant_id uuid, p_day date) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v_origin text;
+  v_ceiling int;
+BEGIN
+  IF p_tenant_id IS NULL OR p_day IS NULL THEN RAISE EXCEPTION 'PLATFORM_BAD_REQUEST'; END IF;
+  SELECT t.origin::text, s.sms_daily_cap INTO v_origin, v_ceiling
+  FROM public.tenants t LEFT JOIN public.tenant_subscriptions s ON s.tenant_id = t.id
+  WHERE t.id = p_tenant_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
+  IF v_origin IS DISTINCT FROM 'SELF_SERVE' THEN
+    RETURN jsonb_build_object('ceiling', NULL, 'used', 0);
+  END IF;
+  RETURN jsonb_build_object(
+    'ceiling', coalesce(v_ceiling, 0),
+    'used', (SELECT count(*) FROM public.sms_logs l
+             WHERE l.tenant_id = p_tenant_id AND l.local_date = p_day
+               AND l.status IN ('QUEUED', 'SENT') AND l.purpose <> 'ADMISSION_OTP'));
+END $$;
+REVOKE ALL ON FUNCTION platform_system_sms_ceiling(uuid, date) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_system_sms_ceiling(uuid, date) TO jantrik_platform_app;
+ALTER FUNCTION platform_system_sms_ceiling(uuid, date) OWNER TO jantrik_platform;
 
 -- ─────────────────────────── An admin's settings (SS-6a.4, SS-6a.12) ───────────────────────────
 -- As platform_set_trial_settings: both values, audited as SETTINGS_SIGNUP with both before and

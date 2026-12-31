@@ -1,8 +1,10 @@
 import { HttpException, Injectable } from '@nestjs/common';
 import type { ModuleKey } from '@jantrik/db';
 import { todayIn, type IsoDate } from '@jantrik/shared';
+import { findUserForLogin } from '../auth/login-lookup.js';
 import { Clock } from '../common/clock.js';
 import { PlatformSystemService, type SignupRequestView } from '../platform/platform-system.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import { InstituteProvisioning } from '../tenancy/institute-provisioning.service.js';
 
 /** A name with Bangla letters is the person's Bangla name too (users.name_bn). */
@@ -29,11 +31,22 @@ export function failureCode(error: unknown): string {
   return 'INTERNAL';
 }
 
+/** What the steps did: the institute, whether the sign-up made its owner, and whether this try
+ * registered it (false: done before, or meanwhile by another try). */
+export interface SignupFinished {
+  tenantId: string;
+  userCreated: boolean;
+  registered: boolean;
+}
+
 /**
  * The sign-up's steps after its request is written (self-serve step 6a, SS-6a.7), from the
  * request's stored values only (the submit's and the nightly job's alike), each recorded when
  * done, so a retry starts where the last try stopped:
- *  2. the person, found or made by the existing definer (InstituteProvisioning.findOrCreateOwner);
+ *  2. the person, found or made by the existing definer (InstituteProvisioning.findOrCreateOwner),
+ *     and whether this sign-up made them (review round 1, A3: no account with the phone before
+ *     it; a retry after a person was made but not recorded finds them, and counts them as found:
+ *     the safe side, a login code then);
  *  3. the institute, InstituteProvisioning.create with the request's id for it, its owner ACTIVE
  *     and its picked modules on (CORE added), its profile's two names and its setup wizard;
  *  4. its self-serve trial: platform_system_register_institute, with the request's id alone.
@@ -45,20 +58,24 @@ export class SignupSteps {
   constructor(
     private readonly system: PlatformSystemService,
     private readonly provisioning: InstituteProvisioning,
+    private readonly prisma: PrismaService,
     private readonly clock: Clock,
   ) {}
 
-  async finish(r: SignupRequestView): Promise<{ tenantId: string }> {
+  async finish(r: SignupRequestView): Promise<SignupFinished> {
     try {
       let state = r.state;
+      let userCreated = r.userCreated === true;
+      let registered = false;
       const owner = {
         phone: r.phone,
         name: r.ownerName,
         nameBn: BANGLA.test(r.ownerName) ? r.ownerName : null,
       };
       if (state === 'RECEIVED') {
+        const had = await findUserForLogin(this.prisma.client, { phone: r.phone });
         const userId = await this.provisioning.findOrCreateOwner(r.instituteId, owner);
-        await this.system.signupUserReady(r.id, userId);
+        userCreated = await this.system.signupUserReady(r.id, userId, had === undefined);
         state = 'USER_READY';
       }
       if (state === 'USER_READY') {
@@ -84,8 +101,10 @@ export class SignupSteps {
         await this.system.signupInstituteReady(r.id);
         state = 'INSTITUTE_READY';
       }
-      if (state === 'INSTITUTE_READY') await this.system.registerInstitute(r.id);
-      return { tenantId: r.instituteId };
+      if (state === 'INSTITUTE_READY') {
+        ({ registered } = await this.system.registerInstitute(r.id));
+      }
+      return { tenantId: r.instituteId, userCreated, registered };
     } catch (error) {
       // Counted on the request; a failure to count it hides nothing (the error goes on).
       await this.system.signupFailed(r.id, failureCode(error)).catch(() => undefined);

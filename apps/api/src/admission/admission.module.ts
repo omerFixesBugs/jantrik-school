@@ -55,6 +55,7 @@ import { ImageUpload, ImageUploads, type UploadedImage } from '../files/files.mo
 import { StudentsModule } from '../students/students.module.js';
 import { RequestTransaction } from '../tenancy/request-transaction.service.js';
 import { AttendanceModule } from '../attendance/attendance.module.js';
+import { PlatformModule } from '../platform/platform.module.js';
 import { AdmissionSmsProcessor } from './admission-sms.processor.js';
 import { AdmissionApplicationsService } from './applications.service.js';
 import { AdmissionLeadSourcesService } from './leads/lead-sources.service.js';
@@ -361,6 +362,8 @@ export class AdmissionTestController {
     ),
     StudentsModule,
     AttendanceModule,
+    // A self-serve institute's SMS ceiling for its codes (review round 1 of 6a, A1).
+    PlatformModule,
   ],
   controllers: [
     AdmissionCyclesController,
