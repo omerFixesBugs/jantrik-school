@@ -364,7 +364,8 @@ export class PlatformSystemService {
   /** Step 2 recorded: the person found or made. */
   async signupUserReady(requestId: string, userId: string): Promise<void> {
     await this.run(
-      (tx) => tx.$queryRaw`
+      // $executeRaw: the function returns void, which $queryRaw cannot read.
+      (tx) => tx.$executeRaw`
         SELECT public.platform_system_signup_user(${requestId}::uuid, ${userId}::uuid)`,
       SIGNUP_TX_TIMEOUT_MS,
     );
@@ -373,7 +374,7 @@ export class PlatformSystemService {
   /** Step 3 recorded: the institute made. */
   async signupInstituteReady(requestId: string): Promise<void> {
     await this.run(
-      (tx) => tx.$queryRaw`SELECT public.platform_system_signup_institute(${requestId}::uuid)`,
+      (tx) => tx.$executeRaw`SELECT public.platform_system_signup_institute(${requestId}::uuid)`,
       SIGNUP_TX_TIMEOUT_MS,
     );
   }
