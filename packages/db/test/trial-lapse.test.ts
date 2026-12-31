@@ -199,6 +199,7 @@ describe('self-serve step 4a: the trial lapse', () => {
       cmd: 'INSERT',
       check:
         "((origin = 'PLATFORM'::tenant_origin) OR ((origin = 'SELF_SERVE'::tenant_origin) AND " +
+        "(status = 'TRIAL'::tenant_status) AND (suspended_at IS NULL) AND " +
         '(id = ( SELECT app_current_tenant_id() AS app_current_tenant_id)) AND ' +
         '(slug = ( SELECT signup_planned_slug() AS signup_planned_slug))))',
     });

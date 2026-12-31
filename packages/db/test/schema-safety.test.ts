@@ -931,11 +931,16 @@ describe('schema safety net', () => {
       'p_phone text, p_phone_hash text, p_ip text, p_locale text, p_owner_name text, ' +
       'p_institute_name_bn text, p_institute_name_en text, p_institute_type_key text, ' +
       'p_slug text, p_modules text[], p_student_count integer, p_terms_version text',
-    platform_system_signup_user: 'p_request_id uuid, p_user_id uuid',
+    platform_system_signup_user: 'p_request_id uuid, p_user_id uuid, p_user_created boolean',
     platform_system_signup_institute: 'p_request_id uuid',
     platform_system_register_institute: 'p_request_id uuid',
     platform_system_signup_failed: 'p_request_id uuid, p_error text',
     platform_system_signup_sweep: '',
+    // Review round 1 of 6a: the phone's unfinished request's institute (its owner check passes
+    // over it, A4), and a self-serve institute's SMS ceiling and today's SMS (its admission codes
+    // count against it, A1). Neither writes.
+    platform_system_signup_resumable: 'p_phone_hash text',
+    platform_system_sms_ceiling: 'p_tenant_id uuid, p_day date',
   };
 
   it('every platform function is owned by jantrik_platform and (after login) needs a session', async () => {
@@ -2426,8 +2431,9 @@ describe('schema safety net', () => {
   });
 
   // Self-serve step 6a (SS-6a.6, SS-6a.8): the sign-up requests are written by the sign-up
-  // functions alone, and the self-serve marker by platform_system_register_institute alone (the
-  // only function whose body sets tenants.origin; jantrik_platform's column grant is for it).
+  // functions alone. No function sets tenants.origin (review round 1, B-N4): a sign-up's
+  // institute is SELF_SERVE from its insert, through the app's insert policy, and no role may
+  // update the column.
   it('sign-up: signup_requests and tenants.origin have exactly their writers', async () => {
     expect(await tableWritersIn(app, 'signup_requests')).toEqual([
       'function platform_system_register_institute(uuid)',
@@ -2435,7 +2441,7 @@ describe('schema safety net', () => {
       'function platform_system_signup_institute(uuid)',
       'function platform_system_signup_open(text,text,text,text,text,text,text,text,text,text[],integer,text)',
       'function platform_system_signup_sweep()',
-      'function platform_system_signup_user(uuid,uuid)',
+      'function platform_system_signup_user(uuid,uuid,boolean)',
     ]);
     const origin = await app.$queryRaw<{ fn: string }[]>`
       SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn
@@ -2471,7 +2477,8 @@ describe('schema safety net', () => {
     expect(helper).toMatchObject({
       owner: 'jantrik_platform',
       definer: true,
-      volatile: 's',
+      // VOLATILE: it takes a lock (review round 1, B-S3).
+      volatile: 'v',
       config: ['search_path=pg_catalog, public, pg_temp'],
       args: '',
       result: 'text',
@@ -2480,6 +2487,9 @@ describe('schema safety net', () => {
     expect(helper!.body).toContain('(SELECT public.app_current_tenant_id())');
     expect(helper!.body).toContain("r.state = 'USER_READY'");
     expect(helper!.body).toMatch(/^\s*SELECT r\.slug FROM public\.signup_requests r\s/);
+    // The request is held (FOR KEY SHARE) until the insert's transaction ends, so a failed try
+    // (platform_system_signup_failed, FOR UPDATE) waits for it and then sees the institute.
+    expect(helper!.body).toMatch(/\sFOR KEY SHARE\s*$/);
     expect(await callersOf(app, 'signup_planned_slug()', 'signup_planned_slug')).toEqual([
       'policy app_insert_platform_origin on table tenants',
     ]);

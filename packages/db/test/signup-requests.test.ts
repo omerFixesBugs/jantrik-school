@@ -9,6 +9,7 @@ import {
   type PrismaClient,
   type TenantTx,
 } from '../src/index.js';
+import { RESERVED_SLUGS } from '@jantrik/shared';
 import {
   appClient,
   createTenant,
@@ -94,6 +95,8 @@ interface Request {
   modules: string[];
   studentCount: number | null;
   userId: string | null;
+  /** Step 2 made the person (only then does the submit sign them in, review round 1, A3). */
+  userCreated: boolean | null;
   instituteId: string | null;
   attempts: number;
 }
@@ -107,18 +110,22 @@ describe('self-serve step 6a: sign-up requests', () => {
   let app: PrismaClient;
   let owner: PrismaClient;
   let platform: PrismaClient;
+  /** A second platform login: two calls at once (the races, review round 1). */
+  let platform2: PrismaClient;
   let session: { adminId: string; tokenHash: string };
 
   beforeAll(async () => {
     app = appClient();
     owner = ownerClient();
     platform = platformClient();
+    platform2 = platformClient();
     session = await newPlatformSession(owner);
   });
   afterAll(async () => {
     await app.$disconnect();
     await owner.$disconnect();
     await platform.$disconnect();
+    await platform2.$disconnect();
   });
 
   /** One transaction, always rolled back; returns what `fn` returned. */
@@ -198,20 +205,24 @@ describe('self-serve step 6a: sign-up requests', () => {
         last_error: string | null;
         queued_reason: string | null;
         completed_at: Date | null;
+        user_created: boolean | null;
       }[]
     >`SELECT state::text, phone, user_id::text, institute_id::text, attempts, last_error,
-             queued_reason, completed_at
+             queued_reason, completed_at, user_created
       FROM signup_requests WHERE id = ${id}::uuid`;
     return row;
   };
-  /** Step 2 as the API does it: the existing definer, in the planned institute's context. */
-  const userStep = async (r: Request) => {
+  /**
+   * Step 2 as the API does it: the existing definer, in the planned institute's context; `created`
+   * says whether the person was new (the API looks before it makes one).
+   */
+  const userStep = async (r: Request, created = true) => {
     const userId = await withTenant(app, r.instituteId!, (tx) =>
       findOrCreateUser(tx, r.phone!, r.ownerName),
     );
     await onPlatform(
       (tx) => tx.$executeRaw`
-      SELECT platform_system_signup_user(${r.id}::uuid, ${userId}::uuid)`,
+      SELECT platform_system_signup_user(${r.id}::uuid, ${userId}::uuid, ${created})`,
     );
     return userId;
   };
@@ -221,18 +232,29 @@ describe('self-serve step 6a: sign-up requests', () => {
    */
   const provision = (
     r: Request,
-    over: { id?: string; slug?: string; origin?: 'PLATFORM' | 'SELF_SERVE' } = {},
+    over: {
+      id?: string;
+      slug?: string;
+      origin?: 'PLATFORM' | 'SELF_SERVE';
+      status?: 'TRIAL' | 'ACTIVE';
+      /** Runs last in the institute's transaction (a slow insert, for the races). */
+      inTx?: (tx: TenantTx) => Promise<void>;
+    } = {},
   ) =>
-    provisionTenant(app, {
-      id: over.id ?? r.instituteId!,
-      slug: over.slug ?? r.slug,
-      name: r.instituteNameBn,
-      instituteTypeKey: r.instituteTypeKey,
-      modules: r.modules as ModuleKey[],
-      status: 'TRIAL',
-      origin: over.origin ?? 'SELF_SERVE',
-      academicYear: yearRange(testYear()),
-    });
+    provisionTenant(
+      app,
+      {
+        id: over.id ?? r.instituteId!,
+        slug: over.slug ?? r.slug,
+        name: r.instituteNameBn,
+        instituteTypeKey: r.instituteTypeKey,
+        modules: r.modules as ModuleKey[],
+        status: over.status ?? 'TRIAL',
+        origin: over.origin ?? 'SELF_SERVE',
+        academicYear: yearRange(testYear()),
+      },
+      over.inTx,
+    );
   /** Step 3 as the API does it: the institute, then the request's step. */
   const instituteStep = async (r: Request) => {
     await provision(r);
@@ -308,11 +330,13 @@ describe('self-serve step 6a: sign-up requests', () => {
     const fns = [
       'platform_system_signup_mode()',
       'platform_system_signup_open(text,text,text,text,text,text,text,text,text,text[],integer,text)',
-      'platform_system_signup_user(uuid,uuid)',
+      'platform_system_signup_user(uuid,uuid,boolean)',
       'platform_system_signup_institute(uuid)',
       'platform_system_register_institute(uuid)',
       'platform_system_signup_failed(uuid,text)',
       'platform_system_signup_sweep()',
+      'platform_system_signup_resumable(text)',
+      'platform_system_sms_ceiling(uuid,date)',
       'platform_set_signup_settings(text,integer,text)',
     ];
     for (const fn of fns) {
@@ -336,7 +360,7 @@ describe('self-serve step 6a: sign-up requests', () => {
       `SELECT platform_system_signup_sweep()`,
       `SELECT platform_system_register_institute('${id}'::uuid)`,
       `SELECT platform_system_signup_failed('${id}'::uuid, 'X')`,
-      `SELECT platform_system_signup_user('${id}'::uuid, '${id}'::uuid)`,
+      `SELECT platform_system_signup_user('${id}'::uuid, '${id}'::uuid, true)`,
       `SELECT platform_system_signup_institute('${id}'::uuid)`,
     ]) {
       for (const isolationLevel of ['RepeatableRead', 'Serializable'] as const) {
@@ -605,18 +629,30 @@ describe('self-serve step 6a: sign-up requests', () => {
     // Register before the institute exists: refused, nothing changes.
     await expect(registerOn(r.id)).rejects.toThrow(/PLATFORM_SIGNUP_STATE/);
     const userId = await userStep(r);
-    expect(await rowOf(owner, r.id)).toMatchObject({ state: 'USER_READY', user_id: userId });
-    // Again with the same person: nothing (a retry); with another: refused.
+    expect(await rowOf(owner, r.id)).toMatchObject({
+      state: 'USER_READY',
+      user_id: userId,
+      user_created: true,
+    });
+    // Again with the same person: nothing (a retry; what it said of the person stays); with
+    // another: refused.
     await onPlatform(
       (tx) => tx.$executeRaw`
-      SELECT platform_system_signup_user(${r.id}::uuid, ${userId}::uuid)`,
+      SELECT platform_system_signup_user(${r.id}::uuid, ${userId}::uuid, false)`,
     );
+    expect(await rowOf(owner, r.id)).toMatchObject({ user_created: true });
     await expect(
       onPlatform(
         (tx) => tx.$executeRaw`
-        SELECT platform_system_signup_user(${r.id}::uuid, ${randomUUID()}::uuid)`,
+        SELECT platform_system_signup_user(${r.id}::uuid, ${randomUUID()}::uuid, true)`,
       ),
     ).rejects.toThrow(/PLATFORM_SIGNUP_STATE/);
+    await expect(
+      onPlatform(
+        (tx) => tx.$executeRaw`
+        SELECT platform_system_signup_user(${r.id}::uuid, ${userId}::uuid, NULL)`,
+      ),
+    ).rejects.toThrow(/PLATFORM_BAD_SIGNUP/);
     // The institute's step before the institute exists: refused.
     await expect(
       onPlatform((tx) => tx.$executeRaw`SELECT platform_system_signup_institute(${r.id}::uuid)`),
@@ -844,6 +880,8 @@ describe('self-serve step 6a: sign-up requests', () => {
     await userStep(r);
     // Another link name, or another institute with this one: no.
     await expect(provision(r, { slug: randomSlug() })).rejects.toThrow(RLS);
+    // Not a trial (review round 1, B-N1): no.
+    await expect(provision(r, { status: 'ACTIVE' })).rejects.toThrow(RLS);
     await expect(provision(r, { id: randomUUID() })).rejects.toThrow(RLS);
     // In another institute's context, the planned id and link name: no (the row is not the
     // context's institute).
@@ -1001,6 +1039,462 @@ describe('self-serve step 6a: sign-up requests', () => {
       { which: 'waiting', state: 'ABANDONED', phone: null },
       { which: 'young', state: 'ABANDONED', phone: null },
     ]);
+  });
+
+  // ─────────────────────────── Review round 1 (PR #224) ───────────────────────────
+
+  /** platform_system_signup_open on a given platform login, in its own transaction, held open. */
+  const openOn = (client: PrismaClient, f: Form, holdMs = 0) =>
+    client.$transaction(
+      async (t) => {
+        const tx = t as unknown as TenantTx;
+        const opened = await openIn(tx, f);
+        if (holdMs) await tx.$executeRaw`SELECT pg_sleep(${holdMs / 1000}::float8)`;
+        return opened;
+      },
+      { timeout: 60_000, maxWait: 30_000 },
+    );
+  /** `a`, then `b` `delay` ms later, on their own connections; each one's answer or error. */
+  const race = async <A, B>(a: () => Promise<A>, b: () => Promise<B>, delay = 300) => {
+    const settle = <T>(p: Promise<T>) =>
+      p.then(
+        (value) => ({ value, error: undefined as string | undefined }),
+        (e: unknown) => ({ value: undefined as T | undefined, error: (e as Error).message }),
+      );
+    const first = settle(a());
+    await new Promise((r) => setTimeout(r, delay));
+    return Promise.all([first, settle(b())]);
+  };
+  /**
+   * The settings committed (OPEN, `cap`) while `fn` runs, then put back: two connections must see
+   * them. Only this file reads them (the API's tests have their own database).
+   */
+  const withOpenCommitted = async <T>(fn: () => Promise<T>, cap = 1000): Promise<T> => {
+    const [was] = await owner.$queryRaw<{ mode: string; cap: number }[]>`
+      SELECT signup_mode::text AS mode, signup_daily_cap AS cap FROM platform_settings WHERE id = 1`;
+    await owner.$executeRaw`
+      UPDATE platform_settings SET signup_mode = 'OPEN', signup_daily_cap = ${cap} WHERE id = 1`;
+    try {
+      return await fn();
+    } finally {
+      await owner.$executeRaw`
+        UPDATE platform_settings
+        SET signup_mode = ${was!.mode}::signup_mode, signup_daily_cap = ${was!.cap} WHERE id = 1`;
+    }
+  };
+  /** Committed requests a race made: finished here, so no nightly job ever tries them. */
+  const abandonCommitted = (ids: (string | undefined)[]) =>
+    owner.$executeRaw`
+      UPDATE signup_requests SET state = 'ABANDONED', phone = NULL, last_error = 'TEST_DONE'
+      WHERE id = ANY (${ids.filter((x): x is string => !!x)}::uuid[])
+        AND state IN ('RECEIVED', 'USER_READY', 'INSTITUTE_READY')`;
+  const todayCount = async () => {
+    const [row] = await owner.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM signup_requests
+      WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Dhaka') AT TIME ZONE 'Asia/Dhaka'
+        AND queued_reason IS NULL`;
+    return row!.n;
+  };
+
+  it('one decision at a time (B-M2): the same phone twice at once resumes, never a raw duplicate', async () => {
+    const a = form();
+    const b = form({ phone: a.phone, hash: a.hash });
+    const [x, y] = await withOpenCommitted(() =>
+      race(
+        () => openOn(platform, a, 1500),
+        () => openOn(platform2, b),
+      ),
+    );
+    await abandonCommitted([x.value?.request?.id]);
+    expect(x.error).toBeUndefined();
+    expect(y.error).toBeUndefined();
+    expect(x.value!.outcome).toBe('CREATE');
+    expect(y.value).toMatchObject({ outcome: 'RESUME', request: { id: x.value!.request!.id } });
+  });
+
+  it("one decision at a time (B-M2): an address's 4th at once waits for approval", async () => {
+    const ip = randomIp();
+    const [x, y] = await withOpenCommitted(async () => {
+      const two = [await openOn(platform, form({ ip })), await openOn(platform, form({ ip }))];
+      await abandonCommitted(two.map((o) => o.request?.id));
+      return race(
+        () => openOn(platform, form({ ip }), 1500),
+        () => openOn(platform2, form({ ip })),
+      );
+    });
+    await abandonCommitted([x.value?.request?.id, y.value?.request?.id]);
+    expect([x.value?.outcome, y.value?.outcome]).toEqual(['CREATE', 'PENDING']);
+    expect(y.value).toEqual({ outcome: 'PENDING', reason: 'ADDRESS_CAP' });
+  });
+
+  it('one decision at a time (B-M2): the last place under the daily cap goes to one of two', async () => {
+    const before = await todayCount();
+    const [x, y] = await withOpenCommitted(
+      () =>
+        race(
+          () => openOn(platform, form(), 1500),
+          () => openOn(platform2, form()),
+        ),
+      Math.min(before + 1, 1000),
+    );
+    await abandonCommitted([x.value?.request?.id, y.value?.request?.id]);
+    expect([x.value?.outcome, y.value?.outcome]).toEqual(['CREATE', 'PENDING']);
+    expect(y.value).toEqual({ outcome: 'PENDING', reason: 'DAILY_CAP' });
+  });
+
+  it('one decision at a time (B-M2): two requests never hold one link name', async () => {
+    const slug = randomSlug();
+    const [x, y] = await withOpenCommitted(() =>
+      race(
+        () => openOn(platform, form({ slug }), 1500),
+        () => openOn(platform2, form({ slug })),
+      ),
+    );
+    await abandonCommitted([x.value?.request?.id, y.value?.request?.id]);
+    expect([x.value?.outcome, y.value?.outcome]).toEqual(['CREATE', 'SLUG_TAKEN']);
+  });
+
+  it('a failed try waits for an institute being made for its request, and never abandons it (B-S3)', async () => {
+    const r = (await openCommitted(form())).request!;
+    await userStep(r);
+    // The institute's insert holds its transaction open 2 s; the failed try comes 0.8 s in, with
+    // a code that abandons a request whose institute does not exist.
+    const [made, failed] = await race(
+      () =>
+        provision(r, {
+          inTx: async (tx) => {
+            await tx.$executeRaw`SELECT pg_sleep(2)`;
+          },
+        }),
+      () =>
+        platform2.$transaction(async (t) => {
+          const [row] = await (t as unknown as TenantTx).$queryRaw<{ s: string }[]>`
+            SELECT platform_system_signup_failed(${r.id}::uuid, 'SLUG_TAKEN') AS s`;
+          return row!.s;
+        }),
+      800,
+    );
+    expect(made.error).toBeUndefined();
+    expect(failed).toEqual({ value: 'USER_READY', error: undefined });
+    expect(await rowOf(owner, r.id)).toMatchObject({
+      state: 'USER_READY',
+      phone: r.phone,
+      attempts: 1,
+      last_error: 'SLUG_TAKEN',
+    });
+    // Finished as the nightly job would: the institute's step, then its trial.
+    await onPlatform(
+      (tx) => tx.$executeRaw`SELECT platform_system_signup_institute(${r.id}::uuid)`,
+    );
+    expect((await registerOn(r.id)).registered).toBe(true);
+    // The phone had its trial.
+    const again = await rolledBack(owner, async (tx) => {
+      await settingsIn(tx, 'OPEN');
+      return openIn(tx, form({ phone: r.phone!, hash: hashOf(r.phone!) }));
+    });
+    expect(again).toEqual({ outcome: 'SIGN_IN_INSTEAD' });
+  });
+
+  it('the trial counts from the day the institute was made, in its time zone (B-S1)', async () => {
+    const r = (await openCommitted(form())).request!;
+    await userStep(r);
+    await instituteStep(r);
+    // Stopped three days ago after its institute was made (its owner could sign in and use it
+    // since), registered now.
+    await owner.$executeRaw`
+      UPDATE signup_requests SET created_at = created_at - interval '3 days',
+             updated_at = updated_at - interval '3 days'
+      WHERE id = ${r.id}::uuid`;
+    await withTenant(
+      owner,
+      r.instituteId!,
+      (tx) => tx.$executeRaw`
+      UPDATE tenants SET created_at = created_at - interval '3 days'
+      WHERE id = ${r.instituteId}::uuid`,
+    );
+    const [made] = await withTenant(
+      owner,
+      r.instituteId!,
+      (tx) =>
+        tx.$queryRaw<{ d: string }[]>`
+        SELECT ((created_at AT TIME ZONE timezone)::date)::text AS d FROM tenants
+        WHERE id = ${r.instituteId}::uuid`,
+    );
+    const [settings] = await owner.$queryRaw<{ days: number }[]>`
+      SELECT trial_days AS days FROM platform_settings`;
+    expect(made!.d).toBe(plus(await todayIn(owner), -3));
+    expect(await registerOn(r.id)).toEqual({
+      registered: true,
+      tenantId: r.instituteId,
+      trialEndsOn: plus(made!.d, settings!.days),
+    });
+  });
+
+  it('step 2 records whether the sign-up made the person; a resumed request says so (A3)', async () => {
+    const r = (await openCommitted(form())).request!;
+    expect(r.userCreated).toBeNull();
+    await userStep(r, false);
+    expect(await rowOf(owner, r.id)).toMatchObject({ state: 'USER_READY', user_created: false });
+    const resumed = await rolledBack(owner, async (tx) => {
+      await settingsIn(tx, 'OPEN');
+      return openIn(tx, form({ phone: r.phone!, hash: hashOf(r.phone!) }));
+    });
+    expect(resumed).toMatchObject({ outcome: 'RESUME', request: { id: r.id, userCreated: false } });
+    // A request that reached USER_READY always says it.
+    await expect(
+      rolledBack(owner, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE signup_requests SET user_created = NULL WHERE id = ${r.id}::uuid`;
+      }),
+    ).rejects.toThrow(CHECK);
+    await abandonCommitted([r.id]);
+  });
+
+  it("the phone's unfinished request names its institute, for the owner check to pass over (A4)", async () => {
+    const resumable = async (hash: string) => {
+      const [row] = await onPlatform(
+        (tx) =>
+          tx.$queryRaw<{ id: string | null }[]>`
+          SELECT platform_system_signup_resumable(${hash})::text AS id`,
+      );
+      return row!.id;
+    };
+    const f = form();
+    expect(await resumable(f.hash)).toBeNull();
+    const r = (await openCommitted(f)).request!;
+    expect(await resumable(f.hash)).toBe(r.instituteId);
+    await userStep(r);
+    await instituteStep(r);
+    expect(await resumable(f.hash)).toBe(r.instituteId);
+    await registerOn(r.id);
+    // Finished: nothing to resume (the owner signs in).
+    expect(await resumable(f.hash)).toBeNull();
+    // Waiting for approval: no institute yet.
+    const waiting = await rolledBack(owner, async (tx) => {
+      await settingsIn(tx, 'APPROVAL');
+      const g = form();
+      await openIn(tx, g);
+      await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+      const [row] = await tx.$queryRaw<{ id: string | null }[]>`
+        SELECT platform_system_signup_resumable(${g.hash})::text AS id`;
+      return row!.id;
+    });
+    expect(waiting).toBeNull();
+    await expect(
+      onPlatform((tx) => tx.$queryRaw`SELECT platform_system_signup_resumable('x')`),
+    ).rejects.toThrow(/PLATFORM_BAD_SIGNUP/);
+  });
+
+  it('names: control, bidi and invisible characters are refused by the function and the table (A2)', async () => {
+    const bad = [
+      { ownerName: 'Rahima\n\u0007Khatun' },
+      { nameEn: 'School \u202Eloohcs' },
+      { nameBn: '\u200B\u200B\u200B' },
+      { ownerName: 'Rahima \u2066Khatun\u2069' },
+      { nameEn: '\uFEFFSchool' },
+    ];
+    for (const over of bad) {
+      await expect(
+        rolledBack(owner, async (tx) => {
+          await settingsIn(tx, 'OPEN');
+          await openIn(tx, form(over));
+        }),
+        JSON.stringify(over),
+      ).rejects.toThrow(/PLATFORM_BAD_SIGNUP/);
+    }
+    // Bangla's joiners are names' own.
+    const ok = await rolledBack(owner, async (tx) => {
+      await settingsIn(tx, 'OPEN');
+      return openIn(tx, form({ ownerName: 'র\u200D্যাব', nameBn: 'কৃষ্ণ\u200Cপুর স্কুল' }));
+    });
+    expect(ok.outcome).toBe('CREATE');
+    await expect(
+      rolledBack(owner, async (tx) => {
+        await settingsIn(tx, 'OPEN');
+        const { request } = await openIn(tx, form());
+        await tx.$executeRaw`SET LOCAL ROLE NONE`;
+        await tx.$executeRaw`
+          UPDATE signup_requests SET owner_name = 'a' || chr(8238) || 'b'
+          WHERE id = ${request!.id}::uuid`;
+      }),
+    ).rejects.toThrow(CHECK);
+  });
+
+  it("the reserved link names are refused by the function too (B-N2), each of the API's", async () => {
+    for (const slug of RESERVED_SLUGS) {
+      await expect(
+        rolledBack(owner, async (tx) => {
+          await settingsIn(tx, 'OPEN');
+          await openIn(tx, form({ slug }));
+        }),
+        slug,
+      ).rejects.toThrow(/PLATFORM_BAD_SIGNUP/);
+    }
+  });
+
+  it('the sweep forgets a completed request 90 days on: names, address and person (B-S4); one trial per phone holds', async () => {
+    const seen = await rolledBack(owner, async (tx) => {
+      await settingsIn(tx, 'OPEN');
+      const old = form();
+      const young = form();
+      const o = (await openIn(tx, old)).request!;
+      const y = (await openIn(tx, young)).request!;
+      await tx.$executeRaw`SET LOCAL ROLE NONE`;
+      for (const [id, days] of [
+        [o.id, 91],
+        [y.id, 89],
+      ] as const) {
+        await tx.$executeRaw`
+          UPDATE signup_requests
+          SET state = 'COMPLETED', phone = NULL, user_id = gen_random_uuid(), user_created = true,
+              completed_at = now() - make_interval(days => ${days}::int)
+          WHERE id = ${id}::uuid`;
+      }
+      await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+      const [run] = await tx.$queryRaw<{ v: { forgotten: number } }[]>`
+        SELECT platform_system_signup_sweep() AS v`;
+      await tx.$executeRaw`SET LOCAL ROLE NONE`;
+      const rows = await tx.$queryRaw<
+        {
+          id: string;
+          owner_name: string | null;
+          bn: string | null;
+          en: string | null;
+          ip: string | null;
+          user_id: string | null;
+          forgotten: boolean;
+          state: string;
+          institute: boolean;
+        }[]
+      >`
+        SELECT id::text, owner_name, institute_name_bn AS bn, institute_name_en AS en, ip,
+               user_id::text, forgotten_at IS NOT NULL AS forgotten, state::text,
+               institute_id IS NOT NULL AS institute
+        FROM signup_requests WHERE id IN (${o.id}::uuid, ${y.id}::uuid)`;
+      await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+      const again = await openIn(tx, form({ phone: old.phone, hash: old.hash }));
+      return { run: run!.v, rows, o, y, again };
+    });
+    expect(seen.run.forgotten).toBeGreaterThanOrEqual(1);
+    expect(seen.rows.find((r) => r.id === seen.o.id)).toEqual({
+      id: seen.o.id,
+      owner_name: null,
+      bn: null,
+      en: null,
+      ip: null,
+      user_id: null,
+      forgotten: true,
+      state: 'COMPLETED',
+      institute: true,
+    });
+    expect(seen.rows.find((r) => r.id === seen.y.id)).toMatchObject({
+      owner_name: 'Sign-up Owner',
+      forgotten: false,
+    });
+    expect(seen.again).toEqual({ outcome: 'SIGN_IN_INSTEAD' });
+    // Only a completed request is forgotten, and a forgotten one holds nothing of the person.
+    for (const set of [`forgotten_at = now()`, `owner_name = NULL`, `ip = NULL`]) {
+      await expect(
+        rolledBack(owner, async (tx) => {
+          await settingsIn(tx, 'OPEN');
+          const { request } = await openIn(tx, form());
+          await tx.$executeRaw`SET LOCAL ROLE NONE`;
+          await tx.$executeRawUnsafe(
+            `UPDATE signup_requests SET ${set} WHERE id = '${request!.id}'::uuid`,
+          );
+        }),
+        set,
+      ).rejects.toThrow(CHECK);
+    }
+  });
+
+  it('the sweep lists the least recently tried first, so a request that keeps failing waits its turn (B-N6)', async () => {
+    const seen = await rolledBack(owner, async (tx) => {
+      await settingsIn(tx, 'OPEN');
+      const older = (await openIn(tx, form())).request!;
+      const newer = (await openIn(tx, form())).request!;
+      await tx.$executeRaw`SET LOCAL ROLE NONE`;
+      // The older one failed 16 minutes ago; the newer one was last tried an hour ago.
+      await tx.$executeRaw`
+        UPDATE signup_requests SET created_at = now() - interval '3 hours',
+               updated_at = now() - interval '16 minutes', attempts = 5, last_error = 'INTERNAL'
+        WHERE id = ${older.id}::uuid`;
+      await tx.$executeRaw`
+        UPDATE signup_requests SET created_at = now() - interval '2 hours',
+               updated_at = now() - interval '1 hour'
+        WHERE id = ${newer.id}::uuid`;
+      await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+      const [run] = await tx.$queryRaw<{ v: { unfinished: Request[] } }[]>`
+        SELECT platform_system_signup_sweep() AS v`;
+      const ids = run!.v.unfinished.map((u) => u.id);
+      return { older: ids.indexOf(older.id), newer: ids.indexOf(newer.id) };
+    });
+    expect(seen.newer).toBeGreaterThanOrEqual(0);
+    expect(seen.older).toBeGreaterThan(seen.newer);
+  });
+
+  it("a self-serve institute's SMS ceiling and today's SMS, for its admission codes (A1)", async () => {
+    const ceiling = async (tenantId: string, day: string) => {
+      const [row] = await onPlatform(
+        (tx) =>
+          tx.$queryRaw<{ v: { ceiling: number | null; used: number } }[]>`
+          SELECT platform_system_sms_ceiling(${tenantId}::uuid, ${day}::date) AS v`,
+      );
+      return row!.v;
+    };
+    const today = await todayIn(owner);
+    // A platform-made institute: none (its admission codes keep their own budget).
+    const made = await createTenant(app);
+    expect(await ceiling(made.id, today)).toEqual({ ceiling: null, used: 0 });
+    // A sign-up's: 0 until its trial is registered, then the trial's.
+    const r = (await openCommitted(form())).request!;
+    await userStep(r);
+    await instituteStep(r);
+    expect(await ceiling(r.instituteId!, today)).toEqual({ ceiling: 0, used: 0 });
+    await registerOn(r.id);
+    const [trial] = await owner.$queryRaw<{ cap: number }[]>`
+      SELECT trial_sms_daily_cap AS cap FROM platform_settings`;
+    expect(await ceiling(r.instituteId!, today)).toEqual({ ceiling: trial!.cap, used: 0 });
+    // Today's other SMS that count against a cap (queued or sent). The admission codes are not
+    // read here: the caller counts every code it sends that day itself, logged yet or not.
+    await withTenant(
+      owner,
+      r.instituteId!,
+      (tx) => tx.$executeRaw`
+      INSERT INTO sms_logs (id, tenant_id, phone, purpose, status, segments, body, local_date,
+                            send_after)
+      SELECT gen_random_uuid(), ${r.instituteId}::uuid, '+8801711000000', p::sms_purpose,
+             s::sms_status, 1, 'x', ${today}::date, now()
+      FROM (VALUES ('ATTENDANCE_ABSENT', 'QUEUED'), ('BROADCAST', 'SENT'),
+                   ('FEE_RECEIPT', 'FAILED'), ('ADMISSION_OTP', 'SENT'),
+                   ('ADMISSION_OTP', 'QUEUED')) AS v(p, s)`,
+    );
+    expect(await ceiling(r.instituteId!, today)).toEqual({ ceiling: trial!.cap, used: 2 });
+    expect(await ceiling(r.instituteId!, plus(today, -1))).toEqual({
+      ceiling: trial!.cap,
+      used: 0,
+    });
+  });
+
+  it('the requests an institute has unfinished are found by an index (B-N3)', async () => {
+    const [index] = await owner.$queryRaw<{ def: string }[]>`
+      SELECT indexdef AS def FROM pg_indexes
+      WHERE tablename = 'signup_requests' AND indexname = 'signup_requests_unfinished_institute_idx'`;
+    expect(index?.def).toMatch(/\(institute_id\) WHERE \(state <> 'COMPLETED'::signup_state\)/);
+  });
+
+  it("a sign-up code's row in the platform SMS log may hold the phone masked, nothing else may", async () => {
+    const insert = (phone: string, purpose: string) =>
+      rolledBack(
+        owner,
+        (tx) => tx.$executeRaw`
+        INSERT INTO platform_sms_logs (id, phone, purpose, status, segments)
+        VALUES (gen_random_uuid(), ${phone}, ${purpose}::platform_sms_purpose, 'SENT', 1)`,
+      );
+    await insert('+88017XXXXX678', 'OTP');
+    await insert('+8801712345678', 'OTP');
+    await expect(insert('+88017XXXXX678', 'TRIAL_REMINDER')).rejects.toThrow(CHECK);
+    await expect(insert('+880XXXXXXXXXX', 'OTP')).rejects.toThrow(CHECK);
   });
 
   it("the trial marker: no role may update tenants.origin (a sign-up's institute is self-serve from its insert)", async () => {

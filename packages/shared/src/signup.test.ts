@@ -5,6 +5,11 @@ import {
   signupSubmitSchema,
   signupVerifySchema,
 } from './signup-schema.js';
+import {
+  platformCreateInstituteSchema,
+  platformOwnerSchema,
+  zeroModulePrices,
+} from './platform.js';
 import { SIGNUP_TERMS_VERSION, signupCodeSmsText } from './signup.js';
 
 // Self-serve step 6a (SS-6a.1, SS-6a.5): the sign-up form and the code's SMS.
@@ -62,6 +67,41 @@ describe('the sign-up form (SS-6a.5)', () => {
     }
   });
 
+  // Review round 1, A2: a name is shown to the platform, to the school's people and in SMS. It
+  // never carries a control character, a direction override or an invisible character; ZWJ and
+  // ZWNJ stay, since Bangla needs them. Runs of spaces become one, and a name needs a letter.
+  it('refuses control, direction and invisible characters in every name, and a name without a letter', () => {
+    for (const [field, name] of [
+      ['ownerName', 'Rahima\u0000Khatun'],
+      ['ownerName', 'Rahima\n\u0007Khatun'],
+      ['ownerName', 'Rahima\u0085Khatun'],
+      ['instituteNameEn', 'Alor\tPoth School'],
+      ['instituteNameEn', 'Alor \u202EPoth School'],
+      ['instituteNameEn', 'Alor \u2066Poth\u2069 School'],
+      ['instituteNameBn', '\u200B\u200B\u200B'],
+      ['instituteNameBn', 'আলোর\uFEFFপথ'],
+      ['instituteNameEn', '12345'],
+      ['ownerName', '...'],
+    ] as const) {
+      expect(
+        signupFormSchema.safeParse({ ...valid, [field]: name }).success,
+        `${field} ${JSON.stringify(name)}`,
+      ).toBe(false);
+    }
+  });
+
+  it('keeps ZWJ and ZWNJ, and collapses runs of spaces in the names', () => {
+    const parsed = signupFormSchema.parse({
+      ...valid,
+      ownerName: '  Rahima   Khatun  ',
+      instituteNameBn: 'র\u200D্যাব\u200Cস্কুল',
+      instituteNameEn: 'Alor \u00A0 Poth School',
+    });
+    expect(parsed.ownerName).toBe('Rahima Khatun');
+    expect(parsed.instituteNameBn).toBe('র\u200D্যাব\u200Cস্কুল');
+    expect(parsed.instituteNameEn).toBe('Alor Poth School');
+  });
+
   it('the submit adds the checks and the client, nothing else', () => {
     const body = { ...valid, turnstileToken: 't', formTicket: '1.x', website: '' };
     expect(signupSubmitSchema.parse(body)).toMatchObject({ client: 'web', website: '' });
@@ -93,5 +133,41 @@ describe('the sign-up code SMS (SS-6a.1)', () => {
     expect(signupCodeSmsText('123456', 'en')).not.toBe(
       'Your Jantrik code is 123456. It expires in 5 minutes. Do not share it.',
     );
+  });
+});
+
+describe("the platform's institute and owner names (review round 1, A2)", () => {
+  const institute = {
+    name: 'নতুন বিদ্যালয়',
+    slug: 'new-school',
+    instituteTypeKey: 'NCTB_SCHOOL_BN',
+    owner: { phone: '01712345678', name: 'Owner' },
+    plan: {
+      planName: 'Standard',
+      pricing: 'PER_STUDENT',
+      modulePrices: zeroModulePrices(),
+      minimumPaisa: 0,
+    },
+  };
+
+  it('the same rule as the sign-up: no hidden characters, a letter, one space at a time', () => {
+    expect(platformCreateInstituteSchema.parse(institute).name).toBe('নতুন বিদ্যালয়');
+    expect(platformCreateInstituteSchema.parse({ ...institute, name: ' New   School ' }).name).toBe(
+      'New School',
+    );
+    for (const over of [
+      { name: 'New\u0000School' },
+      { name: 'New \u202ESchool' },
+      { name: '\u200B\u200B' },
+      { name: '2027' },
+      { owner: { phone: '01712345678', name: 'Own\u0007er' } },
+      { owner: { phone: '01712345678', name: 'Owner', nameBn: 'মালিক\u2066' } },
+    ]) {
+      expect(
+        platformCreateInstituteSchema.safeParse({ ...institute, ...over }).success,
+        JSON.stringify(over),
+      ).toBe(false);
+    }
+    expect(platformOwnerSchema.parse({ phone: '01712345678', name: ' A  B ' }).name).toBe('A B');
   });
 });

@@ -1,4 +1,4 @@
-import { withTenant, type PrismaClient } from '@jantrik/db';
+import { withContext, withTenant, type PrismaClient } from '@jantrik/db';
 import {
   billingSubscriptionPayload,
   SIGNUP_TERMS_VERSION,
@@ -7,8 +7,9 @@ import {
   type PlatformPackage,
 } from '@jantrik/shared';
 import { PhoneTokens } from '../src/admission/public/phone-token.js';
-import { TURNSTILE_DUMMY_TOKEN } from '../src/admission/public/turnstile.js';
+import { TURNSTILE_DUMMY_TOKEN, TurnstileVerifier } from '../src/admission/public/turnstile.js';
 import { AuthService } from '../src/auth/auth.service.js';
+import { findUserForLogin } from '../src/auth/login-lookup.js';
 import { apiError } from '../src/common/api-error.js';
 import { PlatformSystemService } from '../src/platform/platform-system.js';
 import { SignupNightlyService } from '../src/signup/signup-nightly.js';
@@ -171,6 +172,14 @@ describe('self-serve sign-up (6a)', () => {
       SELECT (((now() AT TIME ZONE 'Asia/Dhaka')::date) + ${days}::int)::text AS d`;
     return row!.d;
   };
+  /** The sessions of the person with this phone, counted in their own context (as RLS lets). */
+  const sessionsOf = async (phone: string) => {
+    const user = await findUserForLogin(h.prisma, { phone });
+    if (!user) return 0;
+    return withContext(h.prisma, { userId: user.id }, (tx) =>
+      tx.session.count({ where: { userId: user.id } }),
+    );
+  };
   const trialSettings = async () => {
     const [row] = await owner.$queryRaw<{ days: number; cap: number }[]>`
       SELECT trial_days AS days, trial_sms_daily_cap AS cap FROM platform_settings WHERE id = 1`;
@@ -283,6 +292,22 @@ describe('self-serve sign-up (6a)', () => {
     } finally {
       await setSignup('OPEN');
     }
+    // A code sent while open is not checked once closed (review round 1): no token, no ticket.
+    const later = randomPhone();
+    const before = h.sms.sentTo(later).length;
+    await askCode(later).expect(202);
+    const code = await lastCode(later, before);
+    await setSignup('CLOSED');
+    try {
+      await verify(later, code)
+        .expect(403)
+        .expect((r) => {
+          expect(r.body.code).toBe('SIGNUP_CLOSED');
+          expect(r.body.signupToken).toBeUndefined();
+        });
+    } finally {
+      await setSignup('OPEN');
+    }
   });
 
   it('APPROVAL: the proven request waits, nothing is made and nobody signed in; its link name is held', async () => {
@@ -360,11 +385,65 @@ describe('self-serve sign-up (6a)', () => {
       .expect(409)
       .expect((r) => expect(r.body.code).toBe('SIGNUP_SIGN_IN_INSTEAD'));
     expect(await requestOf(s)).toBeUndefined();
-    // Staff of another institute (not its owner) may sign up.
+    // Staff of another institute (not its owner) may sign up. They had an account before this
+    // sign-up, so it signs nobody in (review round 1, A3): the institute is made, and they sign
+    // in as they always do, with a login code (or their password). No session, no cookie.
     const teacher = await addMember(h, t.id, { roles: ['TEACHER'] });
-    const q = await prove(teacher.phone);
-    const res = await submit(q.token, body(q)).expect(201);
-    expect(res.body.roles).toEqual(['OWNER']);
+    for (const client of ['web', 'mobile'] as const) {
+      const phone = client === 'web' ? teacher.phone : (await addMember(h, t.id)).phone;
+      const q = await prove(phone);
+      const ts = slug();
+      const res = await submit(q.token, body(q, { slug: ts }, { client })).expect(201);
+      expect(res.body).toEqual({
+        outcome: 'CREATED_SIGN_IN',
+        next: '/login',
+        tenant: { slug: ts },
+      });
+      expect(res.headers['set-cookie']).toBeUndefined();
+      expect(await sessionsOf(phone)).toBe(0);
+      const made = await requestOf(ts);
+      expect(made).toMatchObject({ state: 'COMPLETED' });
+      expect(await instituteOf(made!.institute_id!)).toMatchObject({
+        status: 'TRIAL',
+        owners: [{ phone, status: 'ACTIVE' }],
+      });
+      // The same token again: the phone owns an institute now.
+      await submit(q.token, body(q))
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('SIGNUP_SIGN_IN_INSTEAD'));
+    }
+    await sleep(1_100); // the phone's code cooldown (1 s here)
+    expect((await otpLogin(h, teacher.phone)).accessToken).toEqual(expect.any(String));
+    expect(await sessionsOf(teacher.phone)).toBe(1);
+  });
+
+  it('names: a control, direction or invisible character is refused (422), never a 500 (A2)', async () => {
+    const p = await prove();
+    for (const over of [
+      { instituteNameEn: 'Alor\u0000Poth' },
+      { ownerName: 'Rahima\n\u0007Khatun' },
+      { instituteNameEn: 'Alor \u202EPoth School' },
+      { instituteNameBn: '\u200B\u200B\u200B' },
+      { ownerName: '\u2066Rahima\u2069' },
+      { instituteNameBn: '১২৩৪' },
+    ]) {
+      const res = await submit(p.token, body(p, over));
+      expect([res.status, res.body.code], JSON.stringify(over)).toEqual([422, 'SIGNUP_INVALID']);
+    }
+    // ZWJ and ZWNJ are Bangla's own: kept. Runs of spaces become one.
+    const s = slug();
+    await submit(
+      p.token,
+      body(p, {
+        slug: s,
+        ownerName: '  Rahima   Khatun ',
+        instituteNameBn: 'র\u200D্যাব\u200Cস্কুল',
+      }),
+    ).expect(201);
+    const r = await requestOf(s);
+    expect(await instituteOf(r!.institute_id!)).toMatchObject({
+      name: 'র\u200D্যাব\u200Cস্কুল',
+    });
   });
 
   it('the form: reserved, malformed and taken link names, an unknown type, bad or CORE modules, old Terms; CORE is always on', async () => {
@@ -681,6 +760,107 @@ describe('self-serve sign-up (6a)', () => {
     const run = await h.app.get(SignupNightlyService).run();
     expect(run.deleted).toBeGreaterThanOrEqual(1);
     expect(await requestOf(lost)).toBeUndefined();
+  });
+
+  it('a retry after the institute was made resumes it: its own sign-up is not "an institute already" (A4)', async () => {
+    const system = h.app.get(PlatformSystemService);
+    const c = await prove();
+    const s = slug();
+    vi.spyOn(system, 'registerInstitute').mockRejectedValueOnce(new Error('boom'));
+    await submit(c.token, body(c, { slug: s }))
+      .expect(503)
+      .expect((r) => expect(r.body.code).toBe('SIGNUP_UNFINISHED'));
+    expect(await requestOf(s)).toMatchObject({ state: 'INSTITUTE_READY' });
+    // A new code for the phone is checked too (its token is another way back).
+    const before = h.sms.sentTo(c.phone).length;
+    await sleep(1_100);
+    await askCode(c.phone).expect(202);
+    await verify(c.phone, await lastCode(c.phone, before)).expect(200);
+    // The same token finishes it and signs its owner in.
+    const res = await submit(c.token, body(c, { slug: slug() })).expect(201);
+    expect(res.body).toMatchObject({ outcome: 'CREATED', tenant: { slug: s }, roles: ['OWNER'] });
+    const r = await requestOf(s);
+    expect(r).toMatchObject({ state: 'COMPLETED', phone: null });
+    expect(await instituteOf(r!.institute_id!)).toMatchObject({
+      trial: await todayPlus((await trialSettings()).days),
+    });
+    expect(await sessionsOf(c.phone)).toBe(1);
+    // Done now: the phone owns an institute.
+    await submit(c.token, body(c))
+      .expect(409)
+      .expect((r2) => expect(r2.body.code).toBe('SIGNUP_SIGN_IN_INSTEAD'));
+  });
+
+  it('Turnstile is asked for the step it guards: signup-otp, then signup-submit (A-M5)', async () => {
+    const asked = vi.spyOn(TurnstileVerifier.prototype, 'verify');
+    const p = await prove();
+    await submit(p.token, body(p)).expect(201);
+    expect(asked.mock.calls.map((c) => c[2])).toEqual(['signup-otp', 'signup-submit']);
+  });
+
+  it('four submits at once with one token: one institute, one 201, one session (A-M8)', async () => {
+    const p = await prove();
+    const s = slug();
+    const all = await Promise.all([0, 1, 2, 3].map(() => submit(p.token, body(p, { slug: s }))));
+    const statuses = all.map((r) => r.status);
+    expect(
+      statuses.filter((x) => x === 201),
+      JSON.stringify(statuses),
+    ).toHaveLength(1);
+    expect(
+      statuses.filter((x) => x >= 500),
+      JSON.stringify(statuses),
+    ).toEqual([]);
+    expect(await sessionsOf(p.phone)).toBe(1);
+    expect(await requestOf(s)).toMatchObject({ state: 'COMPLETED' });
+  });
+
+  it("the platform's SMS log keeps a sign-up code's phone masked; a login code's in full", async () => {
+    const phone = randomPhone();
+    const masked = `${phone.slice(0, 6)}XXXXX${phone.slice(-3)}`;
+    const rows = async (p: string) => {
+      const [row] = await owner.$queryRaw<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM platform_sms_logs WHERE phone = ${p} AND purpose = 'OTP'`;
+      return row!.n;
+    };
+    const was = await rows(masked);
+    await askCode(phone).expect(202);
+    await vi.waitFor(async () => expect(await rows(masked)).toBe(was + 1), {
+      timeout: 15_000,
+      interval: 100,
+    });
+    expect(await rows(phone)).toBe(0);
+  });
+
+  it('overlapping nightly runs: each counts only what it finished itself', async () => {
+    const provisioning = h.app.get(InstituteProvisioning);
+    const system = h.app.get(PlatformSystemService);
+    const nightly = h.app.get(SignupNightlyService);
+    const b = await prove();
+    const sb = slug();
+    vi.spyOn(provisioning, 'create').mockRejectedValueOnce(new Error('boom'));
+    await submit(b.token, body(b, { slug: sb })).expect(503);
+    const c = await prove();
+    const sc = slug();
+    vi.spyOn(system, 'registerInstitute').mockRejectedValueOnce(new Error('boom'));
+    await submit(c.token, body(c, { slug: sc })).expect(503);
+    await stale(sb);
+    await stale(sc);
+    // Whatever else is waiting in this database is finished by these runs too: count it.
+    const waiting = await owner.$queryRaw<{ id: string }[]>`
+      SELECT id::text FROM signup_requests
+      WHERE state IN ('RECEIVED', 'USER_READY', 'INSTITUTE_READY')
+        AND updated_at < now() - interval '15 minutes'`;
+    const runs = await Promise.all([nightly.run(), nightly.run(), nightly.run()]);
+    const [done] = await owner.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM signup_requests
+      WHERE id = ANY (${waiting.map((w) => w.id)}::uuid[]) AND state = 'COMPLETED'`;
+    expect(done!.n).toBeGreaterThanOrEqual(2);
+    expect(
+      runs.reduce((n, r) => n + r.finished, 0),
+      JSON.stringify(runs),
+    ).toBe(done!.n);
+    for (const x of [sb, sc]) expect(await requestOf(x)).toMatchObject({ state: 'COMPLETED' });
   });
 
   it('the mobile client gets the refresh token in the body', async () => {
