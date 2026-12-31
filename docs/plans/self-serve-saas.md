@@ -2768,6 +2768,13 @@ new role, no new queue, no Docker or deploy change.
     Proposed, in its own small PR: refuse the void while a claim on the invoice is `PENDING` (the
     admin rejects or approves the claim first). The other option: reject the claim in the void's
     own transaction.
+  - **SS-5a4.6 The months a voided year leaves before a later new year** (the review of #221,
+    round 3; older, 5a-3; nothing built). A year from 1 Sep billed and voided, then a new year
+    from 1 Nov: September and October stay on the `VOID` invoice, and nothing can bill them on a
+    yearly plan (the button for either finds the year that overlaps November's, `exists`). Only a
+    switch to a monthly plan could. It under-bills; no owner pays more. Options: accept (the
+    admin bills the voided year again from its own 1st before starting a later one); or let the
+    button bill such months, each at its own average.
 - **Next** (the owner, 31 Dec 2026): "Two student changes at the same instant: yes, fix it in its
   own small PR" (5a-2's "Open for the owner"); not in this PR.
 
@@ -2920,7 +2927,8 @@ count, a daily average (5a-2)"). 5c's decisions of 31 Dec 2026 are below, and it
 were confirmed as built the same day, each checked against the same condition and marked in its
 part ("Part 4 as built: the unpaid grace and the invoice SMS (5c)"). 5a-4's review 1 adds two
 defaults that wait for the owner (SS-5a4.1, SS-5a4.2) and two points open for the owner's choice
-(SS-5a4.3, SS-5a4.4); its review 2 a third (SS-5a4.5), "Part 4 as built: today's count (5a-4)".
+(SS-5a4.3, SS-5a4.4); its review 2 a third (SS-5a4.5) and its review 3 a fourth (SS-5a4.6),
+"Part 4 as built: today's count (5a-4)".
 
 | #          | Decision                         | Settled                                                                                                                                                                                                                                                                                                                              | By                                 |
 | ---------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
@@ -2983,3 +2991,4 @@ defaults that wait for the owner (SS-5a4.1, SS-5a4.2) and two points open for th
 | SS-5a4.3   | A yearly year set at its run     | Open: keep as built; the window for yearly invoices only; or a ৳0 yearly month's true-up at the monthly rate                                                                                                                                                                                                                         | open                               |
 | SS-5a4.4   | Leaving after a ৳0 month         | Open: accept; or a final invoice for the outstanding true-ups when the exit is requested (exits code, Tier C, its own PR)                                                                                                                                                                                                            | open                               |
 | SS-5a4.5   | A void and a pending bKash claim | Open: refuse the void while a claim on the invoice is pending (the admin decides the claim first), in its own small PR; or reject the claim in the void's transaction                                                                                                                                                                | open                               |
+| SS-5a4.6   | A voided year, a later year      | Open: accept (the admin bills the voided year again from its own 1st first); or the button bills the months a voided year left before a later new year, each at its own average                                                                                                                                                      | open                               |
