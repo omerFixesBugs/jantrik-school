@@ -60,11 +60,7 @@ export class OtpService {
    * and the caller always gets the same response, so this cannot be used to discover accounts.
    * Login and password codes share the phone's SMS caps (each has its own cooldown).
    */
-  async request(
-    phone: string,
-    ip: string,
-    purpose: 'login' | 'password' = 'login',
-  ): Promise<void> {
+  async request(phone: string, ip: string, purpose: 'login' | 'password' = 'login'): Promise<void> {
     const cfg = (key: keyof Env) => this.config.get(key, { infer: true }) as number;
     await this.limiter.consume(
       { key: `otp-ip:${ip}`, limit: cfg('OTP_REQUEST_PER_IP_PER_HOUR'), windowSec: 3600 },

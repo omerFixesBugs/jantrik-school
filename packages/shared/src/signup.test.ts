@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { signupFormSchema, signupOtpSchema, signupSubmitSchema, signupVerifySchema } from './signup-schema.js';
+import {
+  signupFormSchema,
+  signupOtpSchema,
+  signupSubmitSchema,
+  signupVerifySchema,
+} from './signup-schema.js';
 import { SIGNUP_TERMS_VERSION, signupCodeSmsText } from './signup.js';
 
 // Self-serve step 6a (SS-6a.1, SS-6a.5): the sign-up form and the code's SMS.

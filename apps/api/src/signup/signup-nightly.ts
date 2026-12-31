@@ -58,8 +58,11 @@ export class SignupNightlyService {
     };
     let unfinished;
     try {
-      ({ deleted: result.deleted, expired: result.expired, unfinished } =
-        await this.system.signupSweep());
+      ({
+        deleted: result.deleted,
+        expired: result.expired,
+        unfinished,
+      } = await this.system.signupSweep());
     } catch (error) {
       this.logger.error(`Sign-ups: the sweep failed: ${(error as Error).name}`);
       return { ...result, failures: 1 };

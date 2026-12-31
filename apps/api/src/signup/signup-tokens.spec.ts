@@ -38,7 +38,9 @@ const b64 = (v: object | string) =>
   Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
 /** A token signed with the sign-up key, with these claims (what only the server could make). */
 const forge = (claims: object) => {
-  const key = Buffer.from(hkdfSync('sha256', SECRET, Buffer.alloc(0), 'jantrik/signup-phone/v1', 32));
+  const key = Buffer.from(
+    hkdfSync('sha256', SECRET, Buffer.alloc(0), 'jantrik/signup-phone/v1', 32),
+  );
   const head = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(claims)}`;
   return `${head}.${createHmac('sha256', key).update(head).digest('base64url')}`;
 };
@@ -76,7 +78,9 @@ describe('SignupTokens', () => {
     });
     expect(tokens.verify(access)).toBeNull();
     const phones = new PhoneTokens(config, clock);
-    expect(tokens.verify(phones.sign('0190e000-0000-7000-8000-000000000001', PHONE, 'form'))).toBeNull();
+    expect(
+      tokens.verify(phones.sign('0190e000-0000-7000-8000-000000000001', PHONE, 'form')),
+    ).toBeNull();
     // A refresh token is an opaque random string, not a signed token.
     expect(tokens.verify('a'.repeat(43))).toBeNull();
   });
