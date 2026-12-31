@@ -1,0 +1,411 @@
+-- Sign-up's functions (self-serve step 6a, docs/plans/self-serve-saas.md → "Part 2 as built:
+-- sign-up, the server side (6a)", SS-6a.4 to SS-6a.15; Tier C). The table and the settings are
+-- 20270101120000_signup_requests, applied first.
+--
+-- Every function here is a definer owned by jantrik_platform, EXECUTE for jantrik_platform_app
+-- only (granted before OWNER TO), pinned (pg_temp last), READ COMMITTED only where it locks. The
+-- system ones need no session and are pinned with their parameters in SYSTEM_PLATFORM
+-- (schema-safety.test.ts); the settings function needs an admin's session.
+--   * platform_system_signup_mode() (SS-6a.4): the setting, for the code and the submit.
+--   * platform_system_signup_open(...) (SS-6a.7 step 1, SS-6a.12, SS-6a.13, SS-6a.14): writes the
+--     proven request, or says why not. It takes the form's values only to record them in the
+--     request: it sets no price, no status and no module of any institute.
+--   * platform_system_signup_user(request, user) and platform_system_signup_institute(request)
+--     (SS-6a.7 steps 2 and 3): how far it got.
+--   * platform_system_register_institute(request) (SS-6a.7 step 4, SS-6a.8): the trial from the
+--     settings, the self-serve marker, the audit row. Its only parameter is the request: the
+--     institute comes from the request, the modules from the institute, the trial from the
+--     settings; never anything from the caller.
+--   * platform_system_signup_failed(request, code) (SS-6a.7): a failed try, counted.
+--   * platform_system_signup_sweep() (SS-6a.11): the nightly job's deletions and its list of
+--     stopped requests to finish.
+--   * platform_set_signup_settings(mode, cap, ip) (SS-6a.4, SS-6a.12): an admin's change, audited
+--     as SETTINGS_SIGNUP (its form is step 6c's).
+
+-- ─────────────────────────── A request as the steps read it ───────────────────────────
+-- Invoker rights, read in the caller's (jantrik_platform's functions); EXECUTE for jantrik_platform
+-- only, as package_snapshot. The plain phone is in it while the request is unfinished: the steps
+-- need it (the person, the owner's membership).
+CREATE FUNCTION signup_request_view(p_id uuid) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT jsonb_build_object(
+    'id', r.id, 'state', r.state, 'phone', r.phone, 'locale', r.locale,
+    'ownerName', r.owner_name, 'instituteNameBn', r.institute_name_bn,
+    'instituteNameEn', r.institute_name_en, 'instituteTypeKey', r.institute_type_key,
+    'slug', r.slug, 'modules', to_jsonb(r.modules), 'studentCount', r.student_count,
+    'userId', r.user_id, 'instituteId', r.institute_id, 'attempts', r.attempts,
+    'createdAt', r.created_at)
+  FROM public.signup_requests r WHERE r.id = p_id
+$$;
+REVOKE ALL ON FUNCTION signup_request_view(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION signup_request_view(uuid) TO jantrik_platform;
+
+-- ─────────────────────────── The mode (SS-6a.4) ───────────────────────────
+-- CLOSED when the settings row is missing: closed is the safe answer.
+CREATE FUNCTION platform_system_signup_mode() RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT coalesce((SELECT s.signup_mode::text FROM public.platform_settings s WHERE s.id = 1),
+                  'CLOSED')
+$$;
+REVOKE ALL ON FUNCTION platform_system_signup_mode() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_system_signup_mode() TO jantrik_platform_app;
+ALTER FUNCTION platform_system_signup_mode() OWNER TO jantrik_platform;
+
+-- ─────────────────────────── Step 1: the request (SS-6a.7) ───────────────────────────
+-- The API has proven the phone (a signup code, the sign-up token), passed Turnstile, the
+-- honeypot and the ticket, checked the form (zod) and that the phone owns no institute. Here,
+-- under one lock for every sign-up (a request's checks and its insert are one decision), in this
+-- order; the answer's `outcome`:
+--   CLOSED                  signup_mode is CLOSED: nothing written.
+--   SIGN_IN_INSTEAD         the phone had its self-serve trial (a COMPLETED request, SS-6a.13).
+--   PENDING                 the phone's request already waits for approval: nothing new.
+--   RESUME                  the phone's request stopped part-way: the steps go on with it (its
+--                           values, not the new form's), with `request`.
+--   UNKNOWN_INSTITUTE_TYPE  no active institute type with that key.
+--   SLUG_TAKEN              an institute has the link name, or another phone's request holds it
+--                           (unfinished; or waiting for approval, for 7 days, SS-6a.14). Taken
+--                           and held get one answer.
+--   PENDING (`reason`)      written as PENDING_APPROVAL: APPROVAL mode (APPROVAL_MODE); OPEN but
+--                           the address has had 3 sign-ups today (ADDRESS_CAP) or everyone
+--                           signup_daily_cap (DAILY_CAP), SS-6a.12. Today is Dhaka's.
+--   CREATE                  written as RECEIVED with the institute's id chosen now, with
+--                           `request`.
+-- The modules are stored with CORE added, each once, in module_key's order. A value the zod
+-- schema refuses is refused here too (PLATFORM_BAD_SIGNUP): a bug, nothing written.
+CREATE FUNCTION platform_system_signup_open(
+  p_phone text, p_phone_hash text, p_ip text, p_locale text, p_owner_name text,
+  p_institute_name_bn text, p_institute_name_en text, p_institute_type_key text, p_slug text,
+  p_modules text[], p_student_count integer, p_terms_version text) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v_mode text;
+  v_cap int;
+  v_live record;
+  v_day_start timestamptz;
+  v_reason text;
+  v_id uuid := gen_random_uuid();
+  v_institute uuid;
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: sign-ups are opened under READ COMMITTED only';
+  END IF;
+  IF p_phone IS NULL OR p_phone !~ '^\+8801[3-9][0-9]{8}$'
+     OR p_phone_hash IS NULL OR p_phone_hash !~ '^[0-9a-f]{64}$'
+     OR p_ip IS NULL OR char_length(p_ip) NOT BETWEEN 1 AND 64
+     OR p_locale IS NULL OR p_locale NOT IN ('bn', 'en')
+     OR p_owner_name IS NULL OR char_length(btrim(p_owner_name)) NOT BETWEEN 1 AND 100
+     OR p_institute_name_bn IS NULL OR char_length(btrim(p_institute_name_bn)) NOT BETWEEN 2 AND 120
+     OR p_institute_name_en IS NULL OR char_length(btrim(p_institute_name_en)) NOT BETWEEN 2 AND 120
+     OR p_institute_type_key IS NULL OR char_length(p_institute_type_key) NOT BETWEEN 1 AND 64
+     OR p_slug IS NULL OR char_length(p_slug) NOT BETWEEN 3 AND 40
+     OR p_slug !~ '^[a-z0-9]+(-[a-z0-9]+)*$'
+     OR p_modules IS NULL
+     OR EXISTS (SELECT 1 FROM unnest(p_modules) m
+                WHERE m IS NULL OR m = 'CORE'
+                   OR m <> ALL (enum_range(NULL::public.module_key)::text[]))
+     OR (p_student_count IS NOT NULL AND p_student_count NOT BETWEEN 1 AND 100000)
+     OR p_terms_version IS NULL OR char_length(p_terms_version) NOT BETWEEN 1 AND 40 THEN
+    RAISE EXCEPTION 'PLATFORM_BAD_SIGNUP';
+  END IF;
+  SELECT s.signup_mode::text, s.signup_daily_cap INTO v_mode, v_cap
+  FROM public.platform_settings s WHERE s.id = 1;
+  IF NOT FOUND OR v_mode = 'CLOSED' THEN
+    RETURN jsonb_build_object('outcome', 'CLOSED');
+  END IF;
+  -- One decision at a time: the phone's, the link name's and the caps' checks see every request
+  -- written before, and two sign-ups cannot both take the last place under a cap.
+  PERFORM pg_advisory_xact_lock(hashtextextended('signup_requests:open', 0));
+  -- The phone's live request (at most one: signup_requests_one_live_per_phone).
+  SELECT r.id, r.state::text AS state INTO v_live
+  FROM public.signup_requests r
+  WHERE r.phone_hash = p_phone_hash AND r.state NOT IN ('REJECTED', 'ABANDONED')
+    AND r.trial_released_at IS NULL;
+  IF FOUND THEN
+    IF v_live.state = 'COMPLETED' THEN
+      RETURN jsonb_build_object('outcome', 'SIGN_IN_INSTEAD');
+    ELSIF v_live.state = 'PENDING_APPROVAL' THEN
+      RETURN jsonb_build_object('outcome', 'PENDING');
+    END IF;
+    RETURN jsonb_build_object('outcome', 'RESUME',
+                              'request', public.signup_request_view(v_live.id));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.institute_types t
+                 WHERE t.key = p_institute_type_key AND t.is_active) THEN
+    RETURN jsonb_build_object('outcome', 'UNKNOWN_INSTITUTE_TYPE');
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.tenants t WHERE t.slug = p_slug)
+     OR EXISTS (SELECT 1 FROM public.signup_requests r
+                WHERE r.slug = p_slug
+                  AND (r.state IN ('RECEIVED', 'USER_READY', 'INSTITUTE_READY')
+                       OR (r.state = 'PENDING_APPROVAL'
+                           AND r.created_at > now() - interval '7 days'))) THEN
+    RETURN jsonb_build_object('outcome', 'SLUG_TAKEN');
+  END IF;
+  v_day_start := date_trunc('day', now() AT TIME ZONE 'Asia/Dhaka') AT TIME ZONE 'Asia/Dhaka';
+  IF v_mode = 'APPROVAL' THEN
+    v_reason := 'APPROVAL_MODE';
+  ELSIF (SELECT count(*) FROM public.signup_requests r
+         WHERE r.ip = p_ip AND r.created_at >= v_day_start AND r.queued_reason IS NULL) >= 3 THEN
+    v_reason := 'ADDRESS_CAP';
+  ELSIF (SELECT count(*) FROM public.signup_requests r
+         WHERE r.created_at >= v_day_start AND r.queued_reason IS NULL) >= v_cap THEN
+    v_reason := 'DAILY_CAP';
+  ELSE
+    v_institute := gen_random_uuid();
+  END IF;
+  INSERT INTO public.signup_requests (
+    id, phone_hash, phone, ip, locale, owner_name, institute_name_bn, institute_name_en,
+    institute_type_key, slug, modules, student_count, terms_version, state, queued_reason,
+    institute_id, created_at, updated_at)
+  VALUES (
+    v_id, p_phone_hash, p_phone, p_ip, p_locale::public.locale, btrim(p_owner_name),
+    btrim(p_institute_name_bn), btrim(p_institute_name_en), p_institute_type_key, p_slug,
+    ARRAY(SELECT k FROM unnest(enum_range(NULL::public.module_key)) AS k
+          WHERE k = 'CORE' OR k::text = ANY (p_modules) ORDER BY k),
+    p_student_count, p_terms_version,
+    CASE WHEN v_reason IS NULL THEN 'RECEIVED' ELSE 'PENDING_APPROVAL' END::public.signup_state,
+    v_reason, v_institute, now(), now());
+  IF v_reason IS NOT NULL THEN
+    RETURN jsonb_build_object('outcome', 'PENDING', 'reason', v_reason);
+  END IF;
+  RETURN jsonb_build_object('outcome', 'CREATE', 'request', public.signup_request_view(v_id));
+END $$;
+REVOKE ALL ON FUNCTION platform_system_signup_open(text, text, text, text, text, text, text, text,
+                                                   text, text[], integer, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_system_signup_open(text, text, text, text, text, text, text,
+                                                      text, text, text[], integer, text)
+  TO jantrik_platform_app;
+ALTER FUNCTION platform_system_signup_open(text, text, text, text, text, text, text, text, text,
+                                           text[], integer, text) OWNER TO jantrik_platform;
+
+-- ─────────────────────────── Steps 2 and 3: how far it got (SS-6a.7) ───────────────────────────
+-- Step 2: the person (found or made by app_find_or_create_user in the API). Again with the same
+-- person, nothing (a retry); anything else is a bug (PLATFORM_SIGNUP_STATE).
+CREATE FUNCTION platform_system_signup_user(p_request_id uuid, p_user_id uuid) RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  r record;
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: sign-ups move under READ COMMITTED only';
+  END IF;
+  IF p_request_id IS NULL OR p_user_id IS NULL THEN RAISE EXCEPTION 'PLATFORM_BAD_SIGNUP'; END IF;
+  SELECT s.state::text AS state, s.user_id INTO r
+  FROM public.signup_requests s WHERE s.id = p_request_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
+  IF r.state = 'RECEIVED' THEN
+    UPDATE public.signup_requests
+    SET state = 'USER_READY', user_id = p_user_id, updated_at = now()
+    WHERE id = p_request_id;
+  ELSIF NOT (r.state IN ('USER_READY', 'INSTITUTE_READY', 'COMPLETED')
+             AND r.user_id = p_user_id) THEN
+    RAISE EXCEPTION 'PLATFORM_SIGNUP_STATE';
+  END IF;
+END $$;
+REVOKE ALL ON FUNCTION platform_system_signup_user(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_system_signup_user(uuid, uuid) TO jantrik_platform_app;
+ALTER FUNCTION platform_system_signup_user(uuid, uuid) OWNER TO jantrik_platform;
+
+-- Step 3: the institute (made by InstituteProvisioning in the API, with the request's id for it).
+-- Only once that institute exists, with the request's link name, made after the request.
+CREATE FUNCTION platform_system_signup_institute(p_request_id uuid) RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  r record;
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: sign-ups move under READ COMMITTED only';
+  END IF;
+  SELECT s.state::text AS state, s.institute_id, s.slug, s.created_at INTO r
+  FROM public.signup_requests s WHERE s.id = p_request_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
+  IF r.state IN ('INSTITUTE_READY', 'COMPLETED') THEN RETURN; END IF;
+  IF r.state <> 'USER_READY' THEN RAISE EXCEPTION 'PLATFORM_SIGNUP_STATE'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.tenants t
+                 WHERE t.id = r.institute_id AND t.slug = r.slug
+                   AND t.created_at >= r.created_at) THEN
+    RAISE EXCEPTION 'PLATFORM_SIGNUP_NO_INSTITUTE';
+  END IF;
+  UPDATE public.signup_requests SET state = 'INSTITUTE_READY', updated_at = now()
+  WHERE id = p_request_id;
+END $$;
+REVOKE ALL ON FUNCTION platform_system_signup_institute(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_system_signup_institute(uuid) TO jantrik_platform_app;
+ALTER FUNCTION platform_system_signup_institute(uuid) OWNER TO jantrik_platform;
+
+-- ─────────────────────────── Step 4: the trial (SS-6a.7, SS-6a.8) ───────────────────────────
+-- The request's institute gets its self-serve trial: origin PLATFORM → SELF_SERVE (once; the only
+-- function that writes origin, schema-safety.test.ts), a plan row with no plan name, trial_ends_on
+-- the institute's own today + trial_days, sms_daily_cap trial_sms_daily_cap (SS-4a.2), and the
+-- platform audit row (SYSTEM, INSTITUTE_CREATE, cause SELF_SERVE_SIGNUP) with the modules the
+-- institute has on. The request becomes COMPLETED and forgets the plain phone. Only from
+-- INSTITUTE_READY, for a TRIAL institute the platform has not registered; a COMPLETED request
+-- answers again with registered false (a retry). Locks the request, then the institute, then
+-- reads both again.
+CREATE FUNCTION platform_system_register_institute(p_request_id uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  r record;
+  t record;
+  v_days int;
+  v_cap int;
+  v_today date;
+  v_ends date;
+  v_modules public.module_key[];
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: institutes are registered under READ COMMITTED only';
+  END IF;
+  SELECT s.id, s.state::text AS state, s.institute_id, s.slug, s.created_at INTO r
+  FROM public.signup_requests s WHERE s.id = p_request_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
+  IF r.state = 'COMPLETED' THEN
+    RETURN jsonb_build_object('registered', false, 'tenantId', r.institute_id);
+  END IF;
+  IF r.state <> 'INSTITUTE_READY' THEN RAISE EXCEPTION 'PLATFORM_SIGNUP_STATE'; END IF;
+  PERFORM 1 FROM public.tenants x WHERE x.id = r.institute_id FOR NO KEY UPDATE;
+  SELECT x.id, x.slug, x.name, x.origin::text AS origin, x.status::text AS status, x.timezone,
+         x.created_at, it.key AS type_key
+  INTO t
+  FROM public.tenants x JOIN public.institute_types it ON it.id = x.institute_type_id
+  WHERE x.id = r.institute_id;
+  IF NOT FOUND OR t.slug <> r.slug OR t.created_at < r.created_at OR t.origin <> 'PLATFORM'
+     OR t.status <> 'TRIAL'
+     OR EXISTS (SELECT 1 FROM public.tenant_subscriptions s WHERE s.tenant_id = t.id) THEN
+    RAISE EXCEPTION 'PLATFORM_SIGNUP_STATE';
+  END IF;
+  SELECT ps.trial_days, ps.trial_sms_daily_cap INTO v_days, v_cap
+  FROM public.platform_settings ps WHERE ps.id = 1;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_SETTINGS_MISSING'; END IF;
+  v_today := (now() AT TIME ZONE t.timezone)::date;
+  v_ends := v_today + v_days;
+  -- What the institute has on: never the request's list, never the caller's.
+  v_modules := ARRAY(SELECT m.module_key FROM public.tenant_modules m
+                     WHERE m.tenant_id = t.id AND m.enabled ORDER BY m.module_key);
+  UPDATE public.tenants SET origin = 'SELF_SERVE', updated_at = now() WHERE id = t.id;
+  INSERT INTO public.tenant_subscriptions (id, tenant_id, trial_ends_on, sms_daily_cap)
+  VALUES (gen_random_uuid(), t.id, v_ends, v_cap);
+  INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,
+                                          entity_id, details, ip)
+  VALUES (gen_random_uuid(), NULL, 'SYSTEM', 'INSTITUTE_CREATE', t.id, 'tenant', t.id::text,
+          jsonb_build_object('cause', 'SELF_SERVE_SIGNUP', 'signupRequestId', r.id,
+                             'name', t.name, 'slug', t.slug, 'instituteType', t.type_key,
+                             'modules', to_jsonb(v_modules), 'trialDays', v_days,
+                             'trialEndsOn', v_ends, 'smsDailyCap', v_cap), NULL);
+  UPDATE public.signup_requests
+  SET state = 'COMPLETED', phone = NULL, completed_at = now(), updated_at = now()
+  WHERE id = r.id;
+  RETURN jsonb_build_object('registered', true, 'tenantId', t.id, 'trialEndsOn', v_ends);
+END $$;
+REVOKE ALL ON FUNCTION platform_system_register_institute(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_system_register_institute(uuid) TO jantrik_platform_app;
+ALTER FUNCTION platform_system_register_institute(uuid) OWNER TO jantrik_platform;
+
+-- ─────────────────────────── A failed try (SS-6a.7) ───────────────────────────
+-- Counts it on an unfinished request with its code (an API error code, or UNKNOWN). The link name
+-- taken by another institute, or the type gone, before this request's institute was made, can
+-- never succeed: the request is ABANDONED (the phone forgotten, the phone and the name free).
+-- Answers the request's state; a finished request is left as it is.
+CREATE FUNCTION platform_system_signup_failed(p_request_id uuid, p_error text) RETURNS text
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  r record;
+  v_error text := CASE WHEN p_error ~ '^[A-Z][A-Z0-9_]{0,63}$' THEN p_error ELSE 'UNKNOWN' END;
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: sign-ups move under READ COMMITTED only';
+  END IF;
+  SELECT s.state::text AS state, s.institute_id INTO r
+  FROM public.signup_requests s WHERE s.id = p_request_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
+  IF r.state NOT IN ('RECEIVED', 'USER_READY', 'INSTITUTE_READY') THEN RETURN r.state; END IF;
+  IF v_error IN ('SLUG_TAKEN', 'UNKNOWN_INSTITUTE_TYPE') AND r.state <> 'INSTITUTE_READY'
+     AND NOT EXISTS (SELECT 1 FROM public.tenants t WHERE t.id = r.institute_id) THEN
+    UPDATE public.signup_requests
+    SET state = 'ABANDONED', phone = NULL, attempts = attempts + 1, last_error = v_error,
+        updated_at = now()
+    WHERE id = p_request_id;
+    RETURN 'ABANDONED';
+  END IF;
+  UPDATE public.signup_requests
+  SET attempts = attempts + 1, last_error = v_error, updated_at = now()
+  WHERE id = p_request_id;
+  RETURN r.state;
+END $$;
+REVOKE ALL ON FUNCTION platform_system_signup_failed(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_system_signup_failed(uuid, text) TO jantrik_platform_app;
+ALTER FUNCTION platform_system_signup_failed(uuid, text) OWNER TO jantrik_platform;
+
+-- ─────────────────────────── The nightly sweep (SS-6a.11) ───────────────────────────
+-- Deletes REJECTED and ABANDONED requests 90 days after they were decided; abandons a request that
+-- waited 90 days for approval (the phone forgotten; deleted 90 days later). Returns the counts and
+-- the unfinished requests untouched for 15 minutes (a submit still running is left alone), oldest
+-- first, at most 200 a night, for the job to finish.
+CREATE FUNCTION platform_system_signup_sweep() RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v_deleted int;
+  v_expired int;
+  v_unfinished jsonb;
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: sign-ups are swept under READ COMMITTED only';
+  END IF;
+  WITH d AS (
+    DELETE FROM public.signup_requests
+    WHERE state IN ('REJECTED', 'ABANDONED') AND updated_at < now() - interval '90 days'
+    RETURNING 1)
+  SELECT count(*) INTO v_deleted FROM d;
+  WITH a AS (
+    UPDATE public.signup_requests
+    SET state = 'ABANDONED', phone = NULL, last_error = 'NOT_DECIDED', updated_at = now()
+    WHERE state = 'PENDING_APPROVAL' AND updated_at < now() - interval '90 days'
+    RETURNING 1)
+  SELECT count(*) INTO v_expired FROM a;
+  SELECT coalesce(jsonb_agg(public.signup_request_view(u.id) ORDER BY u.created_at, u.id),
+                  '[]'::jsonb)
+  INTO v_unfinished
+  FROM (SELECT s.id, s.created_at FROM public.signup_requests s
+        WHERE s.state IN ('RECEIVED', 'USER_READY', 'INSTITUTE_READY')
+          AND s.updated_at < now() - interval '15 minutes'
+        ORDER BY s.created_at, s.id
+        LIMIT 200) u;
+  RETURN jsonb_build_object('deleted', v_deleted, 'expired', v_expired,
+                            'unfinished', v_unfinished);
+END $$;
+REVOKE ALL ON FUNCTION platform_system_signup_sweep() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_system_signup_sweep() TO jantrik_platform_app;
+ALTER FUNCTION platform_system_signup_sweep() OWNER TO jantrik_platform;
+
+-- ─────────────────────────── An admin's settings (SS-6a.4, SS-6a.12) ───────────────────────────
+-- As platform_set_trial_settings: both values, audited as SETTINGS_SIGNUP with both before and
+-- after. Its form on /platform/settings is step 6c's.
+CREATE FUNCTION platform_set_signup_settings(p_mode text, p_daily_cap int, p_ip text) RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v_admin uuid := public.app_current_platform_admin_id();
+  v_mode text;
+  v_cap int;
+BEGIN
+  IF v_admin IS NULL THEN RAISE EXCEPTION 'PLATFORM_SESSION_REQUIRED'; END IF;
+  IF p_mode IS NULL OR p_mode NOT IN ('OPEN', 'APPROVAL', 'CLOSED')
+     OR p_daily_cap IS NULL OR p_daily_cap < 0 OR p_daily_cap > 1000 THEN
+    RAISE EXCEPTION 'PLATFORM_BAD_SIGNUP_SETTINGS';
+  END IF;
+  SELECT s.signup_mode::text, s.signup_daily_cap INTO v_mode, v_cap
+  FROM public.platform_settings s WHERE s.id = 1 FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_SETTINGS_MISSING'; END IF;
+  UPDATE public.platform_settings
+  SET signup_mode = p_mode::public.signup_mode, signup_daily_cap = p_daily_cap
+  WHERE id = 1;
+  INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, entity, entity_id, details,
+                                          ip)
+  VALUES (gen_random_uuid(), v_admin, 'ADMIN', 'SETTINGS_SIGNUP', 'platform_settings', '1',
+          jsonb_build_object('from', jsonb_build_object('signupMode', v_mode,
+                                                        'signupDailyCap', v_cap),
+                             'to', jsonb_build_object('signupMode', p_mode,
+                                                      'signupDailyCap', p_daily_cap)), p_ip);
+END $$;
+REVOKE ALL ON FUNCTION platform_set_signup_settings(text, int, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_set_signup_settings(text, int, text) TO jantrik_platform_app;
+ALTER FUNCTION platform_set_signup_settings(text, int, text) OWNER TO jantrik_platform;

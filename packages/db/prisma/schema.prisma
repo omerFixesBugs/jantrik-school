@@ -3051,6 +3051,91 @@ model PlatformInvoiceReminder {
   @@map("platform_invoice_reminders")
 }
 
+/// Who may sign up from the website (self-serve step 6a, SS-6a.4): anyone (OPEN, with the caps
+/// sending the rest to approval), only through a platform admin's approval (APPROVAL: the proven
+/// request waits and nothing is made), or nobody (CLOSED, the default until the SMS gateway and
+/// the domain exist).
+enum SignupMode {
+  OPEN
+  APPROVAL
+  CLOSED
+
+  @@map("signup_mode")
+}
+
+/// How far a sign-up got (self-serve step 6a, SS-6a.6, SS-6a.7). RECEIVED: the row is written;
+/// USER_READY: the person found or made; INSTITUTE_READY: the institute made; COMPLETED: its trial
+/// registered. PENDING_APPROVAL: waits for a platform admin (APPROVAL mode or a cap). REJECTED (by
+/// an admin, step 6c) and ABANDONED (it could not be finished) are deleted after 90 days.
+enum SignupState {
+  RECEIVED
+  USER_READY
+  INSTITUTE_READY
+  COMPLETED
+  PENDING_APPROVAL
+  REJECTED
+  ABANDONED
+
+  @@map("signup_state")
+}
+
+/// A self-serve sign-up from the website (self-serve step 6a, SS-6a.6): the proven phone's hash,
+/// the address it came from, what was chosen, its state and how far it got. A platform table,
+/// Jantrik's own record (`institute_id`, not `tenant_id`, like tenant_exits; no RLS; grants only:
+/// jantrik_platform SELECT, INSERT, UPDATE and DELETE, through the `platform_system_signup_*`
+/// functions and `platform_system_register_institute`). The plain phone is kept only while the
+/// request is not finished (the steps need it); a CHECK clears it from every other state. No
+/// foreign key, as platform_trial_reminders. Classified JANTRIK: never exported.
+model SignupRequest {
+  id               String      @id @default(uuid(7)) @db.Uuid
+  /// HMAC-SHA256 of the E.164 phone (SS-6a.6), 64 hex digits: one live request per phone.
+  phoneHash        String      @map("phone_hash")
+  /// The E.164 phone, while the request is RECEIVED, USER_READY, INSTITUTE_READY or
+  /// PENDING_APPROVAL; NULL once it is finished (CHECK signup_requests_phone).
+  phone            String?
+  /// The address the submit came from (the per-address cap).
+  ip               String
+  /// The page's language (the SMS of an approval, step 6c).
+  locale           Locale      @default(bn)
+  ownerName        String      @map("owner_name")
+  instituteNameBn  String      @map("institute_name_bn")
+  instituteNameEn  String      @map("institute_name_en")
+  instituteTypeKey String      @map("institute_type_key")
+  /// The link name asked for: held while the request is unfinished, and for 7 days while it
+  /// waits for approval (SS-6a.14).
+  slug             String
+  /// The modules picked, CORE included (CORE is always added).
+  modules          ModuleKey[]
+  /// Roughly how many students (optional; sales and the estimate).
+  studentCount     Int?        @map("student_count")
+  termsVersion     String      @map("terms_version")
+  state            SignupState
+  /// Why it waits for approval: APPROVAL_MODE, ADDRESS_CAP or DAILY_CAP; NULL when it went
+  /// through by itself.
+  queuedReason     String?     @map("queued_reason")
+  /// The person (step 2); NULL before.
+  userId           String?     @map("user_id") @db.Uuid
+  /// The institute's id, chosen by the database when the request is written (OPEN), so every
+  /// step and the nightly job make the same institute; NULL while it waits for approval.
+  instituteId      String?     @map("institute_id") @db.Uuid
+  /// Failed tries to finish it (the submit's and the nightly job's), and the last one's code.
+  attempts         Int         @default(0)
+  lastError        String?     @map("last_error")
+  /// Set by a platform admin who grants this phone another trial (step 6c): the request no longer
+  /// holds the phone.
+  trialReleasedAt  DateTime?   @map("trial_released_at") @db.Timestamptz(3)
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime    @default(now()) @map("updated_at") @db.Timestamptz(3)
+  completedAt      DateTime?   @map("completed_at") @db.Timestamptz(3)
+
+  @@unique([phoneHash], map: "signup_requests_one_live_per_phone", where: raw("((state <> ALL (ARRAY['REJECTED'::signup_state, 'ABANDONED'::signup_state])) AND (trial_released_at IS NULL))"))
+  @@index([slug])
+  @@index([createdAt])
+  @@index([ip, createdAt])
+  @@index([state, updatedAt])
+  @@map("signup_requests")
+}
+
 // ───────────────────────────── The request context key (P1-J8) ─────────────────────────────
 
 /// The key the API signs every transaction's context with (docs/database.md → The request
@@ -3901,6 +3986,12 @@ model PlatformSettings {
   /// Dec 2026: a setting, never in code). NULL until a platform admin sets it: no claim then. A
   /// mobile number (CHECK in SQL). The app login reads it (the owner's page, the claim's check).
   bkashNumber            String?       @map("bkash_number")
+  /// Who may sign up from the website (self-serve step 6a, SS-6a.4). CLOSED until a platform admin
+  /// opens it (default, owner to confirm: no SMS gateway or domain yet).
+  signupMode             SignupMode    @default(CLOSED) @map("signup_mode")
+  /// Sign-ups a day (Asia/Dhaka) that go through by themselves (SS-6a.12, SS-5); past it, a
+  /// request waits for approval. 0 to 1000 (CHECK in SQL).
+  signupDailyCap         Int           @default(30) @map("signup_daily_cap")
   updatedAt              DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   updatedById            String?       @map("updated_by_id") @db.Uuid
 
