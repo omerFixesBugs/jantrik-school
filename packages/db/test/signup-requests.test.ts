@@ -1002,7 +1002,9 @@ describe('self-serve step 6a: sign-up requests', () => {
       await tx.$executeRaw`
         UPDATE signup_requests SET state = 'REJECTED', phone = NULL,
                updated_at = now() - interval '91 days',
-               -- Only an admin rejects, with a reason (6c's CHECK signup_requests_rejected).
+               -- Only an admin rejects a queued request, with a reason (6c's CHECKs
+               -- signup_requests_rejected and signup_requests_decision_queued).
+               queued_reason = 'APPROVAL_MODE',
                decided_at = now() - interval '91 days', decided_by = ${session.adminId}::uuid,
                reject_reason = 'Not an institute'
         WHERE id = ${old.id}::uuid`;

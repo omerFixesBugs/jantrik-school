@@ -10,7 +10,8 @@
 -- and lock before they read. None takes the modules, the trial or a status from its caller: an
 -- approval moves the request on, and 6a's steps make the institute from the request row.
 --   * signup_requests: who decided and when (decided_at, decided_by), the reject reason, and who
---     granted another trial and why (trial_released_by, trial_release_reason); CHECKs pin them.
+--     granted another trial and why (trial_released_by, trial_release_reason); CHECKs pin them
+--     (only a queued request is decided, and a queued one goes on only by an approval).
 --   * signup_request_view(id) made again in place (invoker, its grant kept): + decidedAt, so the
 --     steps know an approved request (its SMS, SS-6c.5).
 --   * platform_list_signup_requests(state, institute, offset, limit) (SS-6c.3): one page, newest
@@ -26,8 +27,10 @@
 --     admin's create.
 --   * platform_system_signup_released(phone hash) (SS-6c.7): the institutes of the phone's released
 --     requests, which the API's owner check passes over (no session: the public sign-up asks).
---   * platform_sms_logs: a decision's SMS row keeps the phone masked, as a sign-up code's (SS-6c.5).
+--   * platform_sms_logs: a decision's SMS row keeps the phone masked, and only so (SS-6c.5).
 --   * platform_get_settings made again in place: + signupMode, signupDailyCap (SS-6c.1).
+--   * platform_system_signup_sweep made again in place: the 90 days' forgetting also clears
+--     another trial's reason (otherwise 20270101120100's, word for word).
 --   * platform_list_institutes made again in place (SS-6c.8): + the self-serve filters TODAY and
 --     NO_PLAN; otherwise word for word 20261231140000's:
 --       diff <(sed -n '/^CREATE OR REPLACE FUNCTION platform_list_institutes(/,/^\$\$;/p' \
@@ -46,12 +49,22 @@ ADD COLUMN     "trial_release_reason" TEXT,
 ADD COLUMN     "trial_released_by" UUID;
 
 -- decided_by and trial_released_by are platform admins' ids (no foreign key, as the rest of the
--- row: it outlives nothing it names). A waiting request is undecided; a REJECTED one was decided
--- with a reason (only an admin rejects, SS-6c.6); a released one is COMPLETED with who and why.
+-- row: it outlives nothing it names). A waiting request is undecided; only a queued one is ever
+-- decided, and a queued one goes on only by an approval (review round 1: 6a's submit writes a
+-- queued request PENDING_APPROVAL and any other RECEIVED, undecided; approve and reject decide a
+-- waiting one; the sweep abandons or deletes, the forgetting clears names, none decides); a
+-- REJECTED one was decided with a reason (only an admin rejects, SS-6c.6); a released one is
+-- COMPLETED with who, and why until the person is forgotten (the 90 days' forgetting clears the
+-- reason, free text, and keeps when and who; the audit keeps the reason).
 ALTER TABLE "signup_requests"
   ADD CONSTRAINT signup_requests_decided CHECK ((decided_at IS NULL) = (decided_by IS NULL)),
   ADD CONSTRAINT signup_requests_waiting_undecided CHECK (
     state <> 'PENDING_APPROVAL' OR decided_at IS NULL),
+  ADD CONSTRAINT signup_requests_decision_queued CHECK (
+    decided_at IS NULL OR queued_reason IS NOT NULL),
+  ADD CONSTRAINT signup_requests_queued_decided CHECK (
+    queued_reason IS NULL OR decided_at IS NOT NULL
+    OR state NOT IN ('RECEIVED', 'USER_READY', 'INSTITUTE_READY', 'COMPLETED')),
   ADD CONSTRAINT signup_requests_rejected CHECK (
     CASE WHEN state = 'REJECTED'
          THEN decided_at IS NOT NULL AND reject_reason IS NOT NULL
@@ -60,6 +73,9 @@ ALTER TABLE "signup_requests"
   ADD CONSTRAINT signup_requests_released CHECK (
     CASE WHEN trial_released_at IS NULL
          THEN trial_released_by IS NULL AND trial_release_reason IS NULL
+         WHEN forgotten_at IS NOT NULL
+         THEN state = 'COMPLETED' AND trial_released_by IS NOT NULL
+              AND trial_release_reason IS NULL
          ELSE state = 'COMPLETED' AND trial_released_by IS NOT NULL
               AND trial_release_reason IS NOT NULL
               AND char_length(btrim(trial_release_reason)) BETWEEN 3 AND 500 END);
@@ -281,9 +297,10 @@ ALTER FUNCTION platform_reject_signup(uuid, text, text) OWNER TO jantrik_platfor
 -- ─────────────────────────── Another trial (SS-6c.7) ───────────────────────────
 -- A COMPLETED request no longer holds its phone (signup_requests_one_live_per_phone skips a
 -- released one): the phone may sign up again, once. The admin's reason (3 to 500 characters) is
--- kept on the request and in the audit. Only a completed request not released yet (a waiting one
--- is approved or rejected; an unfinished one is being finished): else
--- PLATFORM_SIGNUP_NOT_RELEASABLE.
+-- kept on the request until its person is forgotten (90 days after it completed, the sweep), and
+-- in the audit; a request forgotten already keeps it in the audit only. Only a completed request
+-- not released yet (a waiting one is approved or rejected; an unfinished one is being finished):
+-- else PLATFORM_SIGNUP_NOT_RELEASABLE.
 CREATE FUNCTION platform_release_signup_trial(p_request_id uuid, p_reason text, p_ip text)
 RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -298,7 +315,8 @@ BEGIN
   IF p_reason IS NULL OR char_length(btrim(p_reason)) NOT BETWEEN 3 AND 500 THEN
     RAISE EXCEPTION 'PLATFORM_REASON_REQUIRED';
   END IF;
-  SELECT s.id, s.state::text AS state, s.trial_released_at, s.institute_id, s.slug INTO r
+  SELECT s.id, s.state::text AS state, s.trial_released_at, s.institute_id, s.slug,
+         s.forgotten_at INTO r
   FROM public.signup_requests s WHERE s.id = p_request_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
   IF r.state <> 'COMPLETED' OR r.trial_released_at IS NOT NULL THEN
@@ -306,7 +324,8 @@ BEGIN
   END IF;
   UPDATE public.signup_requests
   SET trial_released_at = now(), trial_released_by = v_admin,
-      trial_release_reason = btrim(p_reason), updated_at = now()
+      trial_release_reason = CASE WHEN r.forgotten_at IS NULL THEN btrim(p_reason) END,
+      updated_at = now()
   WHERE id = r.id;
   INSERT INTO public.platform_audit_logs (id, admin_id, actor, action, target_tenant_id, entity,
                                           entity_id, details, ip)
@@ -391,9 +410,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_te
 $$;
 
 -- The institute list (SS-6c.8): 20261231140000's, + `p_self_serve` TODAY (a self-serve institute
--- made today, in its own time zone: "signed up today") and NO_PLAN (a self-serve institute with
--- no plan row, or one with no plan name, no trial end and no owner's choice: "self-serve, no
--- plan", which the nightly sign-up job should finish, SS-6a.11).
+-- made today, in its own time zone: "signed up today") and NO_PLAN (a self-serve institute, not a
+-- deleted one's tombstone, with no plan row, or one with no plan name, no trial end and no
+-- owner's choice: "self-serve, no plan", which the nightly sign-up job should finish, SS-6a.11).
 CREATE OR REPLACE FUNCTION platform_list_institutes(p_search text, p_type text, p_status text, p_plan text,
                                          p_trial_ended boolean, p_overdue boolean, p_offset int,
                                          p_limit int, p_self_serve text DEFAULT NULL)
@@ -442,9 +461,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_te
                        AND x.delete_after < (now() AT TIME ZONE t.timezone)::date
                      WHEN 'TODAY' THEN (t.created_at AT TIME ZONE t.timezone)::date
                        = (now() AT TIME ZONE t.timezone)::date
-                     WHEN 'NO_PLAN' THEN s.tenant_id IS NULL
-                       OR (s.plan_name IS NULL AND s.trial_ends_on IS NULL
-                           AND s.subscribed_at IS NULL)
+                     WHEN 'NO_PLAN' THEN t.status <> 'DELETED'
+                       AND (s.tenant_id IS NULL
+                            OR (s.plan_name IS NULL AND s.trial_ends_on IS NULL
+                                AND s.subscribed_at IS NULL))
                      ELSE false
                    END))
     ORDER BY t.created_at DESC, t.id DESC
@@ -478,4 +498,54 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_te
   ) b
   ORDER BY p.created_at DESC, p.id DESC
 $$;
+-- The nightly sweep (20270101120100's), + the forgetting clears another trial's reason (free
+-- text, review round 1; signup_requests_released): otherwise word for word, as
+--   diff <(sed -n '/^CREATE FUNCTION platform_system_signup_sweep(/,/^END \$\$;/p' \
+--            20270101120100_signup_functions/migration.sql) \
+--        <(sed -n '/^CREATE OR REPLACE FUNCTION platform_system_signup_sweep(/,/^END \$\$;/p' \
+--            20270101130100_signup_decisions/migration.sql)
+-- shows.
+CREATE OR REPLACE FUNCTION platform_system_signup_sweep() RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  v_deleted int;
+  v_expired int;
+  v_forgotten int;
+  v_unfinished jsonb;
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'PLATFORM_READ_COMMITTED: sign-ups are swept under READ COMMITTED only';
+  END IF;
+  WITH d AS (
+    DELETE FROM public.signup_requests
+    WHERE state IN ('REJECTED', 'ABANDONED') AND updated_at < now() - interval '90 days'
+    RETURNING 1)
+  SELECT count(*) INTO v_deleted FROM d;
+  WITH a AS (
+    UPDATE public.signup_requests
+    SET state = 'ABANDONED', phone = NULL, last_error = 'NOT_DECIDED', updated_at = now()
+    WHERE state = 'PENDING_APPROVAL' AND updated_at < now() - interval '90 days'
+    RETURNING 1)
+  SELECT count(*) INTO v_expired FROM a;
+  WITH f AS (
+    UPDATE public.signup_requests
+    SET owner_name = NULL, institute_name_bn = NULL, institute_name_en = NULL, ip = NULL,
+        user_id = NULL, trial_release_reason = NULL, forgotten_at = now(), updated_at = now()
+    WHERE state = 'COMPLETED' AND forgotten_at IS NULL
+      AND completed_at < now() - interval '90 days'
+    RETURNING 1)
+  SELECT count(*) INTO v_forgotten FROM f;
+  SELECT coalesce(jsonb_agg(public.signup_request_view(u.id) ORDER BY u.updated_at, u.created_at,
+                                                                      u.id),
+                  '[]'::jsonb)
+  INTO v_unfinished
+  FROM (SELECT s.id, s.updated_at, s.created_at FROM public.signup_requests s
+        WHERE s.state IN ('RECEIVED', 'USER_READY', 'INSTITUTE_READY')
+          AND s.updated_at < now() - interval '15 minutes'
+        ORDER BY s.updated_at, s.created_at, s.id
+        LIMIT 200) u;
+  RETURN jsonb_build_object('deleted', v_deleted, 'expired', v_expired,
+                            'forgotten', v_forgotten, 'unfinished', v_unfinished);
+END $$;
+
 RESET ROLE;
