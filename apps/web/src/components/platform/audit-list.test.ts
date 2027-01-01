@@ -194,6 +194,79 @@ describe('the platform audit list: who acted', () => {
     expect(held).toContain('platform.auditDeleteHeld');
   });
 
+  // Self-serve step 6c: the sign-up settings changed, a sign-up approved (its link name, or the
+  // admin's pick), rejected or given another trial (the reason), and the institute a sign-up made.
+  it('the sign-up settings, a sign-up approved, rejected or given another trial', () => {
+    const settings = render(
+      entry({
+        action: 'SETTINGS_SIGNUP',
+        entity: 'platform_settings',
+        details: {
+          from: { signupMode: 'CLOSED', signupDailyCap: 30 },
+          to: { signupMode: 'APPROVAL', signupDailyCap: 25 },
+        },
+      }),
+    );
+    expect(settings).toContain('platform.action_SETTINGS_SIGNUP');
+    expect(settings).toContain('platform.auditSignupSettings → platform.auditSignupSettings');
+    const odd = render(
+      entry({
+        action: 'SETTINGS_SIGNUP',
+        entity: 'platform_settings',
+        details: { from: { signupMode: 'SOMETIMES', signupDailyCap: 30 }, to: null },
+      }),
+    );
+    expect(odd).not.toContain('platform.auditSignupSettings');
+    const approved = render(
+      entry({
+        action: 'SIGNUP_APPROVED',
+        entity: 'signup_request',
+        details: { slug: 'alor-poth', slugBefore: null, queuedReason: 'APPROVAL_MODE' },
+      }),
+    );
+    expect(approved).toContain('platform.action_SIGNUP_APPROVED');
+    expect(approved).toContain('alor-poth');
+    expect(approved).not.toContain('→');
+    const renamed = render(
+      entry({
+        action: 'SIGNUP_APPROVED',
+        entity: 'signup_request',
+        details: { slug: 'alor-poth-2', slugBefore: 'alor-poth' },
+      }),
+    );
+    expect(renamed).toContain('alor-poth → alor-poth-2');
+    const rejected = render(
+      entry({
+        action: 'SIGNUP_REJECTED',
+        entity: 'signup_request',
+        details: { reason: 'Not an institute', slug: 'alor-poth', queuedReason: 'DAILY_CAP' },
+      }),
+    );
+    expect(rejected).toContain('platform.action_SIGNUP_REJECTED');
+    expect(rejected).toContain('platform.auditReason');
+    const released = render(
+      entry({
+        action: 'SIGNUP_TRIAL_RELEASED',
+        entity: 'signup_request',
+        targetTenantName: 'Alor Poth',
+        details: { reason: 'The first one was a test', slug: 'alor-poth' },
+      }),
+    );
+    expect(released).toContain('platform.action_SIGNUP_TRIAL_RELEASED');
+    expect(released).toContain('platform.auditReason');
+    const made = render(
+      entry({
+        actor: 'SYSTEM',
+        adminName: null,
+        ip: null,
+        action: 'INSTITUTE_CREATE',
+        entity: 'tenant',
+        details: { cause: 'SELF_SERVE_SIGNUP' },
+      }),
+    );
+    expect(made).toContain('platform.cause_SELF_SERVE_SIGNUP');
+  });
+
   it('an admin’s and the CLI’s entries are as before, with no cause label', () => {
     const admin = render(entry({}));
     expect(actorOf(admin)).toContain('Rahim Uddin');
