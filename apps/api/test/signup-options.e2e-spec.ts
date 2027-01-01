@@ -19,7 +19,8 @@ import { ownerClient, platform, platformAdminCookie } from './support/platform.j
  * prices and packages on sale, and the Terms' version. Nothing private; limited per address;
  * cacheable for a minute (a refusal never); kept in the API a few seconds, so each change here
  * moves the fake clock past that before reading again. The prices are set through the platform's
- * own routes and put back to 0.
+ * own routes and put back to 0. No settings row is src/signup/signup-options.spec.ts's: no test
+ * here deletes the row other test files share.
  */
 describe('self-serve sign-up: the form’s choices (6b)', () => {
   let h: Harness;
@@ -234,31 +235,6 @@ describe('self-serve sign-up: the form’s choices (6b)', () => {
     expect(((await options().expect(200)).body as SignupOptions).open).toBe(true);
     clock.advance(1);
     expect(((await options().expect(200)).body as SignupOptions).open).toBe(false);
-  });
-
-  it('no settings row: closed, nothing priced, still 200 (fails closed, review round 1, A4)', async () => {
-    const [kept] = await owner.$queryRaw<{ row: unknown }[]>`
-      SELECT row_to_json(s) AS row FROM platform_settings s WHERE id = 1`;
-    expect(kept).toBeDefined();
-    await owner.$executeRaw`UPDATE platform_settings SET signup_mode = 'OPEN' WHERE id = 1`;
-    try {
-      await owner.$executeRaw`DELETE FROM platform_settings WHERE id = 1`;
-      later();
-      const res = await options().expect(200);
-      expect(res.headers['cache-control']).toBe('public, max-age=60');
-      const body = res.body as SignupOptions;
-      expect(body.open).toBe(false);
-      expect(body.prices).toMatchObject({ minimumPaisa: 0, packages: [], onSale: false });
-      expect(Object.values(body.prices.modulePrices).every((v) => v === 0)).toBe(true);
-      expect(body.termsVersion).toBe(SIGNUP_TERMS_VERSION);
-    } finally {
-      await owner.$executeRaw`
-        INSERT INTO platform_settings
-        SELECT * FROM json_populate_record(NULL::platform_settings, ${JSON.stringify(kept!.row)}::json)
-        ON CONFLICT (id) DO NOTHING`;
-      later();
-    }
-    await options().expect(200);
   });
 
   it('refused from another site, as every sign-up route', async () => {
