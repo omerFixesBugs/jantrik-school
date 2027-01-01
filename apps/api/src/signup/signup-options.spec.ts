@@ -18,8 +18,7 @@ function service(mode: string | null, offer: unknown): SignupService {
   const prisma = {
     client: {
       instituteType: {
-        findMany: () =>
-          Promise.resolve([{ key: 'COACHING', nameBn: 'কোচিং', nameEn: 'Coaching' }]),
+        findMany: () => Promise.resolve([{ key: 'COACHING', nameBn: 'কোচিং', nameEn: 'Coaching' }]),
       },
     },
   };
