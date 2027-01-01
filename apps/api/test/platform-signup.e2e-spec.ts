@@ -468,7 +468,11 @@ describe('self-serve sign-up: the platform side (6c)', () => {
       .send({ reason: 'The first institute closed' })
       .expect(200);
     const w = await waiting(done.phone);
+    // Read in the approval's own transaction, under the open's lock: no second connection from
+    // the platform's pool meanwhile (review round 1).
+    const elsewhere = vi.spyOn(system, 'signupReleased');
     await p().post(`/platform/signup-requests/${w.id}/approve`).send({}).expect(200);
+    expect(elsewhere).not.toHaveBeenCalled();
     const row = await requestOf(w.slug);
     expect(row).toMatchObject({ state: 'COMPLETED', decided: true });
     expect(row!.institute_id).not.toBe(done.tenantId);
