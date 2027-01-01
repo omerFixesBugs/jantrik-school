@@ -4075,13 +4075,17 @@ the routes: [auth.md](auth.md) → The platform's side (6c). Tier C.
 - `20270101130000_signup_decision_sms_purpose`: the platform SMS purpose `SIGNUP_DECISION`, alone
   (an enum value is usable only after its commit).
 - `20270101130100_signup_decisions`: on `signup_requests`, `decided_at`, `decided_by`,
-  `reject_reason`, `trial_released_by` and `trial_release_reason`, pinned by four CHECKs
+  `reject_reason`, `trial_released_by` and `trial_release_reason`, pinned by six CHECKs
   (`signup_requests_decided`: both or neither; `_waiting_undecided`: a waiting request has no
-  decision; `_rejected`: `REJECTED` exactly when decided with a reason of 3–500, otherwise no
-  reason; `_released`: a release is on a `COMPLETED` request, with who and why of 3–500);
-  `platform_sms_logs_phone_bd_format` made again so a `SIGNUP_DECISION` row keeps the phone
-  masked, as an `OTP` row; `signup_request_view` made again in place (+ `decidedAt`: the steps
-  know an approved request and send its SMS). Definers owned by `jantrik_platform`, `search_path`
+  decision; `_decision_queued`: only a queued request (`queued_reason`) is ever decided;
+  `_queued_decided`: a queued request goes on (`RECEIVED` to `COMPLETED`) only by an approval, so
+  only `ABANDONED` or `REJECTED` otherwise; `_rejected`: `REJECTED` exactly when decided with a
+  reason of 3–500, otherwise no reason; `_released`: a release is on a `COMPLETED` request, with
+  who, and why (3–500) until the person is forgotten, never after). Each holds on every path: 6a's
+  submit, approve, reject, the sweep's abandon and deletion, the 90 days' forgetting (review round
+  1). `platform_sms_logs_phone_bd_format` made again so a `SIGNUP_DECISION` row keeps the phone
+  masked and only masked (an `OTP` row either way, every other row whole); `signup_request_view`
+  made again in place (+ `decidedAt`: the steps know an approved request and send its SMS). Definers owned by `jantrik_platform`, `search_path`
   pinned (`pg_catalog, public, pg_temp`), EXECUTE for `jantrik_platform_app` only (granted before
   `OWNER TO`); the admin's take the admin from the signed context
   (`app_current_platform_admin_id()`), audit in `platform_audit_logs`, and, where they lock,
@@ -4100,22 +4104,31 @@ the routes: [auth.md](auth.md) → The platform's side (6c). Tier C.
     (`PLATFORM_REASON_REQUIRED` otherwise), the phone cleared and returned once with the locale
     (for the SMS), audited `SIGNUP_REJECTED`;
   - `platform_release_signup_trial(request, reason, ip)`: a `COMPLETED` request not released yet
-    (`PLATFORM_SIGNUP_NOT_RELEASABLE`), `trial_released_at`, by and why, audited
-    `SIGNUP_TRIAL_RELEASED` with the institute as its target;
+    (`PLATFORM_SIGNUP_NOT_RELEASABLE`), `trial_released_at`, by and why (the why in the audit only
+    when the request's person is forgotten already), audited `SIGNUP_TRIAL_RELEASED` with the
+    institute as its target;
   - `platform_signup_slug_held(slug)`: whether a live request holds the name (unfinished, or
     waiting under 7 days), for the admin's create;
   - `platform_system_signup_released(phone_hash)` (no session; `SYSTEM_PLATFORM` in
     `schema-safety`): the institutes of the phone's released requests, which the API's owner
     check passes over;
   - `platform_get_settings` (+ `signupMode`, `signupDailyCap`) and `platform_list_institutes`
-    (+ the self-serve filters `TODAY`, Dhaka's day, and `NO_PLAN`: no plan row, or one with no
-    plan, no trial end and no owner's choice) made again in place, signatures kept.
+    (+ the self-serve filters `TODAY`, Dhaka's day, and `NO_PLAN`: not a deleted institute's
+    tombstone, with no plan row, or one with no plan, no trial end and no owner's choice) made
+    again in place, signatures kept;
+  - `platform_system_signup_sweep` made again in place by its owner: the 90 days' forgetting
+    also clears `trial_release_reason` (free text), keeping when and who; otherwise 6a's, word for
+    word (the migration's comment has the `diff`).
 - `EXIT_TABLES`: unchanged (`signup_requests` is `JANTRIK`, its new columns too; exit.md).
 - Tests: `signup-decisions.test.ts` (grants and pinning, the session, READ COMMITTED, approve and
   the steps after it, its refusals, the name re-check and the admin's pick, a type gone, two
-  approvals at once, reject, release then the same phone again, the list, held names, the
-  settings, the CHECKs, the masked SMS row), `schema-safety.test.ts` (the system function; the
-  table's writers), `signup-requests.test.ts` (the sweep's fixture sets a rejection's decision).
+  approvals at once, approve's open lock against a concurrent open of the same name, the 7-day
+  hold in approve and the list, reject, release then the same phone again, no released request
+  before a release, the list and its cap, held names, the settings, the CHECKs, the forgetting of
+  a release's reason, a deleted institute never "no plan", the masked SMS row),
+  `schema-safety.test.ts` (the system function; the table's writers), `signup-requests.test.ts`
+  (the sweep's fixture sets a queued rejection's decision; the open's and approve's reserved
+  names are the API's).
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 

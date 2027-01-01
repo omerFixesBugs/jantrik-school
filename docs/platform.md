@@ -1099,12 +1099,13 @@ list, are 6c. The routes and the token: [auth.md](auth.md) → Self-serve sign-u
 ## Self-serve sign-up: the platform's pages (self-serve step 6c)
 
 Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 2 as built: the
-platform side (6c)" (SS-6c.1 to SS-6c.11). Tier C. The routes: [auth.md](auth.md) → The
+platform side (6c)" (SS-6c.1 to SS-6c.15). Tier C. The routes: [auth.md](auth.md) → The
 platform's side (6c). How an admin uses them: [the platform admin guide](guide/platform-admin.md).
 
 - **The sign-up card** on `/platform/settings`: the mode and the daily cap, saved together. Any
   mode but Closed is refused while the approved Terms are not published (`SIGNUP_TERMS_PUBLISHED`
-  in `@jantrik/shared`, `false` until the owner's PR that publishes them).
+  in `@jantrik/shared`, `false` until the owner's PR that publishes them), and the public sign-up
+  stays closed meanwhile whatever the setting (SS-6c.12).
 - **"Sign-up requests"** (`/platform/signup-requests`, in the navigation): the website's
   sign-ups by state (waiting, the default; rejected; abandoned; unfinished; completed), newest
   first, 25 a page, the phone masked by the database (`platform_list_signup_requests`). A waiting
@@ -1114,15 +1115,19 @@ platform's side (6c). How an admin uses them: [the platform admin guide](guide/p
   page (its "Sign-up" card). The decision dialog loads only when opened.
 - **The columns** on `signup_requests`: `decided_at` and `decided_by` (an approval or a
   rejection), `reject_reason`, `trial_released_by` and `trial_release_reason` (with 6a's
-  `trial_released_at`), pinned by CHECKs (a decision has both; a waiting request has none; a
-  rejection has its reason; a release is on a completed request, with who and why).
+  `trial_released_at`), pinned by CHECKs (a decision has both; only a queued request has one, and
+  a queued request goes on only by an approval; a waiting request has none; a rejection has its
+  reason; a release is on a completed request, with who, and why until the person is forgotten,
+  SS-6c.15).
 - **The institute list** gains "Signed up today" (Dhaka's day) and "Self-serve, no plan" (what the
-  nightly job must still finish).
+  nightly job must still finish; never a deleted institute).
 - **Held link names:** the admin's create refuses a name a live sign-up request holds
   (`409 SLUG_HELD`; `platform_signup_slug_held`).
 - **SMS:** the approval and the rejection send one platform SMS each (purpose `SIGNUP_DECISION`,
-  one attempt, the request's language), the log row's phone masked; the rejection's never carries
-  the reason.
+  one attempt, the request's language), the log row's phone masked (and only so) and a gateway
+  error's digits masked; the rejection's never carries the reason, and names Jantrik's contact
+  once the owner sets `SIGNUP_HELP_CONTACT` (SS-6c.13). Whether it arrived is not shown on the
+  page (SS-6c.14).
 
 ## Support tickets (phase 2 item 7b)
 

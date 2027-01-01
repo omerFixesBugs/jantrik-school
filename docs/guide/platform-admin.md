@@ -23,8 +23,10 @@ authenticator app).
 - **Save** [সংরক্ষণ করুন]. The audit records both values, before and after.
 
 While the approved Terms of Service are not published yet, the card says so and sign-up can only
-stay **Closed**; the daily cap can still be changed. Jantrik publishes the approved Terms in a
-release of the app; after it, Open and Needs approval can be chosen.
+stay **Closed**; the daily cap can still be changed. The sign-up page stays closed to everyone
+meanwhile, whatever the setting says. Jantrik publishes the approved Terms in a release of the
+app; after it, Open and Needs approval can be chosen, and the page follows the setting. Requests
+already made can still be approved, rejected or given another trial at any time.
 
 ## 2. The sign-up requests
 
@@ -48,17 +50,25 @@ still valid.
 
 **Approve** [অনুমোদন দিন] on a waiting request, then **Approve** in the box.
 
-- The institute is made now, with the modules, students and type the person chose, and its free
-  trial starts today. You cannot change those here.
-- The owner gets an SMS in their language: "Your institute is ready. Sign in at … with a login
-  code." They sign in with a login code, as anyone does.
+- The institute is set up now, with the modules, students and type the person chose, and its
+  free trial starts today. You cannot change those here. The message says "Approved. The
+  institute is being set up; this list shows its state": usually it is done at once and the
+  request moves to **Completed**; if a step stopped, it shows under **Unfinished** and the nightly
+  job finishes it.
+- Once the institute is ready, the owner gets an SMS in their language: "Your institute is ready.
+  Sign in at … with a login code." They sign in with a login code, as anyone does.
 - **Another link name** [অন্য লিংক-নাম]: only when the request's own is taken (the request says
   so: a waiting request holds its name for 7 days only). Leave it empty to keep the person's. The
   audit records the change.
 - Refusals you may see: someone already decided it (the list is read again); the link name is
   taken (pick another, or reject); the type is no longer offered (reject); the phone owns an
-  institute already (one free trial per phone: reject, or first grant that institute's phone
-  another trial, 2.3).
+  institute already (one free trial per phone): reject it. The message does not say which
+  institute. If you know the phone's earlier institute came from a sign-up and it should have a
+  second trial, grant that on its completed request first (2.3), then approve; an institute
+  Jantrik made has no sign-up, so no second trial can be granted for it.
+- **Whether the SMS arrived** is not shown on this page. A failed SMS is kept only in Jantrik's
+  own SMS log, which the platform pages do not show. If an approved owner says no SMS came, they
+  can still sign in at the sign-in page with a login code to their phone.
 
 ### 2.2 Reject
 
@@ -72,8 +82,9 @@ is deleted after 90 days.
 One free trial per phone. When there is a reason for a second one (the first was a test, a second
 branch...), on a **completed** request, or on the institute's page in its **Sign-up** [সাইন আপ]
 card: **Grant another trial** [আরেকটি ট্রায়াল দিন], a reason of 3 to 500 characters. It can be
-done once per request, and the card then shows who granted it and why. The phone may then sign up
-once more; the first institute stays as it is.
+done once per request, and the card then shows who granted it and why (the reason is cleared 90
+days after the sign-up completed, with the person's other details; the audit keeps it). The
+phone may then sign up once more; the first institute stays as it is.
 
 ## 3. The institute list
 
@@ -89,6 +100,6 @@ request first, or pick another name.
 
 ## To check
 
-- The SMS texts' contact line ("For help, contact Jantrik"): the owner to give a number or
-  address.
+- The rejection SMS's contact line ("For help, contact Jantrik"): the owner to give a mobile
+  number, set in the release that publishes the Terms; until then the SMS has no number.
 - The Bangla labels above against the live platform.

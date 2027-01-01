@@ -623,7 +623,7 @@ formTicket}`: 30 per 15 minutes per address; the mode (`403 SIGNUP_CLOSED`, the 
 ### The platform's side (6c)
 
 Self-serve step 6c ([plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 2 as built: the
-platform side (6c)", SS-6c.1 to SS-6c.10): a platform admin's routes, under the platform session
+platform side (6c)", SS-6c.1 to SS-6c.15): a platform admin's routes, under the platform session
 ([Platform admins](#platform-admins-jantrik-staff)) and its transaction, each a `platform_*` definer
 that takes the admin from the signed context and writes the platform's audit. No route takes the
 modules, the students, the type or the trial from the admin: an approval makes the institute from
@@ -635,7 +635,14 @@ the request row only.
   but `CLOSED` is refused (`409 TERMS_NOT_PUBLISHED`); `CLOSED` and the cap always save.
   `GET /platform/settings` carries `signupMode`, `signupDailyCap` and `signupTermsPublished`. Only
   for tests, `JANTRIK_TEST_TERMS_PUBLISHED=true` opens the gate, and the API refuses it unless
-  `NODE_ENV=test` (no `.env` line).
+  `NODE_ENV=test` (no `.env` line): the API's tests set it in `apps/api/vitest.config.ts`,
+  Playwright in its API server's environment.
+- **The public sign-up follows the same gate** (SS-6c.12, default, owner to confirm (1 Jan
+  2027)): until the Terms are published, whatever mode the settings row holds, the options answer
+  `open: false` and the code, its check and the submit answer `403 SIGNUP_CLOSED` (one reader,
+  `SignupService.mode()`, for every public step). Locally too: `/start` is closed until the owner's
+  PR publishes the Terms. An admin's approve, reject and another trial on requests already made
+  never read the mode.
 - **`GET /platform/signup-requests`** `?state=WAITING|UNFINISHED|COMPLETED|REJECTED|ABANDONED`
   (waiting by default), `institute`, `page`, `pageSize` (25): newest first, with the total. The
   phone comes masked from the database (`+88017XXXXX678`), so the API never reads a whole phone for
@@ -662,9 +669,11 @@ the request row only.
   trial; any other institute it owns still sends it to sign in.
 - **The admin's create** (`POST /platform/institutes`) refuses a link name a live sign-up request
   holds (`platform_signup_slug_held`: unfinished, or waiting under 7 days): `409 SLUG_HELD`.
-- **Logs:** a decision's SMS row in the platform SMS log keeps the phone masked, as a sign-up
-  code's; a failed SMS or an approval that stopped part-way is logged by its code only, never the
-  error's message.
+- **Logs:** a decision's SMS row in the platform SMS log keeps the phone masked, and only so (the
+  database's CHECK); a row kept masked (a sign-up code's, a decision's) keeps the gateway's error
+  with each run of 6 or more digits masked, in the row and the worker's log line
+  (`maskedError`). A failed SMS or an approval that stopped part-way is logged by its code only,
+  never the error's message. A failed decision SMS is not shown on the requests page (SS-6c.14).
 
 ## The gateway's return and IPN (no login)
 

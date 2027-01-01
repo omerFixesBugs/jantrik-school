@@ -2,7 +2,8 @@
 
 > **DRAFT for the owner's review. Not for institutes yet.** Written on 1 Jan 2027 from the code
 > of self-serve step 6b (the `/start` pages), not yet walked through on a live server. Sign-up is
-> **closed** until Jantrik opens it. Words in [brackets] are the app's Bangla labels. An
+> **closed** until Jantrik publishes the approved Terms of Service and opens it. Words in
+> [brackets] are the app's Bangla labels. An
 > owner-approved Bangla translation is needed before this page goes to anyone.
 
 An institute (a school, madrasa or coaching centre) can start on Jantrik by itself, with a free
