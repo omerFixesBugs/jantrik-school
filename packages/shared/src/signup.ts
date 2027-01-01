@@ -121,12 +121,14 @@ export function signupCodeSmsText(code: string, locale: UiLocale): string {
 /**
  * The SMS to a person whose waiting sign-up a platform admin approved (self-serve step 6c, SS-6c.5),
  * sent once the trial is registered: in the request's language, no price, and never "you already
- * had an account" (SS-6a.35). `link` is the sign-in page (WEB_PUBLIC_URL + SIGNUP_SIGN_IN_PATH).
+ * had an account" (SS-6a.35). `link` is the sign-in page (WEB_PUBLIC_URL + SIGNUP_SIGN_IN_PATH);
+ * null without a public address.
  */
-export function signupApprovedSmsText(input: { locale: UiLocale; link: string }): string {
+export function signupApprovedSmsText(input: { locale: UiLocale; link: string | null }): string {
+  const { link } = input;
   return input.locale === 'en'
-    ? `Jantrik: Your institute is ready. Sign in at ${input.link} with a login code.`
-    : `জান্ত্রিক: আপনার প্রতিষ্ঠান তৈরি হয়েছে। লগইন কোড দিয়ে লগইন করুন: ${input.link}`;
+    ? `Jantrik: Your institute is ready. Sign in${link ? ` at ${link}` : ''} with a login code.`
+    : `জান্ত্রিক: আপনার প্রতিষ্ঠান তৈরি হয়েছে। লগইন কোড দিয়ে লগইন করুন${link ? `: ${link}` : '।'}`;
 }
 
 /**

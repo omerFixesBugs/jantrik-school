@@ -123,6 +123,37 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
     'Enter the bKash TrxID alone: 8 to 12 letters and digits',
     'reference',
   ],
+  // Self-serve step 6c (SS-6c.1, SS-6c.4, SS-6c.6, SS-6c.7): sign-up's settings (the request
+  // schema refuses them first); a request no longer waiting (two admins at once: one decides, the
+  // other this); the link name taken since the request was made, or the admin's pick taken or not
+  // a link name; the type no longer offered; another trial only for a completed request, once.
+  PLATFORM_BAD_SIGNUP_SETTINGS: [
+    422,
+    'BAD_SIGNUP_SETTINGS',
+    'Open, needs approval or closed, with 0 to 1,000 sign-ups a day',
+  ],
+  PLATFORM_SIGNUP_NOT_WAITING: [
+    409,
+    'SIGNUP_NOT_WAITING',
+    'This request was already approved or rejected',
+  ],
+  PLATFORM_SLUG_TAKEN: [
+    409,
+    'SLUG_TAKEN',
+    'Another institute or sign-up has this link name: pick another, or reject the request',
+    'slug',
+  ],
+  PLATFORM_BAD_SLUG: [422, 'BAD_SLUG', 'Not a link name that can be used', 'slug'],
+  PLATFORM_SIGNUP_TYPE_GONE: [
+    409,
+    'SIGNUP_TYPE_GONE',
+    'This institute type is no longer offered: reject the request',
+  ],
+  PLATFORM_SIGNUP_NOT_RELEASABLE: [
+    409,
+    'SIGNUP_NOT_RELEASABLE',
+    'Another trial can be granted only once, for a completed sign-up',
+  ],
 };
 
 export function platformDbError(error: unknown): never {

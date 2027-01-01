@@ -298,10 +298,15 @@ export class SignupService {
     return { status: 201, client: as.data, auth };
   }
 
-  /** "Sign in instead": an institute the phone owns, its own unfinished sign-up's aside (A4). */
+  /**
+   * "Sign in instead": an institute the phone owns, its own unfinished sign-up's aside (A4), and
+   * those of its requests a platform admin released for another trial (SS-6c.7).
+   */
   private async ownsAnotherInstitute(phone: string): Promise<boolean> {
-    const own = await this.system.signupResumable(this.tokens.phoneHash(phone));
-    return ownsAnInstitute(this.prisma.client, phone, own);
+    const hash = this.tokens.phoneHash(phone);
+    const own = await this.system.signupResumable(hash);
+    const released = await this.system.signupReleased(hash);
+    return ownsAnInstitute(this.prisma.client, phone, own ? [own, ...released] : released);
   }
 
   private async passTurnstile(token: unknown, ip: string, action: string): Promise<void> {

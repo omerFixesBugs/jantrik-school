@@ -11,12 +11,13 @@ import { EXPIRE_HELD_JOB, TenantSmsService, type TenantSmsJob } from './tenant-s
 export const SMS_QUEUE = 'sms';
 
 /** What a platform SMS is for (`platform_sms_logs.purpose`). */
-export type PlatformSmsPurpose = 'OTP' | 'TRIAL_REMINDER' | 'INVOICE_REMINDER';
+export type PlatformSmsPurpose = 'OTP' | 'TRIAL_REMINDER' | 'INVOICE_REMINDER' | 'SIGNUP_DECISION';
 
 /**
  * Platform SMS, Jantrik's own (not an institute's, never on its cap): login OTP, a self-serve
- * trial's reminders to its owners (self-serve step 4b, SS-4b.2), and the invoice SMS to a
- * self-serve institute's owners (step 5c, SS-5c.9).
+ * trial's reminders to its owners (self-serve step 4b, SS-4b.2), the invoice SMS to a
+ * self-serve institute's owners (step 5c, SS-5c.9), and a platform admin's decision on a waiting
+ * sign-up (step 6c, SS-6c.5, SS-6c.6).
  */
 interface PlatformSmsJob {
   to: string;
@@ -25,7 +26,8 @@ interface PlatformSmsJob {
   purpose?: Exclude<PlatformSmsPurpose, 'OTP'>;
   /**
    * A sign-up code (self-serve step 6a, review round 1): its log row keeps the phone masked
-   * (maskedPhone), as the code goes to anyone who asks for one.
+   * (maskedPhone), as the code goes to anyone who asks for one. So does a sign-up's decision
+   * (step 6c): its person may never have an account.
    */
   maskLog?: true;
 }
@@ -35,6 +37,9 @@ interface PlatformSmsJob {
  * (+8801dXXXXXddd; platform_sms_logs_phone_bd_format allows it for an OTP row only).
  */
 export const maskedPhone = (phone: string): string => `${phone.slice(0, 6)}XXXXX${phone.slice(-3)}`;
+
+/** The platform SMS whose log row may keep the phone masked (platform_sms_logs_phone_bd_format). */
+const MASKABLE: ReadonlySet<PlatformSmsPurpose> = new Set(['OTP', 'SIGNUP_DECISION']);
 
 export type SmsJob = PlatformSmsJob | TenantSmsJob;
 
@@ -67,10 +72,12 @@ export class SmsService {
     purpose: PlatformSmsPurpose = 'OTP',
     opts: { maskLog?: boolean } = {},
   ): Promise<void> {
-    const job: PlatformSmsJob =
-      purpose === 'OTP'
-        ? { to, text, ...(opts.maskLog ? { maskLog: true as const } : {}) }
-        : { to, text, purpose };
+    const job: PlatformSmsJob = {
+      to,
+      text,
+      ...(purpose === 'OTP' ? {} : { purpose }),
+      ...(opts.maskLog && MASKABLE.has(purpose) ? { maskLog: true as const } : {}),
+    };
     await this.context.afterCommit(() =>
       this.queue.add('send', job, {
         attempts: purpose === 'OTP' ? SMS_ATTEMPTS : TRIAL_REMINDER_SMS_ATTEMPTS,
@@ -126,8 +133,9 @@ export class SmsProcessor extends WorkerHost {
     const { to, text } = job.data;
     const purpose = job.data.purpose ?? 'OTP';
     const segments = smsLength(text).segments;
-    // A sign-up code's row keeps the phone masked (only an OTP row may be).
-    const logged = job.data.maskLog === true && purpose === 'OTP' ? maskedPhone(to) : to;
+    // A sign-up code's or a sign-up decision's row keeps the phone masked (only those rows may be:
+    // platform_sms_logs_phone_bd_format).
+    const logged = job.data.maskLog === true && MASKABLE.has(purpose) ? maskedPhone(to) : to;
     try {
       await this.provider.send(to, text);
       await this.logPlatform(logged, purpose, 'SENT', segments, null);

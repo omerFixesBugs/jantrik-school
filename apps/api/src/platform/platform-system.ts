@@ -61,6 +61,11 @@ export interface SignupRequestView {
   instituteId: string;
   attempts: number;
   createdAt: string;
+  /**
+   * When a platform admin approved it (self-serve step 6c, SS-6c.4); null for a request that went
+   * ahead at once. The run that registers an approved request sends its SMS (SS-6c.5).
+   */
+  decidedAt: string | null;
 }
 
 /** What the sign-up's form is written as (platform_system_signup_open's parameters). */
@@ -401,6 +406,19 @@ export class PlatformSystemService {
       const [row] = await tx.$queryRaw<{ id: string | null }[]>`
         SELECT public.platform_system_signup_resumable(${phoneHash})::text AS id`;
       return row?.id ?? null;
+    }, SIGNUP_TX_TIMEOUT_MS);
+  }
+
+  /**
+   * The institutes of the phone's completed requests a platform admin released (self-serve step
+   * 6c, SS-6c.7): "this phone owns an institute, sign in instead" passes over them, so another
+   * trial granted to a phone that still owns its first institute can be used.
+   */
+  async signupReleased(phoneHash: string): Promise<string[]> {
+    return this.run(async (tx) => {
+      const [row] = await tx.$queryRaw<{ ids: string[] | null }[]>`
+        SELECT public.platform_system_signup_released(${phoneHash})::text[] AS ids`;
+      return row?.ids ?? [];
     }, SIGNUP_TX_TIMEOUT_MS);
   }
 

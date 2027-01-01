@@ -14,6 +14,7 @@ import {
   platformModulePricesSchema,
   platformMonthlyMinimumSchema,
   platformSettingsSchema,
+  platformSignupSettingsSchema,
   platformTrialSettingsSchema,
   platformUsageQuerySchema,
   todayIn,
@@ -25,9 +26,11 @@ import {
 } from '@jantrik/shared';
 import type { Request } from 'express';
 import type { z } from 'zod';
+import { apiError } from '../common/api-error.js';
 import { PlatformRoute } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { PlatformDb, platformDbError } from './platform-db.js';
+import { SignupTermsGate } from './signup-terms-gate.js';
 
 class UsageQueryDto extends zodDto(platformUsageQuerySchema) {}
 class SettingsDto extends zodDto(platformSettingsSchema) {}
@@ -36,8 +39,9 @@ class MonthlyMinimumDto extends zodDto(platformMonthlyMinimumSchema) {}
 class BillingModelsDto extends zodDto(platformBillingModelsSchema) {}
 class TrialSettingsDto extends zodDto(platformTrialSettingsSchema) {}
 class BkashNumberDto extends zodDto(platformBkashNumberSchema) {}
+class SignupSettingsDto extends zodDto(platformSignupSettingsSchema) {}
 
-interface RawSettings extends Omit<PlatformSettings, 'modulePrices'> {
+interface RawSettings extends Omit<PlatformSettings, 'modulePrices' | 'signupTermsPublished'> {
   modulePrices: PlatformModulePrice[];
 }
 
@@ -72,7 +76,10 @@ interface UsageRow {
  */
 @Injectable()
 export class PlatformUsageService {
-  constructor(private readonly db: PlatformDb) {}
+  constructor(
+    private readonly db: PlatformDb,
+    private readonly terms: SignupTermsGate,
+  ) {}
 
   async usage(q: z.output<typeof platformUsageQuerySchema>): Promise<PlatformUsage> {
     const month = q.month ?? todayIn('Asia/Dhaka').slice(0, 7);
@@ -117,6 +124,7 @@ export class PlatformUsageService {
     if (!v) throw new InternalServerErrorException('The platform settings row is missing');
     return {
       ...v,
+      signupTermsPublished: this.terms.published(),
       updatedAt: new Date(v.updatedAt).toISOString(),
       modulePrices: v.modulePrices.map((p) => ({
         ...p,
@@ -182,6 +190,26 @@ export class PlatformUsageService {
     return this.settings();
   }
 
+  /**
+   * Sign-up's mode and daily cap (self-serve step 6c, SS-6c.1), set together through 6a's
+   * platform_set_signup_settings (audited SETTINGS_SIGNUP). While the approved Terms are not
+   * published (SS-6c.2), only CLOSED: 409 TERMS_NOT_PUBLISHED before anything is written.
+   */
+  async setSignupSettings(
+    input: z.output<typeof platformSignupSettingsSchema>,
+    ip: string,
+  ): Promise<PlatformSettings> {
+    if (input.signupMode !== 'CLOSED' && !this.terms.published()) {
+      throw apiError(409, 'TERMS_NOT_PUBLISHED', 'Publish the approved Terms first', {
+        field: 'signupMode',
+      });
+    }
+    await this.db.tx.$executeRaw`
+      SELECT platform_set_signup_settings(${input.signupMode}, ${input.signupDailyCap}::int,
+        ${ip})`.catch(platformDbError);
+    return this.settings();
+  }
+
   async setSmsCost(paisa: number, ip: string): Promise<PlatformSettings> {
     await this.db.tx.$executeRaw`SELECT platform_set_sms_cost(${paisa}::int, ${ip})`.catch(
       platformDbError,
@@ -235,6 +263,15 @@ export class PlatformUsageController {
   @Put('settings/trial')
   setTrialSettings(@Body() dto: TrialSettingsDto, @Req() req: Request): Promise<PlatformSettings> {
     return this.usage.setTrialSettings(dto, req.ip ?? 'unknown');
+  }
+
+  /** Sign-up's mode and daily cap (self-serve step 6c, SS-6c.1, SS-6c.2). */
+  @Put('settings/signup')
+  setSignupSettings(
+    @Body() dto: SignupSettingsDto,
+    @Req() req: Request,
+  ): Promise<PlatformSettings> {
+    return this.usage.setSignupSettings(dto, req.ip ?? 'unknown');
   }
 
   /** Jantrik's bKash number, or null (self-serve step 5b, SS-5b.1). */
