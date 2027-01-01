@@ -39,12 +39,16 @@ interface PlatformSmsJob {
 export const maskedPhone = (phone: string): string => `${phone.slice(0, 6)}XXXXX${phone.slice(-3)}`;
 
 /**
- * A gateway's error as a masked row keeps it (self-serve step 6c, review round 1): each run of 6
- * or more digits, ASCII or Bangla, masked, so an error that echoes the number or a code never sits
- * whole beside the masked phone (in the row or the log line).
+ * A gateway's error as a masked row keeps it (self-serve step 6c, review rounds 1 and 2): each run
+ * of digits, ASCII or Bangla, with 6 or more in all, masked, so an error that echoes the number or
+ * a code never sits whole beside the masked phone (in the row or the log line). A run may be
+ * written in groups joined by spaces, dashes, dots or brackets (+880 1712 345 678); its joiners are
+ * kept.
  */
 export const maskedError = (message: string): string =>
-  message.replace(/[0-9০-৯]{6,}/g, (run) => 'X'.repeat(run.length));
+  message.replace(/[0-9০-৯](?:[\s\-.()]*[0-9০-৯])*/g, (run) =>
+    (run.match(/[0-9০-৯]/g)?.length ?? 0) >= 6 ? run.replace(/[0-9০-৯]/g, 'X') : run,
+  );
 
 /** The platform SMS whose log row may keep the phone masked (platform_sms_logs_phone_bd_format). */
 const MASKABLE: ReadonlySet<PlatformSmsPurpose> = new Set(['OTP', 'SIGNUP_DECISION']);
