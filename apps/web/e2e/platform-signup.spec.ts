@@ -144,7 +144,7 @@ test('needs approval: a request waits, the admin approves one and rejects one, t
 
     await test.step('the settings card: needs approval', async () => {
       await admin.goto('/platform/settings');
-      const card = admin.locator('#settings-signup');
+      const card = admin.getByTestId('settings-signup');
       await expect(card.getByRole('radio', { name: 'Open' })).toBeChecked();
       // The Terms are "published" in this run: no note, every mode offered.
       await expect(admin.getByTestId('signup-terms-unpublished')).toHaveCount(0);
@@ -215,7 +215,8 @@ test('needs approval: a request waits, the admin approves one and rejects one, t
       await admin.getByRole('radio', { name: 'Completed' }).check();
       const row = admin.locator(`[data-testid="signup-row"][data-slug="${approved.slug}"]`);
       await expect(row).toHaveAttribute('data-state', 'COMPLETED');
-      await row.getByRole('link', { name: approved.en }).click();
+      // A made institute goes by its own name (the platform's, as on the institute list).
+      await row.getByRole('link', { name: approved.bn }).click();
       await expect(admin).toHaveURL(/\/platform\/institutes\/[0-9a-f-]{36}$/);
       await admin.getByTestId('institute-signup-release').click();
       const dialog = admin.getByTestId('signup-dialog');
@@ -232,12 +233,16 @@ test('needs approval: a request waits, the admin approves one and rejects one, t
       await admin.goto('/platform/institutes');
       await admin.locator('#institute-self-serve').selectOption('TODAY');
       await expect(admin.getByTestId('institutes-count')).toBeVisible();
+      // The desktop table (the phone's cards are in the page too, hidden at this width).
       await expect(
-        admin.getByTestId('institute-link').filter({ hasText: approved.en }).first(),
+        admin
+          .getByTestId('institute-table')
+          .getByTestId('institute-link')
+          .filter({ hasText: approved.bn }),
       ).toBeVisible();
       await admin.locator('#institute-self-serve').selectOption('NO_PLAN');
       await expect(
-        admin.getByTestId('institute-link').filter({ hasText: approved.en }),
+        admin.getByTestId('institute-link').filter({ hasText: approved.bn }),
       ).toHaveCount(0);
     });
 
@@ -255,13 +260,13 @@ test('needs approval: a request waits, the admin approves one and rejects one, t
 
     await test.step('open again', async () => {
       await admin.goto('/platform/settings');
-      const card = admin.locator('#settings-signup');
+      const card = admin.getByTestId('settings-signup');
       await card.getByRole('radio', { name: 'Open' }).check();
       await admin.getByTestId('save-signup').click();
       await expect(admin.getByText('Saved. Sign-up follows these from now on.')).toBeVisible();
       await admin.reload();
       await expect(
-        admin.locator('#settings-signup').getByRole('radio', { name: 'Open' }),
+        admin.getByTestId('settings-signup').getByRole('radio', { name: 'Open' }),
       ).toBeChecked();
     });
   } finally {
