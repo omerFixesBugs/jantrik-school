@@ -71,9 +71,17 @@ describe('a sign-up request’s row', () => {
     expect(signupRequestActions(request())).toEqual(['approve', 'reject']);
     expect(signupRequestActions(request({ state: 'COMPLETED' }))).toEqual(['release']);
     expect(
-      signupRequestActions(request({ state: 'COMPLETED', trialReleasedAt: '2027-01-02T00:00:00Z' })),
+      signupRequestActions(
+        request({ state: 'COMPLETED', trialReleasedAt: '2027-01-02T00:00:00Z' }),
+      ),
     ).toEqual([]);
-    for (const state of ['RECEIVED', 'USER_READY', 'INSTITUTE_READY', 'REJECTED', 'ABANDONED'] as const)
+    for (const state of [
+      'RECEIVED',
+      'USER_READY',
+      'INSTITUTE_READY',
+      'REJECTED',
+      'ABANDONED',
+    ] as const)
       expect(signupRequestActions(request({ state }))).toEqual([]);
   });
 
