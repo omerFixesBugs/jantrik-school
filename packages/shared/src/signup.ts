@@ -132,11 +132,22 @@ export function signupApprovedSmsText(input: { locale: UiLocale; link: string | 
 }
 
 /**
- * The SMS to a person whose waiting sign-up a platform admin rejected (SS-6c.6): never the
- * admin's reason. No contact yet (the owner to give one).
+ * Jantrik's contact for a person whose sign-up was not approved (self-serve step 6c, SS-6c.13): a
+ * mobile number (01XXXXXXXXX), empty until the owner sets it in the PR that publishes the Terms.
+ * While empty, the rejection's SMS says "contact Jantrik" with no number.
  */
-export function signupRejectedSmsText(locale: UiLocale): string {
+export const SIGNUP_HELP_CONTACT = '' as string;
+
+/**
+ * The SMS to a person whose waiting sign-up a platform admin rejected (SS-6c.6): never the
+ * admin's reason; Jantrik's contact once set (SIGNUP_HELP_CONTACT). With a number, en is one
+ * segment and bn two (UCS-2).
+ */
+export function signupRejectedSmsText(
+  locale: UiLocale,
+  contact: string = SIGNUP_HELP_CONTACT,
+): string {
   return locale === 'en'
-    ? 'Jantrik: Your sign-up request was not approved. For help, contact Jantrik.'
-    : 'জান্ত্রিক: আপনার সাইন আপের আবেদন অনুমোদিত হয়নি। সাহায্যের জন্য জান্ত্রিকের সাথে যোগাযোগ করুন।';
+    ? `Jantrik: Your sign-up request was not approved. For help, contact Jantrik${contact ? `: ${contact}` : ''}.`
+    : `জান্ত্রিক: আপনার সাইন আপের আবেদন অনুমোদিত হয়নি। সাহায্যের জন্য জান্ত্রিকের সাথে যোগাযোগ করুন${contact ? `: ${contact}` : '।'}`;
 }
