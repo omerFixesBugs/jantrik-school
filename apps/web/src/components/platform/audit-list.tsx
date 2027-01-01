@@ -5,6 +5,7 @@ import {
   PLATFORM_MODULES,
   PLATFORM_SYSTEM_CAUSES,
   PRICED_MODULES,
+  SIGNUP_MODES,
   formatBdPhone,
   formatCount,
   formatDate,
@@ -70,6 +71,12 @@ const KNOWN_ACTIONS = new Set([
   'PAYMENT_CLAIM_APPROVE',
   'PAYMENT_CLAIM_REJECT',
   'INSTITUTE_EXIT_DELETE_HELD',
+  // Self-serve step 6c (SS-6c.10): sign-up's settings, a request approved or rejected, and
+  // another trial granted to a phone.
+  'SETTINGS_SIGNUP',
+  'SIGNUP_APPROVED',
+  'SIGNUP_REJECTED',
+  'SIGNUP_TRIAL_RELEASED',
 ]);
 const MODULES = new Set<string>(PLATFORM_MODULES);
 const BILLING_MODELS = new Set<string>(BILLING_MODELS_VALUES);
@@ -80,6 +87,14 @@ const isTrial = (v: unknown): v is { trialDays: number; trialSmsDailyCap: number
   v !== null &&
   typeof (v as Record<string, unknown>)['trialDays'] === 'number' &&
   typeof (v as Record<string, unknown>)['trialSmsDailyCap'] === 'number';
+const SIGNUP_MODE_SET = new Set<string>(SIGNUP_MODES);
+/** SETTINGS_SIGNUP's `from` and `to`: {signupMode, signupDailyCap}. */
+const isSignup = (v: unknown): v is { signupMode: string; signupDailyCap: number } =>
+  typeof v === 'object' &&
+  v !== null &&
+  typeof (v as Record<string, unknown>)['signupMode'] === 'string' &&
+  SIGNUP_MODE_SET.has((v as Record<string, unknown>)['signupMode'] as string) &&
+  typeof (v as Record<string, unknown>)['signupDailyCap'] === 'number';
 const isPrices = (v: unknown): v is Record<string, number> =>
   typeof v === 'object' &&
   v !== null &&
@@ -156,6 +171,19 @@ export function AuditList({ entries }: { entries: PlatformAuditEntry[] }) {
           sms: formatCount(v.trialSmsDailyCap, locale),
         });
       return `${trial(d['from'])} → ${trial(d['to'])}`;
+    }
+    if (e.action === 'SETTINGS_SIGNUP' && isSignup(d['from']) && isSignup(d['to'])) {
+      // "Closed, 30 a day → Needs approval, 25 a day".
+      const signup = (v: { signupMode: string; signupDailyCap: number }) =>
+        t('auditSignupSettings', {
+          mode: t(`signupMode_${v.signupMode}`),
+          cap: formatCount(v.signupDailyCap, locale),
+        });
+      return `${signup(d['from'])} → ${signup(d['to'])}`;
+    }
+    if (e.action === 'SIGNUP_APPROVED' && typeof d['slug'] === 'string') {
+      // The link name, or the admin's pick: "alor-poth → alor-poth-2".
+      return typeof d['slugBefore'] === 'string' ? `${d['slugBefore']} → ${d['slug']}` : d['slug'];
     }
     if (
       e.action === 'STUDENT_DAYS_RECORD' &&

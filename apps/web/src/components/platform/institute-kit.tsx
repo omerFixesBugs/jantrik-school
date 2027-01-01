@@ -104,6 +104,8 @@ export function usePlatformError() {
     if (e instanceof ApiError) {
       const known: Record<string, string> = {
         SLUG_TAKEN: t('errorSlugTaken'),
+        // Self-serve step 6c (SS-6c.9): a link name a sign-up request holds.
+        SLUG_HELD: t('errorSlugHeld'),
         UNKNOWN_INSTITUTE_TYPE: t('errorType'),
         ALREADY_STAFF: t('errorAlreadyStaff'),
         INSTITUTE_HAS_OWNER: t('errorHasOwner'),

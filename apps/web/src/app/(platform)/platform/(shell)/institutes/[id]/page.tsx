@@ -57,6 +57,7 @@ import {
   PackageSummary,
   packageName,
 } from '@/components/platform/package-kit';
+import { SignupTrialCard } from '@/components/platform/signup-trial-card';
 import { FormDialog } from '@/components/setup/setup-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, ButtonLink } from '@/components/ui/button';
@@ -151,6 +152,8 @@ export default function PlatformInstitutePage() {
         </div>
         <div className="flex min-w-0 flex-col gap-5">
           <Status d={d} />
+          {/* A sign-up's institute (self-serve step 6c, SS-6c.7): another trial for its phone. */}
+          {d.origin === 'SELF_SERVE' && <SignupTrialCard tenantId={d.id} />}
           <Plan d={d} locale={locale} />
           <Billing d={d} locale={locale} />
           <Limits d={d} />
