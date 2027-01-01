@@ -23,5 +23,5 @@ export * from './tenancy/context.js';
 export * from './tenancy/provision.js';
 export * from './tenancy/search.js';
 export * from './tenancy/users.js';
-export { seedTemplates } from './reference-data/templates.js';
+export { seedTemplates, signupStartingModules } from './reference-data/templates.js';
 export * from './reference-data/accounts-chart.js';

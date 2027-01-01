@@ -5,6 +5,7 @@ import { isoDateSchema } from './dates-schema.js';
 import { displayNameSchema, optionalDisplayNameSchema } from './names.js';
 import { bdPhoneSchema } from './phone-schema.js';
 import { monthSchema } from './reports.js';
+import { RESERVED_SLUGS, SLUG_MAX_LENGTH, SLUG_MIN_LENGTH, SLUG_PATTERN } from './slug.js';
 
 /** A month (YYYY-MM) the platform deals with: 2020 to 2100 (a year 0000 is not a date). */
 const platformMonthSchema = monthSchema.refine((m) => m >= '2020-01' && m <= '2100-12', {
@@ -183,33 +184,14 @@ export const INSTITUTE_STATUS_VALUES = [
 ] as const;
 export type InstituteStatus = (typeof INSTITUTE_STATUS_VALUES)[number];
 
-/** Slugs that would clash with app routes or future subdomains. */
-export const RESERVED_SLUGS: readonly string[] = [
-  'admin',
-  'api',
-  'app',
-  'assets',
-  'docs',
-  'help',
-  'jantrik',
-  'login',
-  'mail',
-  'platform',
-  'setup',
-  'static',
-  'status',
-  'support',
-  'www',
-];
-
-/** An institute's short name in links: lowercase letters, digits and single hyphens. */
+/** An institute's short name in links (slug.ts: the rules without zod, for the browser). */
 export const instituteSlugSchema = z
   .string()
   .trim()
   .toLowerCase()
-  .min(3)
-  .max(40)
-  .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'Lowercase letters, digits and single hyphens')
+  .min(SLUG_MIN_LENGTH)
+  .max(SLUG_MAX_LENGTH)
+  .regex(SLUG_PATTERN, 'Lowercase letters, digits and single hyphens')
   .refine((s) => !RESERVED_SLUGS.includes(s), 'This name is reserved');
 
 /** A price in whole paisa, ৳0 to ৳10,00,000 (the database's CHECKs say the same). */

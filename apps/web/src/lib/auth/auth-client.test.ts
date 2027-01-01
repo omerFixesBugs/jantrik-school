@@ -287,3 +287,19 @@ describe('every call to /auth is JSON', () => {
     expect(new Headers(b.calls[4]!.init.headers).get('Authorization')).toBe('Bearer tok-4');
   });
 });
+
+describe('a login another route answered (the sign-up’s CREATED, self-serve 6b)', () => {
+  it('is adopted as a login is: the session, its broadcast and the hint, with no call', () => {
+    const b = installFakeBrowser({ hint: false });
+    const { c, events } = client();
+    const session = c.acceptLogin(authBody('tok-9', 't9'));
+    expect(session).toMatchObject({ accessToken: 'tok-9', tenant: { id: 't9' } });
+    expect(c.getSession()).toBe(session);
+    expect(events).toEqual(['session']);
+    expect(b.heard).toEqual([
+      { type: 'session', session: expect.objectContaining({ accessToken: 'tok-9' }) },
+    ]);
+    expect(b.cookie()).toContain('jantrik_signed_in=1');
+    expect(b.calls).toEqual([]);
+  });
+});

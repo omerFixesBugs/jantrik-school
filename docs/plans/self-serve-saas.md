@@ -77,7 +77,7 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 | 3    | System actor (shared, below)                                                | Merged (#212, 28 Dec 2026)                                                                                                                                                                                                                                                               | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
 | 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a merged (#213, 29 Dec 2026); 4b #214                                                                                                                                                                                                                                                   | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
 | 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | 5a (`/billing`, subscribing, the first invoice by days, the monthly job): built, Tier C draft stacked on #214; 5a-2 (the average daily student count): built, Tier C draft stacked on 5a; 5b (paying by bKash, checked by hand; the lift); 5c (the `UNPAID` grace, the invoice SMS) last | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
-| 6    | Self-serve sign-up with the module picker (part 2)                          | 6a (the server side: the code, the token, the request and its steps, the nightly job): built, Tier C draft stacked on 5a-5 (#222); 6b (`/start`) and 6c (the platform's pages) next                                                                                                      | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
+| 6    | Self-serve sign-up with the module picker (part 2)                          | 6a (the server side: the code, the token, the request and its steps, the nightly job): built, Tier C draft stacked on 5a-5 (#222); 6b (`/start`, the form's choices, the legal drafts): built, Tier C draft stacked on 6a; 6c (the platform's pages) next                                | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
 | 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                                                                                                                                                                                                                | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
 | –    | "Start free trial" on Jantrik's website (SS-20)                             | Not built                                                                                                                                                                                                                                                                                | none here if the website lives elsewhere; B if this repo gets a page          | the website and the domain                          | XS–S         |
 
@@ -116,7 +116,9 @@ In total that is about 45–55 build days, plus the reviews.
 7. **The legal text:**
    - Terms 3.1, "No public sign-up";
    - the wording on fees, the trial and read-only;
-   - the custody agreement's "No public sign-up" row ([legal/README.md](../legal/README.md) item 3).
+   - the custody agreement's "No public sign-up" row ([legal/README.md](../legal/README.md) item 3);
+   - the approved Terms, in Bangla and English, shown on `/terms`; until then sign-up stays
+     CLOSED.
 
    They are drafted in the sign-up PR; the owner (or a lawyer) approves them.
 
@@ -736,6 +738,178 @@ masked log row. Round 2's: the admission code's row and its room, the insert mad
 Asia/Dhaka and the trial never from a later day, step 2 on a forgotten request, the resumable
 request among another phone's newer one (M9), the names. Round 3's: `signup_made_now` at Dhaka's
 midnight, and the policy's call of it.
+
+### Part 2 as built: the /start pages (6b)
+
+**Tier C draft (the owner merges), stacked on 6a (#224). Built 1 Jan 2027.** The second PR of
+step 6: the public pages on the app host, `/start`, in Bangla first with English, light first, in
+the v3 kit. They use 6a's three routes as built, and one new read-only route for the form's
+choices. Sign-up stays **closed** until an admin opens it (6c's page), so nothing changes for
+anyone when this merges. No price in code, no new role, no migration, no `.env` line.
+
+- **The steps:** the phone with Turnstile (`signup-otp`) → the code (`one-time-code`, numeric) →
+  the form (loaded only when that step is reached: the person's name, the institute's two names,
+  the type, the link name, the modules, the students, the Terms) → the submit with Turnstile
+  (`signup-submit`), the honeypot `website` and 6a's form ticket. Each step's heading takes the
+  focus.
+- **API:** `GET /public/signup/options` (SS-6b.1).
+- **Web:** `src/app/(public)/start`, `lib/signup.ts` (the steps and the outcomes, on the first
+  load) and `lib/signup-form.ts` (the form's half, loaded with its step: the values, the starting
+  set, the link name, the checks, the estimate; both pure and tested), the module picker shared
+  with `/billing` (`components/billing/module-picker.tsx`), admission's Turnstile box made shared
+  (`components/turnstile.tsx`, with its loading and failed states).
+- **Shared:** the link-name rules without zod (`slug.ts`: the format, the length,
+  `RESERVED_SLUGS`, the suggestion), `SignupOptions`, the Terms' new version.
+
+**Decisions** (Part 2 is the owner's approved design; SS-17 and SS-20 are the owner's of 28 Dec
+2026; everything else here is a default, owner to confirm, 1 Jan 2027):
+
+- **SS-6b.1 The form's choices** (6a's SS-6a.16 left this `GET` to 6b). `GET
+/public/signup/options`, no login: `open` (OPEN and APPROVAL alike: the page never says which,
+  nor any cap), the active institute types with each one's starting set, the list's module prices,
+  minimum, billing models and the packages on sale (the offer `/billing` reads,
+  `platform_system_billing_offer`, without its version), and the Terms' version. 60 a minute per
+  address, a count apart from the code's; `Cache-Control: public, max-age=60` on an answer only
+  (the handler's own refusals are `no-store`, review round 1; those made before it, none, which no
+  cache stores: docs/auth.md); no institute, phone or cap in it. Default.
+- **SS-6b.2 Where the starting sets live** (SS-17's sets, the owner's). Nowhere in the code had
+  them, so they are kept once, with the institute types' reference data
+  (`INSTITUTE_TYPES[].signupModules`, `packages/db`), and the options route reads them there. SS-17
+  calls them "a platform setting": a page for an admin to change them is not built (6c or later).
+  Default.
+- **SS-6b.3 The type sets the ticks.** Picking a type ticks its starting set (CORE is always on,
+  shown ticked and fixed); what the person ticks or unticks themselves stays so with any type
+  (SS-6b.14). `/start?type=<key>` (SS-20) picks the type when it is an active one. Default.
+- **SS-6b.4 Prices at ৳0** (the brief's default). While nothing is priced (every list price and the
+  minimum at 0, no package on sale: the offer's `onSale` false), no price line and no estimate. Once
+  something is priced, each module shows its price per student a month (৳0: "free"), the packages on
+  sale show with their bands, and the estimate "about ৳… a month after the trial" appears for a
+  student count above 0: build your own at the list's prices through `billingMonthly`, the
+  function `/billing` uses, only when the models allow modules and the total is above ৳0.
+- **SS-6b.5 The link name** is suggested from the English name with the existing rules (moved
+  without change to the zod-free `slug.ts`) until the person edits it. No live availability check
+  (an oracle); a taken name is refused at the submit, shown on the field, every value kept.
+  Default.
+- **SS-6b.6 The token** lives in the page's memory only (never storage, a URL or a log). An expired
+  one (`401`, or past its 30 minutes by the page's clock) sends the person back to the phone step
+  with every value kept; a new code gives a new token, and the same form is sent. A `503
+SIGNUP_UNFINISHED` keeps the token: "saved, try again", and the retry resumes (6a's stored
+  values). Default.
+- **SS-6b.7 The outcomes' words** (Part 2; SS-6a.35). `CREATED`: the session adopted as a login's
+  (`AuthClient.acceptLogin`), then `/setup/welcome`. `CREATED_SIGN_IN`: "Your institute is ready.
+  Sign in with a login code." and Sign in. Waiting for approval, whatever the reason: the request is
+  received and an SMS will follow. `SIGN_IN_INSTEAD`: this number has already had its free trial;
+  Sign in. Closed: one line, nothing asked. Default.
+- **SS-6b.8 No session restore on `/start` and `/terms`** (as `/apply`): no `/auth/refresh` call
+  there; a `CREATED` answer's session is the only one the page takes. Default.
+- **SS-6b.9 No trial length on the page.** The options carry no `trial_days`, so the page says
+  "free trial" without a number. Default.
+- **SS-6b.10 The Terms link** opens `/terms`, a small public page with the version, which says the
+  text is being finalised. The owner's item 7 (the legal text) puts the approved text there before
+  sign-up opens; until then sign-up stays CLOSED. Default.
+- **SS-6b.11 Playwright opens sign-up in its own database only.** No platform route sets
+  `signup_mode` before 6c, so the e2e global setup sets it `OPEN` on `jantrik_e2e` after the seed;
+  the closed page is tested with the options answer mocked. Default.
+- **SS-6b.12 The legal drafts** (the owner's item 7): Terms 3.1, the fees, trial and read-only
+  wording (section 9), and the custody agreement's "No public sign-up" row, each marked **draft,
+  owner to approve**; `SIGNUP_TERMS_VERSION` moves to `2027-01-01`.
+- **SS-6b.13 The phone step on the first paint.** The phone and code steps need none of the
+  options, so the server's HTML shows the number field and the options load meanwhile; only the
+  form waits for them (a failure there offers another try). When sign-up is closed, the phone step
+  shows until the options arrive (about when the page becomes interactive), then the closed line
+  replaces it; a number sent meanwhile is refused by the code route (`SIGNUP_CLOSED`), which shows
+  the same line. Waiting for the options first cost about 0.4 s to interactive. Knowing the
+  options on the server instead (review round 1, B11) is not built: the web server has no way to
+  the API in production. Caddy sends `/api` to the API, the image holds no API address (plan C,
+  PC-1) and the web service's only setting is `JANTRIK_BOOT_REFRESH`, so it would take a new
+  setting on the web service (`http://api:4000` in `deploy/docker-compose.prod.yml`: a deploy
+  change, not this step's to make) and the web's first server-side call to the API. Those calls
+  would all come from one address, the web server's, under the options' 60 a minute (Next's cache
+  of a minute would keep them to one). The owner decides (SS-6b.21). Default.
+- **SS-6b.14 Another type keeps the hand ticks** (review round 1, B15): a type picked ticks its
+  starting set, plus the modules the person ticked by hand, less those they unticked by hand; a
+  module ticked again by hand is on with any type. Default.
+- **SS-6b.15 The options kept 5 seconds in the API** (A5): the same answer for everyone, so the API
+  reads the database for it at most every 5 seconds (`ShortMemo` by the clock; the callers of a
+  moment share one read; a failed read is not kept). A changed mode or price is in the API's
+  answer within 5 s, and in a browser that kept the last one within its minute. No settings row:
+  closed, nothing priced, still `200` (A4: fails closed). Default.
+- **SS-6b.16 The Terms changed under the form** (A6): a submit refused on `termsVersion` unticks
+  the box and asks the API for the options again (past the browser's minute). Submit waits for
+  them; if that fails, the form says so with Try again (review round 2), so the next submit names
+  the new version, never the old. The person reads the Terms and ticks again. The token and every
+  other value stay; nothing reloads. What the refusal catches: a form whose options differ from
+  the API's (options from before a change). What it does not catch: `/terms` differing from the
+  API. `/terms` shows the web build's `SIGNUP_TERMS_VERSION` and the form sends the API's (from the
+  options), so during a deploy (the API new, the web still old) a person can read the old text
+  and send the new version. Both are the one constant in `@jantrik/shared`, and a deploy ships
+  the two together (one checkout, one `IMAGE_TAG`, started together: docs/deploy.md), so that
+  window is the deploy's. Default.
+- **SS-6b.17 Leaving asks first** (B16): once anything is typed or picked in the form, leaving the
+  page (a reload, closing it, another address) asks first, with the browser's own question, until
+  the sign-up ends (made, sent for approval, or any end). The values outlive an expiry, so it
+  stays on at the phone step after one. Default.
+- **SS-6b.18 The robot check's states** (B10): while Cloudflare's script loads, "Loading the
+  check…"; when it fails, or is not there after 20 seconds, "The check could not load" with Try
+  again. A script that loads without Cloudflare's API, or a box that cannot be drawn, fails at
+  once. A slow script is kept: its box still shows if it arrives, and Try again waits for it; only
+  a script that failed is loaded afresh, so never two scripts or two boxes (review round 2,
+  `lib/turnstile-check.ts`). "Tick 'I am not a robot'" shows only when there is a box to tick. No
+  token, nothing sent. The admission form and its status page show the same. Default.
+- **SS-6b.19 No `name` on the phone and code inputs** (B12), nor on `/login`'s phone: a form sent
+  before the page's script runs reloads the page with nothing in its address. Autofill keeps
+  `autocomplete="tel"` and `one-time-code`. Default.
+- **SS-6b.20 The product's name on `/start`** (B7) is the wordmark's: "যন্ত্রিক স্কুল" / "Jantrik
+  School" (docs/design.md → Brand). 27 older Bangla texts elsewhere (storage, billing notices, the
+  exit, SMS caps, plan limits) name the company "জান্ত্রিক"; whether the app keeps the two names
+  (the product and the company) or one is **an open question for the owner**. Those texts are
+  unchanged here.
+- **SS-6b.21 The options on the server** (B11): not built (SS-6b.13). It needs a way from the web
+  server to the API in production: a deploy change and PC-1 revisited. **An open question for
+  the owner.**
+
+**Size and speed.** `/start` is 233.8 KB of first-load JavaScript (235.0 KB before review round 1,
+which moved the form's half, `lib/signup-form.ts` with `billingMonthly` and the link-name rules,
+into the form's chunk), under `/login`'s 246 KB, and has its own budget entry at that figure; the
+form (names, type, link name, module picker, packages, Terms), its Turnstile and the module
+texts' code load only when the form's step is reached (ahead of it while the code step is idle),
+and Turnstile's script only when the number field is reached. Interactive, interleaved with
+`/login` on the same build and API (390 px, 4× CPU, slow 4G, a cold cache each run, 5 runs each,
+1 Jan 2027): `/start` 3.09–3.25 s at first, 3.09–3.28 s after review round 1; `/login` 3.08–3.16 s,
+then 3.11–3.24 s. Like every page on this PC (docs/design.md → Performance budget), both are just
+over the 3 s target; `/start` adds nothing measurable to the login page's figure. Measured without
+a Turnstile site key (the e2e build), so Cloudflare's script is not in these figures.
+
+**Tests:** `packages/shared/src/slug.test.ts` (the rules' parity with the schema, bad names fixed
+in the test, the reserved names, the suggestion); `packages/db/test/signup-requests.test.ts` (the
+function's reserved names equal `RESERVED_SLUGS`, both ways);
+`apps/api/src/common/short-memo.spec.ts` (one read a moment, again after its time, a failure not
+kept); `apps/api/test/signup-options.e2e-spec.ts` (open and closed without the mode's name, the
+exact keys, the active types in order with their starting sets, the prices and packages on sale,
+60 a minute with the 61st `no-store`, its limit and the code's apart both ways, the 5 seconds,
+cross-site refused); `apps/api/src/signup/signup-options.spec.ts` (no settings row, and `OPEN`
+without one: closed, nothing priced, with the reader faked, so no test deletes the shared row);
+`apps/web/src/lib/turnstile-check.test.ts` (the script put in once; one without the API, or that
+failed, forgotten and loaded afresh; a box that cannot be drawn; a slow script: failed at
+20 seconds, then its box when it lands, Try again waiting on the same load, one box);
+`apps/web/src/lib/signup.test.ts` (the steps, a resume and an
+expired token, each answer and failure); `apps/web/src/lib/signup-form.test.ts` (the starting set
+per type and the hand ticks across types, the link name, the local checks, the body, the estimate
+through `billingMonthly` with cases a plain sum gets wrong); `components/billing/module-picker.test.ts`
+(the picker and the bands, with each page's words); `lib/auth/auth-client.test.ts`
+(`acceptLogin`); `apps/web/e2e/start.spec.ts` (in Bangla at 390 px: `?type=`, the starting set, no
+price line at ৳0, the token in memory only, `SLUG_TAKEN` keeping every value, then `CREATED` to
+the setup wizard and `/billing`'s shared picker; closed, without the subtitle; mocked: a wrong
+number and a wrong code tied to their fields and focused, the robot check first, the price lines
+and the estimate at a priced list, the form's one summary and its checks, the page's clock
+expiring the token, a saved sign-up, an expired token, the Terms changed (Submit held while they
+load, a failed load with Try again), waiting for approval, and leaving asked about only while the
+form is typed in, never over the closed line; a form sent before the script runs on
+`/start` and `/login` leaves no number in the address; in English at 1366 px: `CREATED_SIGN_IN`
+for a teacher's phone, its words and Sign in; contrast and layout on each).
+
+**For 6c** (from 6b's review): the sign-up open switch warns (or refuses) while `/terms` is still
+the placeholder; the approval page; the owner's answers to SS-6b.20 and SS-6b.21.
 
 ## Part 3. The free trial
 
@@ -3461,3 +3635,4 @@ review 2 a third (SS-5a4.5) and its review 3 a fourth (SS-5a4.6), "Part 4 as bui
 | SS-6a r1   | 6a's review round 1              | Default, owner to confirm (1 Jan 2027): admission codes under a self-serve institute's SMS ceiling, names without hidden characters, no sign-in for a person who had an account, a retry after step 3 resumes, the person forgotten 90 days after completion, a sign-up code's phone masked in the log, and the rest in SS-6a.17 to SS-6a.30                  | default                            |
 | SS-6a r2   | 6a's review round 2              | Default, owner to confirm (1 Jan 2027): every SMS of a self-serve institute's day under its ceiling (its own and both kinds of admission code), names without default-ignorables or stacks of marks, a sign-up's institute made now in Asia/Dhaka, and the rest in SS-6a.31 to SS-6a.36                                                                       | default                            |
 | SS-6a r3   | 6a's review round 3              | Default, owner to confirm (1 Jan 2027): the Unicode parity exact only on the classes' Unicode (one direction on any Node), made now never on a later Dhaka day, a code's job sends only a QUEUED row; SS-6a.37 to SS-6a.39                                                                                                                                    | default                            |
+| SS-6b      | 6b's defaults                    | Default, owner to confirm (1 Jan 2027): SS-6b.1 to SS-6b.21 (the form's choices, the starting sets, ৳0 hidden, the token in memory only, the outcomes' words, the first paint, hand ticks kept, the Terms changed in place); the legal drafts (SS-6b.12) for the owner; open: one name or two (SS-6b.20), the options on the server (SS-6b.21)                | default                            |

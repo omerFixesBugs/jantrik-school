@@ -1,9 +1,10 @@
-import { Body, Controller, Header, Headers, HttpCode, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, Headers, HttpCode, Post, Req, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   SIGNUP_NEXT_PATH,
   SIGNUP_SIGN_IN_PATH,
   SIGNUP_TOKEN_HEADER,
+  type SignupOptions,
   type SignupSubmitResponse,
   type SignupVerifyResponse,
 } from '@jantrik/shared';
@@ -24,6 +25,22 @@ export class SignupController {
     private readonly signup: SignupService,
     private readonly config: ConfigService<Env, true>,
   ) {}
+
+  /**
+   * The form's choices (self-serve step 6b, SS-6b.1): nothing private, so a browser may keep an
+   * answer a minute (a mode or a price changed meanwhile is the submit's to answer). A refusal (the
+   * address's limit, an error) is never kept (review round 1, A1).
+   */
+  @Get('options')
+  async options(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<SignupOptions> {
+    res.setHeader('Cache-Control', 'no-store');
+    const options = await this.signup.options(req.ip ?? 'unknown');
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    return options;
+  }
 
   @Post('otp')
   @Header('Cache-Control', 'no-store')

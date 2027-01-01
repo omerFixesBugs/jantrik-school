@@ -11,12 +11,14 @@ Code lives in [`apps/api/src/auth`](../apps/api/src/auth) and
 | Phone + OTP               | `POST /auth/otp/request` then `POST /auth/otp/verify` | everyone | 6 digits, 5-minute expiry, 5 attempts |
 | Phone or email + password | `POST /auth/login`                                    | staff    | argon2id (19 MiB, t=2)                |
 
-**Self-signup only makes an institute.** Only people who already exist (created by staff, the
-seed, a platform admin's invitation or a sign-up) can log in. The one way in for a stranger is the
-self-serve sign-up ([below](#self-serve-sign-up-no-login), self-serve step 6a): a proven phone
-makes a new institute with that person as its ACTIVE owner, and signs them in once. It is
-`CLOSED` until a platform admin opens it (`platform_settings.signup_mode`), and it never joins
-anyone to an existing institute.
+**Sign-up only makes an institute.** Only people who already exist (created by staff, the seed,
+a platform admin's invitation or a sign-up) can log in. The one way in for a stranger is the
+self-serve sign-up: the public page `/start` (self-serve step 6b) over the routes
+[below](#self-serve-sign-up-no-login) (step 6a). A proven phone makes a new institute with that
+person as its ACTIVE owner, and signs them in once, only when the sign-up made the person; a
+person who had an account before signs in as they always do. It is `CLOSED` until a platform
+admin opens it (`platform_settings.signup_mode`), it may wait for an admin's approval, and it
+never joins anyone to an existing institute.
 
 **Passwords are for staff** (sprint 1 P1):
 
@@ -552,10 +554,26 @@ with no institute and no person (`withContext({})`). A code-scan test keeps `Db`
 ## Self-serve sign-up (no login)
 
 Self-serve step 6a ([plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 2 as built:
-sign-up, the server side (6a)"). Three `@Public()` routes under `/public/signup`, JSON only and
-refused from other sites (the two rules of [Requests from other sites](#requests-from-other-sites)),
-every answer `Cache-Control: no-store`. The API never reads or writes `signup_requests` itself:
-only through the platform's system functions (`PlatformSystemService`).
+sign-up, the server side (6a)"), and the page on them, `/start` (step 6b: "Part 2 as built: the
+/start pages (6b)"). Four `@Public()` routes under `/public/signup`, JSON only and refused from
+other sites (the two rules of [Requests from other sites](#requests-from-other-sites)). The API
+never reads or writes `signup_requests` itself: only through the platform's system functions
+(`PlatformSystemService`).
+
+- **`GET /public/signup/options`** (6b, SS-6b.1) → `200 {open, types, prices, termsVersion}`:
+  what the form offers before anyone is known. `open` is false only when sign-up is `CLOSED`
+  (never which of `OPEN` or `APPROVAL`, nor any cap); the active institute types with each one's
+  starting modules; the list's module prices, minimum, billing models and the packages on sale
+  (the offer `/billing` reads, without its version); the Terms' version the submit must name.
+  Nothing private. 60 a minute per address (`429` with `Retry-After`), its own count (the code's
+  10 an hour are apart). An answer carries `Cache-Control: public, max-age=60`; the handler's own
+  refusals (its `429`, an error) `no-store`, as the three `POST`s. Refusals made before the
+  handler carry no `Cache-Control`: the cross-site `403` (`refuseCrossSite`, `app.setup.ts`), the
+  app-wide rate-limit guard's `429` and its `503` when Redis is down. No cache stores a `403`,
+  `429` or `503` without an explicit header (none of them is heuristically cacheable, RFC 9111),
+  so the app-wide middleware is left as it is. The API reads the database for it at most every
+  5 seconds (`SIGNUP_OPTIONS_MEMO_MS`, the same answer for everyone); with no settings row it
+  answers `open: false`, nothing priced.
 
 - **`POST /public/signup/otp`** `{phone, turnstileToken, locale?}` → `202 {"expiresIn":300}`: 10
   an hour per address first (counted every time), then the mode (`403 SIGNUP_CLOSED`), Turnstile
@@ -590,7 +608,7 @@ formTicket}`: 30 per 15 minutes per address; the mode (`403 SIGNUP_CLOSED`, the 
   never signed in by a sign-up code, which would pass over their own password: the institute is
   made and the answer is `201 {"outcome":"CREATED_SIGN_IN", "next": "/login", "tenant":
 {"slug": …}}`, with no session, no cookie and no token; they sign in as they always do (6b's
-  page says so). That page must not say "you already had an account": a person made by an
+  page says so: "Your institute is ready. Sign in with a login code."). That page must not say "you already had an account": a person made by an
   earlier try that stopped before it was recorded is told the same (the safe side, SS-6a.19), so
   it says only what is true for both, e.g. "Your institute is ready. Sign in with a login code."
   (review round 2, SS-6a.35). A sign-up's session is a code login's: it gains any membership the
@@ -872,6 +890,14 @@ Code: [`apps/web/src/lib/auth/auth-client.ts`](../apps/web/src/lib/auth/auth-cli
 
   The change can arrive as a broadcast from another tab, a refreshed token, or a 409 from the API.
 
+- **The sign-up page (`/start`, self-serve step 6b)** restores no session, as `/apply` (no
+  `/auth/refresh` there, nor on its `/terms`). The sign-up token and the form's ticket live in
+  the page's memory only: never in storage, the address or a log; a reload starts again at the
+  phone. A `CREATED` answer is the normal sign-in answer (the API set the refresh cookie): the page
+  adopts it as a login's (`AuthClient.acceptLogin`: the session, its broadcast, the hint cookie),
+  then opens `/setup/welcome`. Any other answer signs nobody in. Its phone and code inputs, like
+  `/login`'s phone, have no `name`: a form sent before the page's script runs never puts a number
+  or a code in the address.
 - **Page protection is UX only.** The real boundary is the API (token, guards, RLS).
   - `proxy.ts` redirects to `/login` when the readable, non-secret `jantrik_signed_in` hint
     cookie is missing.

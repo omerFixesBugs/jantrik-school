@@ -8,6 +8,7 @@
     "/fees": 291,
     "/exams/[id]/sheet": 303,
     "/login": 246,
+    "/start": 246,
     "/v": 246,
     "/v/[code]": 246
   }

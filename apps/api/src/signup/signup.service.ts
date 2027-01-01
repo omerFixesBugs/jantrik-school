@@ -1,14 +1,20 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { signupStartingModules } from '@jantrik/db';
 import {
   authClientSchema,
+  LOCKABLE_MODULES,
+  SIGNUP_TERMS_VERSION,
   SIGNUP_TOKEN_TTL_SEC,
   signupFormSchema,
   signupOtpSchema,
   signupVerifySchema,
   type AuthClient,
   type AuthResponse,
+  type BillingOffer,
+  type SignupOptions,
   type SignupSubmitResponse,
   type SignupVerifyResponse,
+  zeroModulePrices,
 } from '@jantrik/shared';
 import type { Redis } from 'ioredis';
 import { TurnstileVerifier } from '../admission/public/turnstile.js';
@@ -17,6 +23,8 @@ import { ownsAnInstitute } from '../auth/login-lookup.js';
 import { OTP_TTL_SEC, OtpService } from '../auth/otp.service.js';
 import type { SessionMeta } from '../auth/session.service.js';
 import { apiError } from '../common/api-error.js';
+import { Clock } from '../common/clock.js';
+import { ShortMemo } from '../common/short-memo.js';
 import { PlatformSystemService } from '../platform/platform-system.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RateLimiter } from '../redis/rate-limiter.service.js';
@@ -30,9 +38,15 @@ import {
 import { SignupTokens } from './signup-tokens.js';
 
 /** Per address, before anything that costs (the database, Cloudflare, an SMS): SS-6a.3. */
+const OPTIONS_PER_IP_PER_MIN = 60;
 const OTP_PER_IP_PER_HOUR = 10;
 const VERIFY_PER_IP_PER_15MIN = 30;
 const SUBMIT_PER_IP_PER_HOUR = 10;
+/**
+ * The options, the same for everyone, are read from the database at most once in this many
+ * milliseconds (review round 1, A5): a mode or a price changed shows within it.
+ */
+export const SIGNUP_OPTIONS_MEMO_MS = 5_000;
 
 const closed = () =>
   apiError(403, 'SIGNUP_CLOSED', 'Sign-up is closed for now; ask Jantrik to set you up');
@@ -66,6 +80,8 @@ export type SignupSubmitted =
  */
 @Injectable()
 export class SignupService {
+  private readonly optionsMemo: ShortMemo<SignupOptions>;
+
   constructor(
     private readonly otp: OtpService,
     private readonly tokens: SignupTokens,
@@ -76,7 +92,72 @@ export class SignupService {
     private readonly auth: AuthService,
     private readonly prisma: PrismaService,
     @Inject(REDIS) private readonly redis: Redis,
-  ) {}
+    clock: Clock,
+  ) {
+    this.optionsMemo = new ShortMemo(clock, SIGNUP_OPTIONS_MEMO_MS);
+  }
+
+  /**
+   * GET /public/signup/options (self-serve step 6b, SS-6b.1): whether sign-up takes requests (OPEN
+   * or APPROVAL alike: the page never says which), the active institute types with their starting
+   * sets (SS-17: the types' reference data, SS-6b.2), the list's prices and the packages on sale
+   * (/billing's offer, without its version), and the Terms' version. Names no institute, phone or
+   * cap. 60 a minute per address, before the database; then the answer of the last few seconds
+   * (SIGNUP_OPTIONS_MEMO_MS), read again once they are up. No settings row (never in a working
+   * install): closed, nothing priced (review round 1, A4).
+   */
+  async options(ip: string): Promise<SignupOptions> {
+    await this.limiter.consume({
+      key: `signup-options-ip:${ip}`,
+      limit: OPTIONS_PER_IP_PER_MIN,
+      windowSec: 60,
+    });
+    return this.optionsMemo.get(() => this.readOptions());
+  }
+
+  private async readOptions(): Promise<SignupOptions> {
+    const [mode, offer, types] = await Promise.all([
+      this.system.signupMode(),
+      // The function answers NULL with no settings row (its type does not say so).
+      this.system.billingOffer() as Promise<BillingOffer | null>,
+      // Global reference data (no RLS): the app login reads it with no institute's context.
+      this.prisma.client.instituteType.findMany({
+        where: { isActive: true },
+        orderBy: [{ sortOrder: 'asc' }, { key: 'asc' }],
+        select: { key: true, nameBn: true, nameEn: true },
+      }),
+    ]);
+    return {
+      open: mode !== 'CLOSED' && offer !== null,
+      types: types.map((t) => {
+        const starting = new Set<string>(signupStartingModules(t.key));
+        return { ...t, startingModules: LOCKABLE_MODULES.filter((m) => starting.has(m)) };
+      }),
+      prices: offer
+        ? {
+            models: offer.models,
+            minimumPaisa: offer.minimumPaisa,
+            modulePrices: offer.modulePrices,
+            // Each package as the form shows it: not the time of its last change.
+            packages: offer.packages.map(({ id, nameBn, nameEn, modules, bands }) => ({
+              id,
+              nameBn,
+              nameEn,
+              modules,
+              bands,
+            })),
+            onSale: offer.onSale,
+          }
+        : {
+            models: 'MODULES',
+            minimumPaisa: 0,
+            modulePrices: zeroModulePrices(),
+            packages: [],
+            onSale: false,
+          },
+      termsVersion: SIGNUP_TERMS_VERSION,
+    };
+  }
 
   /** POST /public/signup/otp: 202 whether the phone is known or not. */
   async requestOtp(body: unknown, ip: string): Promise<{ expiresIn: number }> {

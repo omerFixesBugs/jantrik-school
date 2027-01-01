@@ -46,8 +46,9 @@ async function resetDatabase(root: string, env: NodeJS.ProcessEnv): Promise<void
 }
 
 /**
- * Every run starts from the same data: drop and re-migrate jantrik_e2e, seed it, and flush the
- * e2e Redis DB (SMS outbox, rate-limit counters). Refuses any database not named jantrik_e2e.
+ * Every run starts from the same data: drop and re-migrate jantrik_e2e, seed it, open sign-up
+ * there, and flush the e2e Redis DB (SMS outbox, rate-limit counters). Refuses any database not
+ * named jantrik_e2e.
  */
 export default async function globalSetup(): Promise<void> {
   const root = path.resolve(import.meta.dirname, '../../..');
@@ -63,6 +64,15 @@ export default async function globalSetup(): Promise<void> {
   const env = { ...process.env, DATABASE_MIGRATION_URL: ownerUrl, DATABASE_URL: appUrl };
   await resetDatabase(root, env);
   execSync('pnpm --filter @jantrik/db db:seed', { cwd: root, env, stdio: 'pipe' });
+  // Sign-up open, in this database only (self-serve step 6b, SS-6b.11): no platform route sets
+  // the mode before step 6c, and the migration leaves it CLOSED. start.spec signs up through
+  // /start; no other page offers a sign-up.
+  execSync('pnpm --filter @jantrik/db exec prisma db execute --stdin', {
+    cwd: root,
+    env,
+    stdio: 'pipe',
+    input: "UPDATE platform_settings SET signup_mode = 'OPEN' WHERE id = 1;",
+  });
 
   const redis = new Redis(E2E_REDIS_URL);
   try {

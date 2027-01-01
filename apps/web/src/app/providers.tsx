@@ -26,7 +26,12 @@ export function Providers({ children }: { children: ReactNode }) {
     path === '/v' ||
     path.startsWith('/v/') ||
     path === '/kiosk' ||
-    path.startsWith('/kiosk/');
+    path.startsWith('/kiosk/') ||
+    // Nor on the sign-up pages and their Terms (self-serve step 6b, SS-6b.8): a CREATED answer's
+    // session is the only one /start takes.
+    path === '/start' ||
+    path.startsWith('/start/') ||
+    path === '/terms';
   // The page is alive: tell the boot watchdog, and take down its banner if a slow start showed it.
   useEffect(() => {
     window.__jantrikHydrated = true;

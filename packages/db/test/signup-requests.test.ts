@@ -1322,6 +1322,17 @@ describe('self-serve step 6a: sign-up requests', () => {
     ).rejects.toThrow(CHECK);
   });
 
+  it('the function’s reserved link names are the API’s, no more and no fewer (6b review round 1)', async () => {
+    const [def] = await owner.$queryRaw<{ src: string }[]>`
+      SELECT pg_get_functiondef(p.oid) AS src
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public' AND p.proname = 'platform_system_signup_open'`;
+    const list = /p_slug\s+IN\s*\(([^)]*)\)/i.exec(def!.src)?.[1];
+    expect(list, 'the reserved list in platform_system_signup_open').toBeDefined();
+    const inSql = new Set([...list!.matchAll(/'([^']*)'/g)].map((m) => m[1]!));
+    expect(inSql).toEqual(new Set(RESERVED_SLUGS));
+  });
+
   it("the reserved link names are refused by the function too (B-N2), each of the API's", async () => {
     for (const slug of RESERVED_SLUGS) {
       await expect(

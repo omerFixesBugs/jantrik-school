@@ -399,6 +399,11 @@ export const ROUTE_MESSAGES = {
   documents: ['documents', 'exams.print', 'fees.common.money', 'setup'],
   /** The public document verification page (sprint 1 P9a): no login, no app shell. */
   verify: ['documents.verify'],
+  /**
+   * The public sign-up pages (/start, self-serve step 6b): no login. The modules' names and what
+   * each does (nav, modules) for the form's module picker.
+   */
+  start: ['modules', 'nav', 'signup'],
   /** The demo server's "Try Jantrik" page and inbox (docs/deploy-demo.md): no login. */
   demo: ['demo', 'roles'],
 } as const satisfies Record<string, readonly string[]>;

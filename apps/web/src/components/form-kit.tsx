@@ -4,10 +4,12 @@ import { useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { DateInput } from '@/components/date-input';
+import { Field } from '@/components/form-fields';
 import { ApiError } from '@/lib/api/errors';
 import { cn } from '@/lib/utils';
+
+export { ChoiceChip, Field } from '@/components/form-fields';
 
 /** A titled block on a settings-style page. */
 export function SectionCard({
@@ -41,49 +43,6 @@ export function SectionCard({
       </div>
       {children}
     </section>
-  );
-}
-
-/** Label + input + hint + error, wired up for screen readers. */
-export function Field({
-  id,
-  label,
-  hint,
-  error,
-  required,
-  className,
-  children,
-}: {
-  id: string;
-  label: string;
-  hint?: string;
-  error?: string | null;
-  required?: boolean;
-  className?: string;
-  children?: ReactNode;
-}) {
-  return (
-    <div className={cn('flex min-w-0 flex-col gap-1.5', className)}>
-      <Label htmlFor={id}>
-        {label}
-        {required && (
-          <span aria-hidden className="text-destructive">
-            *
-          </span>
-        )}
-      </Label>
-      {children}
-      {hint && !error && (
-        <p id={`${id}-hint`} className="text-muted-foreground text-sm">
-          {hint}
-        </p>
-      )}
-      {error && (
-        <p id={`${id}-error`} className="text-destructive text-sm" role="alert">
-          {error}
-        </p>
-      )}
-    </div>
   );
 }
 
@@ -282,40 +241,4 @@ export function useFieldErrors() {
     if (error.code === 'DUPLICATE' && body?.field) out[body.field] = t('errorDuplicate');
     return out;
   };
-}
-
-/** A pill-shaped radio or checkbox (big tap target). */
-export function ChoiceChip({
-  type,
-  name,
-  checked,
-  onChange,
-  children,
-}: {
-  type: 'radio' | 'checkbox';
-  name: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  children: ReactNode;
-}) {
-  return (
-    <label
-      className={cn(
-        'flex min-h-(--control-h) cursor-pointer items-center gap-2 rounded-md border px-3 text-sm font-medium transition-colors',
-        'has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-3',
-        checked
-          ? 'border-primary-ink bg-primary-soft text-accent-foreground'
-          : 'bg-card hover:border-primary/40',
-      )}
-    >
-      <input
-        type={type}
-        name={name}
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="accent-primary size-4"
-      />
-      {children}
-    </label>
-  );
 }

@@ -15,6 +15,7 @@ import { useParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useState } from 'react';
 import { publicApi, TurnstileBox } from '@/components/admission/public-kit';
+import type { CheckState } from '@/components/turnstile';
 import { TextField } from '@/components/form-kit';
 import { LanguageToggle } from '@/components/language-toggle';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -35,6 +36,8 @@ export default function StatusPage() {
   const [step, setStep] = useState<'ask' | 'code' | 'shown'>('ask');
   const [robot, setRobot] = useState('');
   const [robotKey, setRobotKey] = useState(0);
+  // "Tick the box" only once there is a box (the check may still load, or have failed).
+  const [robotState, setRobotState] = useState<CheckState>('loading');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [status, setStatus] = useState<AdmissionPublicStatus | null>(null);
@@ -61,7 +64,7 @@ export default function StatusPage() {
   async function sendCode() {
     const e164 = normalizeBdPhone(phone);
     if (!e164) return setMessage(ta('errorPhone'));
-    if (!robot) return setMessage(t('robotNeeded'));
+    if (!robot) return setMessage(robotState === 'ready' ? t('robotNeeded') : null);
     await run(async () => {
       try {
         await publicApi(`/${slug}/otp`, {
@@ -128,7 +131,12 @@ export default function StatusPage() {
             inputMode="tel"
             autoComplete="tel"
           />
-          <TurnstileBox action="admission-otp" onToken={onRobot} resetKey={robotKey} />
+          <TurnstileBox
+            action="admission-otp"
+            onToken={onRobot}
+            onState={setRobotState}
+            resetKey={robotKey}
+          />
           <Button disabled={busy || !no.trim()} onClick={() => void sendCode()}>
             {t('sendCode')}
           </Button>
