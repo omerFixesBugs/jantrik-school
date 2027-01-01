@@ -118,11 +118,22 @@ describe('self-serve sign-up: the form’s choices (6b)', () => {
   });
 
   it('the list’s prices and the packages on sale; onSale false while nothing is priced', async () => {
-    const start = (await options().expect(200)).body as SignupOptions;
-    expect(start.prices).toMatchObject({ minimumPaisa: 0, packages: [], onSale: false });
-    expect(Object.values(start.prices.modulePrices).every((v) => v === 0)).toBe(true);
+    // Other test files (billing's, the db package's on one local database) may leave their own
+    // packages on sale: each check here is about the packages this test makes, never the whole list.
+    const ids = (o: SignupOptions) => o.prices.packages.map((x) => x.id);
+    /** Nothing priced: onSale only if a package is offered, and every offered one is on sale. */
+    const onlyOthers = async (o: SignupOptions) => {
+      expect(o.prices.minimumPaisa).toBe(0);
+      expect(Object.values(o.prices.modulePrices).every((v) => v === 0)).toBe(true);
+      expect(o.prices.onSale).toBe(o.prices.packages.length > 0);
+      const onSale = await owner.$queryRaw<{ id: string }[]>`
+        SELECT id::text FROM platform_packages WHERE on_sale`;
+      expect(onSale.map((r) => r.id)).toEqual(expect.arrayContaining(ids(o)));
+    };
+    await onlyOthers((await options().expect(200)).body as SignupOptions);
 
     let made: PlatformPackage | null = null;
+    let kept: PlatformPackage | null = null;
     try {
       await p()
         .put('/platform/settings/module-prices')
@@ -147,10 +158,24 @@ describe('self-serve sign-up: the form’s choices (6b)', () => {
           })
           .expect(201)
       ).body as PlatformPackage;
+      // Made off sale: never offered.
+      kept = (
+        await p()
+          .post('/platform/packages')
+          .send({
+            nameBn: 'রাখা প্যাকেজ',
+            nameEn: `Kept ${randomUUID().slice(0, 8)}`,
+            modules: ['EXAMS'],
+            bands: [{ upToStudents: null, pricePaisa: 100_000 }],
+            onSale: false,
+          })
+          .expect(201)
+      ).body as PlatformPackage;
 
       later();
       const priced = (await options().expect(200)).body as SignupOptions;
       expect(priced.prices.onSale).toBe(true);
+      expect(ids(priced)).not.toContain(kept.id);
       expect(priced.prices.minimumPaisa).toBe(150_000);
       expect(priced.prices.modulePrices).toMatchObject({ CORE: 1000, FEES: 500, EXAMS: 0 });
       const offered = priced.prices.packages.find((x) => x.id === made!.id);
@@ -193,8 +218,10 @@ describe('self-serve sign-up: the form’s choices (6b)', () => {
     }
     later();
     const after = (await options().expect(200)).body as SignupOptions;
-    expect(after.prices.packages).toEqual([]);
-    expect(after.prices.onSale).toBe(false);
+    // Put off sale again: no longer offered, and with nothing priced, onSale as the rest has it.
+    expect(ids(after)).not.toContain(made!.id);
+    expect(ids(after)).not.toContain(kept!.id);
+    await onlyOthers(after);
   });
 
   it('60 a minute per address, then 429 with Retry-After, never kept; another address goes on', async () => {
