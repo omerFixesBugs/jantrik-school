@@ -432,6 +432,48 @@ describe('self-serve sign-up: the platform side (6c)', () => {
     expect(lines()).not.toContain(a.slug);
   });
 
+  it('approve: the SMS only from the run that registers the institute (SS-6c.5)', async () => {
+    const queued = vi.spyOn(h.app.get(SmsService), 'send');
+    const decisions = (phone: string) =>
+      queued.mock.calls.filter(([to, , purpose]) => to === phone && purpose === 'SIGNUP_DECISION');
+    const runs = vi.spyOn(steps, 'finish');
+    // The registration fails: the institute is made, not registered; no SMS. The next run (the
+    // nightly job's) registers it and sends the SMS, once.
+    const a = await waiting();
+    vi.spyOn(system, 'registerInstitute').mockRejectedValueOnce(new Error('register failed'));
+    await p().post(`/platform/signup-requests/${a.id}/approve`).send({}).expect(200);
+    await vi.waitFor(
+      async () => {
+        const [r] = await owner.$queryRaw<{ state: string; attempts: number }[]>`
+          SELECT state::text, attempts FROM signup_requests WHERE id = ${a.id}::uuid`;
+        if (r!.state !== 'INSTITUTE_READY' || r!.attempts < 1) throw new Error('not stopped yet');
+      },
+      { timeout: 15_000, interval: 50 },
+    );
+    expect(decisions(a.phone)).toEqual([]);
+    const view = runs.mock.calls[0]![0];
+    expect((await steps.finish({ ...view, state: 'INSTITUTE_READY' })).registered).toBe(true);
+    expect(decisions(a.phone)).toHaveLength(1);
+    // Run again on a request already registered (the approval's run and the nightly job's
+    // overlapping): registered false, no second SMS.
+    expect((await steps.finish({ ...view, state: 'INSTITUTE_READY' })).registered).toBe(false);
+    expect(decisions(a.phone)).toHaveLength(1);
+    expect(await lastSms(a.phone, 1)).toHaveLength(1);
+  });
+
+  it('approve passes over a released request of the phone (SS-6c.7): the phone, still owning its first institute, is approved again', async () => {
+    const done = await completed();
+    await p()
+      .post(`/platform/signup-requests/${done.id}/release`)
+      .send({ reason: 'The first institute closed' })
+      .expect(200);
+    const w = await waiting(done.phone);
+    await p().post(`/platform/signup-requests/${w.id}/approve`).send({}).expect(200);
+    const row = await requestOf(w.slug);
+    expect(row).toMatchObject({ state: 'COMPLETED', decided: true });
+    expect(row!.institute_id).not.toBe(done.tenantId);
+  });
+
   it('approve: a phone that owns an institute now is refused (one trial per phone); nothing changes', async () => {
     const w = await waiting();
     const tenant = await createTenant(h);
