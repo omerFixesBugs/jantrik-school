@@ -53,7 +53,9 @@ describe('the module picker', () => {
   });
 
   it('a fixed module (a package’s own) is ticked and cannot be changed; no line, none shown', () => {
-    const list = rows(picker({ testIdPrefix: 'billing', isFixed: (m) => m === 'HIFZ', lines: () => [] }));
+    const list = rows(
+      picker({ testIdPrefix: 'billing', isFixed: (m) => m === 'HIFZ', lines: () => [] }),
+    );
     expect(list.find((r) => r.id === 'billing-module-HIFZ')).toMatchObject({
       checked: true,
       disabled: true,

@@ -200,7 +200,9 @@ describe('the failures of every step', () => {
     });
     // A refusal on no field of the form is the generic one.
     expect(
-      signupProblem(apiError(422, 'SIGNUP_INVALID', { errors: [{ path: 'client', message: 'x' }] })),
+      signupProblem(
+        apiError(422, 'SIGNUP_INVALID', { errors: [{ path: 'client', message: 'x' }] }),
+      ),
     ).toEqual({ kind: 'generic' });
   });
 
@@ -247,7 +249,11 @@ describe('the type’s starting set (SS-17, SS-6b.3)', () => {
     // Ticked by hand: kept, in the modules' order, whatever the type after.
     const mine = tickModule(tickModule(b, 'EXAMS', true), 'HIFZ', false);
     expect(mine.modules).toEqual(['ATTENDANCE', 'EXAMS', 'BOARDING']);
-    expect(typePicked(mine, options(), 'TYPE_A').modules).toEqual(['ATTENDANCE', 'EXAMS', 'BOARDING']);
+    expect(typePicked(mine, options(), 'TYPE_A').modules).toEqual([
+      'ATTENDANCE',
+      'EXAMS',
+      'BOARDING',
+    ]);
   });
 
   it('?type= picks an offered type only', () => {
@@ -365,10 +371,7 @@ describe('the estimate (SS-6b.4)', () => {
     expect(startEstimate(options(), filled({ students: '120' }))).toBeNull();
     expect(startEstimate(priced, filled({ students: '' }))).toBeNull();
     expect(
-      startEstimate(
-        options({ ...priced.prices, models: 'PACKAGES' }),
-        filled({ students: '120' }),
-      ),
+      startEstimate(options({ ...priced.prices, models: 'PACKAGES' }), filled({ students: '120' })),
     ).toBeNull();
     const freeModules = options({
       modulePrices: { ...zeroModulePrices(), LIBRARY: 200 },

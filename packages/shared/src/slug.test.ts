@@ -38,7 +38,9 @@ describe('the link-name rules without zod', () => {
 describe('the suggestion from the English name', () => {
   it('lower-cases, joins the words with single hyphens and drops the rest', () => {
     expect(suggestSlug('Alor Poth School')).toBe('alor-poth-school');
-    expect(suggestSlug('  St. Joseph’s  High School, Dhaka ')).toBe('st-joseph-s-high-school-dhaka');
+    expect(suggestSlug('  St. Joseph’s  High School, Dhaka ')).toBe(
+      'st-joseph-s-high-school-dhaka',
+    );
     expect(suggestSlug('Darul Uloom -- Madrasa')).toBe('darul-uloom-madrasa');
     expect(suggestSlug('Class 10 Coaching')).toBe('class-10-coaching');
   });

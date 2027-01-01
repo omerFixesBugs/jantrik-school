@@ -57,7 +57,8 @@ export function startReducer(state: StartState, event: StartEvent): StartState {
     case 'codeSent':
       return { step: { step: 'code', phone: event.phone }, notice: null };
     case 'verified': {
-      const phone = state.step.step === 'code' || state.step.step === 'form' ? state.step.phone : '';
+      const phone =
+        state.step.step === 'code' || state.step.step === 'form' ? state.step.phone : '';
       return {
         step: {
           step: 'form',
@@ -104,14 +105,7 @@ export function submitAnswer(body: SignupSubmitResponse): SubmitAnswer {
 
 /** The form's fields, as the page names them. */
 export type StartField =
-  | 'ownerName'
-  | 'nameBn'
-  | 'nameEn'
-  | 'kind'
-  | 'slug'
-  | 'modules'
-  | 'students'
-  | 'terms';
+  'ownerName' | 'nameBn' | 'nameEn' | 'kind' | 'slug' | 'modules' | 'students' | 'terms';
 
 /** Why a field is refused: each has its own words. */
 export type FieldProblem = 'required' | 'invalid' | 'taken' | 'unknown' | 'changed';
@@ -255,7 +249,9 @@ export function initialValues(options: SignupOptions, type: string | null): Star
 
 /** The English name typed: the link name follows it until typed by hand (SS-6b.5). */
 export function nameEnChanged(values: StartValues, nameEn: string): StartValues {
-  return values.slugEdited ? { ...values, nameEn } : { ...values, nameEn, slug: suggestSlug(nameEn) };
+  return values.slugEdited
+    ? { ...values, nameEn }
+    : { ...values, nameEn, slug: suggestSlug(nameEn) };
 }
 
 /** The link name typed by hand (lower case); cleared, it follows the English name again. */
@@ -305,7 +301,13 @@ export function localProblems(values: StartValues, options: SignupOptions): Fiel
 /** POST /public/signup/submit's body (6a's signupSubmitSchema). */
 export function submitBody(
   values: StartValues,
-  checks: { ticket: string; robot: string; website: string; locale: UiLocale; termsVersion: string },
+  checks: {
+    ticket: string;
+    robot: string;
+    website: string;
+    locale: UiLocale;
+    termsVersion: string;
+  },
 ) {
   return {
     ownerName: values.ownerName.trim(),
