@@ -2264,6 +2264,7 @@
     "decisionError_notReleasable": "Another trial can be granted only once, for a completed sign-up.",
     "cardTitle": "Sign-up",
     "cardHint": "This institute was made from the website. One free trial per phone: grant another only when there is a reason.",
+    "cardFailed": "The sign-up card could not load.",
     "cardSignedUp": "Signed up on {date}.",
     "cardReleased": "Another trial granted on {date} by {name}. Reason: {reason}"
   },
