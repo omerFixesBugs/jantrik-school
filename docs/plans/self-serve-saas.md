@@ -77,7 +77,7 @@ pays monthly." The owner asked for the plan only: nothing is built until the own
 | 3    | System actor (shared, below)                                                | Merged (#212, 28 Dec 2026)                                                                                                                                                                                                                                                               | C: definer functions, the platform                                            | nothing                                             | S, 2–3 days  |
 | 4    | Trial lifecycle, 15 days, switching modules in the trial (part 3)           | 4a merged (#213, 29 Dec 2026); 4b #214                                                                                                                                                                                                                                                   | C: exits (`tenant_exits.kind`), a new daily job, a definer function           | 3                                                   | M, 6–7 days  |
 | 5    | Plan page, automatic monthly invoices, bKash (4b–4d)                        | 5a (`/billing`, subscribing, the first invoice by days, the monthly job): built, Tier C draft stacked on #214; 5a-2 (the average daily student count): built, Tier C draft stacked on 5a; 5b (paying by bKash, checked by hand; the lift); 5c (the `UNPAID` grace, the invoice SMS) last | C: money                                                                      | 2, 3, 4                                             | M, 8–10 days |
-| 6    | Self-serve sign-up with the module picker (part 2)                          | 6a (the server side: the code, the token, the request and its steps, the nightly job): built, Tier C draft stacked on 5a-5 (#222); 6b (`/start`) and 6c (the platform's pages) next                                                                                                      | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
+| 6    | Self-serve sign-up with the module picker (part 2)                          | 6a (the server side: the code, the token, the request and its steps, the nightly job): built, Tier C draft stacked on 5a-5 (#222); 6b (`/start`, the form's choices, the legal drafts): built, Tier C draft stacked on 6a; 6c (the platform's pages) next                                | C: auth (a new code purpose, the sign-up token, the session), the platform    | 4 and 5 merged; **the SMS gateway**; **the domain** | L, 9–11 days |
 | 7    | Paying Jantrik by SSLCommerz (4e)                                           | Not built                                                                                                                                                                                                                                                                                | C: money, new `.env` lines                                                    | 5; **Jantrik's own SSLCommerz merchant account**    | L, 6–8 days  |
 | –    | "Start free trial" on Jantrik's website (SS-20)                             | Not built                                                                                                                                                                                                                                                                                | none here if the website lives elsewhere; B if this repo gets a page          | the website and the domain                          | XS–S         |
 
@@ -809,6 +809,34 @@ SIGNUP_UNFINISHED` keeps the token: "saved, try again", and the retry resumes (6
 - **SS-6b.12 The legal drafts** (the owner's item 7): Terms 3.1, the fees, trial and read-only
   wording (section 9), and the custody agreement's "No public sign-up" row, each marked **draft,
   owner to approve**; `SIGNUP_TERMS_VERSION` moves to `2027-01-01`.
+- **SS-6b.13 The phone step on the first paint.** The phone and code steps need none of the
+  options, so the server's HTML shows the number field and the options load meanwhile; only the
+  form waits for them (a failure there offers another try). When sign-up is closed, the phone step
+  shows for the moment the options take, then the closed line replaces it (the code route refuses
+  a closed sign-up anyway). Waiting for the options first cost about 0.4 s to interactive. Default.
+
+**Size and speed.** `/start` is 235.0 KB of first-load JavaScript, under `/login`'s 246 KB, and
+has its own budget entry at that figure; the form (names, type, link name, module picker,
+packages, Terms), its Turnstile and the module texts' code load only when the form's step is
+reached (ahead of it while the code step is idle), and Turnstile's script only when the number
+field is reached. Interactive, interleaved with `/login` on the same build and API (390 px, 4×
+CPU, slow 4G, a cold cache each run, 5 runs each, 1 Jan 2027): `/start` 3.09–3.25 s, `/login`
+3.08–3.16 s. Like every page on this PC (docs/design.md → Performance budget), both are just over
+the 3 s target; `/start` adds nothing measurable to the login page's figure. Measured without a
+Turnstile site key (the e2e build), so Cloudflare's script is not in these figures.
+
+**Tests:** `packages/shared/src/slug.test.ts` (the rules' parity with the schema, the reserved
+names, the suggestion); `apps/api/test/signup-options.e2e-spec.ts` (open and closed without the
+mode's name, the exact keys, the active types in order with their starting sets, the prices and
+packages on sale, 60 a minute, cross-site refused); `apps/web/src/lib/signup.test.ts` (the steps,
+a resume and an expired token, each answer and failure, the starting set per type, the link name,
+the local checks, the body, the estimate through `billingMonthly`);
+`components/billing/module-picker.test.ts` (the picker and the bands, with each page's words);
+`lib/auth/auth-client.test.ts` (`acceptLogin`); `apps/web/e2e/start.spec.ts` (in Bangla at 390 px:
+`?type=`, the starting set, the token in memory only, `SLUG_TAKEN` keeping every value, then
+`CREATED` to the setup wizard and `/billing`'s shared picker; closed; the form's own checks, a
+saved sign-up, an expired token and waiting for approval, mocked; in English at 1366 px:
+`CREATED_SIGN_IN` for a teacher's phone, its words and Sign in; contrast and layout on each).
 
 ## Part 3. The free trial
 
@@ -3534,3 +3562,4 @@ review 2 a third (SS-5a4.5) and its review 3 a fourth (SS-5a4.6), "Part 4 as bui
 | SS-6a r1   | 6a's review round 1              | Default, owner to confirm (1 Jan 2027): admission codes under a self-serve institute's SMS ceiling, names without hidden characters, no sign-in for a person who had an account, a retry after step 3 resumes, the person forgotten 90 days after completion, a sign-up code's phone masked in the log, and the rest in SS-6a.17 to SS-6a.30                  | default                            |
 | SS-6a r2   | 6a's review round 2              | Default, owner to confirm (1 Jan 2027): every SMS of a self-serve institute's day under its ceiling (its own and both kinds of admission code), names without default-ignorables or stacks of marks, a sign-up's institute made now in Asia/Dhaka, and the rest in SS-6a.31 to SS-6a.36                                                                       | default                            |
 | SS-6a r3   | 6a's review round 3              | Default, owner to confirm (1 Jan 2027): the Unicode parity exact only on the classes' Unicode (one direction on any Node), made now never on a later Dhaka day, a code's job sends only a QUEUED row; SS-6a.37 to SS-6a.39                                                                                                                                    | default                            |
+| SS-6b      | 6b's defaults                    | Default, owner to confirm (1 Jan 2027): the form's choices from one read-only route, the starting sets with the types' reference data, prices at ৳0 hidden, the token in memory only, the outcomes' words, the phone step on the first paint, and the rest in SS-6b.1 to SS-6b.13; the legal drafts (SS-6b.12) for the owner to approve                       | default                            |
