@@ -9,6 +9,7 @@ import {
   signupReasonInput,
   signupRequestActions,
   signupRequestName,
+  signupSettingsError,
   signupSettingsInput,
 } from './signup-requests';
 
@@ -119,6 +120,14 @@ describe('a decision’s input', () => {
 });
 
 describe('the sign-up card (SS-6c.1, SS-6c.2)', () => {
+  it('the API’s refusals of the card in plain words (review round 1)', () => {
+    const e = (code: string) => new ApiError(409, code, 'x');
+    expect(signupSettingsError(e('TERMS_NOT_PUBLISHED'))).toBe('termsNotPublished');
+    expect(signupSettingsError(e('BAD_SIGNUP_SETTINGS'))).toBe('settings');
+    expect(signupSettingsError(e('SOMETHING_ELSE'))).toBeNull();
+    expect(signupSettingsError(new Error('x'))).toBeNull();
+  });
+
   it('a cap of 0 to 1 000, Bangla digits too', () => {
     expect(signupSettingsInput('CLOSED', '০', false)).toEqual({
       signupMode: 'CLOSED',
