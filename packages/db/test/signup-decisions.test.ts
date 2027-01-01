@@ -640,6 +640,66 @@ describe('self-serve step 6c: the platform decides sign-up requests', () => {
     expect(audits.map((a) => a.action)).toEqual(['SIGNUP_APPROVED']);
   });
 
+  it("approve holds the open's lock: an open for the same name meanwhile waits, then finds it taken (review round 1)", async () => {
+    const f = form();
+    const id = await waitingCommitted(f);
+    // Waiting over 7 days: its name no longer holds an open off (SS-6a.30), so only the lock keeps
+    // the approval's check and an open's apart.
+    await owner.$executeRaw`
+      UPDATE signup_requests SET created_at = now() - interval '8 days' WHERE id = ${id}::uuid`;
+    const settle = <T>(p: Promise<T>) =>
+      p.then(
+        (value) => ({ value, error: undefined as string | undefined }),
+        (e: unknown) => ({ value: undefined as T | undefined, error: (e as Error).message }),
+      );
+    const approving = settle(
+      withPlatformSession(
+        platform,
+        session.tokenHash,
+        async (tx) => {
+          const view = await approveIn(tx, id);
+          await tx.$executeRaw`SELECT pg_sleep(1.5)`;
+          return view;
+        },
+        { timeout: 60_000, maxWait: 30_000 },
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    const opening = settle(
+      rolledBack(owner, async (tx) => {
+        const was = await settingsIn(tx, 'OPEN');
+        const opened = await openIn(tx, form({ slug: f.slug }));
+        await restoreIn(tx, was);
+        return opened;
+      }),
+    );
+    const [approved, opened] = await Promise.all([approving, opening]);
+    const row = await rowOf(owner, id);
+    await abandonCommitted([id]);
+    expect(approved.error).toBeUndefined();
+    expect(row).toMatchObject({ state: 'RECEIVED', slug: f.slug });
+    expect(opened.error).toBeUndefined();
+    expect(opened.value).toEqual({ outcome: 'SLUG_TAKEN' });
+  });
+
+  it('a request waiting over 7 days holds its name no longer: a newer one with the name is free and approved (SS-6a.30)', async () => {
+    const old = form();
+    const seen = await rolledBack(owner, async (tx) => {
+      const oldId = await waitingIn(tx, old);
+      await asOwner(tx);
+      await tx.$executeRaw`
+        UPDATE signup_requests SET created_at = now() - interval '8 days' WHERE id = ${oldId}::uuid`;
+      const newId = await waitingIn(tx, form({ slug: old.slug }));
+      await asAdmin(tx);
+      const [newest] = await listIn(tx, 'WAITING', null, 0, 1);
+      const approved = await attempt(tx, () => approveIn(tx, newId));
+      return { newId, newest, approved, row: await rowOf(tx, newId) };
+    });
+    expect(seen.newest).toMatchObject({ id: seen.newId, slug: old.slug, slug_free: true });
+    expect(seen.approved).toBeNull();
+    expect(seen.row).toMatchObject({ state: 'RECEIVED', slug: old.slug });
+  });
+
   // ─────────────────────────── Reject (SS-6c.6) ───────────────────────────
 
   it('reject: a reason; REJECTED, the phone cleared (returned once), the name and the phone free; audited', async () => {
@@ -725,6 +785,8 @@ describe('self-serve step 6c: the platform decides sign-up requests', () => {
       const waiting = await waitingIn(tx, form());
       const before = await receivedIn(tx, form({ phone: f.phone, hash: f.hash })).catch(() => null);
       await asAdmin(tx);
+      const [releasedBefore] = await tx.$queryRaw<{ v: string[] }[]>`
+        SELECT platform_system_signup_released(${f.hash}) AS v`;
       const short = await attempt(tx, () => releaseIn(tx, done.id, 'no'));
       const notDone = await attempt(tx, () => releaseIn(tx, waiting, 'Wants another go'));
       const missing = await attempt(tx, () => releaseIn(tx, randomUUID(), 'Wants another go'));
@@ -742,10 +804,24 @@ describe('self-serve step 6c: the platform decides sign-up requests', () => {
       const [released] = await tx.$queryRaw<{ v: string[] }[]>`
         SELECT platform_system_signup_released(${f.hash}) AS v`;
       const again = await receivedIn(tx, form({ phone: f.phone, hash: f.hash }));
-      return { before, short, notDone, missing, twice, row, audit, listed, released, again };
+      return {
+        before,
+        releasedBefore,
+        short,
+        notDone,
+        missing,
+        twice,
+        row,
+        audit,
+        listed,
+        released,
+        again,
+      };
     });
-    // Before the release the phone's sign-up was sent to sign in (SS-6a.13): no request.
+    // Before the release the phone's sign-up was sent to sign in (SS-6a.13): no request, and no
+    // released request of its phone.
     expect(seen.before).toBeUndefined();
+    expect(seen.releasedBefore!.v).toEqual([]);
     expect(seen.short).toMatch(/PLATFORM_REASON_REQUIRED/);
     expect(seen.notDone).toMatch(/PLATFORM_SIGNUP_NOT_RELEASABLE/);
     expect(seen.missing).toMatch(/PLATFORM_NOT_FOUND/);
@@ -846,6 +922,30 @@ describe('self-serve step 6c: the platform decides sign-up requests', () => {
     expect(seen.page).toHaveLength(1);
     expect(seen.page[0]!.total).toBe(seen.waiting[0]!.total);
     expect(seen.bogus).toEqual([]);
+  });
+
+  it('the list: 100 a page at most, 25 unless asked, at least 1', async () => {
+    const seen = await rolledBack(owner, async (tx) => {
+      await asAdmin(tx);
+      const [one] = await listIn(tx, null, null, 0, 1);
+      // Over 100 requests in all: as many waiting ones as needed, in this transaction.
+      const need = Math.max(0, 101 - Number(one?.total ?? 0));
+      if (need > 0) {
+        const was = await settingsIn(tx, 'APPROVAL');
+        for (let i = 0; i < need; i += 1) await openIn(tx, form());
+        await restoreIn(tx, was);
+        await asAdmin(tx);
+      }
+      return {
+        big: (await listIn(tx, null, null, 0, 1000)).length,
+        unasked: (
+          await tx.$queryRaw<{ id: string }[]>`
+            SELECT id FROM platform_list_signup_requests(NULL, NULL, 0, NULL)`
+        ).length,
+        none: (await listIn(tx, null, null, 0, 0)).length,
+      };
+    });
+    expect(seen).toEqual({ big: 100, unasked: 25, none: 1 });
   });
 
   // ─────────────────────────── The rest ───────────────────────────
