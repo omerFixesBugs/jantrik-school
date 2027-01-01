@@ -28,6 +28,7 @@ import {
   PlatformInvoicesProcessor,
 } from './platform-invoices-job.js';
 import { PlatformPackagesController, PlatformPackagesService } from './platform-packages.js';
+import { PlatformSignups } from './platform-signups.js';
 import { SignupTermsGate } from './signup-terms-gate.js';
 import {
   PlatformPaymentClaimsController,
@@ -157,6 +158,8 @@ export class PlatformController {
     PlatformSupportService,
     // Whether the approved Terms are published (self-serve step 6c, SS-6c.2).
     SignupTermsGate,
+    // The admin's sign-up functions (self-serve step 6c); src/signup's routes use them.
+    PlatformSignups,
     // The system functions (self-serve step 3): no route. The daily trial job (step 4a) runs the
     // lapse, the lift's safety run (step 5b), the reminders and the first invoices; the monthly
     // job (step 5a) the month's invoices.
@@ -168,6 +171,12 @@ export class PlatformController {
   ],
   // The global PlatformAuthGuard and PlatformContextInterceptor (registered in AppModule) need
   // the first two; the owner's /billing (src/billing, self-serve step 5a) the system functions.
-  exports: [PlatformDb, PlatformPrismaService, PlatformSystemService, SignupTermsGate],
+  exports: [
+    PlatformDb,
+    PlatformPrismaService,
+    PlatformSystemService,
+    SignupTermsGate,
+    PlatformSignups,
+  ],
 })
 export class PlatformModule {}
