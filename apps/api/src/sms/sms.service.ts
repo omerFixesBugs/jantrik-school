@@ -38,8 +38,18 @@ interface PlatformSmsJob {
  */
 export const maskedPhone = (phone: string): string => `${phone.slice(0, 6)}XXXXX${phone.slice(-3)}`;
 
+/**
+ * A gateway's error as a masked row keeps it (self-serve step 6c, review round 1): each run of 6
+ * or more digits, ASCII or Bangla, masked, so an error that echoes the number or a code never sits
+ * whole beside the masked phone (in the row or the log line).
+ */
+export const maskedError = (message: string): string =>
+  message.replace(/[0-9০-৯]{6,}/g, (run) => 'X'.repeat(run.length));
+
 /** The platform SMS whose log row may keep the phone masked (platform_sms_logs_phone_bd_format). */
 const MASKABLE: ReadonlySet<PlatformSmsPurpose> = new Set(['OTP', 'SIGNUP_DECISION']);
+/** ...and those whose row must (the CHECK refuses the whole phone there). */
+const ALWAYS_MASKED: ReadonlySet<PlatformSmsPurpose> = new Set(['SIGNUP_DECISION']);
 
 export type SmsJob = PlatformSmsJob | TenantSmsJob;
 
@@ -133,17 +143,20 @@ export class SmsProcessor extends WorkerHost {
     const { to, text } = job.data;
     const purpose = job.data.purpose ?? 'OTP';
     const segments = smsLength(text).segments;
-    // A sign-up code's or a sign-up decision's row keeps the phone masked (only those rows may be:
-    // platform_sms_logs_phone_bd_format).
-    const logged = job.data.maskLog === true && MASKABLE.has(purpose) ? maskedPhone(to) : to;
+    // A sign-up code's or a sign-up decision's row keeps the phone masked (only those rows may be,
+    // and a decision's must: platform_sms_logs_phone_bd_format), and then the gateway's error with
+    // its digits masked (maskedError).
+    const masked =
+      ALWAYS_MASKED.has(purpose) || (job.data.maskLog === true && MASKABLE.has(purpose));
+    const logged = masked ? maskedPhone(to) : to;
     try {
       await this.provider.send(to, text);
       await this.logPlatform(logged, purpose, 'SENT', segments, null);
     } catch (error) {
+      const message = masked ? maskedError((error as Error).message) : (error as Error).message;
       // Never log job.data: it may contain an OTP.
-      this.logger.error(`SMS job ${job.id} failed: ${(error as Error).message}`);
-      if (isLastAttempt(job))
-        await this.logPlatform(logged, purpose, 'FAILED', segments, (error as Error).message);
+      this.logger.error(`SMS job ${job.id} failed: ${message}`);
+      if (isLastAttempt(job)) await this.logPlatform(logged, purpose, 'FAILED', segments, message);
       throw error;
     }
   }
