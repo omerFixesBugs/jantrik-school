@@ -99,6 +99,17 @@ export function signupDecisionError(error: unknown): SignupDecisionError | null 
 }
 
 /**
+ * The API's refusal of the sign-up card in plain words (review round 1): the Terms not published
+ * (SS-6c.2; another admin's page, or the Terms gate turned off since it loaded), or values the
+ * database refuses; null: any other (the shared messages).
+ */
+export function signupSettingsError(error: unknown): 'termsNotPublished' | 'settings' | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.code === 'TERMS_NOT_PUBLISHED') return 'termsNotPublished';
+  return error.code === 'BAD_SIGNUP_SETTINGS' ? 'settings' : null;
+}
+
+/**
  * The sign-up card's values (SS-6c.1): a mode the Terms allow (only CLOSED until the approved Terms
  * are published, SS-6c.2) and a daily cap of 0 to 1 000 (Bangla digits too).
  */

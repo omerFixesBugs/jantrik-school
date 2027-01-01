@@ -37,7 +37,7 @@ import {
   takaToPaisa,
 } from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
-import { signupSettingsInput } from '@/lib/platform/signup-requests';
+import { signupSettingsError, signupSettingsInput } from '@/lib/platform/signup-requests';
 
 /**
  * Platform settings (every change audited): the list price of every module and the monthly
@@ -95,13 +95,15 @@ function useChangedLine() {
 
 /**
  * Saves a settings change and puts the answer in the page's query; `saved` resets the form's
- * inputs from the answer (another admin's change made meanwhile shows then).
+ * inputs from the answer (another admin's change made meanwhile shows then); `refused` shows a
+ * card's own refusals (true: shown), the rest as a toast.
  */
 function useSettingsSave<T>(
   path: string,
   body: (value: T) => unknown,
   message: string,
   saved?: (next: PlatformSettings) => void,
+  refused?: (e: unknown) => boolean,
 ) {
   const explain = usePlatformError();
   const queryClient = useQueryClient();
@@ -113,7 +115,9 @@ function useSettingsSave<T>(
       saved?.(next);
       toast.success(message);
     },
-    onError: (e) => toast.error(explain(e)),
+    onError: (e) => {
+      if (!refused?.(e)) toast.error(explain(e));
+    },
   });
 }
 
@@ -450,6 +454,12 @@ function SignupSettings({ settings }: { settings: PlatformSettings }) {
     (next) => {
       setMode(next.signupMode);
       setCap(String(next.signupDailyCap));
+    },
+    (e) => {
+      const known = signupSettingsError(e);
+      if (known === 'termsNotPublished') setProblem('termsNotPublished');
+      else if (known === 'settings') toast.error(t('errorSignupSettings'));
+      return known !== null;
     },
   );
   return (

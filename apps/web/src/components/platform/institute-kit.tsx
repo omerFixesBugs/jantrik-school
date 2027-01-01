@@ -99,17 +99,13 @@ export function usePlatformError() {
   const t = useTranslations('platformInstitutes');
   const tBilling = useTranslations('platformBilling');
   const tPackages = useTranslations('platformPackages');
-  const tSettings = useTranslations('platformSettings');
   const describe = useErrorMessage();
   return (e: unknown): string => {
     if (e instanceof ApiError) {
       const known: Record<string, string> = {
         SLUG_TAKEN: t('errorSlugTaken'),
-        // Self-serve step 6c (SS-6c.9): a link name a sign-up request holds; (SS-6c.1, SS-6c.2)
-        // the sign-up card's refusals.
+        // Self-serve step 6c (SS-6c.9): a link name a sign-up request holds.
         SLUG_HELD: t('errorSlugHeld'),
-        TERMS_NOT_PUBLISHED: tSettings('errorSignupTerms'),
-        BAD_SIGNUP_SETTINGS: tSettings('errorSignupSettings'),
         UNKNOWN_INSTITUTE_TYPE: t('errorType'),
         ALREADY_STAFF: t('errorAlreadyStaff'),
         INSTITUTE_HAS_OWNER: t('errorHasOwner'),
