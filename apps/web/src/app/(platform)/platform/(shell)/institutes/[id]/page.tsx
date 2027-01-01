@@ -36,7 +36,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Field, SectionCard, TextField } from '@/components/form-kit';
 import { InvoiceList } from '@/components/platform/billing-kit';
 import { InstituteExitCard } from '@/components/platform/institute-exit-card';
@@ -57,12 +57,12 @@ import {
   PackageSummary,
   packageName,
 } from '@/components/platform/package-kit';
+import { SignupTrialCard } from '@/components/platform/signup-trial-card';
 import { FormDialog } from '@/components/setup/setup-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
-import { onDemand, useOnDemand } from '@/lib/on-demand';
 import { platformApi } from '@/lib/platform/platform-api';
 
 // Opened only by "Set plan" / "Edit plan": its fields and their package choice load then, not
@@ -78,35 +78,6 @@ const InvoiceDialog = dynamic(
   () => import('@/components/platform/invoice-dialog').then((m) => m.InvoiceDialog),
   { loading: () => null },
 );
-
-// A self-serve institute's sign-up card (self-serve step 6c, SS-6c.7): loaded when the page shows
-// one, not with the page (it is at its size budget), and a failed load only costs the card.
-const signupCard = onDemand(() => import('@/components/platform/signup-trial-card'));
-
-function SignupCard({ tenantId }: { tenantId: string }) {
-  const t = useTranslations('platformSignups');
-  const tCommon = useTranslations('common');
-  const part = useOnDemand(signupCard);
-  const { state, load } = part;
-  useEffect(() => {
-    if (state === 'idle') load();
-  }, [state, load]);
-  if (part.value) {
-    const { SignupTrialCard } = part.value;
-    return <SignupTrialCard tenantId={tenantId} />;
-  }
-  if (state !== 'failed') return null;
-  return (
-    <Alert>
-      <AlertDescription className="flex flex-wrap items-center gap-3">
-        {t('cardFailed')}
-        <Button variant="outline" size="sm" onClick={load}>
-          {tCommon('retry')}
-        </Button>
-      </AlertDescription>
-    </Alert>
-  );
-}
 
 const textareaClass =
   'min-h-24 w-full min-w-0 rounded-lg border border-input bg-card px-3 py-2 text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring aria-invalid:border-destructive dark:bg-input/30';
@@ -182,7 +153,7 @@ export default function PlatformInstitutePage() {
         <div className="flex min-w-0 flex-col gap-5">
           <Status d={d} />
           {/* A sign-up's institute (self-serve step 6c, SS-6c.7): another trial for its phone. */}
-          {d.origin === 'SELF_SERVE' && <SignupCard tenantId={d.id} />}
+          {d.origin === 'SELF_SERVE' && <SignupTrialCard tenantId={d.id} />}
           <Plan d={d} locale={locale} />
           <Billing d={d} locale={locale} />
           <Limits d={d} />

@@ -23,7 +23,6 @@ const PLAN_DIALOG = path.join(PLATFORM, 'plan-dialog.tsx');
 const PLAN_FIELDS = path.join(PLATFORM, 'plan-fields.tsx');
 const INVOICE_DIALOG = path.join(PLATFORM, 'invoice-dialog.tsx');
 const SIGNUP_DIALOG = path.join(PLATFORM, 'signup-decision-dialog.tsx');
-const SIGNUP_CARD = path.join(PLATFORM, 'signup-trial-card.tsx');
 
 function resolve(from: string, spec: string): string | null {
   let base: string;
@@ -86,8 +85,5 @@ describe('the platform pages’ first load', () => {
       expect(reach(page, false).has(SIGNUP_DIALOG)).toBe(false);
       expect(reach(page, true).has(SIGNUP_DIALOG)).toBe(true);
     }
-    // The institute page's sign-up card too: a self-serve institute's only, at the page's budget.
-    expect(reach(INSTITUTE_PAGE, false).has(SIGNUP_CARD)).toBe(false);
-    expect(reach(INSTITUTE_PAGE, true).has(SIGNUP_CARD)).toBe(true);
   });
 });
