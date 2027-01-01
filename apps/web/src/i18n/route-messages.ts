@@ -29,6 +29,8 @@ export const ROUTE_MESSAGES = {
     // Self-serve step 2c: the packages page, the plan form's package, invoice lines and audit.
     'platformPackages',
     'platformSettings',
+    // Self-serve step 6c: "Sign-up requests", the decision dialog and an institute's sign-up card.
+    'platformSignups',
     // Support tickets and the trial-request inbox (phase 2 item 7b).
     'platformSupport',
     'platformUsage',
