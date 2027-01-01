@@ -1055,12 +1055,14 @@ approval's toast, the owns-institute refusal, the masked phone's hint in Bangla,
 refusals); the reject SMS's contact (SS-6c.13). 6b's options test no longer depends on other
 files' packages (fixed on 6b's branch and merged in).
 
-**Size.** First-load JavaScript (gzip, `perf/check-budget.mjs`, 1 Jan 2027): "Sign-up requests"
-276.9 KB and `/platform/settings` 276.5 KB, under the default 326 KB; the decision dialog loads
-only when opened (`first-load.test.ts`). The institute page is at 325.9 of its 326 KB (324.3 at
-5b): its sign-up card is small, and loading it on demand made the page 0.1 KB bigger (tried and
-reverted), so it loads with the page. No budget raised; **the next change to that page must make
-room first.** `/start` is unchanged (233.4–234.0 KB; 6b's 233.8).
+**Size.** First-load JavaScript (gzip, `perf/check-budget.mjs`, 1 Jan 2027, after review round
+1): "Sign-up requests" 277.0 KB and `/platform/settings` 276.6 KB, under the default 326 KB; the
+decision dialog loads only when opened (`first-load.test.ts`). The institute page is at 325.9 of
+its 326 KB (324.3 at 5b): its sign-up card is small, and loading it on demand made the page 0.1 KB
+bigger (tried and reverted), so it loads with the page. Round 1 first put the card's refusals in
+the platform area's shared error words, which took that page to 326.0; they now live in the
+settings page's card, and the page is back at 325.9. No budget raised; **the next change to that
+page must make room first.** `/start` is unchanged (233.4–234.0 KB; 6b's 233.8).
 
 **Tests:** `packages/db/test/signup-decisions.test.ts` (each function's owner, pinning and grant;
 every admin function, the two made again in place and a page no row matches refused without a
