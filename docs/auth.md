@@ -11,7 +11,12 @@ Code lives in [`apps/api/src/auth`](../apps/api/src/auth) and
 | Phone + OTP               | `POST /auth/otp/request` then `POST /auth/otp/verify` | everyone | 6 digits, 5-minute expiry, 5 attempts |
 | Phone or email + password | `POST /auth/login`                                    | staff    | argon2id (19 MiB, t=2)                |
 
-**No self-signup.** Only people who already exist (created by staff or the seed) can log in.
+**Self-signup only makes an institute.** Only people who already exist (created by staff, the
+seed, a platform admin's invitation or a sign-up) can log in. The one way in for a stranger is the
+self-serve sign-up ([below](#self-serve-sign-up-no-login), self-serve step 6a): a proven phone
+makes a new institute with that person as its ACTIVE owner, and signs them in once. It is
+`CLOSED` until a platform admin opens it (`platform_settings.signup_mode`), and it never joins
+anyone to an existing institute.
 
 **Passwords are for staff** (sprint 1 P1):
 
@@ -40,8 +45,9 @@ attempt deletes the code. A successful verify deletes it too (single use): only 
 that deletes it gets through, so two requests racing with the same code cannot both succeed.
 
 A code has a purpose. A login code is under `otp:<phone>`; a password code (below) is under
-`otp:password:<phone>`, with `password:` in the MAC input and its own SMS text. Neither can be
-used for the other.
+`otp:password:<phone>`, with `password:` in the MAC input and its own SMS text; a sign-up code
+([Self-serve sign-up](#self-serve-sign-up-no-login)) is under `otp:signup:<phone>`, with `signup:`
+in the MAC input and its own SMS text. None can be used for another.
 
 **SMS** goes through `SmsService` → BullMQ queue `sms` → `SmsProvider`:
 
@@ -80,7 +86,7 @@ Wi-Fi). The per-phone and per-account limits are the real protection.
 
 | Limit                                   | Default                                                                                                                         |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| OTP per phone                           | 1 per 60 s per purpose (login, password); 5 per 15 min and **10 per day** for both together (SMS costs money)                   |
+| OTP per phone                           | 1 per 60 s per purpose (login, password, sign-up); 5 per 15 min and **10 per day** for all together (SMS costs money)           |
 | OTP requests per IP                     | 200 / hour                                                                                                                      |
 | Login / OTP-verify per IP               | 300 / 15 min                                                                                                                    |
 | Failed password attempts per account    | 5 / 15 min; a successful login resets it (counted before the check, cleared on success, so parallel guesses can't slip through) |
@@ -543,6 +549,58 @@ with no institute and no person (`withContext({})`). A code-scan test keeps `Db`
 - **Turnstile** guards every code and every submit; a form ticket (its own HKDF key) dates the
   form for the 15 s / 2 h rule. Both fail closed.
 
+## Self-serve sign-up (no login)
+
+Self-serve step 6a ([plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 2 as built:
+sign-up, the server side (6a)"). Three `@Public()` routes under `/public/signup`, JSON only and
+refused from other sites (the two rules of [Requests from other sites](#requests-from-other-sites)),
+every answer `Cache-Control: no-store`. The API never reads or writes `signup_requests` itself:
+only through the platform's system functions (`PlatformSystemService`).
+
+- **`POST /public/signup/otp`** `{phone, turnstileToken, locale?}` → `202 {"expiresIn":300}`: 10
+  an hour per address first (counted every time), then the mode (`403 SIGNUP_CLOSED`), Turnstile
+  (action `signup-otp`, fails closed), then a sign-up code to any Bangladeshi mobile, known or
+  not. The phone's budgets (this purpose's 1 a minute, and the 5 per 15 minutes and 10 a day it
+  shares with the login and password codes) are spent only by a code that is sent: all or none
+  (`429` with `Retry-After`). Its `platform_sms_logs` row keeps the phone masked
+  (`+8801dXXXXXddd`): anyone may ask for one (review round 1).
+- **`POST /public/signup/otp/verify`** `{phone, code}` → `200 {signupToken, expiresIn: 1800,
+formTicket}`: 30 per 15 minutes per address; the mode (`403 SIGNUP_CLOSED`, the code not
+  spent); a wrong code is `422 SIGNUP_CODE_INVALID` (5 wrong attempts burn it, as a login code).
+  A phone that already owns an institute (an ACTIVE owner, or a pending owner invitation, of one
+  not deleted) gets `409 SIGNUP_SIGN_IN_INSTEAD`; the institute of the phone's own unfinished
+  sign-up does not count (`platform_system_signup_resumable`), so a retry after the institute
+  was made goes on with it.
+- **The sign-up token** is HS256 with a key derived from `JWT_ACCESS_SECRET` by HKDF
+  (`jantrik/signup-phone/v1`), `typ: signup-phone`, audience `jantrik-signup`, a `jti`, 30
+  minutes. It is sent back in `X-Signup-Token`. The access-token guard refuses it (another key,
+  no issuer, another `typ`), and the submit refuses an access, refresh or admission token
+  (`401 SIGNUP_TOKEN_INVALID`). The form ticket has its own HKDF key and is bound to the phone.
+- **`POST /public/signup/submit`**: 10 an hour per address; the token; the mode; the honeypot
+  (`website`) and the ticket's 15 s – 2 h window (`422 SIGNUP_REJECTED`); Turnstile (action
+  `signup-submit`); the form (`422 SIGNUP_INVALID`: a strict object, so no field the form does
+  not have, CORE never among the picked modules, no control, direction or invisible character in
+  a name); the owner check again (its own unfinished sign-up aside). Then the database's
+  answer: `202 {"outcome":"PENDING_APPROVAL"}` (no session), `409 SLUG_TAKEN`,
+  `422 UNKNOWN_INSTITUTE_TYPE`, or the steps (find or create the person, the institute with its
+  owner ACTIVE, its trial registered by the system) and `201 {"outcome":"CREATED", "next":
+"/setup/welcome", …}` with the normal session of a code login (the refresh cookie on the web,
+  the refresh token in the body on mobile), **only when the sign-up made the person**
+  (`user_created`). A person who had an account before it (a teacher elsewhere, a guardian…) is
+  never signed in by a sign-up code, which would pass over their own password: the institute is
+  made and the answer is `201 {"outcome":"CREATED_SIGN_IN", "next": "/login", "tenant":
+{"slug": …}}`, with no session, no cookie and no token; they sign in as they always do (6b's
+  page says so). That page must not say "you already had an account": a person made by an
+  earlier try that stopped before it was recorded is told the same (the safe side, SS-6a.19), so
+  it says only what is true for both, e.g. "Your institute is ready. Sign in with a login code."
+  (review round 2, SS-6a.35). A sign-up's session is a code login's: it gains any membership the
+  phone receives later, as a login code's session does today (SS-6a.36, no change, for the
+  owner). A step that fails leaves the request saved (`503 SIGNUP_UNFINISHED`): the same
+  token resumes it, and a nightly job finishes it otherwise. The token's `jti` is claimed in Redis
+  before the steps (freed if they fail, kept for the token's life once they finish), so one token
+  runs the steps once at a time and signs a person in **once**; after that the phone owns an
+  institute and is told to sign in.
+
 ## The gateway's return and IPN (no login)
 
 SSLCommerz sends the payer's browser back, and posts its notification (IPN), to
@@ -670,7 +728,7 @@ ever cross-origin, and the API answers none:
   `Authorization`, `X-Jantrik-Client` or `X-Jantrik-Tenant` (the preflight fails, so the request
   is never sent). If a site of someone else's ever needs the API (an admission form embedded
   elsewhere), it gets a narrow CORS of its own, through a plan.
-- **Fetch Metadata on `/auth/*`, `/platform/*` and `/kiosk/*`** ([`fetch-metadata.ts`](../apps/api/src/auth/fetch-metadata.ts); `/kiosk` since 9c, [Kiosk logins](#kiosk-logins-no-person)):
+- **Fetch Metadata on `/auth/*`, `/platform/*`, `/kiosk/*` and `/public/signup/*`** ([`fetch-metadata.ts`](../apps/api/src/auth/fetch-metadata.ts); `/kiosk` since 9c, [Kiosk logins](#kiosk-logins-no-person)):
   a request the browser marks `Sec-Fetch-Site: cross-site` or `same-site` gets **403
   `CROSS_SITE_REFUSED`** before any guard, rate limit or database call. In the browsers that send
   it, that closes login CSRF (a login form posted from another site would otherwise plant the
@@ -679,7 +737,7 @@ ever cross-origin, and the API answers none:
   `platform.` from using an institute session (`same-site`). No header passes: the mobile app,
   servers, old browsers and plain http on a LAN send none; so do `same-origin` and `none` (an
   address typed or bookmarked). The next rule closes the forms for those too.
-- **Only JSON on `/auth/*`, `/platform/*` and `/kiosk/*`** ([`json-only.ts`](../apps/api/src/auth/json-only.ts)):
+- **Only JSON on `/auth/*`, `/platform/*`, `/kiosk/*` and `/public/signup/*`** ([`json-only.ts`](../apps/api/src/auth/json-only.ts)):
   every request there with a method other than GET, HEAD or OPTIONS must say
   `Content-Type: application/json`, with a body or without one (a logout, a refresh by cookie);
   anything else gets **415 `JSON_REQUIRED`**. It runs right after the Fetch Metadata rule, before

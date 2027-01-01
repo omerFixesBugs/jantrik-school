@@ -1,11 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
+  ModuleKey,
   Prisma,
   findOrCreateUser,
   provisionTenant,
   withTenant,
   type AuditEntity,
-  type ModuleKey,
   type TenantTx,
 } from '@jantrik/db';
 import { INVITATION_DAYS, type IsoDate } from '@jantrik/shared';
@@ -18,13 +18,30 @@ const INVITE_MS = INVITATION_DAYS * 24 * 3600 * 1000;
 const OWNER_LOCK = 4202;
 
 export interface NewInstitute {
+  /** The institute's id; generated when omitted (a sign-up's was chosen with its request). */
+  id?: string;
   name: string;
   slug: string;
   instituteTypeKey: string;
   modules: ModuleKey[];
   academicYear: { name: string; startDate: IsoDate; endDate: IsoDate };
   owner: OwnerInput;
+  /** The institute's names in its profile (a sign-up asks both); none: the profile comes later. */
+  profile?: { nameBn: string; nameEn: string };
 }
+
+/** Who creates an institute: a platform admin, or a sign-up (self-serve step 6a, SS-6a.7). */
+export type CreatedBy = { platformAdminId: string } | { signupRequestId: string };
+
+export interface CreateOptions {
+  /**
+   * The owner's membership starts ACTIVE (a sign-up: the phone was proven by a code moments ago,
+   * so there is no invitation step). Default: INVITED, for 14 days.
+   */
+  ownerActive?: boolean;
+}
+
+const KNOWN_MODULES = new Set<string>(Object.values(ModuleKey));
 
 export interface OwnerInput {
   phone: string;
@@ -48,19 +65,39 @@ export class InstituteProvisioning {
   ) {}
 
   /**
-   * A new TRIAL institute with an OWNER invitation (14 days) and its setup wizard (part 5).
-   * 409 SLUG_TAKEN on a clash.
+   * A new TRIAL institute with an OWNER invitation (14 days) and its setup wizard (part 5); its
+   * picked modules on (each a known key; CORE is always added). 409 SLUG_TAKEN on a clash, 422
+   * UNKNOWN_MODULE for a key that is not one.
+   *
+   * A sign-up's (self-serve step 6a, SS-6a.7): SELF_SERVE from its insert, `ownerActive` (no
+   * invitation), the profile's two names, its audit entry `via: 'signup'` with the request. With
+   * an id given, an institute that already has it is not made again: a sign-up's step retried
+   * after its commit.
    */
-  async create(input: NewInstitute, platformAdminId: string): Promise<{ tenantId: string }> {
+  async create(
+    input: NewInstitute,
+    by: CreatedBy,
+    options: CreateOptions = {},
+  ): Promise<{ tenantId: string }> {
+    const unknown = input.modules.filter((m) => !KNOWN_MODULES.has(m));
+    if (unknown.length > 0) {
+      throw apiError(422, 'UNKNOWN_MODULE', 'Unknown module', { field: 'modules' });
+    }
+    if (input.id && (await this.exists(input.id))) return { tenantId: input.id };
     try {
       const tenant = await provisionTenant(
         this.prisma.client,
         {
+          ...(input.id ? { id: input.id } : {}),
           slug: input.slug,
           name: input.name,
           instituteTypeKey: input.instituteTypeKey,
           modules: input.modules,
           status: 'TRIAL',
+          // A sign-up's institute is self-serve from its insert (SS-6a.7 step 3): nothing flips
+          // its origin later. The database lets the app insert it only as the institute the
+          // sign-up request planned (its id and link name).
+          ...('signupRequestId' in by ? { origin: 'SELF_SERVE' as const } : {}),
           academicYear: {
             name: input.academicYear.name,
             startDate: new Date(`${input.academicYear.startDate}T00:00:00Z`),
@@ -68,8 +105,14 @@ export class InstituteProvisioning {
           },
         },
         async (tx, { id: tenantId }) => {
-          await this.inviteOwnerTx(tx, tenantId, input.owner);
+          await this.inviteOwnerTx(tx, tenantId, input.owner, options.ownerActive === true);
           await tx.onboardingProgress.create({ data: { tenantId }, select: { id: true } });
+          if (input.profile) {
+            await tx.instituteProfile.create({
+              data: { tenantId, nameBn: input.profile.nameBn, nameEn: input.profile.nameEn },
+              select: { id: true },
+            });
+          }
           await tx.auditLog.create({
             data: {
               tenantId,
@@ -78,13 +121,21 @@ export class InstituteProvisioning {
               entityId: tenantId,
               action: 'CREATE',
               newValues: {
-                via: 'platform',
-                platformAdminId,
+                ...('platformAdminId' in by
+                  ? { via: 'platform', platformAdminId: by.platformAdminId }
+                  : { via: 'signup', signupRequestId: by.signupRequestId }),
                 name: input.name,
+                ...(input.profile
+                  ? { nameBn: input.profile.nameBn, nameEn: input.profile.nameEn }
+                  : {}),
                 slug: input.slug,
                 instituteType: input.instituteTypeKey,
                 modules: input.modules,
-                owner: { name: input.owner.name, phone: input.owner.phone },
+                owner: {
+                  name: input.owner.name,
+                  phone: input.owner.phone,
+                  status: options.ownerActive === true ? 'ACTIVE' : 'INVITED',
+                },
               },
             },
             select: { id: true },
@@ -93,6 +144,8 @@ export class InstituteProvisioning {
       );
       return { tenantId: tenant.id };
     } catch (error) {
+      // The same id made meanwhile (a sign-up's step and its nightly job at once): done.
+      if (input.id && (await this.exists(input.id))) return { tenantId: input.id };
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002' &&
@@ -109,6 +162,17 @@ export class InstituteProvisioning {
       }
       throw error;
     }
+  }
+
+  /**
+   * A sign-up's person (self-serve step 6a, SS-6a.7 step 2): found or made with the existing
+   * definer (app_find_or_create_user), in the context of the institute the request will make (it
+   * needs one; the institute need not exist yet). Their names are never changed if they exist.
+   */
+  async findOrCreateOwner(plannedTenantId: string, owner: OwnerInput): Promise<string> {
+    return withTenant(this.prisma.client, plannedTenantId, (tx) =>
+      findOrCreateUser(tx, owner.phone, owner.name, owner.nameBn),
+    );
   }
 
   /**
@@ -217,8 +281,16 @@ export class InstituteProvisioning {
 
   // ── helpers ──
 
-  /** Find or create the person; an INVITED OWNER membership and the institute's staff profile. */
-  private async inviteOwnerTx(tx: TenantTx, tenantId: string, owner: OwnerInput): Promise<string> {
+  /**
+   * Find or create the person; an OWNER membership, INVITED (or ACTIVE: a sign-up's proven phone),
+   * and the institute's staff profile.
+   */
+  private async inviteOwnerTx(
+    tx: TenantTx,
+    tenantId: string,
+    owner: OwnerInput,
+    active = false,
+  ): Promise<string> {
     const userId = await findOrCreateUser(tx, owner.phone, owner.name, owner.nameBn);
     const staff = await tx.membership.findMany({
       where: { userId, role: { notIn: ['GUARDIAN', 'STUDENT'] } },
@@ -233,7 +305,9 @@ export class InstituteProvisioning {
     }
     await tx.membership.deleteMany({ where: { userId, role: 'OWNER' } });
     await tx.membership.create({
-      data: { tenantId, userId, role: 'OWNER', status: 'INVITED', invitedAt: new Date() },
+      data: active
+        ? { tenantId, userId, role: 'OWNER', status: 'ACTIVE' }
+        : { tenantId, userId, role: 'OWNER', status: 'INVITED', invitedAt: new Date() },
     });
     await tx.staffProfile.upsert({
       where: { tenantId_userId: { tenantId, userId } },
@@ -241,6 +315,13 @@ export class InstituteProvisioning {
       update: { name: owner.name, nameBn: owner.nameBn, phone: owner.phone },
     });
     return userId;
+  }
+
+  /** Whether an institute with this id exists (its own context: RLS shows only itself). */
+  private exists(tenantId: string): Promise<boolean> {
+    return withTenant(this.prisma.client, tenantId, async (tx) =>
+      Boolean(await tx.tenant.findFirst({ select: { id: true } })),
+    );
   }
 
   /** Every OWNER row of the institute, locked (the same rows staff changes lock first). */

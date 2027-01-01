@@ -65,6 +65,7 @@ import { TenancyModule } from './tenancy/tenancy.module.js';
 import { PlatformAuthGuard } from './platform/platform-auth.guard.js';
 import { PlatformContextInterceptor } from './platform/platform-context.interceptor.js';
 import { PlatformModule } from './platform/platform.module.js';
+import { SignupModule } from './signup/signup.module.js';
 import { QueueWorkers } from './queue-workers.js';
 import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.js';
 
@@ -143,6 +144,8 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     ExitsModule,
     LogRetentionModule,
     PlatformModule,
+    // Self-serve sign-up, the server side (self-serve step 6a).
+    SignupModule,
   ],
   providers: [
     { provide: APP_PIPE, useClass: ZodValidationPipe },

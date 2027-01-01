@@ -512,6 +512,9 @@ describe('schema safety net', () => {
       'retention_sms_delete',
       'retention_sms_redact',
       'search_student_ids',
+      // Self-serve step 6a (SS-6a.7): the link name a sign-up planned for the context's institute
+      // (owned by jantrik_platform, read by the tenants insert policy alone).
+      'signup_planned_slug',
       // Self-serve step 4b (SS-4b.6): the platform's audit row of a trial switch (owned by
       // jantrik_platform, run by trial_set_module alone), and the switch: the context's
       // institute and person only.
@@ -918,6 +921,28 @@ describe('schema safety net', () => {
     // for the same job.
     platform_system_unpaid_lapse: '',
     platform_system_invoice_reminders: '',
+    // Self-serve step 6a (SS-6a.4 to SS-6a.15): sign-up. The mode; a proven request written (the
+    // form's values, recorded in the request only: no price, status or module of any institute);
+    // how far it got; the trial registered (the request alone: the institute from the request,
+    // its modules from the institute, the trial from the settings); a failed try; the nightly
+    // sweep.
+    platform_system_signup_mode: '',
+    platform_system_signup_open:
+      'p_phone text, p_phone_hash text, p_ip text, p_locale text, p_owner_name text, ' +
+      'p_institute_name_bn text, p_institute_name_en text, p_institute_type_key text, ' +
+      'p_slug text, p_modules text[], p_student_count integer, p_terms_version text',
+    platform_system_signup_user: 'p_request_id uuid, p_user_id uuid, p_user_created boolean',
+    platform_system_signup_institute: 'p_request_id uuid',
+    platform_system_register_institute: 'p_request_id uuid',
+    platform_system_signup_failed: 'p_request_id uuid, p_error text',
+    platform_system_signup_sweep: '',
+    // Review round 1 of 6a: the phone's unfinished request's institute (its owner check passes
+    // over it, A4; it writes nothing). Round 2 (A): a self-serve institute's admission code,
+    // logged as it is issued while the day's SMS have room under its plan's ceiling (it writes
+    // only that code's sms_logs row).
+    platform_system_signup_resumable: 'p_phone_hash text',
+    platform_system_admission_code:
+      'p_tenant_id uuid, p_day date, p_phone text, p_body text, p_segments integer',
   };
 
   it('every platform function is owned by jantrik_platform and (after login) needs a session', async () => {
@@ -1130,7 +1155,13 @@ describe('schema safety net', () => {
     'billing_apply_subscription(text,text[],text,text)',
     'trial_module_platform_audit(module_key,boolean)',
   ];
-  it('only jantrik_platform_app may run functions owned by jantrik_platform (but the two jantrik_auth runs)', async () => {
+  // And one jantrik_app runs (self-serve step 6a, SS-6a.7): `signup_planned_slug()`, the link name
+  // a sign-up request in USER_READY planned for the context's institute (or NULL), read by the
+  // tenants insert policy `app_insert_platform_origin` alone, so a sign-up's institute is
+  // SELF_SERVE from its insert (no later flip of its origin). No parameter, nothing else of the
+  // request (pinned below, "sign-up: the institute is self-serve from its insert").
+  const APP_RUN_PLATFORM_FUNCTIONS = ['signup_planned_slug()'];
+  it('only jantrik_platform_app may run functions owned by jantrik_platform (but the two jantrik_auth runs and the one jantrik_app run)', async () => {
     const rows = await app.$queryRaw<
       {
         fn: string;
@@ -1171,9 +1202,22 @@ describe('schema safety net', () => {
       })),
     );
     const others = rows.filter(
-      (r) => !AUTH_RUN_PLATFORM_FUNCTIONS.includes(r.fn) && !triggers.includes(r),
+      (r) =>
+        !AUTH_RUN_PLATFORM_FUNCTIONS.includes(r.fn) &&
+        !APP_RUN_PLATFORM_FUNCTIONS.includes(r.fn) &&
+        !triggers.includes(r),
     );
     expect(others.filter((r) => r.app_exec || r.public_exec || !r.platform_exec)).toEqual([]);
+    expect(rows.filter((r) => APP_RUN_PLATFORM_FUNCTIONS.includes(r.fn))).toEqual(
+      APP_RUN_PLATFORM_FUNCTIONS.map((fn) => ({
+        fn,
+        app_exec: true,
+        platform_exec: false,
+        public_exec: false,
+        grantees: ['jantrik_app'],
+        runners: ['jantrik_app'],
+      })),
+    );
     expect(
       rows
         .filter((r) => AUTH_RUN_PLATFORM_FUNCTIONS.includes(r.fn))
@@ -2388,6 +2432,80 @@ describe('schema safety net', () => {
     });
   });
 
+  // Self-serve step 6a (SS-6a.6, SS-6a.8): the sign-up requests are written by the sign-up
+  // functions alone. No function sets tenants.origin (review round 1, B-N4): a sign-up's
+  // institute is SELF_SERVE from its insert, through the app's insert policy, and no role may
+  // update the column.
+  it('sign-up: signup_requests and tenants.origin have exactly their writers', async () => {
+    expect(await tableWritersIn(app, 'signup_requests')).toEqual([
+      'function platform_system_register_institute(uuid)',
+      'function platform_system_signup_failed(uuid,text)',
+      'function platform_system_signup_institute(uuid)',
+      'function platform_system_signup_open(text,text,text,text,text,text,text,text,text,text[],integer,text)',
+      'function platform_system_signup_sweep()',
+      'function platform_system_signup_user(uuid,uuid,boolean)',
+    ]);
+    const origin = await app.$queryRaw<{ fn: string }[]>`
+      SELECT pg_describe_object('pg_proc'::regclass, p.oid, 0) AS fn
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+        AND p.prosrc ~* '(^|[^a-z_])"?origin"?\\s*='
+        AND p.prosrc ~* 'update(\\s+only)?\\s+("?public"?\\.)?"?tenants\\M'
+      ORDER BY 1`;
+    // None: a sign-up's institute is SELF_SERVE from its insert (the policy below), so no function
+    // flips an origin (5a-5's commit-time count relies on it, SS-5a2.10).
+    expect(origin.map((r) => r.fn)).toEqual([]);
+  });
+
+  it('sign-up: the institute is self-serve from its insert, through one narrow policy and one helper', async () => {
+    // The helper: a definer of jantrik_platform (the requests are its), pinned, no parameter, run
+    // by jantrik_app (its grant) and read by the policy alone: no function calls it.
+    const [helper] = await app.$queryRaw<
+      {
+        owner: string;
+        definer: boolean;
+        volatile: string;
+        config: string[];
+        args: string;
+        result: string;
+        body: string;
+      }[]
+    >`
+      SELECT p.proowner::regrole::text AS owner, p.prosecdef AS definer, p.provolatile::text AS volatile,
+             p.proconfig AS config, pg_get_function_arguments(p.oid) AS args,
+             pg_get_function_result(p.oid) AS result, p.prosrc AS body
+      FROM pg_proc p
+      WHERE p.oid = 'public.signup_planned_slug()'::regprocedure`;
+    expect(helper).toMatchObject({
+      owner: 'jantrik_platform',
+      definer: true,
+      // VOLATILE: it takes a lock (review round 1, B-S3).
+      volatile: 'v',
+      config: ['search_path=pg_catalog, public, pg_temp'],
+      args: '',
+      result: 'text',
+    });
+    // The context's institute only, a request in USER_READY only, its link name only.
+    expect(helper!.body).toContain('(SELECT public.app_current_tenant_id())');
+    expect(helper!.body).toContain("r.state = 'USER_READY'");
+    expect(helper!.body).toMatch(/^\s*SELECT r\.slug FROM public\.signup_requests r\s/);
+    // The request is held (FOR KEY SHARE) until the insert's transaction ends, so a failed try
+    // (platform_system_signup_failed, FOR UPDATE) waits for it and then sees the institute.
+    expect(helper!.body).toMatch(/\sFOR KEY SHARE\s*$/);
+    expect(await callersOf(app, 'signup_planned_slug()', 'signup_planned_slug')).toEqual([
+      'policy app_insert_platform_origin on table tenants',
+    ]);
+    // The policy: still restrictive, for the app's inserts; a SELF_SERVE row must be the context's
+    // institute and carry the planned link name.
+    const policies = await app.$queryRaw<{ name: string; permissive: string; cmd: string }[]>`
+      SELECT policyname AS name, permissive, cmd FROM pg_policies
+      WHERE tablename = 'tenants' AND with_check ~ 'signup_planned_slug'
+      ORDER BY 1`;
+    expect(policies).toEqual([
+      { name: 'app_insert_platform_origin', permissive: 'RESTRICTIVE', cmd: 'INSERT' },
+    ]);
+  });
+
   it('the writers and cancellers pins find UPDATE ONLY, DELETE FROM ONLY, MERGE INTO, quoted names and a SET tuple', async () => {
     const owner = ownerClient();
     class Rollback extends Error {}
@@ -2474,7 +2592,8 @@ describe('schema safety net', () => {
       // stays (billing_paid: any recorded row would end it).
       { fn: 'function billing_lift(uuid)', records: false },
       // Exception: registers a platform-made institute, for which nothing is recorded (only a
-      // self-serve institute has a history; step 6's sign-up will mark one, with its own row).
+      // self-serve institute has a history; step 6a's sign-up registers one with
+      // platform_system_register_institute, its own exception below).
       {
         fn: 'function platform_register_institute(uuid,text,text,jsonb,integer,integer,uuid,timestamp with time zone,text,integer,integer,date,integer,integer,jsonb,text)',
         records: false,
@@ -2484,6 +2603,11 @@ describe('schema safety net', () => {
       // Exception: the student and staff limits, which no price reads.
       { fn: 'function platform_set_limits(uuid,integer,integer,text)', records: false },
       { fn: 'function platform_set_module(uuid,text,boolean,text)', records: true },
+      // Exception (self-serve step 6a, SS-6a.8): a sign-up's plan row, a self-serve TRIAL with
+      // no price, no plan name and no package (its trial end and SMS ceiling only). As for
+      // trial_set_module below: no trial day is billed, and every way out into billing (a
+      // subscription, an activation, a lapsed trial's choice) writes a starting row.
+      { fn: 'function platform_system_register_institute(uuid)', records: false },
       // Exception: an invoker whose two callers (platform_set_plan, billing_apply_subscription,
       // pinned above) record once after it, so no step between is ever in force.
       {

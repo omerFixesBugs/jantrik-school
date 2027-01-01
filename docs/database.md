@@ -3414,7 +3414,8 @@ p_offer_version text)`** (SS-5a.1 to SS-5a.5): the choice's writes, re-checked f
     that is not a uuid), an ACTIVE OWNER (`BILLING_NOT_OWNER`), then the institute's row locked
     `FOR NO KEY UPDATE` and its state (`BILLING_CLOSED`: not self-serve, another exit open, not
     TRIAL or ACTIVE (TRIAL or ARCHIVED while lapsed), a lapsed trial whose first invoice is
-    issued, an ACTIVE FLAT or yearly plan, or nothing on sale), a `TRIAL_LAPSED` exit written
+    issued, an ACTIVE FLAT or yearly plan, a sign-up not yet `COMPLETED` (6a), or nothing on
+    sale), a `TRIAL_LAPSED` exit written
     after the choice's transaction began (`BILLING_CHANGED`; step 5c, the owner, 31 Dec 2026), both
     versions (`BILLING_CHANGED`), the models and the package (`BILLING_BAD_CHOICE`; the list package held
     `FOR SHARE` while it is copied). Then the plan through `set_plan` (a first subscription copies
@@ -3939,6 +3940,132 @@ reached. One migration, **`20270101110000_billing_student_days_at_commit`** (its
   flips are a test's history, `forgetTally`, which refuses a real change),
   `schema-safety.test.ts` (`TRIGGER_DEFINERS`, the writers and callers, the commit and origin
   triggers, the tally's grants, key and columns), `exit-classification.test.ts`.
+
+### Sign-up requests (self-serve step 6a)
+
+[plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 2 as built: sign-up, the server side
+(6a)" (SS-6a), Tier C. A person signs up their own institute with a proven phone; the request is
+written first and records how far its steps got, so a nightly job can finish a sign-up a submit
+left part-way.
+
+- `20270101120000_signup_requests`: the enums `signup_mode` (`OPEN`, `APPROVAL`, `CLOSED`) and
+  `signup_state` (`RECEIVED`, `USER_READY`, `INSTITUTE_READY`, `COMPLETED`, `PENDING_APPROVAL`,
+  `REJECTED`, `ABANDONED`); `platform_settings.signup_mode` (default `CLOSED`) and
+  `signup_daily_cap` (default 30, CHECK 0–1 000); the table **`signup_requests`**: a platform
+  table (no `tenant_id`, no RLS), `REVOKE ALL FROM PUBLIC`, `SELECT, INSERT, UPDATE, DELETE` for
+  `jantrik_platform` only (no login role reads it). It keeps the phone's HMAC (`phone_hash`, 64
+  hex digits), the phone itself only while the request is live (a CHECK: present in `RECEIVED`,
+  `USER_READY`, `INSTITUTE_READY` and `PENDING_APPROVAL`, NULL otherwise), the address, the
+  form's values (names, type, link name, modules with CORE, students, the Terms version), the
+  state, the queue's reason (`APPROVAL_MODE`, `ADDRESS_CAP`, `DAILY_CAP`), the user and the
+  planned institute id, the attempts and the last error code. CHECKs pin each state's columns. A
+  partial unique index `signup_requests_one_live_per_phone` (`phone_hash` where the state is not
+  `REJECTED` or `ABANDONED` and `trial_released_at` is NULL) keeps one live request, and so one
+  self-serve trial, per phone. No role gets `UPDATE` on `tenants.origin` (4a's pins hold): the
+  institute is `SELF_SERVE` from its insert (next migration). Review round 1 (1 Jan 2027,
+  SS-6a.17 to SS-6a.30): `user_created` (whether step 2 made the person; known from it on);
+  `forgotten_at`, with the names, the address and the user's id nullable (`signup_requests_forgotten`:
+  only a COMPLETED request is forgotten, and then none of them is left; otherwise all are there);
+  `signup_requests_names` also refuses a hidden character or a stack of marks in each name
+  (review round 2, SS-6a.32: `signup_name_hidden(name)`, an IMMUTABLE SQL function, EXECUTE for
+  `jantrik_platform` only, whose class is generated from Unicode 17.0 to refuse exactly what the
+  API's `nameHasHiddenText` refuses: the controls, the separators, every format character and
+  default-ignorable code point but ZWNJ and ZWJ, the Hangul and braille blanks, and more than 4
+  combining marks in a row; `signup-names.test.ts` checks every code point: on any Node, all it
+  refuses the API refuses too; exact parity only on the Unicode its comment names, otherwise that
+  test is skipped and says a migration should make the class again, review round 3, SS-6a.37);
+  the partial index `signup_requests_unfinished_institute_idx` (`institute_id` where
+  not `COMPLETED`: `/billing`'s check); and `platform_sms_logs_phone_bd_format` made again to let
+  an `OTP` row keep the phone masked (`+8801dXXXXXddd`, a sign-up code's).
+- `20270101120100_signup_functions`: `signup_request_view(id)` (invoker, EXECUTE for
+  `jantrik_platform` only: the request as the API sees it). Definers owned by `jantrik_platform`,
+  `search_path` pinned, EXECUTE for `jantrik_platform_app` only (granted before `OWNER TO`), each
+  refusing a transaction that is not READ COMMITTED (MD-31):
+  - `platform_system_signup_mode()`;
+  - `platform_system_signup_open(...)`: under one advisory lock, the mode (`CLOSED`), the phone's
+    live request (`SIGN_IN_INSTEAD` for a completed one, `PENDING`, or `RESUME` with the stored
+    values), the type (`UNKNOWN_INSTITUTE_TYPE`), the link name (`SLUG_TAKEN`: an institute's, an
+    unfinished request's, or one waiting for approval under 7 days), then the queue (`APPROVAL`
+    mode; 3 automatic sign-ups from the address today, Dhaka's day; the daily cap) or `CREATE`.
+    Bad input (CORE or an unknown module among the picked, a malformed value, a reserved link
+    name, a name `signup_name_hidden` refuses) is `PLATFORM_BAD_SIGNUP`;
+  - the steps: `platform_system_signup_user(request, user, created)` (`RECEIVED` → `USER_READY`,
+    recording `user_created` once; answers what is recorded; a forgotten request, whose user is
+    cleared, is refused like any other finished one: `IS NOT DISTINCT FROM`, review round 2),
+    `platform_system_signup_institute(request)` (→ `INSTITUTE_READY` once the institute with the
+    planned id, the link name, `SELF_SERVE` and a later `created_at` exists),
+    `platform_system_register_institute(request)`: the institute and its plan row locked, re-read
+    and checked (made by this request, `SELF_SERVE`); the trial end (the day the institute was
+    made, in its time zone, never after today: `least(created_at, now())`, review round 2,
+    - `trial_days`) and the trial SMS ceiling into its `tenant_subscriptions` row (a new one, or a
+      row of an admin's limits alone, whose student limit and SMS ceiling stay); a SYSTEM
+      `INSTITUTE_CREATE` audit row with cause `SELF_SERVE_SIGNUP` and the modules read from
+      `tenant_modules`, never from the caller; the request `COMPLETED`, its phone cleared. A row
+      with a plan name, a trial end or an owner's choice already there is kept (no trial; an empty
+      SMS ceiling becomes the trial's; the audit row says `planBefore`): the security review of 6a.
+      It never writes `tenants`. Idempotent: a completed request answers `registered: false`. It
+      writes a priced table without a setting-history row (the trial has no price; listed in
+      `schema-safety`). Until it, the owner's choice waits: `billing_apply_subscription` (made again
+      in 20270101120100, word for word 20261231140000's but this check) answers `BILLING_CLOSED`
+      while the institute has a sign-up request that is not `COMPLETED`; it reads the request after
+      the institute's lock without locking it, and the registration locks the request then the
+      institute, so the two never wait in a cycle (finding 3);
+  - `platform_system_signup_failed(request, code)`: attempts + 1 and the code; a link name lost
+    or a type gone before the institute exists abandons the request (phone cleared). Its
+    `FOR UPDATE` waits for an institute's insert in progress (the helper below holds the request
+    `FOR KEY SHARE`), so it never abandons a request whose institute is being made;
+  - `platform_system_signup_sweep()`: deletes `REJECTED` and `ABANDONED` requests untouched 90
+    days, abandons `PENDING_APPROVAL` ones untouched 90 days (`NOT_DECIDED`), forgets the person
+    of a request `COMPLETED` 90 days ago (names, address, user cleared; `forgotten_at`), and lists
+    up to 200 unfinished ones untouched 15 minutes, the least recently tried first;
+  - `platform_system_signup_resumable(phone_hash)`: the institute of the phone's unfinished
+    request, or NULL (the API's owner check passes over it, so a retry resumes);
+  - `platform_system_admission_code(institute, day, phone, body, segments)` (review round 2,
+    SS-6a.31): a self-serve institute's public admission code, logged as it is issued. Under the
+    institute's SMS lock (`pg_advisory_xact_lock(hashtextextended('sms:' || id, 0))`, the one
+    `TenantSmsService` takes to queue), it reads the plan's ceiling (or 0) and the day's queued or
+    sent SMS of every kind, and only while they are fewer inserts the code's `sms_logs` row
+    (`ADMISSION_OTP`, `QUEUED`, the code masked), so the institute's own SMS count it at once and
+    the two never pass the ceiling together. Answers `{ceiling: null}` for a platform-made
+    institute (nothing written: its job logs its code, as before), else `{ceiling, smsLogId}`
+    (null: no room). `jantrik_platform` gains `INSERT` on that row's columns of `sms_logs` only
+    (`id, tenant_id, phone, purpose, status, segments, body, local_date, send_after`), and the
+    policy `platform_admission_code` (`FOR INSERT TO jantrik_platform`: `ADMISSION_OTP` and
+    `QUEUED` only); no `SELECT` on the phone or the body (no `RETURNING`);
+  - `platform_set_signup_settings(mode, cap, ip)`: an admin's session; audited `SETTINGS_SIGNUP`
+    with from and to;
+  - **self-serve from its insert** (SS-6a.7): the restrictive tenants insert policy
+    `app_insert_platform_origin` is made again (`DROP` and `CREATE`): `origin = 'PLATFORM'` as
+    before, or `SELF_SERVE` for the row whose `id` is the context's institute
+    (`app_current_tenant_id()`) and whose `slug` is `signup_planned_slug()`: the link name a
+    request in `USER_READY` planned for that institute, or NULL; and the row a `TRIAL` that is
+    not suspended, made now (`signup_made_now(created_at, statement_timestamp())`: at most a
+    minute after the statement's start, since Prisma fills `created_at` from the API's clock as it
+    sends the insert, and on no later Dhaka day than the statement's; a plain SQL function,
+    EXECUTE for `jantrik_app` only, review round 3, SS-6a.38) and in `Asia/Dhaka`, the only zone
+    at launch (review round 2, SS-6a.33: the trial counts from that day in that zone). That
+    helper is a definer of `jantrik_platform` (the requests are its),
+    `VOLATILE` (it reads the request `FOR KEY SHARE`, held until the insert's transaction ends),
+    no parameter, pinned, EXECUTE for `jantrik_app` only (the policy runs as the inserting role);
+    the policy is its only user. Any `jantrik_app` transaction in the planned institute's context
+    may also call it directly: it learns the link name it would insert and holds that one request
+    until it ends (that request's steps wait; nothing else). Only the sign-up's own step has that
+    context (the id is the request's secret), so it is the step holding its own request (review
+    round 2, B nit; no change). So
+    nothing ever flips an origin, and 5a-5's commit-time count records a sign-up's student levels
+    from its first commit (SS-5a2.10).
+- `EXIT_TABLES`: `signup_requests` is `JANTRIK` (not exported, kept by Jantrik; its own 90 days).
+- Tests: `signup-requests.test.ts` (grants, no RLS, who may run each function, READ COMMITTED,
+  the settings and their setter, each outcome of the open, the row CHECKs, a whole sign-up
+  committed step by step with the modules read from the institute, the register's refusals, the
+  failure, the sweep; the self-serve insert's refusals, a plan or limits row before the
+  registration, and students before and after it each recorded at their own commit; review round
+  2: the admission code's row and its room, the insert made now in Asia/Dhaka, the trial never
+  from a later day, step 2 on a forgotten request, the resumable request among others' newer
+  ones, the names), `signup-names.test.ts` (every code point, the database against the API),
+  `schema-safety.test.ts` (`SYSTEM_PLATFORM`; the table's writers and no writer of the origin
+  column; the helper and the policy; the priced-table exception), `trial-lapse.test.ts` (no role
+  updates the origin; the policy's exact check), `exit-classification.test.ts`.
 
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 

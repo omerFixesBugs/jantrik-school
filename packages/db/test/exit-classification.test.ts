@@ -270,6 +270,16 @@ describe('the exit classification of every table', () => {
     });
   });
 
+  it("the sign-up requests are Jantrik's and never exported (self-serve 6a)", () => {
+    // SS-6a.6: who signed up and how far it got, before any institute exists: Jantrik's record.
+    expect(EXIT_TABLES['signup_requests']?.class).toBe('JANTRIK');
+    expect(exportedTables()).not.toContain('signup_requests');
+    expect(tables.find((t) => t.table === 'signup_requests')).toEqual({
+      table: 'signup_requests',
+      tenant: false,
+    });
+  });
+
   it('every exported table has a primary key, so the export reads it in a fixed order', async () => {
     const rows = await owner.$queryRaw<{ table: string }[]>`
       SELECT c.relname AS table FROM pg_class c

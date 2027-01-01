@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { IsoDate } from './dates.js';
 import type { ExitKind } from './exits.js';
 import { isoDateSchema } from './dates-schema.js';
+import { displayNameSchema, optionalDisplayNameSchema } from './names.js';
 import { bdPhoneSchema } from './phone-schema.js';
 import { monthSchema } from './reports.js';
 
@@ -276,22 +277,20 @@ export const platformLimitsSchema = z.object({
 });
 export type PlatformLimits = z.infer<typeof platformLimitsSchema>;
 
-/** The owner the platform invites (the institute's name for them: a staff profile). */
+/**
+ * The owner the platform invites (the institute's name for them: a staff profile). Names as the
+ * sign-up's (displayNameSchema: no hidden or control character, a letter; review round 1 of 6a).
+ */
 export const platformOwnerSchema = z.object({
   phone: bdPhoneSchema,
-  name: z.string().trim().min(1).max(100),
-  nameBn: z
-    .string()
-    .trim()
-    .max(100)
-    .nullish()
-    .transform((v) => v || null),
+  name: displayNameSchema(1, 100),
+  nameBn: optionalDisplayNameSchema(100),
 });
 export type PlatformOwnerInput = z.input<typeof platformOwnerSchema>;
 
 /** POST /platform/institutes. */
 export const platformCreateInstituteSchema = z.object({
-  name: z.string().trim().min(2).max(120),
+  name: displayNameSchema(2, 120),
   slug: instituteSlugSchema,
   instituteTypeKey: z.string().trim().min(1).max(60),
   modules: z

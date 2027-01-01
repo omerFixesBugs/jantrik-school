@@ -4,8 +4,10 @@ import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
+import { smsLength, type IsoDate } from '@jantrik/shared';
 import type { Env } from '../../config/env.js';
-import { RateLimiter } from '../../redis/rate-limiter.service.js';
+import { PlatformSystemService, type AdmissionCodeRoom } from '../../platform/platform-system.js';
+import { RateLimiter, type RateLimitRule } from '../../redis/rate-limiter.service.js';
 import { REDIS } from '../../redis/redis.constants.js';
 
 export const ADMISSION_SMS_QUEUE = 'admission-sms';
@@ -18,7 +20,19 @@ export interface AdmissionOtpJob {
   phone: string;
   code: string;
   locale: 'bn' | 'en';
+  /**
+   * The code's sms_logs row: a self-serve institute's is written as the code is issued (review
+   * round 2 of 6a, A); a platform-made one's by the job's first run, kept here for its retries.
+   */
+  smsLogId?: string;
 }
+
+/** The code's SMS; logged with the code masked (`••••••`). */
+export const admissionCodeText = (locale: 'bn' | 'en', institute: string, code: string): string =>
+  locale === 'bn'
+    ? `${institute} ভর্তির আবেদনের কোড: ${code}। ৫ মিনিটের মধ্যে ব্যবহার করুন।`
+    : `${institute} admission code: ${code}. It expires in 5 minutes.`;
+export const MASKED_CODE = '••••••';
 
 /** The "received" job: ids only; the worker reads the application in its institute's context. */
 export interface AdmissionSubmittedJob {
@@ -63,8 +77,14 @@ const attemptsKey = (purpose: AdmissionCodePurpose, tenantId: string, phone: str
  * use even under races (the delete wins), like the login code; but any valid Bangladeshi mobile may
  * get one (applicants have no account). Limits (review focus 1): per phone one a minute and five a
  * day, per address 20 an hour, and per institute ADMISSION_OTP_PER_TENANT_PER_DAY a day whatever
- * the phones and addresses (both kinds of code together, admissionOtpCeilings). The caller checks
- * Turnstile first, so a refused token uses no counter.
+ * the phones and addresses (both kinds of code together, admissionOtpCeilings). A self-serve
+ * institute's codes also stay under its plan's SMS ceiling (review round 1 of self-serve step 6a,
+ * A1; a trial's is small), and with its own SMS never pass it (round 2, A, SS-6a.31): a code is
+ * sent only while the day's SMS of every kind are under the ceiling, its row written as it is
+ * issued under the lock the institute's own SMS take (platform_system_admission_code), and only
+ * within its purpose's share of the ceiling (admissionOtpCeilings: the status page keeps a
+ * fifth). A platform-made institute's are unchanged. The caller checks Turnstile first, so a
+ * refused token uses no counter.
  */
 @Injectable()
 export class AdmissionOtpService {
@@ -72,6 +92,7 @@ export class AdmissionOtpService {
     @Inject(REDIS) private readonly redis: Redis,
     private readonly limiter: RateLimiter,
     private readonly config: ConfigService<Env, true>,
+    private readonly system: PlatformSystemService,
     @InjectQueue(ADMISSION_SMS_QUEUE) private readonly queue: Queue<AdmissionOtpJob>,
   ) {}
 
@@ -97,39 +118,60 @@ export class AdmissionOtpService {
    * A spent budget is 429 with Retry-After. A status-page code (`purpose: 'status'`) spends only
    * the status budgets, never the form's, and a spent one sends nothing and answers false: no
    * request can tell that a status code was or was not sent (review round 2 and its follow-up).
+   * One exception, accepted (6a's review round 2, SS-6a.31, default, owner to confirm): a
+   * self-serve institute's day can be full of SMS, the status page's codes among them, and then
+   * the form answers 429 as for its own spent budget.
    */
   async issue(input: {
     tenantId: string;
     phone: string;
     today: string;
     locale: 'bn' | 'en';
+    /** The institute's name in the code's language: its SMS says whose code it is. */
+    institute: string;
     purpose: AdmissionCodePurpose;
   }): Promise<boolean> {
     const { tenantId, phone, purpose } = input;
     const ceiling = admissionOtpCeilings(
       this.config.get('ADMISSION_OTP_PER_TENANT_PER_DAY', { infer: true }),
     )[purpose];
-    if (purpose === 'status') {
-      const sent = await this.limiter.tryConsume(
-        {
-          key: `adm-otp-status-phone:${phone}`,
-          limit: ADMISSION_STATUS_OTP_PER_PHONE_PER_DAY,
-          windowSec: 86_400,
-        },
-        {
-          key: `adm-otp-status-tenant:${tenantId}:${input.today}`,
-          limit: ceiling,
-          windowSec: 86_400,
-        },
-      );
-      if (!sent) return false;
-    } else {
-      await this.limiter.consumeIfAllowed(
-        { key: `adm-otp-phone-day:${phone}`, limit: 5, windowSec: 86_400 },
-        { key: `adm-otp-tenant:${tenantId}:${input.today}`, limit: ceiling, windowSec: 86_400 },
-      );
-    }
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    // One transaction: the database logs the code if the day has room (a self-serve institute),
+    // then the budgets below are spent, or the row is rolled back with them.
+    const issued = await this.system.admissionCode(
+      {
+        tenantId,
+        day: input.today as IsoDate,
+        phone,
+        body: admissionCodeText(input.locale, input.institute, MASKED_CODE),
+        segments: smsLength(admissionCodeText(input.locale, input.institute, code)).segments,
+      },
+      async (room) => {
+        const plan = this.planRule(tenantId, input.today, purpose, room);
+        if (purpose === 'status') {
+          return this.limiter.tryConsume(
+            {
+              key: `adm-otp-status-phone:${phone}`,
+              limit: ADMISSION_STATUS_OTP_PER_PHONE_PER_DAY,
+              windowSec: 86_400,
+            },
+            {
+              key: `adm-otp-status-tenant:${tenantId}:${input.today}`,
+              limit: ceiling,
+              windowSec: 86_400,
+            },
+            ...plan,
+          );
+        }
+        await this.limiter.consumeIfAllowed(
+          { key: `adm-otp-phone-day:${phone}`, limit: 5, windowSec: 86_400 },
+          { key: `adm-otp-tenant:${tenantId}:${input.today}`, limit: ceiling, windowSec: 86_400 },
+          ...plan,
+        );
+        return true;
+      },
+    );
+    if (!issued.sent) return false;
     await this.redis
       .multi()
       .set(
@@ -142,7 +184,13 @@ export class AdmissionOtpService {
       .exec();
     await this.queue.add(
       ADMISSION_OTP_JOB,
-      { tenantId, phone, code, locale: input.locale },
+      {
+        tenantId,
+        phone,
+        code,
+        locale: input.locale,
+        ...(issued.smsLogId ? { smsLogId: issued.smsLogId } : {}),
+      },
       {
         attempts: 3,
         backoff: { type: 'exponential', delay: 2_000 },
@@ -151,6 +199,29 @@ export class AdmissionOtpService {
       },
     );
     return true;
+  }
+
+  /**
+   * A self-serve institute's plan as one more rule for its code (A1, review round 2): this
+   * purpose's share of the plan's ceiling (admissionOtpCeilings, the status page a fifth), counted
+   * by its own key per local day; with no room left for any SMS today (`smsLogId` null), none at
+   * all: a limit of 0 refuses as a spent budget does (the form's 429 with Retry-After, the status
+   * page's silence). None for a platform-made institute.
+   */
+  private planRule(
+    tenantId: string,
+    today: string,
+    purpose: AdmissionCodePurpose,
+    room: AdmissionCodeRoom,
+  ): RateLimitRule[] {
+    if (room.ceiling === null) return [];
+    return [
+      {
+        key: `adm-otp-plan-${purpose}:${tenantId}:${today}`,
+        limit: room.smsLogId === null ? 0 : admissionOtpCeilings(room.ceiling)[purpose],
+        windowSec: 86_400,
+      },
+    ];
   }
 
   /** True once for a correct code; every failure looks the same. */

@@ -213,7 +213,7 @@ export class PlatformInstitutesService {
         academicYear: year,
         owner: input.owner,
       },
-      this.adminId,
+      { platformAdminId: this.adminId },
     );
     const p = input.plan;
     const details = {

@@ -51,6 +51,7 @@ import {
   STUDENT_DAYS_JOB,
 } from '../../src/platform/platform-invoices-job.js';
 import { PLATFORM_TRIALS_QUEUE, TRIAL_DAILY_JOB } from '../../src/platform/platform-trials.js';
+import { SIGNUP_NIGHTLY_JOB, SIGNUP_QUEUE } from '../../src/signup/signup-nightly.js';
 import { TestController } from './test.controller.js';
 import { phoneSource } from './test-phones.js';
 
@@ -134,6 +135,9 @@ export async function createHarness(
   const billingQueue = app.get<Queue>(getQueueToken(PLATFORM_BILLING_QUEUE));
   await billingQueue.removeJobScheduler(MONTHLY_INVOICES_JOB);
   await billingQueue.removeJobScheduler(STUDENT_DAYS_JOB);
+  // Nor the sign-up's nightly job (self-serve 6a: tests call SignupNightlyService.run): it would
+  // finish another test's stopped sign-up while that test looks at it.
+  await app.get<Queue>(getQueueToken(SIGNUP_QUEUE)).removeJobScheduler(SIGNUP_NIGHTLY_JOB);
   const prisma = createPrismaClient(process.env['DATABASE_URL']!);
   return {
     app,

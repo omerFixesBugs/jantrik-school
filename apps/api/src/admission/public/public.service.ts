@@ -125,6 +125,10 @@ export class AdmissionPublicService {
     }
     await this.passTurnstile(body.turnstileToken, ip, 'admission-otp');
     await this.otp.limitAttempt({ tenantId: f.tenantId, phone, ip });
+    const locale = f.institute.locale === 'en' ? 'en' : 'bn';
+    // Its name in the code's language, as the code's SMS names it.
+    const institute =
+      (locale === 'bn' ? f.institute.nameBn : f.institute.nameEn) ?? f.institute.name;
     if (forStatus) {
       const [row] = await this.call(
         (tx) =>
@@ -138,7 +142,8 @@ export class AdmissionPublicService {
             tenantId: f.tenantId,
             phone,
             today: todayIn(f.timezone, this.clock.now()),
-            locale: f.institute.locale === 'en' ? 'en' : 'bn',
+            locale,
+            institute,
             purpose: 'status',
           })
           .catch((error: unknown) =>
@@ -152,7 +157,8 @@ export class AdmissionPublicService {
       tenantId: f.tenantId,
       phone,
       today: todayIn(f.timezone, this.clock.now()),
-      locale: f.institute.locale === 'en' ? 'en' : 'bn',
+      locale,
+      institute,
       purpose: 'form',
     });
     return { expiresIn: 300 };

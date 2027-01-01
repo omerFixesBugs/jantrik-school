@@ -23,10 +23,15 @@ import { CurrentUser, Public, UserScoped } from '../common/decorators.js';
 import type { Principal } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
 import type { Env } from '../config/env.js';
+import {
+  deliverAuth,
+  REFRESH_COOKIE,
+  REFRESH_COOKIE_PATH,
+  refreshCookieOptions,
+  sessionMeta as meta,
+} from './auth-delivery.js';
 import { AuthService } from './auth.service.js';
 import { OTP_TTL_SEC } from './otp.service.js';
-import { REFRESH_TTL_SEC, type SessionMeta } from './session.service.js';
-import { refreshCookieSecure } from '../config/dev-lan.js';
 
 export class OtpRequestDto extends zodDto(otpRequestSchema) {}
 export class OtpVerifyDto extends zodDto(otpVerifySchema) {}
@@ -34,12 +39,7 @@ export class PasswordLoginDto extends zodDto(passwordLoginSchema) {}
 export class RefreshDto extends zodDto(refreshSchema) {}
 export class SwitchTenantDto extends zodDto(switchTenantSchema) {}
 
-export const REFRESH_COOKIE = 'jantrik_rt';
-/**
- * The refresh cookie's path: the API is on the web app's own origin under `/api` (plan C, C3), so
- * the browser sends it only to /api/auth/*, never to the web app's pages. Host-only (no Domain).
- */
-export const REFRESH_COOKIE_PATH = '/api/auth';
+export { REFRESH_COOKIE, REFRESH_COOKIE_PATH };
 /** Cookie-based refresh must also send this header (CSRF defence on top of SameSite=Strict). */
 export const WEB_CLIENT_HEADER = 'x-jantrik-client';
 
@@ -131,34 +131,10 @@ export class AuthController {
 
   /** Web gets the refresh token as a cookie only; mobile gets it in the body. */
   private deliver(response: AuthResponse, client: AuthClient, res: Response): AuthResponse {
-    if (client === 'mobile') return response;
-    const { refreshToken, ...body } = response;
-    if (refreshToken) {
-      res.cookie(REFRESH_COOKIE, refreshToken, {
-        ...this.cookieOptions(),
-        maxAge: REFRESH_TTL_SEC * 1000,
-      });
-    }
-    return body;
+    return deliverAuth(this.config, response, client, res);
   }
 
   private cookieOptions() {
-    return {
-      httpOnly: true,
-      secure: refreshCookieSecure({
-        NODE_ENV: this.config.get('NODE_ENV', { infer: true }),
-        DEV_LAN: this.config.get('DEV_LAN', { infer: true }),
-        COOKIE_SECURE: this.config.get('COOKIE_SECURE', { infer: true }),
-      }),
-      sameSite: 'strict' as const,
-      path: REFRESH_COOKIE_PATH,
-    };
+    return refreshCookieOptions(this.config);
   }
-}
-
-function meta(req: Request): SessionMeta {
-  return {
-    ip: req.ip ?? null,
-    userAgent: req.get('user-agent')?.slice(0, 512) ?? null,
-  };
 }

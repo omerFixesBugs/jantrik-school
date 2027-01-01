@@ -156,7 +156,8 @@ describe('self-serve step 4a: the trial lapse', () => {
       tx.tenant.findUniqueOrThrow({ where: { id }, select: { origin: true } }),
     );
     expect(t.origin).toBe('PLATFORM');
-    // jantrik_app inserts institutes, but only PLATFORM ones (a restrictive policy).
+    // jantrik_app inserts institutes, but only PLATFORM ones (a restrictive policy); since
+    // self-serve step 6a, also the one SELF_SERVE institute a sign-up planned (signup-requests.test.ts).
     const insert = (origin: string) =>
       withTenant(
         app,
@@ -171,7 +172,8 @@ describe('self-serve step 4a: the trial lapse', () => {
     await expect(
       withTenant(app, id, (tx) => tx.$executeRaw`UPDATE tenants SET origin = 'SELF_SERVE'`),
     ).rejects.toThrow(DENIED);
-    // Nor may the platform functions' owner (step 6's sign-up function gets its own grant).
+    // Nor may the platform functions' owner: a sign-up's institute is SELF_SERVE from its insert
+    // (self-serve step 6a), so nothing ever flips an origin.
     await expect(
       rolledBack(owner, async (tx) => {
         await asPlatformRole(tx);
@@ -195,7 +197,13 @@ describe('self-serve step 4a: the trial lapse', () => {
       permissive: 'RESTRICTIVE',
       roles: ['jantrik_app'],
       cmd: 'INSERT',
-      check: "(origin = 'PLATFORM'::tenant_origin)",
+      check:
+        "((origin = 'PLATFORM'::tenant_origin) OR ((origin = 'SELF_SERVE'::tenant_origin) AND " +
+        "(status = 'TRIAL'::tenant_status) AND (suspended_at IS NULL) AND " +
+        'signup_made_now(created_at, statement_timestamp()) AND ' +
+        "(timezone = 'Asia/Dhaka'::text) AND " +
+        '(id = ( SELECT app_current_tenant_id() AS app_current_tenant_id)) AND ' +
+        '(slug = ( SELECT signup_planned_slug() AS signup_planned_slug))))',
     });
   });
 

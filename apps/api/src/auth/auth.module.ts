@@ -33,6 +33,7 @@ import { TokenService } from './token.service.js';
     SessionService,
     TokenService,
   ],
-  exports: [TokenService, SessionService, PasswordService, AuthService],
+  // OtpService: the sign-up's code (self-serve step 6a, src/signup).
+  exports: [TokenService, SessionService, PasswordService, AuthService, OtpService],
 })
 export class AuthModule {}

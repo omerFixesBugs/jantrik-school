@@ -23,7 +23,18 @@ interface PlatformSmsJob {
   text: string;
   /** Left out for a login code (and on every job queued before step 4b). */
   purpose?: Exclude<PlatformSmsPurpose, 'OTP'>;
+  /**
+   * A sign-up code (self-serve step 6a, review round 1): its log row keeps the phone masked
+   * (maskedPhone), as the code goes to anyone who asks for one.
+   */
+  maskLog?: true;
 }
+
+/**
+ * A phone as a sign-up code's log row keeps it: the operator digit and the last three
+ * (+8801dXXXXXddd; platform_sms_logs_phone_bd_format allows it for an OTP row only).
+ */
+export const maskedPhone = (phone: string): string => `${phone.slice(0, 6)}XXXXX${phone.slice(-3)}`;
 
 export type SmsJob = PlatformSmsJob | TenantSmsJob;
 
@@ -50,9 +61,18 @@ export class SmsService {
     private readonly context: RequestContext,
   ) {}
 
-  async send(to: string, text: string, purpose: PlatformSmsPurpose = 'OTP'): Promise<void> {
+  async send(
+    to: string,
+    text: string,
+    purpose: PlatformSmsPurpose = 'OTP',
+    opts: { maskLog?: boolean } = {},
+  ): Promise<void> {
+    const job: PlatformSmsJob =
+      purpose === 'OTP'
+        ? { to, text, ...(opts.maskLog ? { maskLog: true as const } : {}) }
+        : { to, text, purpose };
     await this.context.afterCommit(() =>
-      this.queue.add('send', purpose === 'OTP' ? { to, text } : { to, text, purpose }, {
+      this.queue.add('send', job, {
         attempts: purpose === 'OTP' ? SMS_ATTEMPTS : TRIAL_REMINDER_SMS_ATTEMPTS,
         backoff: { type: 'exponential', delay: 2_000 },
         // Messages can contain OTPs: never keep them in Redis after processing.
@@ -106,14 +126,16 @@ export class SmsProcessor extends WorkerHost {
     const { to, text } = job.data;
     const purpose = job.data.purpose ?? 'OTP';
     const segments = smsLength(text).segments;
+    // A sign-up code's row keeps the phone masked (only an OTP row may be).
+    const logged = job.data.maskLog === true && purpose === 'OTP' ? maskedPhone(to) : to;
     try {
       await this.provider.send(to, text);
-      await this.logPlatform(to, purpose, 'SENT', segments, null);
+      await this.logPlatform(logged, purpose, 'SENT', segments, null);
     } catch (error) {
       // Never log job.data: it may contain an OTP.
       this.logger.error(`SMS job ${job.id} failed: ${(error as Error).message}`);
       if (isLastAttempt(job))
-        await this.logPlatform(to, purpose, 'FAILED', segments, (error as Error).message);
+        await this.logPlatform(logged, purpose, 'FAILED', segments, (error as Error).message);
       throw error;
     }
   }

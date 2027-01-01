@@ -33,7 +33,9 @@ export class TurnstileVerifier {
     }
     const secret = this.config.get('TURNSTILE_SECRET_KEY', { infer: true });
     if (!secret) {
-      this.logger.error('TURNSTILE_SECRET_KEY is not set: every admission code is refused');
+      this.logger.error(
+        'TURNSTILE_SECRET_KEY is not set: every admission and sign-up check is refused',
+      );
       return 'UNAVAILABLE';
     }
     const body = new URLSearchParams({ secret, response: token, remoteip: ip });

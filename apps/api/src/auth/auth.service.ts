@@ -17,6 +17,7 @@ import { RateLimiter } from '../redis/rate-limiter.service.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 import {
+  findUserForLogin,
   findUserForPasswordLogin,
   listMemberships,
   listMembershipsFor,
@@ -121,6 +122,23 @@ export class AuthService {
   }
 
   /**
+   * The sign-up's sign-in (self-serve step 6a, SS-6a.9): the phone was proven by a sign-up code
+   * (the sign-up token, used once) and its institute was just made with it as the ACTIVE owner.
+   * The normal session after a code, with that institute selected; the person's other institutes
+   * are listed as at any sign-in. 401 when the phone has no account (never after a sign-up).
+   */
+  async loginAfterSignup(
+    phone: string,
+    tenantId: string,
+    client: AuthClient,
+    meta: SessionMeta,
+  ): Promise<AuthResponse> {
+    const user = await findUserForLogin(this.prisma.client, { phone });
+    if (!user) throw invalidCredentials();
+    return this.completeLogin(user, client, meta, undefined, tenantId);
+  }
+
+  /**
    * The signed-in person's own password again, for a step that needs it re-entered (the full
    * export, docs/exit.md, decision X-C). Runs in the request transaction (their own users row,
    * for the phone they sign in with), then the password login's lookup on its own login, as a
@@ -151,12 +169,16 @@ export class AuthService {
     return 'OK';
   }
 
-  /** Users with exactly one selectable tenant are switched into it automatically. */
+  /**
+   * Users with exactly one selectable tenant are switched into it automatically; `prefer` (the
+   * sign-up's new institute) is selected when it is selectable.
+   */
   private async completeLogin(
     login: LoginUser,
     client: AuthClient,
     meta: SessionMeta,
     memberships?: MembershipSummary[],
+    prefer?: string,
   ) {
     // The login lookup (a SECURITY DEFINER function) returns only what checking credentials
     // needs. Profile fields are read afterwards as the user, under the normal users RLS.
@@ -180,7 +202,9 @@ export class AuthService {
     const selectable = (memberships ?? (await this.settledMemberships(user.id))).filter(
       (m) => m.selectable,
     );
-    const active = selectable.length === 1 ? selectable[0] : undefined;
+    const active =
+      (prefer ? selectable.find((m) => m.tenant.id === prefer) : undefined) ??
+      (selectable.length === 1 ? selectable[0] : undefined);
     const { sessionId, refreshToken } = await this.sessions.create({
       userId: user.id,
       client: client === 'web' ? 'WEB' : 'MOBILE',

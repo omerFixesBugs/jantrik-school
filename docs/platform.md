@@ -139,7 +139,7 @@ enforced only by code).
     them through `PlatformSystemService` (`src/platform/platform-system.ts`), each in its own
     transaction on the platform login with no session set, READ COMMITTED and read back (any
     other level is refused before the function runs, MD-31); it logs counts only. Today there are
-    nine:
+    sixteen:
     - `platform_system_generate_invoices()`: this month's invoices, as the admin's button (below,
       "Subscriptions and billing"). Two differences: a voided invoice holds an institute off it
       until an admin's button bills that institute again, and it bills self-serve institutes only
@@ -173,9 +173,16 @@ enforced only by code).
       (below, "The unpaid grace").
     - `platform_system_invoice_reminders()` (self-serve step 5c): claims the day's invoice SMS
       (the issue, due-day and overdue SMS); no audit row. The daily trial job calls it last.
+    - The sign-up's seven (self-serve step 6a, below, "Self-serve sign-up"):
+      `platform_system_signup_mode()`, `platform_system_signup_open(...)` (the form's values,
+      checked there: never a price, a status or CORE), `platform_system_signup_user`,
+      `platform_system_signup_institute`, `platform_system_register_institute(request)` (the
+      request's id alone: the trial from the settings, the modules read from the institute; its
+      cause is `SELF_SERVE_SIGNUP`), `platform_system_signup_failed` and
+      `platform_system_signup_sweep()` (the nightly job's). They write `signup_requests`, a
+      platform table no login role reads.
 
     The others come with the steps that define their rules (SS-3.7):
-    `platform_system_register_institute` (step 6),
     `platform_system_record_online_payment` (step 7). **Each new one joins `SYSTEM_PLATFORM` in
     `schema-safety.test.ts`**, with its parameters, and its cause joins `PLATFORM_SYSTEM_CAUSES`
     (`@jantrik/shared`) and the audit page's labels.
@@ -368,7 +375,9 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   - **Student limit:** admissions and import rows are refused with 422 `STUDENT_LIMIT` once
     active students reach it, under a per-institute advisory lock.
   - **SMS ceiling:** the effective daily cap is the lower of the institute's own (or 2 × active
-    students) and the ceiling. The attendance settings page says so. "Send held SMS" may go past
+    students) and the ceiling. A self-serve institute without a ceiling (no row yet, or an empty
+    one) sends none; only a platform-made institute may go without one (self-serve 6a; default,
+    owner to confirm). The attendance settings page says so. "Send held SMS" may go past
     the institute's own cap, never past the ceiling: only what still fits is released (oldest
     first), the rest stay held, and the dashboard says why.
 - Institutes created before part 2 have no `tenant_subscriptions` row: no plan, no limits.
@@ -673,14 +682,16 @@ trial lapse (4a)" (SS-4a.1 to SS-4a.9). Tier C. Reminders and `trial_set_module`
 next section); sign-up is step 6; subscribing, paying and lifting are step 5.
 
 - **The marker** (`tenants.origin`: `PLATFORM`, the default, or `SELF_SERVE`; SS-4a.1): only a
-  self-serve institute's trial lapses. No login role can set `SELF_SERVE` today: the app's role
-  inserts only `PLATFORM` (a restrictive policy, `app_insert_platform_origin`) and no role may
-  update the column. Step 6's sign-up function sets it. The list and the institute page show it
+  self-serve institute's trial lapses. No role may update the column, and the app's role inserts
+  only `PLATFORM` institutes (a restrictive policy, `app_insert_platform_origin`) but for one: the
+  institute a sign-up request planned, which its step 3 inserts `SELF_SERVE` (self-serve step 6a:
+  the context's institute with the planned link name; nothing ever flips an origin). The list and the institute page show it
   ("Institutes" above).
 - **The trial settings** (`PUT /platform/settings/trial {trialDays, trialSmsDailyCap}`, on
   `/platform/settings`; SS-4a.2): a self-serve trial's length, 7 to 60 days (15 to start), and its
   SMS a day, 0 to 100 (30 to start), saved together by `platform_set_trial_settings` and audited
-  as `SETTINGS_TRIAL`. Table CHECKs hold the same ranges. Nothing reads them before step 6.
+  as `SETTINGS_TRIAL`. Table CHECKs hold the same ranges. The sign-up's registration reads them
+  (self-serve step 6a).
 - **The daily trial job** (`src/platform/platform-trials.ts`, queue `platform-trials`, 09:00
   Asia/Dhaka, three attempts a minute and then two apart; SS-4a.5): `PlatformTrialsService.run`
   calls `platform_system_lapse()` through `PlatformSystemService` (no session, READ COMMITTED),
@@ -1049,6 +1060,43 @@ invoice SMS.
   exit card's kind and cancel note, the audit cause "Invoice unpaid", and `/platform/usage`'s
   "Login codes, trial and invoice reminders".
 
+## Self-serve sign-up (self-serve step 6a)
+
+Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 2 as built:
+sign-up, the server side (6a)" (SS-6a.1 to SS-6a.16). Tier C. The server side only: the `/start`
+pages are 6b; the platform's sign-up settings and requests pages, and the "self-serve, no plan"
+list, are 6c. The routes and the token: [auth.md](auth.md) → Self-serve sign-up.
+
+- **The switch** (`platform_settings.signup_mode`: `OPEN`, `APPROVAL` or `CLOSED`, **`CLOSED`
+  by default**; `signup_daily_cap`, 30 by default, 0 to 1 000): saved together by
+  `platform_set_signup_settings` (an admin's session) and audited as `SETTINGS_SIGNUP` with
+  `from` and `to`. No route sets them yet (6c); until then sign-up stays closed.
+- **The request** (`signup_requests`, a platform table: `jantrik_platform` only, no RLS) is
+  written first by `platform_system_signup_open`, which decides, under one lock: closed; one
+  self-serve trial per phone (a phone with a completed request is told to sign in; the API also
+  refuses a phone that owns an institute); the phone's own waiting or unfinished request (no
+  second one); the type; the link name (an institute's, an unfinished request's, or one waiting
+  for approval, held 7 days); then the queue: `APPROVAL` mode, the address's 4th sign-up of the
+  day, or past the daily cap → `PENDING_APPROVAL` (nothing made, nobody signed in). Otherwise the
+  steps run: the person (`app_find_or_create_user`), the institute
+  (`InstituteProvisioning.create` with the planned id, `SELF_SERVE` from its insert, the owner
+  ACTIVE, the profile's two names, the picked modules and CORE), the registration
+  (`platform_system_register_institute`: the trial end and SMS ceiling from the trial settings
+  into `tenant_subscriptions`, a SYSTEM `INSTITUTE_CREATE` row with cause `SELF_SERVE_SIGNUP`; a
+  plan an admin set meanwhile is kept, limits alone are no plan). The request
+  records each step, so a retry or the nightly job goes on from where it stopped. Until the
+  registration the institute is self-serve with no plan row: it sends no SMS, and its owner's
+  choice on `/billing` answers `409 BILLING_CLOSED`.
+- **The nightly job** (`src/signup/signup-nightly.ts`, queue `platform-signups`, 02:30
+  Asia/Dhaka): `platform_system_signup_sweep()` deletes rejected and abandoned requests 90 days
+  after their last change, abandons a request waiting for approval 90 days, and lists the
+  unfinished ones untouched for 15 minutes (200 a night, oldest first); each is finished as the
+  submit would. A link name lost or a type gone meanwhile abandons the request. Counts only in
+  the log. The queue is kept by the exits (`KEPT_QUEUES`).
+- **Not yet:** approving or rejecting a waiting request, and granting a phone another trial
+  (`trial_released_at`), are 6c's platform page; the audit page shows the new cause and action as
+  their keys until then.
+
 ## Support tickets (phase 2 item 7b)
 
 Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7b.8), and the
@@ -1181,6 +1229,7 @@ the institute's screenshots (below).
 | `ADMIN_CREATE`, `ADMIN_PASSWORD`, `ADMIN_DISABLE`, `ADMIN_ENABLE`, `ADMIN_RESET_2FA`       | the CLI (`actor = CLI`, with the OS user and host) |
 | `INVOICE_ISSUE`, `INVOICES_GENERATE` (cause `MONTHLY_INVOICES`)                            | a system function (`actor = SYSTEM`)               |
 | `INSTITUTE_EXIT_RECORDED` (cause `TRIAL_LAPSED`, self-serve step 4a)                       | a system function (`actor = SYSTEM`)               |
+| `INSTITUTE_CREATE` (cause `SELF_SERVE_SIGNUP`, self-serve step 6a)                         | a system function (`actor = SYSTEM`)               |
 
 A SYSTEM entry (self-serve step 3, SS-3.1) has no admin and no ip, and says why in
 `details.cause` (a CHECK, `platform_audit_logs_system_actor`, holds every SYSTEM row to that). The
@@ -1191,7 +1240,10 @@ the page shows the entry as before. An admin's entries are as before.
 
 A lapsed trial's `INSTITUTE_EXIT_RECORDED` (self-serve step 4a) names the institute, and its
 details carry the exit's kind, reason and dates; a run that lapses nothing writes nothing. The
-trial settings' change is `SETTINGS_TRIAL` (an admin's, `from` and `to`).
+trial settings' change is `SETTINGS_TRIAL` (an admin's, `from` and `to`), the sign-up settings'
+`SETTINGS_SIGNUP` (self-serve step 6a, the same). A sign-up's `INSTITUTE_CREATE` (SYSTEM, cause
+`SELF_SERVE_SIGNUP`) names the institute and its request, and carries its modules (read from the
+institute), trial days, trial end and SMS ceiling.
 
 Platform actions on institutes (part 2 onwards): a change made by a platform function (status,
 modules, limits, an exit: `INSTITUTE_EXIT_RECORDED`, `INSTITUTE_EXIT_CANCELLED`; support:
