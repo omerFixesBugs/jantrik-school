@@ -35,7 +35,7 @@ import { PlatformDb, platformDbError } from '../platform/platform-db.js';
 import { PlatformSystemService, type SignupRequestView } from '../platform/platform-system.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SmsService } from '../sms/sms.service.js';
-import { SignupSteps } from './signup-steps.js';
+import { failureCode, SignupSteps } from './signup-steps.js';
 import { SignupTokens } from './signup-tokens.js';
 
 class RequestQueryDto extends zodDto(platformSignupRequestQuerySchema) {}
@@ -172,9 +172,11 @@ export class SignupDecisionsService {
     await this.context.afterCommit(() =>
       this.steps.finish(request).then(
         () => undefined,
+        // Only the error's code (failureCode, as the request records it): a database error's
+        // message can carry the phone, a name or the link name.
         (error: unknown) =>
           this.logger.warn(
-            `sign-up ${request.id}: stopped after its approval (the nightly job finishes it): ${(error as Error).message}`,
+            `sign-up ${request.id}: stopped after its approval (the nightly job finishes it): ${failureCode(error)}`,
           ),
       ),
     );

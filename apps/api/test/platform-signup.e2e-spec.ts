@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import { provisionTenant, withTenant, type PrismaClient } from '@jantrik/db';
 import {
   addDays,
@@ -16,6 +17,7 @@ import { PlatformSystemService, type SignupRequestView } from '../src/platform/p
 import { SignupTermsGate } from '../src/platform/signup-terms-gate.js';
 import { SignupSteps } from '../src/signup/signup-steps.js';
 import { SignupTokens } from '../src/signup/signup-tokens.js';
+import { SmsService } from '../src/sms/sms.service.js';
 import { FakeClock } from './support/clock.js';
 import {
   addMember,
@@ -337,6 +339,35 @@ describe('self-serve sign-up: the platform side (6c)', () => {
     const row = await requestOf(other);
     expect(row).toMatchObject({ id: w.id, state: 'COMPLETED', slug: other });
     expect((await auditOf(w.id))[0]!.details).toMatchObject({ slug: other, slugBefore: w.slug });
+  });
+
+  it('approve: steps or an SMS that fail after it are logged by their code alone, never the phone (the nightly job finishes it)', async () => {
+    const digits = (phone: string) => phone.slice(4);
+    const lines = () =>
+      [...warn.mock.calls, ...error.mock.calls].map((c) => String(c[0])).join('\n');
+    const warn = vi.spyOn(Logger.prototype, 'warn');
+    const error = vi.spyOn(Logger.prototype, 'error');
+    // The steps stop with an error that names the phone: the approval stands, counted for the
+    // nightly job; the log has the code.
+    const a = await waiting();
+    vi.spyOn(steps, 'finish').mockRejectedValueOnce(
+      new Error(`insert failed for ${a.phone} (${a.slug})`),
+    );
+    await p().post(`/platform/signup-requests/${a.id}/approve`).send({}).expect(200);
+    expect(await requestOf(a.slug)).toMatchObject({ state: 'RECEIVED', decided: true });
+    expect(lines()).toContain(`sign-up ${a.id}: stopped after its approval`);
+    expect(lines()).toContain('INTERNAL');
+    // The approval's SMS cannot be queued: the sign-up is done all the same; the log has the
+    // error's name.
+    const b = await waiting();
+    vi.spyOn(h.app.get(SmsService), 'send').mockRejectedValueOnce(
+      new Error(`gateway refused ${b.phone}`),
+    );
+    await p().post(`/platform/signup-requests/${b.id}/approve`).send({}).expect(200);
+    expect((await requestOf(b.slug))!.state).toBe('COMPLETED');
+    expect(lines()).toContain(`sign-up ${b.id}: the approval's SMS failed: Error`);
+    for (const phone of [a.phone, b.phone]) expect(lines()).not.toContain(digits(phone));
+    expect(lines()).not.toContain(a.slug);
   });
 
   it('approve: a phone that owns an institute now is refused (one trial per phone); nothing changes', async () => {

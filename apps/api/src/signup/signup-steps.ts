@@ -137,7 +137,8 @@ export class SignupSteps {
         },
       );
     } catch (error) {
-      this.logger.error(`sign-up ${r.id}: the approval's SMS failed: ${(error as Error).message}`);
+      // The error's name only (as the nightly job logs): a message can carry the phone.
+      this.logger.error(`sign-up ${r.id}: the approval's SMS failed: ${(error as Error).name}`);
     }
   }
 }
