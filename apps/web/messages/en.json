@@ -130,6 +130,7 @@
     "studentsInvalid": "Write a whole number from 1 to 100,000, or leave it empty.",
     "termsRequired": "Accept the Terms of Service to continue.",
     "termsChanged": "The Terms of Service have changed. Read them, then tick the box again.",
+    "termsReloadFailed": "The new Terms of Service could not be loaded. Check your internet connection and try again.",
     "fixFields": "Some fields need a look. They are marked above.",
     "wrongCode": "This code is not correct, or it has expired. Check it, or ask for a new one.",
     "robotFailed": "The robot check did not pass. Tick it again and try once more.",

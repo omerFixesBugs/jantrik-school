@@ -3,6 +3,7 @@
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { scriptLoader, startCheck, type CheckState } from '@/lib/turnstile-check';
 
 // Cloudflare Turnstile (decision P3-M): the public admission form and the sign-up pages (/start,
 // self-serve step 6b) ask for one before each code request and each submit. Each page passes its
@@ -12,7 +13,10 @@ import { Button } from '@/components/ui/button';
 const DUMMY_TOKEN = 'XXXX.DUMMY.TOKEN.XXXX';
 const SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? '';
 const SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-/** A script still not there after this long is as good as failed: the person may try again. */
+/**
+ * A script not there after this long shows "failed" with Try again; its load goes on, and a
+ * widget appears as soon as it lands (lib/turnstile-check.ts).
+ */
 const SCRIPT_TIMEOUT_MS = 20_000;
 
 interface TurnstileApi {
@@ -34,40 +38,24 @@ declare global {
   }
 }
 
-let loading: Promise<void> | null = null;
-/**
- * Loads Cloudflare's script once, only when a check is shown (never on the first paint). A
- * failure or a timeout forgets the try, so the next one loads it again.
- */
-function loadScript(): Promise<void> {
-  if (window.turnstile) return Promise.resolve();
-  loading ??= new Promise<void>((resolve, reject) => {
-    const s = document.createElement('script');
-    const fail = () => {
-      window.clearTimeout(timer);
-      loading = null;
-      s.remove();
-      reject(new Error('turnstile'));
-    };
-    const timer = window.setTimeout(fail, SCRIPT_TIMEOUT_MS);
-    s.src = SCRIPT;
-    s.async = true;
-    s.onload = () => {
-      window.clearTimeout(timer);
-      resolve();
-    };
-    s.onerror = fail;
-    document.head.append(s);
-  });
-  return loading;
-}
+/** The page's head for the loader: one script element, taken out again when it fails. */
+const loadScript = scriptLoader(
+  {
+    ready: () => Boolean(window.turnstile),
+    insert: (src, onload, onerror) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.async = true;
+      s.onload = onload;
+      s.onerror = onerror;
+      document.head.append(s);
+      return () => s.remove();
+    },
+  },
+  SCRIPT,
+);
 
-/**
- * Where the check stands: `ready` once there is a box to tick (the stand-in at once), `loading`
- * while Cloudflare's script loads, `failed` when it could not (with a button to try again).
- * A page says "tick the box" only when it is `ready` (review round 1, B10).
- */
-export type CheckState = 'loading' | 'ready' | 'failed';
+export type { CheckState };
 
 /**
  * Cloudflare Turnstile (decision P3-M). Each code request and each submit needs a fresh token:
@@ -100,30 +88,29 @@ export function Turnstile({
   }, [state, onState]);
 
   useEffect(() => {
-    if (!SITE_KEY || !box.current) return;
-    let id: string | null = null;
-    let live = true;
-    setState('loading');
-    loadScript().then(
-      () => {
-        if (!live || !box.current || !window.turnstile) return;
-        id = window.turnstile.render(box.current, {
-          sitekey: SITE_KEY,
-          action,
-          callback: onToken,
-          'expired-callback': () => onToken(''),
-          'error-callback': () => onToken(''),
-        });
-        setState('ready');
+    const el = box.current;
+    if (!SITE_KEY || !el) return;
+    return startCheck({
+      load: loadScript,
+      render: () => {
+        try {
+          return window.turnstile!.render(el, {
+            sitekey: SITE_KEY,
+            action,
+            callback: onToken,
+            'expired-callback': () => onToken(''),
+            'error-callback': () => onToken(''),
+          });
+        } catch (error) {
+          // Whatever it left in the box goes: a new try starts from an empty one.
+          el.replaceChildren();
+          throw error;
+        }
       },
-      () => {
-        if (live) setState('failed');
-      },
-    );
-    return () => {
-      live = false;
-      if (id) window.turnstile?.remove(id);
-    };
+      remove: (id) => window.turnstile?.remove(id),
+      onState: setState,
+      timeoutMs: SCRIPT_TIMEOUT_MS,
+    });
   }, [action, onToken, resetKey, attempt]);
 
   if (!SITE_KEY) {

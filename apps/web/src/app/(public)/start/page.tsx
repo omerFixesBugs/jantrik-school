@@ -81,9 +81,21 @@ function Start() {
     };
   }, [attempt]);
 
-  /** The Terms changed under the form (review round 1, A6): the options again, from the API. */
+  /**
+   * The Terms changed under the form (review round 1, A6): the options again, from the API. The
+   * form holds its submit meanwhile, and after a failure until another try brings them (round 2,
+   * N2): it never sends the old version.
+   */
+  const [termsReload, setTermsReload] = useState<'idle' | 'loading' | 'failed'>('idle');
   const reloadOptions = useCallback(() => {
-    fetchSignupOptions(true).then(setOptions, () => undefined);
+    setTermsReload('loading');
+    fetchSignupOptions(true).then(
+      (o) => {
+        setOptions(o);
+        setTermsReload('idle');
+      },
+      () => setTermsReload('failed'),
+    );
   }, []);
 
   const step = state.step;
@@ -91,8 +103,8 @@ function Start() {
   useEffect(() => (step.step === 'code' ? whenIdle(formPart.preload) : undefined), [step.step]);
 
   // Leaving with the form typed in loses it: the browser asks first, until the sign-up ends
-  // (review round 1, B16; SS-6b.17).
-  const guard = typed && !done && step.step !== 'end';
+  // (review round 1, B16; SS-6b.17), and never over the closed line (round 2, N5).
+  const guard = typed && !done && options?.open !== false && step.step !== 'end';
   useEffect(() => {
     if (!guard) return;
     const ask = (e: BeforeUnloadEvent) => {
@@ -169,6 +181,7 @@ function Start() {
             values={values}
             onValues={onValues}
             onTermsChanged={reloadOptions}
+            termsReload={termsReload}
             token={step.token}
             ticket={step.ticket}
             expiresAt={step.expiresAt}

@@ -73,6 +73,7 @@ export function StartForm({
   values: kept,
   onValues,
   onTermsChanged,
+  termsReload,
   token,
   ticket,
   expiresAt,
@@ -90,6 +91,8 @@ export function StartForm({
   onValues: (update: (v: StartValues | null) => StartValues, byHand: boolean) => void;
   /** The Terms changed under the form: the page asks the API for its options again. */
   onTermsChanged: () => void;
+  /** That ask: under way, or failed (the submit is held either way, with Try again on a failure). */
+  termsReload: 'idle' | 'loading' | 'failed';
   token: string;
   ticket: string;
   expiresAt: number;
@@ -99,6 +102,7 @@ export function StartForm({
   onEnd: (end: StartEnd) => void;
 }) {
   const t = useTranslations('signup');
+  const tCommon = useTranslations('common');
   const tModules = useTranslations('modules');
   const tNav = useTranslations('nav');
   const locale = useLocale() as Locale;
@@ -202,7 +206,8 @@ export function StartForm({
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy) return;
+    // The new Terms' version first: never the old one (review round 2, N2).
+    if (busy || termsReload !== 'idle') return;
     const local = localProblems(values, options);
     setErrors(local);
     if (Object.keys(local).length > 0) return refuse(local);
@@ -550,7 +555,20 @@ export function StartForm({
           label={t('robotCheck')}
         />
         <StartAlert message={message} testId="start-form-problem" />
-        <Button type="submit" size="lg" disabled={busy || blocked} data-testid="start-submit">
+        {termsReload === 'failed' && (
+          <div className="flex flex-col items-start gap-3">
+            <StartAlert message={t('termsReloadFailed')} testId="start-terms-reload-failed" />
+            <Button type="button" variant="outline" onClick={onTermsChanged}>
+              {tCommon('retry')}
+            </Button>
+          </div>
+        )}
+        <Button
+          type="submit"
+          size="lg"
+          disabled={busy || blocked || termsReload !== 'idle'}
+          data-testid="start-submit"
+        >
           {busy ? t('submitting') : t('submit')}
         </Button>
       </div>
