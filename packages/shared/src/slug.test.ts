@@ -29,6 +29,28 @@ describe('the link-name rules without zod', () => {
     }
   });
 
+  it('refuse names fixed here, not taken from the rules’ own constants (6b review round 1)', () => {
+    for (const bad of [
+      'Bad_Name',
+      'a_b',
+      '-ab',
+      'ab-',
+      'a--b',
+      'ab',
+      'x'.repeat(41),
+      'Abc',
+      'ab c',
+      'www',
+      'jantrik',
+      '',
+    ]) {
+      expect(isInstituteSlug(bad), JSON.stringify(bad)).toBe(false);
+    }
+    for (const good of ['abc', 'a-b', 'a1-b2', '123', 'x'.repeat(40), 'www1', 'help-desk']) {
+      expect(isInstituteSlug(good), good).toBe(true);
+    }
+  });
+
   it('refuse every reserved name', () => {
     expect(RESERVED_SLUGS).toContain('admin');
     for (const name of RESERVED_SLUGS) expect(isInstituteSlug(name), name).toBe(false);
