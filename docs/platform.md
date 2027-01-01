@@ -535,7 +535,13 @@ bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHO
   is as before (any reference or none). An invoice that becomes PAID lifts a lapsed trial (below,
   "Paying by bKash").
 - **Void** (`POST /platform/invoices/:id/void`, a reason required): only an unpaid invoice with
-  no payments. The period can then be invoiced again by the admin's button. The system run
+  no payments (409 `INVOICE_CLOSED`, `HAS_PAYMENTS`) and, since SS-5a4.5 (31 Dec 2026; default,
+  owner to confirm), no bKash claim of its owner waiting on it: 409 `HAS_PENDING_CLAIM`, "This
+  invoice has a bKash claim waiting. Reject the claim to void the invoice; once a claim is
+  approved, the invoice has a payment and cannot be voided." (the void dialog shows it, bn and
+  en), so a month paid by bKash is never billed again with its claim left waiting. The claim is checked after the invoice's lock (a claim committed while the
+  void waited is seen), and the void runs under READ COMMITTED only. Nothing is written when it
+  is refused. The period can then be invoiced again by the admin's button. The system run
   leaves the institute alone for the periods the void covered until an admin bills that
   institute again: one button run, for any month, after the void (`voided`, SS-3.3).
 - **Overdue** = ISSUED and past its due date (computed). The institute list can filter on it and
@@ -921,9 +927,16 @@ money with bKash's own app and tells Jantrik the TrxID; a platform admin checks 
   The database checks it all again (its trigger) and the institute's own log records it
   (`platform_payment_claim`, CREATE). `GET /billing` adds `bkashNumber` (null for a platform-made
   institute), each invoice's `reference` (`J` and the last 8 characters of its id, upper-cased)
-  and the claims of the invoices shown. A claim on an invoice paid meanwhile may still be written
-  (the guard reads the invoice without locking it); the list shows it paid and offers only
-  Reject. A TrxID the payment form recorded is refused at the approval, not at the claim.
+  and the claims of the invoices shown. Since SS-5a4.5 a claim locks its institute, then its
+  invoice, and checks the invoice again after the lock: one sent while a void, a payment or an
+  approval of that invoice is in progress waits for it and is then refused on what it left (409
+  `CLAIM_INVOICE_CLOSED`, 422 `CLAIM_BAD_AMOUNT`), so no claim waits on a void invoice. The
+  invoice's lock (`FOR SHARE`, which waits for any writer of it) is what closes that race; the
+  institute's (`FOR KEY SHARE`, the lock the claim's foreign key takes anyway) is for lock order
+  only and changes no outcome. A claim
+  written first can still find its invoice paid later by the form; the list shows it paid and
+  offers only Reject. A TrxID the payment form recorded is refused at the approval, not at the
+  claim.
 - **"Payments to check"** (`/platform/payment-claims`, its own page and nav entry):
   `GET /platform/payment-claims?status=PENDING|APPROVED|REJECTED|ALL&page&pageSize` (waiting first,
   oldest first; then the decided, newest first), `POST /platform/payment-claims/:id/approve

@@ -126,6 +126,8 @@ export function usePlatformError() {
         BKASH_REFERENCE_USED: tBilling('errorReferenceUsed'),
         BKASH_REFERENCE_SHAPE: tBilling('errorReferenceShape'),
         HAS_PAYMENTS: tBilling('errorHasPayments'),
+        // SS-5a4.5: a void waits for the owner's bKash claim on the invoice.
+        HAS_PENDING_CLAIM: tBilling('errorHasPendingClaim'),
         BAD_MONTH: tBilling('errorMonth'),
         BAD_RATE: tBilling('errorRate'),
         BAD_PRICES: t('errorMoney'),

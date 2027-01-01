@@ -57,8 +57,9 @@ const jsonDate = (v: string): IsoDate => v.slice(0, 10) as IsoDate;
 
 /**
  * Jantrik's invoices to institutes (part 3): one month's invoices at a time (idempotent),
- * payments recorded by hand (cash, bKash, bank), void while unpaid. Everything goes through the
- * platform functions, which audit on both sides.
+ * payments recorded by hand (cash, bKash, bank), void while unpaid and no bKash claim waits on it
+ * (409 HAS_PENDING_CLAIM, SS-5a4.5). Everything goes through the platform functions, which audit
+ * on both sides.
  */
 @Injectable()
 export class PlatformBillingService {

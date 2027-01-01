@@ -62,6 +62,13 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
   PLATFORM_SETTINGS_MISSING: [500, 'SETTINGS_MISSING', 'The platform settings row is missing'],
   PLATFORM_INVOICE_CLOSED: [409, 'INVOICE_CLOSED', 'The invoice is already paid or void'],
   PLATFORM_INVOICE_HAS_PAYMENTS: [409, 'HAS_PAYMENTS', 'An invoice with payments cannot be voided'],
+  // SS-5a4.5 (the review of #221, round 2): a void waits for the owner's bKash claim on the
+  // invoice, so a month paid by bKash is never billed again.
+  PLATFORM_INVOICE_HAS_PENDING_CLAIM: [
+    409,
+    'HAS_PENDING_CLAIM',
+    'This invoice has a bKash claim waiting. Reject the claim to void the invoice; once a claim is approved, the invoice has a payment and cannot be voided.',
+  ],
   PLATFORM_AMOUNT_TOO_LARGE: [422, 'AMOUNT_TOO_LARGE', 'The invoice amount is too large'],
   PLATFORM_EXPORT_IN_PROGRESS: [409, 'EXPORT_IN_PROGRESS', 'An export is already being made'],
   PLATFORM_EXPORT_DAILY_LIMIT: [409, 'EXPORT_DAILY_LIMIT', 'One export a day: try again tomorrow'],

@@ -35,7 +35,11 @@ import {
 // rolled back. The exceptions are the races (two approvals, two payments with one reference), which
 // need committed claims and invoices: their institutes stay ACTIVE with no plan (no run bills them,
 // no lapse finds them), and the bKash number a claim needs is set and put back inside the
-// transaction that inserts it, so no other file sees it change.
+// transaction that inserts it, so no other file sees it change. One test cannot: the app login's
+// own claim (SS-5a4.5), whose transaction may not set the number, so it must see it committed. It
+// is set, the claim committed, and put back at once; every other test (here and in
+// unpaid-grace.test.ts) sets the number inside its own transaction before a claim, so none reads
+// it changed.
 
 const DENIED = /permission denied/i;
 const CHECK = /violates check constraint/i;
@@ -225,6 +229,12 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     await tx.$executeRaw`SELECT platform_reject_payment_claim(${claimId}::uuid, ${reason},
       '127.0.0.1')`;
   };
+  /** An admin's void (POST /platform/invoices/:id/void). */
+  const voidIn = async (tx: TenantTx, invoiceId: string) => {
+    await asPlatform(tx);
+    await tx.$executeRaw`SELECT platform_void_invoice(${invoiceId}::uuid, 'issued by mistake',
+      '127.0.0.1')`;
+  };
   /** The platform's payment form (POST /platform/invoices/:id/payments). */
   const payIn = async (
     tx: TenantTx,
@@ -379,6 +389,77 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       },
       { timeout: BILLING_RUN_TIMEOUT },
     );
+  /**
+   * The owner's claim of `amount` on a committed invoice, committed (see the header: the bKash
+   * number set and put back inside its transaction); `held`, once the claim is written, holds the
+   * transaction open until it returns.
+   */
+  const submitClaim = (
+    t: School,
+    invoiceId: string,
+    amount: number,
+    held: (tx: TenantTx) => Promise<void> = async () => {},
+  ) =>
+    owner.$transaction(
+      async (raw) => {
+        const tx = raw as unknown as TenantTx;
+        await asPlatform(tx);
+        const [before] = await tx.$queryRaw<{ v: { bkashNumber: string | null } }[]>`
+          SELECT platform_get_settings() AS v`;
+        await bkashIn(tx, BKASH);
+        const claimId = await claimIn(tx, t, { invoiceId, amount });
+        await bkashIn(tx, before!.v.bkashNumber);
+        await held(tx);
+        return claimId;
+      },
+      { timeout: BILLING_RUN_TIMEOUT },
+    );
+  /**
+   * `fn` with Jantrik's number committed, then put back (the one exception in the header): for the
+   * app login's own claim, whose transaction cannot set it.
+   */
+  const withNumberCommitted = async <T>(fn: () => Promise<T>) => {
+    const before = await owner.$transaction(async (raw) => {
+      const tx = raw as unknown as TenantTx;
+      await asPlatform(tx);
+      const [row] = await tx.$queryRaw<{ v: { bkashNumber: string | null } }[]>`
+        SELECT platform_get_settings() AS v`;
+      await bkashIn(tx, BKASH);
+      return row!.v.bkashNumber;
+    });
+    try {
+      return await fn();
+    } finally {
+      await owner.$transaction((raw) => bkashIn(raw as unknown as TenantTx, before));
+    }
+  };
+  /** This backend's pid, then `gate`: a transaction held open, its pid given to `pid`. */
+  const holdOpen = async (tx: TenantTx, pid: (pid: number) => void, gate: Promise<void>) => {
+    const [me] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+    pid(me!.pid);
+    await gate;
+  };
+  /** Waits until another backend waits for `pid` (a lock it holds). */
+  const untilBlocking = async (pid: number) => {
+    for (let i = 0; ; i++) {
+      const [w] = await owner.$queryRaw<{ waiting: boolean }[]>`
+        SELECT EXISTS (SELECT 1 FROM pg_stat_activity a
+                        WHERE ${pid}::int = ANY (pg_blocking_pids(a.pid))) AS waiting`;
+      if (w!.waiting) return;
+      if (i > 200) throw new Error(`nothing ever waited for backend ${pid}`);
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+  /** A committed invoice's status, paid amount and its claims' statuses (oldest first). */
+  const committedStateOf = (tenantId: string, invoiceId: string) =>
+    withTenant(app, tenantId, async (tx) => {
+      const [inv] = await tx.$queryRaw<{ status: string; paid_paisa: number }[]>`
+        SELECT status::text, paid_paisa FROM platform_invoices WHERE id = ${invoiceId}::uuid`;
+      const claims = await tx.$queryRaw<{ status: string }[]>`
+        SELECT status::text FROM platform_payment_claims WHERE invoice_id = ${invoiceId}::uuid
+        ORDER BY created_at, id`;
+      return { ...inv!, claims: claims.map((c) => c.status) };
+    });
   /** A self-serve institute with an open invoice and Jantrik's number set (inside `tx`). */
   const openInvoiceIn = async (tx: TenantTx, t: School, total = 50_000) => {
     await bkashIn(tx, BKASH);
@@ -879,14 +960,20 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
       const late = await claimIn(tx, t, { invoiceId: other, amount: 1000 });
       await payIn(tx, other, 1000, { method: 'CASH' });
       out['paid'] = await attempt(tx, () => approveIn(tx, late, 1000));
-      // A claim whose invoice was voided meanwhile (as the owner role: an admin's void).
+      // A claim whose invoice was voided meanwhile. Since SS-5a4.5 an admin's void waits for the
+      // claim (refused); an invoice voided before that change (written as the void wrote it, as
+      // the owner role) still refuses its claim's approval.
       const voided = await invoiceIn(tx, t.id, {
         start: monthAgo(await todayOf(tx), 3),
         total: 1000,
       });
       const gone = await claimIn(tx, t, { invoiceId: voided, amount: 1000 });
-      await asPlatform(tx);
-      await tx.$executeRaw`SELECT platform_void_invoice(${voided}::uuid, 'issued in error', NULL)`;
+      out['voidWaits'] = await attempt(tx, () => voidIn(tx, voided));
+      await asOwnerRole(tx, t.id);
+      await tx.$executeRaw`
+        UPDATE platform_invoices
+        SET status = 'VOID', void_reason = 'issued in error', voided_at = now(), updated_at = now()
+        WHERE id = ${voided}::uuid`;
       out['void'] = await attempt(tx, () => approveIn(tx, gone, 1000));
       out['missing'] = await attempt(tx, () => approveIn(tx, randomUUID(), 1000));
       return out;
@@ -896,6 +983,7 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     expect(seen['rejected']).toMatch(/PLATFORM_CLAIM_DECIDED/);
     expect(seen['twice']).toMatch(/PLATFORM_CLAIM_DECIDED/);
     expect(seen['paid']).toMatch(/PLATFORM_INVOICE_CLOSED/);
+    expect(seen['voidWaits']).toMatch(/PLATFORM_INVOICE_HAS_PENDING_CLAIM/);
     expect(seen['void']).toMatch(/PLATFORM_INVOICE_CLOSED/);
     expect(seen['missing']).toMatch(/PLATFORM_NOT_FOUND/);
   });
@@ -1256,8 +1344,9 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
   });
 
   // The review of #218, round 1 (N10): every function of this step that decides or pays runs
-  // under READ COMMITTED only (lock, then read).
-  it('the claim’s decisions, the payment and the lift run under READ COMMITTED only', async () => {
+  // under READ COMMITTED only (lock, then read). Since SS-5a4.5 the void too: its read of the
+  // claims after the invoice's lock must see a claim committed while it waited.
+  it('the claim’s decisions, the payment, the void and the lift run under READ COMMITTED only', async () => {
     for (const level of ['RepeatableRead', 'Serializable'] as const) {
       const run = (fn: (tx: TenantTx) => Promise<unknown>) =>
         owner.$transaction((tx) => fn(tx as unknown as TenantTx), { isolationLevel: level });
@@ -1284,6 +1373,14 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
             NULL, (now() AT TIME ZONE 'Asia/Dhaka')::date, NULL)`;
         }),
         `payment ${level}`,
+      ).rejects.toThrow(/PLATFORM_READ_COMMITTED/);
+      await expect(
+        run(async (tx) => {
+          await asPlatform(tx);
+          await tx.$executeRaw`SELECT platform_void_invoice(${randomUUID()}::uuid,
+            'issued by mistake', NULL)`;
+        }),
+        `void ${level}`,
       ).rejects.toThrow(/PLATFORM_READ_COMMITTED/);
       await expect(
         run(async (tx) => {
@@ -1338,6 +1435,287 @@ describe('self-serve step 5b: paying by bKash, checked by hand', () => {
     ]);
     expect(seen['audit']).toHaveLength(1);
     expect(seen['invoice']).toEqual({ status: 'ISSUED', paid_paisa: 0 });
+  });
+
+  // ─────────────────────── A void waits for the invoice's claim (SS-5a4.5) ───────────────────────
+  // The review of #221, round 2 (S2; default, owner to confirm, 31 Dec 2026): an admin could void
+  // an invoice whose owner's bKash claim was still waiting; the claim's approval was then refused
+  // (PLATFORM_INVOICE_CLOSED), the claim stayed PENDING, and the month was billed again (with its
+  // catch-up, since SS-5a4.2): an owner who had paid by bKash was billed twice. Now the void is
+  // refused while a claim on the invoice waits (the admin rejects it to void the invoice; an
+  // approval is a payment, and the void stays refused), and a claim is never written on an
+  // invoice a void is closing: it locks the institute, then the invoice, and reads the invoice
+  // after the lock.
+
+  it('a void is refused while the owner’s bKash claim on the invoice waits: the invoice stays ISSUED, the claim PENDING, nothing audited; another invoice is voided as before (SS-5a4.5)', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const invoiceId = await openInvoiceIn(tx, t, 50_000);
+      const claim = await claimIn(tx, t, { invoiceId, amount: 50_000 });
+      const other = await invoiceIn(tx, t.id, { start: monthAgo(today, 1) });
+      const refused = await attempt(tx, () => voidIn(tx, invoiceId));
+      await voidIn(tx, other);
+      return {
+        today,
+        refused,
+        invoice: await invoiceOf(tx, t.id, invoiceId),
+        claim: await claimOf(tx, claim),
+        other: await invoiceOf(tx, t.id, other),
+        platform: await platformAuditIn(tx, t.id, 'INVOICE_VOID'),
+        audit: await ownAuditIn(tx, t.id, 'platform_invoice'),
+      };
+    });
+    expect(seen.refused).toMatch(/PLATFORM_INVOICE_HAS_PENDING_CLAIM/);
+    expect(seen.invoice).toEqual({ status: 'ISSUED', paid_paisa: 0 });
+    expect(seen.claim).toMatchObject({
+      status: 'PENDING',
+      decided_by: null,
+      decided_at: null,
+      payment_id: null,
+    });
+    expect(seen.other).toEqual({ status: 'VOID', paid_paisa: 0 });
+    // Only the other invoice's void is audited, on either side.
+    expect(seen.platform.map((r) => r.details['periodStart'])).toEqual([monthAgo(seen.today, 1)]);
+    expect(seen.audit).toEqual([
+      expect.objectContaining({
+        action: 'UPDATE',
+        new_values: expect.objectContaining({ status: 'VOID' }),
+      }),
+    ]);
+  });
+
+  it('the void once the claim is decided: rejected, voided; approved in full, PAID and refused as before; in part, PLATFORM_INVOICE_HAS_PAYMENTS as before, a second claim waiting or not; a claim on the voided invoice refused (SS-5a4.5)', async () => {
+    const t = await school();
+    const seen = await rolledBack(async (tx) => {
+      const today = await todayOf(tx);
+      const out: Record<string, unknown> = {};
+      const rejected = await openInvoiceIn(tx, t, 50_000);
+      const first = await claimIn(tx, t, { invoiceId: rejected, amount: 50_000 });
+      await rejectIn(tx, first, 'Not on the bKash statement.');
+      out['rejected'] = await attempt(tx, () => voidIn(tx, rejected));
+      out['rejectedInvoice'] = await invoiceOf(tx, t.id, rejected);
+      out['rejectedClaim'] = (await claimOf(tx, first)).status;
+      const full = await invoiceIn(tx, t.id, { start: monthAgo(today, 1), total: 30_000 });
+      await approveIn(tx, await claimIn(tx, t, { invoiceId: full, amount: 30_000 }), 30_000);
+      out['fullInvoice'] = await invoiceOf(tx, t.id, full);
+      out['full'] = await attempt(tx, () => voidIn(tx, full));
+      const part = await invoiceIn(tx, t.id, { start: monthAgo(today, 2), total: 30_000 });
+      await approveIn(tx, await claimIn(tx, t, { invoiceId: part, amount: 10_000 }), 10_000);
+      out['part'] = await attempt(tx, () => voidIn(tx, part));
+      // A second claim, for the rest, waiting: the payments' refusal still comes first.
+      await claimIn(tx, t, { invoiceId: part, amount: 20_000 });
+      out['partWaiting'] = await attempt(tx, () => voidIn(tx, part));
+      out['partInvoice'] = await invoiceOf(tx, t.id, part);
+      out['claimOnVoid'] = await attempt(tx, () =>
+        claimIn(tx, t, { invoiceId: rejected, amount: 100 }),
+      );
+      return out;
+    });
+    expect(seen['rejected']).toBeNull();
+    expect(seen['rejectedInvoice']).toEqual({ status: 'VOID', paid_paisa: 0 });
+    expect(seen['rejectedClaim']).toBe('REJECTED');
+    expect(seen['fullInvoice']).toEqual({ status: 'PAID', paid_paisa: 30_000 });
+    expect(seen['full']).toMatch(/PLATFORM_INVOICE_CLOSED/);
+    expect(seen['part']).toMatch(/PLATFORM_INVOICE_HAS_PAYMENTS/);
+    expect(seen['partWaiting']).toMatch(/PLATFORM_INVOICE_HAS_PAYMENTS/);
+    expect(seen['partInvoice']).toEqual({ status: 'ISSUED', paid_paisa: 10_000 });
+    expect(seen['claimOnVoid']).toMatch(/CLAIM_INVOICE_CLOSED/);
+  });
+
+  // The race, on two connections (committed, see the header). The claim first: the void waits for
+  // the claim's transaction (its locks on the invoice), then reads the claim, committed, and is
+  // refused. A void that read the claims before its lock would miss it and void the invoice.
+  it('a claim submitted first, a void while it is open: the void waits, then is refused; the claim stays PENDING on an ISSUED invoice (SS-5a4.5)', async () => {
+    const t = await school({ status: 'ACTIVE' });
+    const invoiceId = await committedInvoice(t, 7000);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held!: (pid: number) => void;
+    const claimPid = new Promise<number>((r) => (held = r));
+    const submission = submitClaim(t, invoiceId, 7000, (tx) => holdOpen(tx, held, gate));
+    const pid = await claimPid;
+    const voiding = withPlatformSession(
+      platform,
+      session.tokenHash,
+      (tx) => tx.$executeRaw`SELECT platform_void_invoice(${invoiceId}::uuid, 'issued by mistake',
+        NULL)`,
+      { timeout: BILLING_RUN_TIMEOUT },
+    );
+    const refused = expect(voiding).rejects.toThrow(/PLATFORM_INVOICE_HAS_PENDING_CLAIM/);
+    try {
+      await untilBlocking(pid);
+    } finally {
+      release();
+    }
+    await submission;
+    await refused;
+    expect(await committedStateOf(t.id, invoiceId)).toEqual({
+      status: 'ISSUED',
+      paid_paisa: 0,
+      claims: ['PENDING'],
+    });
+  });
+
+  // The void first: the claim waits for the void's transaction (the invoice's lock), then reads
+  // the invoice, VOID, and is refused. Before, the claim's trigger read the invoice unlocked, as
+  // ISSUED, and its foreign key's lock only waited: the claim was written PENDING on a VOID
+  // invoice.
+  it('a void first, a claim submitted while it is open: the claim waits, then is refused CLAIM_INVOICE_CLOSED; never a PENDING claim on a VOID invoice (SS-5a4.5)', async () => {
+    const t = await school({ status: 'ACTIVE' });
+    const invoiceId = await committedInvoice(t, 7000);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held!: (pid: number) => void;
+    const voidPid = new Promise<number>((r) => (held = r));
+    const voiding = withPlatformSession(
+      platform,
+      session.tokenHash,
+      async (tx) => {
+        await tx.$executeRaw`SELECT platform_void_invoice(${invoiceId}::uuid, 'issued by mistake',
+          NULL)`;
+        await holdOpen(tx, held, gate);
+      },
+      { timeout: BILLING_RUN_TIMEOUT },
+    );
+    const pid = await voidPid;
+    const submission = submitClaim(t, invoiceId, 7000);
+    const refused = expect(submission).rejects.toThrow(/CLAIM_INVOICE_CLOSED/);
+    try {
+      await untilBlocking(pid);
+    } finally {
+      release();
+    }
+    await voiding;
+    await refused;
+    expect(await committedStateOf(t.id, invoiceId)).toEqual({
+      status: 'VOID',
+      paid_paisa: 0,
+      claims: [],
+    });
+  });
+
+  // The same lock, the other writer: a payment in progress (the form) holds the invoice, so a
+  // claim waits for it and reads what is left after it. Before, the claim read the invoice
+  // unlocked and could be written PENDING on an invoice the payment made PAID (#218, round 1, N5).
+  it('a payment first, a claim submitted while it is open: the claim waits, then is refused on what the payment left (SS-5a4.5)', async () => {
+    for (const [paid, refusal] of [
+      [7000, /CLAIM_INVOICE_CLOSED/],
+      [3000, /CLAIM_BAD_AMOUNT/],
+    ] as const) {
+      const t = await school({ status: 'ACTIVE' });
+      const invoiceId = await committedInvoice(t, 7000);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      let held!: (pid: number) => void;
+      const payPid = new Promise<number>((r) => (held = r));
+      const paying = withPlatformSession(
+        platform,
+        session.tokenHash,
+        async (tx) => {
+          await tx.$executeRaw`SELECT platform_record_payment(${invoiceId}::uuid, ${paid}::int,
+            'CASH', NULL, (now() AT TIME ZONE 'Asia/Dhaka')::date, NULL)`;
+          await holdOpen(tx, held, gate);
+        },
+        { timeout: BILLING_RUN_TIMEOUT },
+      );
+      const pid = await payPid;
+      const submission = submitClaim(t, invoiceId, 7000);
+      const refused = expect(submission).rejects.toThrow(refusal);
+      try {
+        await untilBlocking(pid);
+      } finally {
+        release();
+      }
+      await paying;
+      await refused;
+      expect((await committedStateOf(t.id, invoiceId)).claims).toEqual([]);
+    }
+  });
+
+  // The invoice's lock is FOR SHARE, so a claim waits for any writer of the invoice, also one
+  // that changes no key (FOR NO KEY UPDATE, the lock of a plain UPDATE of it). FOR KEY SHARE, the
+  // lock the claim's foreign key takes anyway, would not wait for it: the claim would read the
+  // invoice while it is being written.
+  it('the invoice held FOR NO KEY UPDATE: a claim submitted meanwhile waits for it, then is written PENDING (SS-5a4.5)', async () => {
+    const t = await school({ status: 'ACTIVE' });
+    const invoiceId = await committedInvoice(t, 7000);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held!: (pid: number) => void;
+    const holderPid = new Promise<number>((r) => (held = r));
+    const holding = owner.$transaction(
+      async (raw) => {
+        const tx = raw as unknown as TenantTx;
+        await asOwnerRole(tx, t.id);
+        await tx.$queryRaw`SELECT 1 FROM platform_invoices WHERE id = ${invoiceId}::uuid
+          FOR NO KEY UPDATE`;
+        await holdOpen(tx, held, gate);
+      },
+      { timeout: BILLING_RUN_TIMEOUT },
+    );
+    const pid = await holderPid;
+    const submission = submitClaim(t, invoiceId, 7000);
+    try {
+      await untilBlocking(pid);
+    } finally {
+      release();
+    }
+    await holding;
+    await submission;
+    expect(await committedStateOf(t.id, invoiceId)).toEqual({
+      status: 'ISSUED',
+      paid_paisa: 0,
+      claims: ['PENDING'],
+    });
+  });
+
+  // The real path, committed: POST /billing/claims reads, then inserts, as the app login in the
+  // owner's signed context. The guard runs as the caller; the lock as jantrik_platform, its
+  // definer, since the app login may lock neither the institute nor the invoice itself (no UPDATE
+  // on either). The other tests write claims as the owner role, which may; this one is refused
+  // (42501) if the lock runs as its caller.
+  it('a claim committed by the app login, as POST /billing/claims makes it: PENDING, the invoice still ISSUED (SS-5a4.5)', async () => {
+    const t = await school({ status: 'ACTIVE' });
+    const invoiceId = await committedInvoice(t, 7000);
+    const claim = await withNumberCommitted(() =>
+      withContext(app, { tenantId: t.id, userId: t.ownerId }, async (tx) => {
+        const [read] = await tx.$queryRaw<{ bkash: string | null; invoice: string | null }[]>`
+          SELECT (SELECT s.bkash_number FROM public.platform_settings s) AS bkash,
+                 i.status::text AS invoice
+          FROM public.tenants t
+          LEFT JOIN public.platform_invoices i ON i.tenant_id = t.id AND i.id = ${invoiceId}::uuid`;
+        const [row] = await tx.$queryRaw<{ status: string; created_by: string }[]>`
+          INSERT INTO public.platform_payment_claims
+            (id, tenant_id, invoice_id, trx_id, sender_number, amount_paisa, created_by)
+          VALUES (gen_random_uuid(), ${t.id}::uuid, ${invoiceId}::uuid, ${trx()}, ${randomPhone()},
+                  7000, ${t.ownerId}::uuid)
+          RETURNING status::text, created_by::text`;
+        return { read, row };
+      }),
+    );
+    expect(claim.read).toEqual({ bkash: BKASH, invoice: 'ISSUED' });
+    expect(claim.row).toEqual({ status: 'PENDING', created_by: t.ownerId });
+    expect(await committedStateOf(t.id, invoiceId)).toEqual({
+      status: 'ISSUED',
+      paid_paisa: 0,
+      claims: ['PENDING'],
+    });
+  });
+
+  // The claim's two BEFORE INSERT triggers fire in their names' order: the guard (the caller's
+  // checks, under its RLS) first, then the lock (a definer of jantrik_platform), which so only
+  // ever locks the caller's own institute and invoice.
+  it('the claim’s triggers: the guard, then the lock (SS-5a4.5)', async () => {
+    const rows = await owner.$queryRaw<{ name: string; fn: string }[]>`
+      SELECT t.tgname::text AS name, p.proname::text AS fn
+      FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+      WHERE t.tgrelid = 'public.platform_payment_claims'::regclass AND NOT t.tgisinternal
+      ORDER BY t.tgname`;
+    expect(rows).toEqual([
+      { name: 'platform_payment_claims_guard', fn: 'payment_claim_guard' },
+      { name: 'platform_payment_claims_lock', fn: 'payment_claim_lock' },
+    ]);
   });
 
   // ─────────────────────────── The lift (SS-5b.11, SS-5b.14) ───────────────────────────
