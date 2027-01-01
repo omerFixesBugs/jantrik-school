@@ -972,6 +972,105 @@ describe('self-serve step 6c: the platform decides sign-up requests', () => {
     expect(seen).toEqual({ live: true, old: false, none: false });
   });
 
+  it('the CHECKs: only a queued request carries a decision, and a queued one goes on only by an approval (review round 1)', async () => {
+    const done = await completedCommitted(form());
+    const seen = await rolledBack(owner, async (tx) => {
+      const waiting = await waitingIn(tx, form());
+      await asOwner(tx);
+      return {
+        neverQueued: await attempt(
+          tx,
+          () => tx.$executeRaw`
+          UPDATE signup_requests SET decided_at = now(), decided_by = ${session.adminId}::uuid
+          WHERE id = ${done.id}::uuid`,
+        ),
+        goesOn: await attempt(
+          tx,
+          () => tx.$executeRaw`
+          UPDATE signup_requests SET state = 'RECEIVED', institute_id = gen_random_uuid()
+          WHERE id = ${waiting}::uuid`,
+        ),
+        // The nightly sweep's abandon of a request nobody decided stays allowed.
+        abandoned: await attempt(
+          tx,
+          () => tx.$executeRaw`
+          UPDATE signup_requests SET state = 'ABANDONED', phone = NULL, last_error = 'NOT_DECIDED'
+          WHERE id = ${waiting}::uuid`,
+        ),
+      };
+    });
+    expect(seen.neverQueued).toMatch(/signup_requests_decision_queued/);
+    expect(seen.goesOn).toMatch(/signup_requests_queued_decided/);
+    expect(seen.abandoned).toBeNull();
+  });
+
+  it("the 90 days' forgetting clears another trial's reason, keeping when and who; a forgotten request's release keeps none (review round 1)", async () => {
+    const released = await completedCommitted(form());
+    const later = await completedCommitted(form());
+    const forget = (tx: TenantTx, id: string) => tx.$executeRaw`
+      UPDATE signup_requests
+      SET owner_name = NULL, institute_name_bn = NULL, institute_name_en = NULL, ip = NULL,
+          user_id = NULL, forgotten_at = now()
+      WHERE id = ${id}::uuid`;
+    const seen = await rolledBack(owner, async (tx) => {
+      await asAdmin(tx);
+      await releaseIn(tx, released.id, 'The first institute closed');
+      await asOwner(tx);
+      await tx.$executeRaw`
+        UPDATE signup_requests SET completed_at = now() - interval '91 days'
+        WHERE id = ${released.id}::uuid`;
+      // A forgotten row keeps no reason: the CHECK.
+      const kept = await attempt(tx, () => forget(tx, released.id));
+      await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
+      await tx.$executeRaw`SELECT platform_system_signup_sweep()`;
+      const swept = await rowOf(tx, released.id);
+      // Released after its forgetting: the reason in the audit only.
+      await asOwner(tx);
+      await forget(tx, later.id);
+      await asAdmin(tx);
+      await releaseIn(tx, later.id, 'Lost the first one');
+      return {
+        kept,
+        swept,
+        later: await rowOf(tx, later.id),
+        audit: (await auditOf(tx, later.id)).find((a) => a.action === 'SIGNUP_TRIAL_RELEASED'),
+      };
+    });
+    expect(seen.kept).toMatch(/signup_requests_released/);
+    expect(seen.swept).toMatchObject({
+      state: 'COMPLETED',
+      released: true,
+      trial_released_by: session.adminId,
+      trial_release_reason: null,
+    });
+    expect(seen.later).toMatchObject({
+      released: true,
+      trial_released_by: session.adminId,
+      trial_release_reason: null,
+    });
+    expect(seen.audit!.details).toMatchObject({ reason: 'Lost the first one' });
+  });
+
+  it('the institute list: a deleted self-serve institute is never "self-serve, no plan" (review round 1)', async () => {
+    const f = form();
+    const r = await owner.$transaction((t) => receivedIn(t as unknown as TenantTx, f), {
+      timeout: 30_000,
+      maxWait: 20_000,
+    });
+    await userStep(r);
+    await instituteStep(r);
+    expect(await institutesIn(f.slug, 'NO_PLAN')).toEqual([r.instituteId]);
+    await withTenant(
+      owner,
+      r.instituteId!,
+      (tx) => tx.$executeRaw`
+        UPDATE tenants SET status = 'DELETED'::tenant_status WHERE id = ${r.instituteId}::uuid`,
+    );
+    const after = await institutesIn(f.slug, 'NO_PLAN');
+    await abandonCommitted([r.id]);
+    expect(after).toEqual([]);
+  });
+
   it('the settings read the sign-up mode and the daily cap', async () => {
     const seen = await rolledBack(owner, async (tx) => {
       await settingsIn(tx, 'APPROVAL', 17);
