@@ -610,6 +610,24 @@ describe('bazar ledger', () => {
     it('totals by day and by category, voided entries left out but counted', async () => {
       const p = addMonths(s.today.slice(0, 7), -1);
       const last = addDays(`${s.today.slice(0, 7)}-01`, -1);
+      // On the 1st of a month, the entries other tests date yesterday fall in last month: the
+      // figures below are this test's own, on top of what the month held before it.
+      const before = (await accountant.get(`/boarding/bazar/month?month=${p}`).expect(200))
+        .body as BazarMonthView;
+      const had = (category: string) =>
+        before.totals.byCategory.find((c) => c.category === category) ?? {
+          totalPaisa: 0,
+          count: 0,
+        };
+      const hadOn = (date: string) =>
+        before.days.find((d) => d.date === date) ?? { totalPaisa: 0, count: 0 };
+      const plus = (base: { totalPaisa: number; count: number }, paisa: number, count: number) => ({
+        totalPaisa: base.totalPaisa + paisa,
+        count: base.count + count,
+      });
+      const taka = (paisa: number) => (paisa / 100).toFixed(2);
+      const total = before.totals.totalPaisa + 630_375;
+      const count = before.totals.count + 5;
       const made = [
         await record(admin, { spentOn: day(p, 1), category: 'BAZAR', amountPaisa: 450_000 }),
         await record(admin, { spentOn: day(p, 1), category: 'FUEL', amountPaisa: 120_050 }),
@@ -624,19 +642,23 @@ describe('bazar ledger', () => {
       const m = (await accountant.get(`/boarding/bazar/month?month=${p}`).expect(200))
         .body as BazarMonthView;
       expect(m.month).toBe(p);
-      expect(m.totals).toMatchObject({ totalPaisa: 630_375, count: 5, voidCount: 1 });
+      expect(m.totals).toMatchObject({
+        totalPaisa: total,
+        count,
+        voidCount: before.totals.voidCount + 1,
+      });
       expect(m.totals.byCategory).toEqual([
-        { category: 'BAZAR', totalPaisa: 450_325, count: 2 },
-        { category: 'FUEL', totalPaisa: 120_050, count: 1 },
-        { category: 'STAFF', totalPaisa: 50_000, count: 1 },
-        { category: 'UTENSILS', totalPaisa: 0, count: 0 },
-        { category: 'OTHER', totalPaisa: 10_000, count: 1 },
+        { category: 'BAZAR', ...plus(had('BAZAR'), 450_325, 2) },
+        { category: 'FUEL', ...plus(had('FUEL'), 120_050, 1) },
+        { category: 'STAFF', ...plus(had('STAFF'), 50_000, 1) },
+        { category: 'UTENSILS', ...plus(had('UTENSILS'), 0, 0) },
+        { category: 'OTHER', ...plus(had('OTHER'), 10_000, 1) },
       ]);
       expect(m.days).toHaveLength(Number(last.slice(8)));
-      expect(m.days[0]).toEqual({ date: day(p, 1), totalPaisa: 570_050, count: 2 });
-      expect(m.days[1]).toEqual({ date: day(p, 2), totalPaisa: 50_000, count: 1 });
-      expect(m.days.at(-1)).toEqual({ date: last, totalPaisa: 10_325, count: 2 });
-      expect(m.entries).toHaveLength(6);
+      expect(m.days[0]).toEqual({ date: day(p, 1), ...plus(hadOn(day(p, 1)), 570_050, 2) });
+      expect(m.days[1]).toEqual({ date: day(p, 2), ...plus(hadOn(day(p, 2)), 50_000, 1) });
+      expect(m.days.at(-1)).toEqual({ date: last, ...plus(hadOn(last), 10_325, 2) });
+      expect(m.entries).toHaveLength(before.entries.length + 6);
       expect(m.entries.map((e) => e.spentOn)).toEqual([...m.entries.map((e) => e.spentOn)].sort());
       expect(m.header.name).toBe('Test Institute');
       expect(m.meals).toBeNull();
@@ -650,16 +672,18 @@ describe('bazar ledger', () => {
       expect(csv.headers['content-disposition']).toBe(`attachment; filename="bazar-${p}.csv"`);
       const text = csv.text;
       expect(text.startsWith('﻿')).toBe(true);
-      expect(text).toContain('\r\nমোট,6303.75,5\r\n');
+      expect(text).toContain(`\r\nমোট,${taka(total)},${count}\r\n`);
       expect(text).toContain('দুবার লেখা');
-      expect(text).toContain('বাজার,4503.25,2');
+      const bazar = plus(had('BAZAR'), 450_325, 2);
+      expect(text).toContain(`বাজার,${taka(bazar.totalPaisa)},${bazar.count}`);
       const en = await http(h)
         .get(`/boarding/bazar/month/csv?month=${p}&locale=en`)
         .set(bearer(s.tokens.owner))
         .buffer(true)
         .expect(200);
-      expect(en.text).toContain('\r\nTotal,6303.75,5\r\n');
-      expect(en.text).toContain('Fuel,1200.50,1');
+      expect(en.text).toContain(`\r\nTotal,${taka(total)},${count}\r\n`);
+      const fuel = plus(had('FUEL'), 120_050, 1);
+      expect(en.text).toContain(`Fuel,${taka(fuel.totalPaisa)},${fuel.count}`);
       await admin.get('/boarding/bazar/month?month=2026-13').expect(400);
     });
 
