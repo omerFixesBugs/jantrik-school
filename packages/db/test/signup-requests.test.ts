@@ -1001,7 +1001,10 @@ describe('self-serve step 6a: sign-up requests', () => {
       await tx.$executeRaw`SET LOCAL ROLE NONE`;
       await tx.$executeRaw`
         UPDATE signup_requests SET state = 'REJECTED', phone = NULL,
-               updated_at = now() - interval '91 days'
+               updated_at = now() - interval '91 days',
+               -- Only an admin rejects, with a reason (6c's CHECK signup_requests_rejected).
+               decided_at = now() - interval '91 days', decided_by = ${session.adminId}::uuid,
+               reject_reason = 'Not an institute'
         WHERE id = ${old.id}::uuid`;
       await tx.$executeRaw`
         UPDATE signup_requests SET state = 'ABANDONED', phone = NULL,

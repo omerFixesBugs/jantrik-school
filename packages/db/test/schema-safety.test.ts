@@ -943,6 +943,9 @@ describe('schema safety net', () => {
     platform_system_signup_resumable: 'p_phone_hash text',
     platform_system_admission_code:
       'p_tenant_id uuid, p_day date, p_phone text, p_body text, p_segments integer',
+    // Step 6c (SS-6c.7): the institutes of the phone's requests a platform admin released (the
+    // public sign-up's owner check passes over them; it writes nothing).
+    platform_system_signup_released: 'p_phone_hash text',
   };
 
   it('every platform function is owned by jantrik_platform and (after login) needs a session', async () => {
@@ -2438,6 +2441,10 @@ describe('schema safety net', () => {
   // update the column.
   it('sign-up: signup_requests and tenants.origin have exactly their writers', async () => {
     expect(await tableWritersIn(app, 'signup_requests')).toEqual([
+      // Step 6c: an admin's decisions (SS-6c.4, SS-6c.6, SS-6c.7).
+      'function platform_approve_signup(uuid,text,text)',
+      'function platform_reject_signup(uuid,text,text)',
+      'function platform_release_signup_trial(uuid,text,text)',
       'function platform_system_register_institute(uuid)',
       'function platform_system_signup_failed(uuid,text)',
       'function platform_system_signup_institute(uuid)',
