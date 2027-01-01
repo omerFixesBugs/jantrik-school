@@ -488,6 +488,35 @@ describe('self-serve sign-up: the platform side (6c)', () => {
     expect((await waiting(w.phone)).id).not.toBe(w.id);
   });
 
+  it('reject: a gateway error that echoes the number is stored and logged with the digits masked, beside the masked phone', async () => {
+    const w = await waiting(randomPhone());
+    const digits = w.phone.slice(1);
+    vi.spyOn(h.sms, 'send').mockRejectedValueOnce(
+      new Error(`gateway refused ${w.phone} (${digits.slice(2)}): code 4451`),
+    );
+    const error = vi.spyOn(Logger.prototype, 'error');
+    await p()
+      .post(`/platform/signup-requests/${w.id}/reject`)
+      .send({ reason: 'Not an institute we serve' })
+      .expect(200);
+    const row = await vi.waitFor(
+      async () => {
+        const [r] = await owner.$queryRaw<{ phone: string; error: string | null }[]>`
+          SELECT phone, error FROM platform_sms_logs
+          WHERE purpose = 'SIGNUP_DECISION' AND status = 'FAILED'
+            AND phone = ${`${w.phone.slice(0, 6)}XXXXX${w.phone.slice(-3)}`}
+          ORDER BY created_at DESC LIMIT 1`;
+        if (!r) throw new Error('no FAILED row yet');
+        return r;
+      },
+      { timeout: 15_000, interval: 50 },
+    );
+    expect(row.error).toMatch(/^gateway refused \+X{13} \(X{11}\): code 4451$/);
+    const logged = error.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(logged).toContain('failed: gateway refused');
+    expect(logged).not.toMatch(/[0-9]{6,}/);
+  });
+
   // ─────────────────────────── Another trial (SS-6c.7) ───────────────────────────
 
   it('another trial: a completed sign-up only, once, with a reason; the phone may then sign up again', async () => {

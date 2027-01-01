@@ -939,7 +939,7 @@ describe('self-serve step 6c: the platform decides sign-up requests', () => {
     expect(seen[6]).toBeNull();
   });
 
-  it("a decision's SMS row in the platform SMS log may hold the phone masked, as a sign-up code's", async () => {
+  it("a decision's SMS row in the platform SMS log holds the phone masked, never whole; a code's either", async () => {
     const insert = (phone: string, purpose: string) =>
       rolledBack(
         owner,
@@ -948,8 +948,15 @@ describe('self-serve step 6c: the platform decides sign-up requests', () => {
         VALUES (gen_random_uuid(), ${phone}, ${purpose}::platform_sms_purpose, 'SENT', 1)`,
       );
     await insert('+88017XXXXX678', 'SIGNUP_DECISION');
-    await insert('+8801712345678', 'SIGNUP_DECISION');
-    await expect(insert('+88017XXXXX678', 'INVOICE_REMINDER')).rejects.toThrow(CHECK);
+    // Review round 1: its person may never have an account, so the whole phone is refused.
+    await expect(insert('+8801712345678', 'SIGNUP_DECISION')).rejects.toThrow(CHECK);
     await expect(insert('+880XXXXXXXXXX', 'SIGNUP_DECISION')).rejects.toThrow(CHECK);
+    // A code's row either way (a sign-up's masked, a login's whole); every other row whole only.
+    await insert('+88017XXXXX678', 'OTP');
+    await insert('+8801712345678', 'OTP');
+    await insert('+8801712345678', 'INVOICE_REMINDER');
+    await insert('+8801712345678', 'TRIAL_REMINDER');
+    await expect(insert('+88017XXXXX678', 'INVOICE_REMINDER')).rejects.toThrow(CHECK);
+    await expect(insert('+88017XXXXX678', 'TRIAL_REMINDER')).rejects.toThrow(CHECK);
   });
 });
