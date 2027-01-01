@@ -7,7 +7,12 @@ import {
   platformSignupSettingsSchema,
 } from './signup-admin.js';
 import { PLATFORM_SYSTEM_CAUSES, SELF_SERVE_FILTERS } from './platform.js';
-import { SIGNUP_TERMS_PUBLISHED, signupApprovedSmsText, signupRejectedSmsText } from './signup.js';
+import {
+  SIGNUP_HELP_CONTACT,
+  SIGNUP_TERMS_PUBLISHED,
+  signupApprovedSmsText,
+  signupRejectedSmsText,
+} from './signup.js';
 import { smsLength } from './sms.js';
 
 // Self-serve step 6c (SS-6c.1 to SS-6c.8): the platform's sign-up pages.
@@ -107,12 +112,29 @@ describe("the decisions' SMS (SS-6c.5, SS-6c.6)", () => {
   });
 
   it('the rejection: never the reason, no price; one or two segments', () => {
-    expect(signupRejectedSmsText('en')).toBe(
+    expect(signupRejectedSmsText('en', '')).toBe(
       'Jantrik: Your sign-up request was not approved. For help, contact Jantrik.',
     );
-    expect(signupRejectedSmsText('bn')).toMatch(/^জান্ত্রিক: .*অনুমোদিত হয়নি।/);
+    expect(signupRejectedSmsText('bn', '')).toBe(
+      'জান্ত্রিক: আপনার সাইন আপের আবেদন অনুমোদিত হয়নি। সাহায্যের জন্য জান্ত্রিকের সাথে যোগাযোগ করুন।',
+    );
     for (const locale of ['bn', 'en'] as const) {
       expect(smsLength(signupRejectedSmsText(locale)).segments).toBeLessThanOrEqual(2);
     }
+  });
+
+  it('the rejection names Jantrik’s contact once the owner sets it, still in two segments at most (SS-6c.13)', () => {
+    // Empty until the owner sets it, in the PR that publishes the Terms; then a mobile number.
+    expect(SIGNUP_HELP_CONTACT === '' || /^01[3-9][0-9]{8}$/.test(SIGNUP_HELP_CONTACT)).toBe(true);
+    expect(signupRejectedSmsText('en')).toBe(signupRejectedSmsText('en', SIGNUP_HELP_CONTACT));
+    const contact = '01712345678';
+    expect(signupRejectedSmsText('en', contact)).toBe(
+      'Jantrik: Your sign-up request was not approved. For help, contact Jantrik: 01712345678.',
+    );
+    expect(signupRejectedSmsText('bn', contact)).toBe(
+      'জান্ত্রিক: আপনার সাইন আপের আবেদন অনুমোদিত হয়নি। সাহায্যের জন্য জান্ত্রিকের সাথে যোগাযোগ করুন: 01712345678',
+    );
+    expect(smsLength(signupRejectedSmsText('en', contact)).segments).toBe(1);
+    expect(smsLength(signupRejectedSmsText('bn', contact)).segments).toBe(2);
   });
 });
