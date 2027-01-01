@@ -95,8 +95,9 @@ Jantrik if a whole module is missing.
 
 ## 3. Signing in
 
-There is no sign-up page. You can sign in only after your institute (or Jantrik, for the first
-owner) has added your mobile number.
+You can sign in only after your institute (or Jantrik, for the first owner) has added your mobile
+number. Staff and guardians never sign up. The one exception is a new institute's first owner, who
+may sign the institute up themselves once Jantrik opens sign-up: see [sign-up.md](sign-up.md).
 
 ### 3.1 The first time: with a code
 

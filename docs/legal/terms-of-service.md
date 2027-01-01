@@ -8,7 +8,8 @@
 > law nobody has checked yet (`[to verify]`). Nothing in brackets may be filled in by guessing.
 > Open questions for the lawyer: [README.md](README.md). A Bangla version is needed before use.
 
-**Version:** [version] · **Effective from:** [date]
+**Version:** 2027-01-01 (the draft for public sign-up: the version the sign-up form accepts,
+`SIGNUP_TERMS_VERSION`) · **Effective from:** [date]
 
 ---
 
@@ -50,8 +51,14 @@ the Order Form, then these terms, then the Privacy Policy. [to verify: the order
 
 ## 3. Accounts and sign-in
 
-3.1 **No public sign-up.** Jantrik creates the Institute's account and invites its first owner
-by mobile number. The owner then invites the Institute's other staff. Guardians get access
+3.1 **Signing up.** _(Draft, owner to approve: public sign-up, self-serve step 6b, 1 Jan
+2027.)_ An Institute can sign up on Jantrik's sign-up page. The person signing up proves a
+Bangladeshi mobile number with a one-time code, gives their name and the Institute's names, type,
+link name and Modules, and accepts these terms. By doing so they confirm that they may act for
+the Institute, and they become its first owner. Jantrik may also create an Institute's account
+itself and invite its first owner by mobile number. Jantrik may close sign-up, hold a sign-up
+until it has checked it by hand, limit sign-ups from one place or in one day, and give one free
+trial per mobile number. The owner then invites the Institute's other staff. Guardians get access
 because the Institute records their mobile number for a student.
 
 3.2 **The Institute decides who has access.** The Institute chooses who is a Staff User, what
@@ -171,22 +178,37 @@ the gateway's charges (the current plan: the Institute) and how refunds and disp
 
 ## 9. Fees and invoices
 
-9.1 The Institute pays the prices in its Order Form. Today Jantrik's plans can be priced per
-active student per month for each Module, or as a flat monthly price, billed monthly or yearly.
-[fee schedule]
+_(Sections 9.1 to 9.6: draft, owner to approve: the fees, the trial and read-only for public
+sign-up, self-serve step 6b, 1 Jan 2027.)_
 
-9.2 **Trial.** A new Institute may start on a free trial until [date]. Jantrik does not invoice
-an Institute while it is in trial.
+9.1 **Prices.** The Institute pays the prices of the plan its owner chooses on the billing page,
+or those of its Order Form. A plan is priced per active student per month for each Module (Core
+is always on), or as a package's monthly price for the Institute's number of active students,
+with a monthly minimum where the price list has one. The billing page shows the month's total
+before the owner confirms. [fee schedule]
 
-9.3 **Invoices** are issued by Jantrik for each billing period and are due [10] days after they
-are issued. The owner sees unpaid Jantrik invoices on the dashboard. [to verify: VAT and other
-taxes on the Service; whether prices include them.]
+9.2 **Trial.** An Institute that signs up starts with a free trial of [15] days, with the Modules
+it picked. Jantrik does not invoice an Institute while it is in trial. Before the trial ends, the
+owner chooses a plan on the billing page; Jantrik reminds the owners before the end, on the
+dashboard and by SMS.
 
-9.4 **Late payment.** If an invoice is not paid [number] days after it is due, Jantrik may,
-after written notice of at least [number] days, suspend the Institute's access (section 11).
-The Service does not suspend anyone automatically. Data is kept during a suspension.
+9.3 **Invoices** are issued by Jantrik on the 1st of each month and are due [10] days after they
+are issued. The first invoice counts the days from the day billing starts to the end of that
+month. The owner sees unpaid Jantrik invoices on the dashboard and the billing page, and pays by
+bKash, typing in the transaction ID, which Jantrik checks [or online, once Jantrik offers it].
+[to verify: VAT and other taxes on the Service; whether prices include them.]
+
+9.4 **Late payment.** If an invoice is still unpaid [15] days after its due date, the Institute
+becomes read-only (9.6). Jantrik reminds the owners before that.
 
 9.5 **Price changes** apply to invoices issued after [notice period] notice.
+
+9.6 **Read-only.** An Institute whose trial ended without a plan, or with an invoice unpaid as
+9.4 says, becomes read-only: its owners can still sign in, read and export its data; its other
+staff and guardians cannot sign in; SMS, linked devices and online payments stop. Its data is
+kept. Choosing a plan and paying lifts read-only at once; devices and online payments stay off
+until the owner switches them on again. If the Institute stays read-only, it can export its data
+for [30] days, after which Jantrik may delete it, as the Custody Agreement says.
 
 ## 10. Data
 
@@ -205,7 +227,7 @@ details.
 ## 11. Suspension and ending this agreement
 
 11.1 **Suspension.** Jantrik may suspend access, after notice where it reasonably can, for
-unpaid invoices (section 9.4), serious misuse (section 5), a security threat, or if the law
+unpaid invoices (sections 9.4 and 9.6: read-only), serious misuse (section 5), a security threat, or if the law
 requires it. Suspension takes effect at once in the Service; data is kept.
 
 11.2 **Ending by the Institute.** The Institute may end this agreement at any time with

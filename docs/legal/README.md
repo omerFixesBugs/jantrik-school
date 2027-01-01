@@ -6,6 +6,12 @@
 Three drafts, written on 2026-11-18/19 from the product's code and docs by an assistant while the
 owner was away. They describe only what the software does today and mark what is planned.
 
+**1 Jan 2027, public sign-up (self-serve step 6b):** the Terms' 3.1 ("Signing up"), its fees,
+trial and read-only (9.1 to 9.6) and the custody agreement's sign-up row were redrafted for
+`/start`, each marked _draft, owner to approve_. The Terms' version is `2027-01-01`, the one the
+sign-up form accepts (`SIGNUP_TERMS_VERSION`); the app's `/terms` page shows it and says the text
+is being finalised until the approved text is put there, before sign-up opens.
+
 | File                                                                 | What it is                                                                                                               |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | [terms-of-service.md](terms-of-service.md)                           | The agreement between Jantrik and each institute (the business customer).                                                |
