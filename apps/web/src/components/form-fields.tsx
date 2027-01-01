@@ -5,13 +5,17 @@ import { cn } from '@/lib/utils';
 // A field's frame and a chip, with no messages of their own: form-kit re-exports them, and a page
 // that sends none of the setup's texts (the sign-up form, self-serve step 6b) uses them here.
 
-/** Label + input + hint + error, wired up for screen readers. */
+/**
+ * Label + input + hint + error, wired up for screen readers. `quiet`: the error is not read out
+ * when it appears (the form has one live summary; the input points to its error).
+ */
 export function Field({
   id,
   label,
   hint,
   error,
   required,
+  quiet,
   className,
   children,
 }: {
@@ -20,6 +24,7 @@ export function Field({
   hint?: string;
   error?: string | null;
   required?: boolean;
+  quiet?: boolean;
   className?: string;
   children?: ReactNode;
 }) {
@@ -40,7 +45,11 @@ export function Field({
         </p>
       )}
       {error && (
-        <p id={`${id}-error`} className="text-destructive text-sm" role="alert">
+        <p
+          id={`${id}-error`}
+          className="text-destructive text-sm"
+          role={quiet ? undefined : 'alert'}
+        >
           {error}
         </p>
       )}

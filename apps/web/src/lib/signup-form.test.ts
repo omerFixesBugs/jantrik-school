@@ -241,7 +241,8 @@ describe('the estimate (SS-6b.4)', () => {
     });
     expect(startEstimate(freeModules, filled({ students: '120', modules: ['FEES'] }))).toBeNull();
     // Not on sale: none, whatever a price says.
-    expect(startEstimate(options({ ...priced.prices, onSale: false }), filled({ students: '120' })))
-      .toBeNull();
+    expect(
+      startEstimate(options({ ...priced.prices, onSale: false }), filled({ students: '120' })),
+    ).toBeNull();
   });
 });

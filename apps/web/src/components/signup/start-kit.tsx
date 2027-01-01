@@ -35,20 +35,25 @@ export function StepHeading({
   );
 }
 
-/** An alert read out when it appears; nothing when there is no message. */
+/**
+ * An alert read out when it appears; nothing when there is no message. A step's one live line:
+ * its fields point to it (`id`) and say nothing aloud themselves (review round 1, B13).
+ */
 export function StartAlert({
   message,
   tone = 'destructive',
   testId,
+  id,
 }: {
   message: string | null;
   tone?: 'destructive' | 'default';
   testId?: string;
+  id?: string;
 }) {
   return (
     <div aria-live={tone === 'destructive' ? 'assertive' : 'polite'}>
       {message && (
-        <Alert variant={tone} data-testid={testId}>
+        <Alert variant={tone} data-testid={testId} id={id}>
           <AlertDescription>{message}</AlertDescription>
         </Alert>
       )}

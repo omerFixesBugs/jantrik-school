@@ -7,40 +7,53 @@ import {
   type SignupSubmitResponse,
 } from '@jantrik/shared';
 import { useLocale, useTranslations } from 'next-intl';
-import { useCallback, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { ModulePicker } from '@/components/billing/module-picker';
 import { PackageBands } from '@/components/billing/package-bands';
 import { ChoiceChip, Field } from '@/components/form-fields';
 import { ModuleNeedsWarning } from '@/components/plan/module-needs-warning';
 import { StartAlert, useStepProblem, type ShownProblem } from '@/components/signup/start-kit';
-import { Turnstile } from '@/components/turnstile';
+import { Turnstile, type CheckState } from '@/components/turnstile';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { Locale } from '@/i18n/config';
 import { moduleName } from '@/lib/module-names';
 import {
+  signupProblem,
+  type FieldProblem,
+  type FieldProblems,
+  type StartEnd,
+  type StartField,
+} from '@/lib/signup';
+import {
+  initialValues,
   localProblems,
   nameEnChanged,
-  signupProblem,
   slugChanged,
   startEstimate,
   submitBody,
   TERMS_PATH,
   tickModule,
   typePicked,
-  type FieldProblem,
-  type FieldProblems,
-  type StartEnd,
-  type StartField,
   type StartValues,
-} from '@/lib/signup';
+} from '@/lib/signup-form';
 import { submitSignup } from '@/lib/signup-api';
 
 // The sign-up form (/start's third step, self-serve step 6b), loaded only when that step is
 // reached: the person's name, the institute's two names, its type, its link name, the modules
 // (CORE always on; the type's starting set ticked), roughly how many students, the Terms, the
 // honeypot and the robot check (`signup-submit`). Every value lives in the page, so a new code
-// after an expiry sends the same form.
+// after an expiry sends the same form. One live line sums up what to fix; each field points to its
+// own words and none reads them out itself (review round 1, B13).
 
 /** The fields in the form's order: the first with a problem takes the focus. */
 const ORDER: StartField[] = [
@@ -56,8 +69,10 @@ const ORDER: StartField[] = [
 
 export function StartForm({
   options,
-  values,
+  type,
+  values: kept,
   onValues,
+  onTermsChanged,
   token,
   ticket,
   expiresAt,
@@ -67,8 +82,14 @@ export function StartForm({
   onEnd,
 }: {
   options: SignupOptions;
-  values: StartValues;
-  onValues: (update: (v: StartValues) => StartValues) => void;
+  /** `?type=`, for the first values (SS-20, SS-6b.3). */
+  type: string | null;
+  /** The page's values; null until first typed (the form starts from the options then). */
+  values: StartValues | null;
+  /** `byHand`: the person typed or picked (the page then asks before it is left). */
+  onValues: (update: (v: StartValues | null) => StartValues, byHand: boolean) => void;
+  /** The Terms changed under the form: the page asks the API for its options again. */
+  onTermsChanged: () => void;
   token: string;
   ticket: string;
   expiresAt: number;
@@ -86,10 +107,15 @@ export function StartForm({
   const [errors, setErrors] = useState<FieldProblems>({});
   const [robot, setRobot] = useState('');
   const [robotKey, setRobotKey] = useState(0);
+  const [robotState, setRobotState] = useState<CheckState>('loading');
   const [website, setWebsite] = useState('');
   const [busy, setBusy] = useState(false);
+  // The problems whose first field takes the focus, once they are on screen.
+  const [focusTo, setFocusTo] = useState<FieldProblems | null>(null);
   const { message, show, blocked } = useStepProblem();
   const onRobot = useCallback((value: string) => setRobot(value), []);
+  const seed = useMemo(() => initialValues(options, type), [options, type]);
+  const values = kept ?? seed;
 
   const name = (m: LockableModule) =>
     moduleName(
@@ -150,7 +176,7 @@ export function StartForm({
     errors[field] ? `${fieldId(field)}-error` : hint ? `${fieldId(field)}-hint` : undefined;
 
   const set = (update: (v: StartValues) => StartValues, ...cleared: StartField[]) => {
-    onValues(update);
+    onValues((v) => update(v ?? seed), true);
     if (cleared.some((f) => errors[f])) {
       setErrors((e) => {
         const next = { ...e };
@@ -160,11 +186,18 @@ export function StartForm({
     }
   };
 
-  const focusFirst = (problems: FieldProblems) => {
-    const first = ORDER.find((f) => problems[f]);
+  // After the errors are drawn (each input then points to its own words), the first field.
+  useEffect(() => {
+    const first = focusTo && ORDER.find((f) => focusTo[f]);
     if (!first) return;
     const box = form.current?.querySelector<HTMLElement>(`[data-field="${first}"]`);
     box?.querySelector<HTMLElement>('input, [tabindex="-1"]')?.focus();
+  }, [focusTo]);
+
+  const refuse = (problems: FieldProblems) => {
+    setErrors(problems);
+    show(t('fixFields'));
+    setFocusTo(problems);
   };
 
   const submit = async (e: FormEvent) => {
@@ -172,14 +205,11 @@ export function StartForm({
     if (busy) return;
     const local = localProblems(values, options);
     setErrors(local);
-    if (Object.keys(local).length > 0) {
-      show(t('fixFields'));
-      focusFirst(local);
-      return;
-    }
+    if (Object.keys(local).length > 0) return refuse(local);
     // Past its 30 minutes by this page's clock: prove the phone again (the values are kept).
     if (Date.now() >= expiresAt) return onExpired();
-    if (!robot) return show(t('robotNeeded'));
+    // No token, nothing sent; "tick the box" only once there is one.
+    if (!robot) return show(robotState === 'ready' ? t('robotNeeded') : null);
     setBusy(true);
     show(null);
     try {
@@ -202,9 +232,13 @@ export function StartForm({
       const p = signupProblem(err);
       switch (p.kind) {
         case 'fields':
-          setErrors(p.fields);
-          show(t('fixFields'));
-          focusFirst(p.fields);
+          if (p.fields.terms === 'changed') {
+            // Another version of the Terms (review round 1, A6): the box unticked, the options
+            // asked again (the new version); the token and every other value stay.
+            onValues((v) => ({ ...(v ?? seed), terms: false }), false);
+            onTermsChanged();
+          }
+          refuse(p.fields);
           break;
         case 'expired':
           onExpired();
@@ -248,6 +282,7 @@ export function StartForm({
             hint={t('ownerNameHint')}
             error={error('ownerName')}
             required
+            quiet
           >
             <Input
               id={fieldId('ownerName')}
@@ -266,7 +301,13 @@ export function StartForm({
         t('instituteTitle'),
         <>
           <div data-field="nameBn">
-            <Field id={fieldId('nameBn')} label={t('nameBn')} error={error('nameBn')} required>
+            <Field
+              id={fieldId('nameBn')}
+              label={t('nameBn')}
+              error={error('nameBn')}
+              required
+              quiet
+            >
               <Input
                 id={fieldId('nameBn')}
                 lang="bn"
@@ -280,7 +321,13 @@ export function StartForm({
             </Field>
           </div>
           <div data-field="nameEn">
-            <Field id={fieldId('nameEn')} label={t('nameEn')} error={error('nameEn')} required>
+            <Field
+              id={fieldId('nameEn')}
+              label={t('nameEn')}
+              error={error('nameEn')}
+              required
+              quiet
+            >
               <Input
                 id={fieldId('nameEn')}
                 lang="en"
@@ -322,7 +369,7 @@ export function StartForm({
               ))}
             </div>
             {errors.kind ? (
-              <p id={`${fieldId('kind')}-error`} className="text-destructive text-sm" role="alert">
+              <p id={`${fieldId('kind')}-error`} className="text-destructive text-sm">
                 {error('kind')}
               </p>
             ) : (
@@ -338,6 +385,7 @@ export function StartForm({
               hint={t('slugHint')}
               error={error('slug')}
               required
+              quiet
             >
               <Input
                 id={fieldId('slug')}
@@ -365,7 +413,7 @@ export function StartForm({
         t('modulesTitle'),
         <div data-field="modules" className="flex flex-col gap-3">
           {errors.modules && (
-            <p className="text-destructive text-sm" role="alert" tabIndex={-1}>
+            <p className="text-destructive text-sm" tabIndex={-1}>
               {error('modules')}
             </p>
           )}
@@ -374,7 +422,16 @@ export function StartForm({
             coreName={t('core')}
             alwaysOn={t('alwaysOn')}
             name={name}
-            lines={(m) => [tModules(`about.${m}`), ...(priced ? [priceLine(m)] : [])]}
+            lines={(m) => [
+              tModules(`about.${m}`),
+              ...(priced
+                ? [
+                    <span key="price" data-testid="start-price">
+                      {priceLine(m)}
+                    </span>,
+                  ]
+                : []),
+            ]}
             isOn={(m) => values.modules.includes(m)}
             onTick={(m, on) => set((v) => tickModule(v, m, on), 'modules')}
           />
@@ -411,6 +468,7 @@ export function StartForm({
           label={t('students')}
           hint={t('studentsHint')}
           error={error('students')}
+          quiet
         >
           <Input
             id={fieldId('students')}
@@ -429,7 +487,11 @@ export function StartForm({
       </div>
 
       <div data-field="terms" className="flex flex-col gap-1.5">
-        <div className="flex items-start gap-3">
+        {/* The whole line is the box's label: a tap target of 44 px at least (review round 1, B9). */}
+        <label
+          htmlFor={fieldId('terms')}
+          className="flex min-h-11 cursor-pointer items-center gap-3 text-sm"
+        >
           <input
             id={fieldId('terms')}
             type="checkbox"
@@ -438,12 +500,12 @@ export function StartForm({
               const on = e.target.checked;
               set((v) => ({ ...v, terms: on }), 'terms');
             }}
-            className="accent-primary mt-0.5 size-5 shrink-0"
+            className="accent-primary size-5 shrink-0"
             aria-invalid={errors.terms ? true : undefined}
             aria-describedby={errors.terms ? `${fieldId('terms')}-error` : undefined}
             data-testid="start-terms"
           />
-          <label htmlFor={fieldId('terms')} className="text-sm">
+          <span>
             {t.rich('terms', {
               terms: (chunks) => (
                 <a
@@ -457,10 +519,10 @@ export function StartForm({
                 </a>
               ),
             })}
-          </label>
-        </div>
+          </span>
+        </label>
         {errors.terms && (
-          <p id={`${fieldId('terms')}-error`} className="text-destructive text-sm" role="alert">
+          <p id={`${fieldId('terms')}-error`} className="text-destructive text-sm">
             {error('terms')}
           </p>
         )}
@@ -483,6 +545,7 @@ export function StartForm({
         <Turnstile
           action="signup-submit"
           onToken={onRobot}
+          onState={setRobotState}
           resetKey={robotKey}
           label={t('robotCheck')}
         />

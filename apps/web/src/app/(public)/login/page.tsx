@@ -230,9 +230,10 @@ function OtpForm({ onDone }: { onDone: (s: Session) => void }) {
       <form onSubmit={onSubmitPhone} className="flex flex-col gap-4" noValidate>
         <div className="flex flex-col gap-2">
           <Label htmlFor={phoneId}>{t('phone')}</Label>
+          {/* No `name`: a form sent before the page's script runs never puts the number in the
+              address (6b review round 1, B12). */}
           <Input
             id={phoneId}
-            name="phone"
             type="tel"
             inputMode="tel"
             autoComplete="tel"

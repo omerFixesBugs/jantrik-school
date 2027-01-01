@@ -11,7 +11,9 @@
     "switchToBangla": "বাংলা",
     "comingSoon": "Coming soon",
     "apply": "Show",
-    "close": "Close"
+    "close": "Close",
+    "checkLoading": "Loading the check…",
+    "checkFailed": "The check could not load. Check your internet connection and try again."
   },
   "errors": {
     "invalidCredentials": "The phone number, code or password is not correct.",
@@ -61,7 +63,7 @@
     "demoBanner": "This is the demo: sign in with one tap"
   },
   "signup": {
-    "title": "Start your institute on Jantrik",
+    "title": "Start your institute on Jantrik School",
     "subtitle": "Set up your school, madrasa or coaching centre in a few minutes, with a free trial.",
     "stepOf": "Step {n} of {total}",
     "loadFailed": "This page could not load. Check your internet connection and try again.",
@@ -73,7 +75,7 @@
     "robotNeeded": "Tick “I am not a robot” first.",
     "sendCode": "Send code",
     "sending": "Sending…",
-    "haveAccount": "Already use Jantrik?",
+    "haveAccount": "Already use Jantrik School?",
     "signIn": "Sign in",
     "codeTitle": "Enter the code",
     "codeSentTo": "We sent a 6-digit sign-up code to {phone}.",
@@ -86,7 +88,7 @@
     "formTitle": "About your institute",
     "formText": "A few details to set up your institute. Fields marked * are needed.",
     "formFailed": "The form could not load. Check your internet connection and try again.",
-    "youTitle": "You",
+    "youTitle": "About you",
     "ownerName": "Your name",
     "ownerNameHint": "The name people at the institute know you by",
     "instituteTitle": "Your institute",
@@ -127,8 +129,8 @@
     "modulesInvalid": "Check the modules you ticked.",
     "studentsInvalid": "Write a whole number from 1 to 100,000, or leave it empty.",
     "termsRequired": "Accept the Terms of Service to continue.",
-    "termsChanged": "The Terms of Service have changed. Reload this page, read them and accept them again.",
-    "fixFields": "Some fields need a look. They are marked below.",
+    "termsChanged": "The Terms of Service have changed. Read them, then tick the box again.",
+    "fixFields": "Some fields need a look. They are marked above.",
     "wrongCode": "This code is not correct, or it has expired. Check it, or ask for a new one.",
     "robotFailed": "The robot check did not pass. Tick it again and try once more.",
     "robotDown": "The robot check is not working right now. Try again in a few minutes.",
@@ -146,8 +148,7 @@
     "termsPage": {
       "title": "Terms of Service",
       "version": "Version {version}",
-      "pending": "The full text of the Terms of Service is being finalised. It will be here before sign-up opens.",
-      "back": "Back to sign-up"
+      "pending": "The full text of the Terms of Service is being finalised. It will be here before sign-up opens."
     }
   },
   "selectInstitute": {

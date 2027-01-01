@@ -23,6 +23,7 @@ import {
   type ApplicationValues,
 } from '@/components/admission/application-form';
 import { publicApi, TurnstileBox } from '@/components/admission/public-kit';
+import type { CheckState } from '@/components/turnstile';
 import { ChoiceChip, TextField } from '@/components/form-kit';
 import { ChooseImageButton, useFilePreview } from '@/components/image-upload';
 import { LanguageToggle } from '@/components/language-toggle';
@@ -51,6 +52,8 @@ export default function ApplyPage() {
   const [phoneToken, setPhoneToken] = useState('');
   const [robot, setRobot] = useState('');
   const [robotKey, setRobotKey] = useState(0);
+  // "Tick the box" only once there is a box (the check may still load, or have failed).
+  const [robotState, setRobotState] = useState<CheckState>('loading');
   const [values, setValues] = useState<ApplicationValues>(emptyApplication);
   const [touched, setTouched] = useState(false);
   const [website, setWebsite] = useState('');
@@ -119,7 +122,7 @@ export default function ApplyPage() {
   async function sendCode() {
     const e164 = normalizeBdPhone(phone);
     if (!e164) return setMessage(ta('errorPhone'));
-    if (!robot) return setMessage(t('robotNeeded'));
+    if (!robot) return setMessage(robotState === 'ready' ? t('robotNeeded') : null);
     await run(async () => {
       try {
         await publicApi(`/${slug}/otp`, {
@@ -145,7 +148,7 @@ export default function ApplyPage() {
   }
 
   async function submit() {
-    if (!robot) return setMessage(t('robotNeeded'));
+    if (!robot) return setMessage(robotState === 'ready' ? t('robotNeeded') : null);
     setSubmitError(null);
     await run(async () => {
       const { phone: _p, staffNote: _n, ...payload } = applicationPayload(values);
@@ -268,7 +271,12 @@ export default function ApplyPage() {
             inputMode="tel"
             autoComplete="tel"
           />
-          <TurnstileBox action="admission-otp" onToken={onRobot} resetKey={robotKey} />
+          <TurnstileBox
+            action="admission-otp"
+            onToken={onRobot}
+            onState={setRobotState}
+            resetKey={robotKey}
+          />
           <div className="flex gap-2">
             <Button variant="ghost" onClick={() => setStep('class')}>
               {t('back')}
@@ -397,7 +405,12 @@ export default function ApplyPage() {
               <dd className="font-mono">{formatBdPhone(normalizeBdPhone(phone) ?? phone)}</dd>
             </div>
           </dl>
-          <TurnstileBox action="admission-submit" onToken={onRobot} resetKey={robotKey} />
+          <TurnstileBox
+            action="admission-submit"
+            onToken={onRobot}
+            onState={setRobotState}
+            resetKey={robotKey}
+          />
           <div className="flex gap-2">
             <Button variant="ghost" onClick={() => setStep('form')}>
               {t('back')}

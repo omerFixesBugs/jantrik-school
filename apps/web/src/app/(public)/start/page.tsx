@@ -3,7 +3,7 @@
 import { formatCount, type SignupOptions, type SignupSubmitResponse } from '@jantrik/shared';
 import { useLocale, useTranslations } from 'next-intl';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useReducer, useRef, useState, type ComponentProps } from 'react';
+import { Suspense, useCallback, useEffect, useReducer, useState, type ComponentProps } from 'react';
 import { AlphabetStrip, Logo } from '@/components/brand';
 import { BrandPanel } from '@/components/brand-panel';
 import { LanguageToggle } from '@/components/language-toggle';
@@ -15,21 +15,15 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { onDemand, useOnDemand, whenIdle } from '@/lib/on-demand';
-import {
-  emptyStart,
-  initialValues,
-  START,
-  startReducer,
-  submitAnswer,
-  type StartEvent,
-  type StartValues,
-} from '@/lib/signup';
+import { START, startReducer, submitAnswer, type StartEvent } from '@/lib/signup';
+import type { StartValues } from '@/lib/signup-form';
 import { fetchSignupOptions } from '@/lib/signup-api';
 import { cn } from '@/lib/utils';
 
 // The public sign-up pages (self-serve step 6b, docs/plans/self-serve-saas.md → "Part 2 as
 // built: the /start pages (6b)"): the phone, its code, the form, and the answer of 6a's submit.
-// No session is restored here (SS-6b.8); the sign-up token lives in this page's memory only.
+// No session is restored here (SS-6b.8); the sign-up token lives in this page's memory only. The
+// form's half (its code and lib/signup-form.ts) loads with its step, not on the first paint (B17).
 
 /** The form: loaded when its step is reached (or ahead, once the code step is idle). */
 const formPart = onDemand(() => import('@/components/signup/start-form'));
@@ -50,7 +44,8 @@ function Start() {
   const router = useRouter();
   const { client } = useAuth();
   // `?type=` seeds the first values only (SS-20, SS-6b.3).
-  const typeParam = useRef(useSearchParams().get('type'));
+  const params = useSearchParams();
+  const [typeParam] = useState(() => params.get('type'));
 
   const [options, setOptions] = useState<SignupOptions | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -58,8 +53,11 @@ function Start() {
   const [state, dispatch] = useReducer(startReducer, START);
   // A step that replaced another takes the focus to its heading; the first paint does not.
   const [moved, setMoved] = useState(false);
-  const [values, setValues] = useState<StartValues>(emptyStart);
-  const seeded = useRef(false);
+  // The form's values, kept here across an expiry; null until the form first seeds them (from
+  // the options and `?type=`). `typed`: the person has typed or picked something in it.
+  const [values, setValues] = useState<StartValues | null>(null);
+  const [typed, setTyped] = useState(false);
+  const [done, setDone] = useState(false);
   const [phone, setPhone] = useState('');
   const [sentAt, setSentAt] = useState(0);
 
@@ -75,10 +73,6 @@ function Start() {
         if (!live) return;
         setOptions(o);
         setLoadFailed(false);
-        if (!seeded.current) {
-          seeded.current = true;
-          setValues(initialValues(o, typeParam.current));
-        }
       },
       () => live && setLoadFailed(true),
     );
@@ -87,14 +81,41 @@ function Start() {
     };
   }, [attempt]);
 
+  /** The Terms changed under the form (review round 1, A6): the options again, from the API. */
+  const reloadOptions = useCallback(() => {
+    fetchSignupOptions(true).then(setOptions, () => undefined);
+  }, []);
+
   const step = state.step;
   // Fetch the form's code while the person reads their SMS.
   useEffect(() => (step.step === 'code' ? whenIdle(formPart.preload) : undefined), [step.step]);
+
+  // Leaving with the form typed in loses it: the browser asks first, until the sign-up ends
+  // (review round 1, B16; SS-6b.17).
+  const guard = typed && !done && step.step !== 'end';
+  useEffect(() => {
+    if (!guard) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [guard]);
+
+  const onValues = useCallback(
+    (update: (v: StartValues | null) => StartValues, byHand: boolean) => {
+      setValues(update);
+      if (byHand) setTyped(true);
+    },
+    [],
+  );
 
   const onAnswer = (answer: SignupSubmitResponse) => {
     const next = submitAnswer(answer);
     if (next.kind === 'end') return go({ type: 'end', end: next.end });
     // CREATED: the new owner is signed in (the API set the refresh cookie); on to the setup.
+    setDone(true);
     if (answer.outcome === 'CREATED') client.acceptLogin(answer);
     router.replace(next.next);
   };
@@ -144,8 +165,10 @@ function Start() {
         {options ? (
           <FormStep
             options={options}
+            type={typeParam}
             values={values}
-            onValues={setValues}
+            onValues={onValues}
+            onTermsChanged={reloadOptions}
             token={step.token}
             ticket={step.ticket}
             expiresAt={step.expiresAt}
@@ -198,7 +221,10 @@ function Start() {
           >
             <div className="mb-6 flex flex-col gap-1">
               <h1 className="text-2xl font-semibold">{t('title')}</h1>
-              <p className="text-muted-foreground">{t('subtitle')}</p>
+              {/* "A few minutes, a free trial": not under an end (closed, sent, made, sign in). */}
+              {!closed && step.step !== 'end' && (
+                <p className="text-muted-foreground">{t('subtitle')}</p>
+              )}
               {index > 0 && !closed && (
                 <p className="text-primary-ink mt-2 text-sm font-medium" data-testid="start-step">
                   {t('stepOf', { n: formatCount(index, locale), total: formatCount(3, locale) })}

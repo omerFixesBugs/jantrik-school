@@ -1,7 +1,7 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
-import { Turnstile } from '@/components/turnstile';
+import { Turnstile, type CheckState } from '@/components/turnstile';
 import { ApiError, toApiError } from '@/lib/api/errors';
 import { API_URL } from '@/lib/auth/auth-client';
 
@@ -9,16 +9,25 @@ import { API_URL } from '@/lib/auth/auth-client';
 export function TurnstileBox({
   action,
   onToken,
+  onState,
   resetKey,
 }: {
   action: 'admission-otp' | 'admission-submit';
   onToken: (token: string) => void;
+  /** The check's state: "tick the box" only once there is one. */
+  onState?: (state: CheckState) => void;
   /** Change it to get a new widget (a token is single use). */
   resetKey: number;
 }) {
   const t = useTranslations('admissions.apply');
   return (
-    <Turnstile action={action} onToken={onToken} resetKey={resetKey} label={t('robotCheck')} />
+    <Turnstile
+      action={action}
+      onToken={onToken}
+      onState={onState}
+      resetKey={resetKey}
+      label={t('robotCheck')}
+    />
   );
 }
 
