@@ -23,6 +23,15 @@ async function expectClean(page: Page, where: string) {
   expect.soft(layout, `${where}: ${JSON.stringify(layout)}`).toEqual([]);
 }
 
+/** Whether leaving the page now is asked about first. */
+function leavingAsks(page: Page) {
+  return page.evaluate(() => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  });
+}
+
 /** The phone and its code, in Bangla digits; returns the sign-up token the verify gave. */
 async function proveThePhone(page: Page, phone: string, words: Words): Promise<string> {
   await page.getByLabel(words.phone, { exact: true }).fill(toBanglaDigits(phone));
@@ -179,11 +188,13 @@ test.describe('in Bangla, on a phone', () => {
   }) => {
     test.setTimeout(90_000);
     // The routes' answers are mocked: no SMS, no sign-up (the address's day stays for the others).
-    // The list is priced in the options' answer only (the e2e list is all ৳0); the second answer,
-    // asked again when the Terms changed, has another version.
+    // The list is priced in the options' answer only (the e2e list is all ৳0). Asked again when
+    // the Terms changed: the first try fails, the next is slow and has another version.
     let optionCalls = 0;
     await page.route('**/api/public/signup/options', async (route) => {
       optionCalls += 1;
+      if (optionCalls === 2) return route.abort();
+      if (optionCalls === 3) await new Promise((resolve) => setTimeout(resolve, 1_500));
       const response = await route.fetch();
       const real = (await response.json()) as {
         prices: { modulePrices: Record<string, number> };
@@ -243,13 +254,6 @@ test.describe('in Bangla, on a phone', () => {
       });
       return route.fulfill(answers[sent.length - 1]!);
     });
-    /** Whether leaving the page now is asked about first. */
-    const leavingAsks = () =>
-      page.evaluate(() => {
-        const e = new Event('beforeunload', { cancelable: true });
-        window.dispatchEvent(e);
-        return e.defaultPrevented;
-      });
 
     const codeInput = page.getByLabel('সাইন আপ কোড');
     const code = async () => {
@@ -280,7 +284,7 @@ test.describe('in Bangla, on a phone', () => {
     await expect(page.getByTestId('start-price')).toHaveCount(19);
     await expect(page.getByTestId('start-module-FEES')).toContainText('শিক্ষার্থীপ্রতি মাসে ৳৫');
     await expect(page.getByTestId('start-module-LIBRARY')).toContainText('ফ্রি');
-    expect(await leavingAsks()).toBe(false);
+    expect(await leavingAsks(page)).toBe(false);
 
     // Nothing filled: one live summary (above the button, saying so), each field tied to its
     // words, and the first takes the focus.
@@ -298,7 +302,7 @@ test.describe('in Bangla, on a phone', () => {
     expect(sent).toHaveLength(0);
 
     await page.getByLabel('আপনার নাম').fill('করিম উদ্দিন');
-    expect(await leavingAsks()).toBe(true);
+    expect(await leavingAsks(page)).toBe(true);
     await page.getByLabel('প্রতিষ্ঠানের নাম (বাংলায়)').fill('নতুন আলো স্কুল');
     await page.getByLabel('প্রতিষ্ঠানের নাম (ইংরেজিতে)').fill('Notun Alo School');
     await form.getByRole('radio', { name: 'কোচিং সেন্টার' }).check();
@@ -348,7 +352,15 @@ test.describe('in Bangla, on a phone', () => {
     ).toBeVisible();
     await expect(page.getByTestId('start-terms')).not.toBeChecked();
     await expect(page.getByTestId('start-terms')).toBeFocused();
-    await expect.poll(() => optionCalls).toBe(2);
+    // Their fetch failed: said, with Try again, and nothing can be sent with the old version.
+    await expect(page.getByTestId('start-terms-reload-failed')).toBeVisible();
+    await expect(page.getByTestId('start-submit')).toBeDisabled();
+    await form.getByRole('button', { name: 'আবার চেষ্টা করুন' }).click();
+    // Held while the new version comes, then free.
+    await expect(page.getByTestId('start-terms-reload-failed')).toHaveCount(0);
+    await expect(page.getByTestId('start-submit')).toBeDisabled();
+    await expect(page.getByTestId('start-submit')).toBeEnabled();
+    expect(optionCalls).toBe(3);
     await expect(page.getByLabel('আপনার নাম')).toHaveValue('করিম উদ্দিন');
     await page.getByTestId('start-terms').check();
     await form.getByTestId('turnstile-standin').check();
@@ -359,7 +371,7 @@ test.describe('in Bangla, on a phone', () => {
     );
     await expect(page.getByRole('heading', { name: 'আপনার আবেদন পেয়েছি' })).toBeFocused();
     await expect(page.getByText(SUBTITLE_BN)).toHaveCount(0);
-    expect(await leavingAsks()).toBe(false);
+    expect(await leavingAsks(page)).toBe(false);
 
     expect(sent.map((s) => s.token)).toEqual(['token-2', 'token-2', 'token-3', 'token-3']);
     expect(sent[2]!.body).toMatchObject({ termsVersion: '2027-01-01' });
@@ -375,6 +387,55 @@ test.describe('in Bangla, on a phone', () => {
       client: 'web',
       locale: 'bn',
     });
+  });
+
+  test('closed under a typed form: the closed line, and leaving is not asked', async ({ page }) => {
+    // All mocked. The Terms changed; asked again, the options say closed (review round 2, N5).
+    let optionCalls = 0;
+    await page.route('**/api/public/signup/options', async (route) => {
+      optionCalls += 1;
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), open: optionCalls === 1 },
+      });
+    });
+    await page.route('**/api/public/signup/otp', (route) =>
+      route.fulfill({ status: 202, json: { expiresIn: 300 } }),
+    );
+    await page.route('**/api/public/signup/otp/verify', (route) =>
+      route.fulfill({ json: { signupToken: 'token', expiresIn: 1800, formTicket: 'ticket' } }),
+    );
+    await page.route('**/api/public/signup/submit', (route) =>
+      route.fulfill({
+        status: 422,
+        json: {
+          code: 'SIGNUP_INVALID',
+          message: 'x',
+          errors: [{ path: 'termsVersion', message: 'Accept the current Terms' }],
+        },
+      }),
+    );
+    await page.goto('/start');
+    await page.getByLabel('মোবাইল নম্বর', { exact: true }).fill('01799000698');
+    await page.getByTestId('turnstile-standin').check();
+    await page.getByRole('button', { name: 'কোড পাঠান' }).click();
+    await page.getByLabel('সাইন আপ কোড').pressSequentially('১২৩৪৫৬');
+    await page.getByRole('button', { name: 'এগিয়ে যান' }).click();
+    const form = page.getByTestId('start-form');
+    await expect(form).toBeVisible();
+    await page.getByLabel('আপনার নাম').fill('করিম উদ্দিন');
+    await page.getByLabel('প্রতিষ্ঠানের নাম (বাংলায়)').fill('নতুন আলো স্কুল');
+    await page.getByLabel('প্রতিষ্ঠানের নাম (ইংরেজিতে)').fill('Notun Alo School');
+    await form.getByRole('radio', { name: 'কোচিং সেন্টার' }).check();
+    await page.getByLabel('আনুমানিক কতজন শিক্ষার্থী?').fill('১০০');
+    await page.getByTestId('start-terms').check();
+    await form.getByTestId('turnstile-standin').check();
+    expect(await leavingAsks(page)).toBe(true);
+    await page.getByTestId('start-submit').click();
+    await expect(page.getByTestId('start-end-closed')).toContainText('এখন সাইন আপ বন্ধ আছে');
+    expect(optionCalls).toBe(2);
+    expect(await leavingAsks(page)).toBe(false);
   });
 
   test('sent before the page’s script runs, the phone forms never put the number in the address', async ({
