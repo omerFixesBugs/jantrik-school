@@ -2,7 +2,8 @@
 
 > **DRAFT for the owner's review. Not for institutes yet.** Written on 1 Jan 2027 from the code
 > of self-serve step 6b (the `/start` pages), not yet walked through on a live server. Sign-up is
-> **closed** until Jantrik opens it. Words in [brackets] are the app's Bangla labels. An
+> **closed** until Jantrik publishes the approved Terms of Service and opens it. Words in
+> [brackets] are the app's Bangla labels. An
 > owner-approved Bangla translation is needed before this page goes to anyone.
 
 An institute (a school, madrasa or coaching centre) can start on Jantrik by itself, with a free
@@ -50,7 +51,8 @@ up: the institute adds them ([staff guide](staff-guide.md), section 3).
   **Sign in** [লগইন করুন] and sign in with a login code sent to your number; the new institute is
   there.
 - **"Request received"** [আপনার আবেদন পেয়েছি]: Jantrik looks at the request first. An SMS tells
-  you when it is done.
+  you when it is done: "Your institute is ready. Sign in at … with a login code." (then sign in
+  with a login code sent to your number), or that the request was not approved.
 - **"This number has already had a free trial"**: this number already owns an institute on
   Jantrik. Sign in instead.
 - **"Sign-up is closed right now"**: try again later.

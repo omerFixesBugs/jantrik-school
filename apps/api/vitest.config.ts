@@ -92,6 +92,10 @@ export default defineConfig({
       COOKIE_SECURE: 'true',
       // A developer's .env may enable phone testing; tests never run with it.
       DEV_LAN: 'false',
+      // The public sign-up is closed until the approved Terms are published (SIGNUP_TERMS_PUBLISHED,
+      // SS-6c.12): the tests take them as published (env.ts allows it under NODE_ENV=test only).
+      // A test of the closed side turns SignupTermsGate off itself.
+      JANTRIK_TEST_TERMS_PUBLISHED: 'true',
       // Tests send X-Forwarded-For to simulate different client IPs.
       TRUST_PROXY: 'true',
       // The test harness boots the device receiver itself.

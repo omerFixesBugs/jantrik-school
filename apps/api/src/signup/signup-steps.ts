@@ -1,10 +1,13 @@
-import { HttpException, Injectable } from '@nestjs/common';
+import { HttpException, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { ModuleKey } from '@jantrik/db';
-import { todayIn, type IsoDate } from '@jantrik/shared';
+import { SIGNUP_SIGN_IN_PATH, signupApprovedSmsText, todayIn, type IsoDate } from '@jantrik/shared';
 import { findUserForLogin } from '../auth/login-lookup.js';
 import { Clock } from '../common/clock.js';
+import type { Env } from '../config/env.js';
 import { PlatformSystemService, type SignupRequestView } from '../platform/platform-system.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { SmsService } from '../sms/sms.service.js';
 import { InstituteProvisioning } from '../tenancy/institute-provisioning.service.js';
 
 /** A name with Bangla letters is the person's Bangla name too (users.name_bn). */
@@ -52,14 +55,21 @@ export interface SignupFinished {
  *  4. its self-serve trial: platform_system_register_institute, with the request's id alone.
  * A failure is counted on the request with its code and thrown again; a link name lost to
  * another institute before this one was made abandons the request (the database decides).
+ * A request a platform admin approved (step 6c, SS-6c.5): the run that registers it (the
+ * approval's, the nightly job's or the person's own retry; only one registers) sends the SMS that
+ * says the institute is ready; a failure to queue it is logged, never the sign-up's failure.
  */
 @Injectable()
 export class SignupSteps {
+  private readonly logger = new Logger(SignupSteps.name);
+
   constructor(
     private readonly system: PlatformSystemService,
     private readonly provisioning: InstituteProvisioning,
     private readonly prisma: PrismaService,
     private readonly clock: Clock,
+    private readonly sms: SmsService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   async finish(r: SignupRequestView): Promise<SignupFinished> {
@@ -103,12 +113,32 @@ export class SignupSteps {
       }
       if (state === 'INSTITUTE_READY') {
         ({ registered } = await this.system.registerInstitute(r.id));
+        if (registered && r.decidedAt) await this.sendApproved(r);
       }
       return { tenantId: r.instituteId, userCreated, registered };
     } catch (error) {
       // Counted on the request; a failure to count it hides nothing (the error goes on).
       await this.system.signupFailed(r.id, failureCode(error)).catch(() => undefined);
       throw error;
+    }
+  }
+
+  /** SS-6c.5: one SMS, in the request's language, to sign in with a login code. */
+  private async sendApproved(r: SignupRequestView): Promise<void> {
+    try {
+      const web = this.config.get('WEB_PUBLIC_URL', { infer: true });
+      const link = web ? `${web.replace(/\/$/, '')}${SIGNUP_SIGN_IN_PATH}` : null;
+      await this.sms.send(
+        r.phone,
+        signupApprovedSmsText({ locale: r.locale, link }),
+        'SIGNUP_DECISION',
+        {
+          maskLog: true,
+        },
+      );
+    } catch (error) {
+      // The error's name only (as the nightly job logs): a message can carry the phone.
+      this.logger.error(`sign-up ${r.id}: the approval's SMS failed: ${(error as Error).name}`);
     }
   }
 }

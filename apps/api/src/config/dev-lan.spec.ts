@@ -56,6 +56,29 @@ describe('env: loosened settings never leave development', () => {
     expect(bad.success).toBe(false);
   });
 
+  it('the Terms taken as published (JANTRIK_TEST_TERMS_PUBLISHED, SS-6c.2) only in tests', () => {
+    const ok = envSchema.safeParse({
+      ...base,
+      NODE_ENV: 'test',
+      JANTRIK_TEST_TERMS_PUBLISHED: 'true',
+    });
+    expect(ok.success).toBe(true);
+    expect(ok.data?.JANTRIK_TEST_TERMS_PUBLISHED).toBe(true);
+    expect(
+      envSchema.safeParse({ ...base, NODE_ENV: 'test' }).data?.JANTRIK_TEST_TERMS_PUBLISHED,
+    ).toBe(false);
+    for (const NODE_ENV of ['development', 'production']) {
+      const result = envSchema.safeParse({
+        ...base,
+        NODE_ENV,
+        PLATFORM_TOTP_KEY: 'k'.repeat(32),
+        JANTRIK_TEST_TERMS_PUBLISHED: 'true',
+      });
+      expect(result.success).toBe(false);
+      expect(JSON.stringify(result.error)).toContain('JANTRIK_TEST_TERMS_PUBLISHED');
+    }
+  });
+
   it('COOKIE_SECURE=false is refused in production', () => {
     const prod = {
       ...base,

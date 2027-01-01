@@ -159,6 +159,12 @@ of a day, in no order; a day's count is the largest of its rows. Never exported 
 password hashes, sessions and refresh tokens (`PERSON`), the platform's secrets and the context
 key (`JANTRIK`).
 
+**`signup_requests`** (self-serve 6a) is `JANTRIK` as a whole: Jantrik's record of a sign-up,
+never exported, kept by its own 90-day deletion (SS-6a.15). 6c's columns on it (`decided_at`,
+`decided_by`, `reject_reason`, `trial_released_by`, `trial_release_reason`: who decided a
+request, why one was rejected, who granted another trial and why) are in the same class, not
+exported, and change nothing here.
+
 **A new column is exported automatically.** The export writes every column of a classified
 table except the excluded ones, so a column added later to an already classified table goes into
 every export with no other change. Only two things stop that: its name trips the secret-name

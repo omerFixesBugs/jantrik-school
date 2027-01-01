@@ -42,6 +42,7 @@ import {
 } from '@jantrik/shared';
 import type { Request } from 'express';
 import type { z } from 'zod';
+import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
 import { PlatformRoute, PlatformTxTimeout } from '../common/decorators.js';
 import { RequestContext } from '../common/request-context.js';
@@ -194,6 +195,25 @@ export class PlatformInstitutesService {
   }
 
   /**
+   * A link name a live sign-up request holds (self-serve step 6c, SS-6c.9: unfinished, or waiting
+   * for approval under 7 days, SS-6a.14) is refused, so the request's approval does not fail on it.
+   * Read without the sign-up's lock: a sign-up that takes the name in the moment between ends as
+   * 6a's SLUG_TAKEN does.
+   */
+  private async refuseHeldSlug(slug: string): Promise<void> {
+    const [row] = await this.db.tx.$queryRaw<{ held: boolean }[]>`
+      SELECT platform_signup_slug_held(${slug}) AS held`;
+    if (row?.held) {
+      throw apiError(
+        409,
+        'SLUG_HELD',
+        'A sign-up request holds this link name: reject it or pick another name',
+        { field: 'slug' },
+      );
+    }
+  }
+
+  /**
    * Provision a TRIAL institute with its owner invitation, then record the plan, limits and the
    * platform audit entry. The response is built from what was typed: the same whether or not
    * the owner's phone already belonged to someone.
@@ -204,6 +224,7 @@ export class PlatformInstitutesService {
     // refuse is refused first, so a refusal leaves no institute behind (self-serve step 2c), and
     // held until the plan is registered, so no edit meanwhile makes the plan's function refuse it.
     await this.checkNewPackage(input.plan.packageId, input.plan.packageListUpdatedAt);
+    await this.refuseHeldSlug(input.slug);
     const { tenantId } = await this.provisioning.create(
       {
         name: input.name,

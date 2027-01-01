@@ -1,0 +1,11 @@
+-- The platform's sign-up pages (self-serve step 6c, docs/plans/self-serve-saas.md → "Part 2 as
+-- built: the platform side (6c)", SS-6c.5, SS-6c.6; Tier C). The enum value alone: a new enum value
+-- cannot be used in the transaction that adds it, so the columns and the functions
+-- (20270101130100_signup_decisions) come after.
+--
+-- platform_sms_purpose SIGNUP_DECISION: the SMS to a person whose sign-up request a platform admin
+-- approved ("your institute is ready, sign in") or rejected. Jantrik's own like the login codes
+-- (OTP) and the reminders: logged in platform_sms_logs by the SMS worker (jantrik_app may only
+-- INSERT there), never in an institute's sms_logs, and not counted against any sms_daily_cap.
+-- AlterEnum
+ALTER TYPE "platform_sms_purpose" ADD VALUE 'SIGNUP_DECISION';

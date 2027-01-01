@@ -146,6 +146,12 @@ export const envSchema = z
      * Refused in any other NODE_ENV.
      */
     JANTRIK_TEST_TODAY: isoDateSchema.optional(),
+    /**
+     * Tests only (self-serve step 6c, SS-6c.2): take the Terms as published, so an admin may open
+     * sign-up while SIGNUP_TERMS_PUBLISHED is false (the Playwright suite sets it). Refused in any
+     * other NODE_ENV: a real server opens sign-up only once the approved Terms are published.
+     */
+    JANTRIK_TEST_TERMS_PUBLISHED: z.stringbool().default(false),
 
     // Online admission (sprint 1 P3b, docs/admission.md → The public form).
     /**
@@ -261,6 +267,13 @@ export const envSchema = z
         code: 'custom',
         path: ['DEV_LAN'],
         message: 'DEV_LAN is for NODE_ENV=development only',
+      });
+    }
+    if (env.JANTRIK_TEST_TERMS_PUBLISHED && env.NODE_ENV !== 'test') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['JANTRIK_TEST_TERMS_PUBLISHED'],
+        message: 'JANTRIK_TEST_TERMS_PUBLISHED is for NODE_ENV=test only',
       });
     }
     if (env.JANTRIK_TEST_TODAY && env.NODE_ENV !== 'test') {

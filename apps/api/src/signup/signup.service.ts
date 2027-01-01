@@ -11,6 +11,7 @@ import {
   type AuthClient,
   type AuthResponse,
   type BillingOffer,
+  type SignupMode,
   type SignupOptions,
   type SignupSubmitResponse,
   type SignupVerifyResponse,
@@ -26,6 +27,7 @@ import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
 import { ShortMemo } from '../common/short-memo.js';
 import { PlatformSystemService } from '../platform/platform-system.js';
+import { SignupTermsGate } from '../platform/signup-terms-gate.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RateLimiter } from '../redis/rate-limiter.service.js';
 import { REDIS } from '../redis/redis.constants.js';
@@ -93,8 +95,20 @@ export class SignupService {
     private readonly prisma: PrismaService,
     @Inject(REDIS) private readonly redis: Redis,
     clock: Clock,
+    private readonly terms: SignupTermsGate,
   ) {
     this.optionsMemo = new ShortMemo(clock, SIGNUP_OPTIONS_MEMO_MS);
+  }
+
+  /**
+   * The mode the public sign-up follows (SS-6c.12): CLOSED until the approved Terms are published
+   * (SignupTermsGate), whatever the settings row says; then the row's. Every public step reads it
+   * (the options, the code, its check and the submit). An admin's decisions on requests already
+   * made (approve, reject, another trial) never read it.
+   */
+  private async mode(): Promise<SignupMode> {
+    if (!this.terms.published()) return 'CLOSED';
+    return this.system.signupMode();
   }
 
   /**
@@ -117,7 +131,7 @@ export class SignupService {
 
   private async readOptions(): Promise<SignupOptions> {
     const [mode, offer, types] = await Promise.all([
-      this.system.signupMode(),
+      this.mode(),
       // The function answers NULL with no settings row (its type does not say so).
       this.system.billingOffer() as Promise<BillingOffer | null>,
       // Global reference data (no RLS): the app login reads it with no institute's context.
@@ -170,7 +184,7 @@ export class SignupService {
     if (!parsed.success) {
       throw apiError(400, 'PHONE_INVALID', 'Invalid Bangladeshi mobile number');
     }
-    if ((await this.system.signupMode()) === 'CLOSED') throw closed();
+    if ((await this.mode()) === 'CLOSED') throw closed();
     await this.passTurnstile(parsed.data.turnstileToken, ip, 'signup-otp');
     await this.otp.requestSignup(parsed.data.phone, parsed.data.locale);
     return { expiresIn: OTP_TTL_SEC };
@@ -185,7 +199,7 @@ export class SignupService {
     });
     const parsed = signupVerifySchema.safeParse(body ?? {});
     // Closed: no token, as no code (review round 1); the code is not spent.
-    if ((await this.system.signupMode()) === 'CLOSED') throw closed();
+    if ((await this.mode()) === 'CLOSED') throw closed();
     if (!parsed.success || !(await this.otp.verifySignup(parsed.data.phone, parsed.data.code))) {
       throw apiError(422, 'SIGNUP_CODE_INVALID', 'The code is not right');
     }
@@ -213,7 +227,7 @@ export class SignupService {
     const proven = this.tokens.verify(token);
     if (!proven) throw apiError(401, 'SIGNUP_TOKEN_INVALID', 'Verify the phone again');
     const { phone } = proven;
-    if ((await this.system.signupMode()) === 'CLOSED') throw closed();
+    if ((await this.mode()) === 'CLOSED') throw closed();
     const raw = isRecord(body) ? body : {};
     const { website, formTicket, turnstileToken, client, locale, ...fields } = raw;
     // A filled honeypot, or a form sent too soon or too late: one vague answer (admission's).
@@ -298,10 +312,15 @@ export class SignupService {
     return { status: 201, client: as.data, auth };
   }
 
-  /** "Sign in instead": an institute the phone owns, its own unfinished sign-up's aside (A4). */
+  /**
+   * "Sign in instead": an institute the phone owns, its own unfinished sign-up's aside (A4), and
+   * those of its requests a platform admin released for another trial (SS-6c.7).
+   */
   private async ownsAnotherInstitute(phone: string): Promise<boolean> {
-    const own = await this.system.signupResumable(this.tokens.phoneHash(phone));
-    return ownsAnInstitute(this.prisma.client, phone, own);
+    const hash = this.tokens.phoneHash(phone);
+    const own = await this.system.signupResumable(hash);
+    const released = await this.system.signupReleased(hash);
+    return ownsAnInstitute(this.prisma.client, phone, own ? [own, ...released] : released);
   }
 
   private async passTurnstile(token: unknown, ip: string, action: string): Promise<void> {

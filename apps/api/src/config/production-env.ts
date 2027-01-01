@@ -274,7 +274,8 @@ const SECRETS = [
 
 /**
  * The API's (and the worker's) production rules. COOKIE_SECURE, DEV_LAN, JANTRIK_TEST_TODAY,
- * PLATFORM_TOTP_KEY and INGEST_PUBLIC_HOST are checked in env.ts itself.
+ * JANTRIK_TEST_TERMS_PUBLISHED, PLATFORM_TOTP_KEY and INGEST_PUBLIC_HOST are checked in env.ts
+ * itself.
  */
 export function apiProductionProblems(env: ApiProductionEnv): EnvProblem[] {
   const problems: EnvProblem[] = [];

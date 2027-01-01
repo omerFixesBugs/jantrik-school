@@ -64,9 +64,10 @@ export default async function globalSetup(): Promise<void> {
   const env = { ...process.env, DATABASE_MIGRATION_URL: ownerUrl, DATABASE_URL: appUrl };
   await resetDatabase(root, env);
   execSync('pnpm --filter @jantrik/db db:seed', { cwd: root, env, stdio: 'pipe' });
-  // Sign-up open, in this database only (self-serve step 6b, SS-6b.11): no platform route sets
-  // the mode before step 6c, and the migration leaves it CLOSED. start.spec signs up through
-  // /start; no other page offers a sign-up.
+  // Sign-up open, in this database only (self-serve step 6b, SS-6b.11): the migration leaves it
+  // CLOSED. Set here, not through the platform's card (6c), so no spec needs an admin for it.
+  // start.spec signs up through /start; platform-signup.spec sets "Needs approval" and opens it
+  // again at its end.
   execSync('pnpm --filter @jantrik/db exec prisma db execute --stdin', {
     cwd: root,
     env,

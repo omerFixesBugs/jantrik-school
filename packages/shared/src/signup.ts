@@ -15,6 +15,17 @@ import type { LockableModule } from './self-serve.js';
  */
 export const SIGNUP_TERMS_VERSION = '2027-01-01';
 
+/**
+ * Whether the Terms of SIGNUP_TERMS_VERSION, approved by the owner, are on /terms (self-serve step
+ * 6c, SS-6c.2): false while /terms shows the drafts. While false, a platform admin may not move
+ * sign-up away from CLOSED (409 TERMS_NOT_PUBLISHED); the owner sets it true in the PR that
+ * publishes the approved Terms. Tests only: the API's JANTRIK_TEST_TERMS_PUBLISHED (NODE_ENV=test).
+ */
+export const SIGNUP_TERMS_PUBLISHED = false as boolean;
+
+/** The most sign-ups a day may go ahead without an admin (SS-6a.12; platform_settings' CHECK). */
+export const SIGNUP_DAILY_CAP_MAX = 1000;
+
 /** platform_settings.signup_mode (SS-6a.4): CLOSED until a platform admin opens sign-up. */
 export const SIGNUP_MODES = ['OPEN', 'APPROVAL', 'CLOSED'] as const;
 export type SignupMode = (typeof SIGNUP_MODES)[number];
@@ -105,4 +116,38 @@ export function signupCodeSmsText(code: string, locale: UiLocale): string {
   return locale === 'en'
     ? `Your Jantrik sign-up code is ${code}. It expires in 5 minutes. Do not share it.`
     : `আপনার জান্ত্রিক সাইন আপ কোড: ${code}। ৫ মিনিটের মধ্যে ব্যবহার করুন। কাউকে জানাবেন না।`;
+}
+
+/**
+ * The SMS to a person whose waiting sign-up a platform admin approved (self-serve step 6c, SS-6c.5),
+ * sent once the trial is registered: in the request's language, no price, and never "you already
+ * had an account" (SS-6a.35). `link` is the sign-in page (WEB_PUBLIC_URL + SIGNUP_SIGN_IN_PATH);
+ * null without a public address.
+ */
+export function signupApprovedSmsText(input: { locale: UiLocale; link: string | null }): string {
+  const { link } = input;
+  return input.locale === 'en'
+    ? `Jantrik: Your institute is ready. Sign in${link ? ` at ${link}` : ''} with a login code.`
+    : `জান্ত্রিক: আপনার প্রতিষ্ঠান তৈরি হয়েছে। লগইন কোড দিয়ে লগইন করুন${link ? `: ${link}` : '।'}`;
+}
+
+/**
+ * Jantrik's contact for a person whose sign-up was not approved (self-serve step 6c, SS-6c.13): a
+ * mobile number (01XXXXXXXXX), empty until the owner sets it in the PR that publishes the Terms.
+ * While empty, the rejection's SMS says "contact Jantrik" with no number.
+ */
+export const SIGNUP_HELP_CONTACT = '' as string;
+
+/**
+ * The SMS to a person whose waiting sign-up a platform admin rejected (SS-6c.6): never the
+ * admin's reason; Jantrik's contact once set (SIGNUP_HELP_CONTACT). With a number, en is one
+ * segment and bn two (UCS-2).
+ */
+export function signupRejectedSmsText(
+  locale: UiLocale,
+  contact: string = SIGNUP_HELP_CONTACT,
+): string {
+  return locale === 'en'
+    ? `Jantrik: Your sign-up request was not approved. For help, contact Jantrik${contact ? `: ${contact}` : ''}.`
+    : `জান্ত্রিক: আপনার সাইন আপের আবেদন অনুমোদিত হয়নি। সাহায্যের জন্য জান্ত্রিকের সাথে যোগাযোগ করুন${contact ? `: ${contact}` : '।'}`;
 }

@@ -14,6 +14,7 @@ import {
   PackageIcon,
   ReceiptTextIcon,
   SettingsIcon,
+  UserPlusIcon,
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import Link from 'next/link';
@@ -35,6 +36,8 @@ import { cn } from '@/lib/utils';
 const NAV = [
   { href: '/platform', key: 'navOverview', icon: LayoutDashboardIcon },
   { href: '/platform/institutes', key: 'navInstitutes', icon: Building2Icon },
+  // Self-serve step 6c (SS-6c.3): the website's sign-ups, waiting ones first.
+  { href: '/platform/signup-requests', key: 'navSignupRequests', icon: UserPlusIcon },
   { href: '/platform/billing', key: 'navBilling', icon: ReceiptTextIcon },
   // Self-serve step 5b (SS-5b.7): the owners' bKash claims, checked by hand.
   { href: '/platform/payment-claims', key: 'navPaymentClaims', icon: CircleCheckIcon },

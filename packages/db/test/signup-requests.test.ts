@@ -1001,7 +1001,12 @@ describe('self-serve step 6a: sign-up requests', () => {
       await tx.$executeRaw`SET LOCAL ROLE NONE`;
       await tx.$executeRaw`
         UPDATE signup_requests SET state = 'REJECTED', phone = NULL,
-               updated_at = now() - interval '91 days'
+               updated_at = now() - interval '91 days',
+               -- Only an admin rejects a queued request, with a reason (6c's CHECKs
+               -- signup_requests_rejected and signup_requests_decision_queued).
+               queued_reason = 'APPROVAL_MODE',
+               decided_at = now() - interval '91 days', decided_by = ${session.adminId}::uuid,
+               reject_reason = 'Not an institute'
         WHERE id = ${old.id}::uuid`;
       await tx.$executeRaw`
         UPDATE signup_requests SET state = 'ABANDONED', phone = NULL,
@@ -1322,15 +1327,18 @@ describe('self-serve step 6a: sign-up requests', () => {
     ).rejects.toThrow(CHECK);
   });
 
-  it('the function’s reserved link names are the API’s, no more and no fewer (6b review round 1)', async () => {
-    const [def] = await owner.$queryRaw<{ src: string }[]>`
-      SELECT pg_get_functiondef(p.oid) AS src
-      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-      WHERE n.nspname = 'public' AND p.proname = 'platform_system_signup_open'`;
-    const list = /p_slug\s+IN\s*\(([^)]*)\)/i.exec(def!.src)?.[1];
-    expect(list, 'the reserved list in platform_system_signup_open').toBeDefined();
-    const inSql = new Set([...list!.matchAll(/'([^']*)'/g)].map((m) => m[1]!));
-    expect(inSql).toEqual(new Set(RESERVED_SLUGS));
+  it('the functions’ reserved link names are the API’s, no more and no fewer (6b review round 1)', async () => {
+    // The open's, and the approval's for an admin's pick (self-serve step 6c, review round 1).
+    for (const fn of ['platform_system_signup_open', 'platform_approve_signup']) {
+      const [def] = await owner.$queryRaw<{ src: string }[]>`
+        SELECT pg_get_functiondef(p.oid) AS src
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public' AND p.proname = ${fn}`;
+      const list = /p_slug\s+IN\s*\(([^)]*)\)/i.exec(def!.src)?.[1];
+      expect(list, `the reserved list in ${fn}`).toBeDefined();
+      const inSql = new Set([...list!.matchAll(/'([^']*)'/g)].map((m) => m[1]!));
+      expect(inSql, fn).toEqual(new Set(RESERVED_SLUGS));
+    }
   });
 
   it("the reserved link names are refused by the function too (B-N2), each of the API's", async () => {

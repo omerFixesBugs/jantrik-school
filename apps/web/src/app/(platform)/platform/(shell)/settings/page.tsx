@@ -2,6 +2,8 @@
 
 import {
   BILLING_MODELS_VALUES,
+  SIGNUP_DAILY_CAP_MAX,
+  SIGNUP_MODES,
   TRIAL_DAYS_MAX,
   TRIAL_DAYS_MIN,
   TRIAL_SMS_DAILY_CAP_MAX,
@@ -13,6 +15,7 @@ import {
   type BillingModels as BillingModelsValue,
   type PlatformSettings,
   type PricedModule,
+  type SignupMode,
 } from '@jantrik/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
@@ -34,12 +37,13 @@ import {
   takaToPaisa,
 } from '@/lib/platform/plan-form';
 import { platformApi } from '@/lib/platform/platform-api';
+import { signupSettingsError, signupSettingsInput } from '@/lib/platform/signup-requests';
 
 /**
  * Platform settings (every change audited): the list price of every module and the monthly
  * minimum (self-serve step 2b: a plan starts from them, a change never touches a plan), what
- * one SMS segment costs Jantrik, a self-serve trial's length and SMS a day (step 4a), and
- * Jantrik's bKash number the owners pay to (step 5b).
+ * one SMS segment costs Jantrik, a self-serve trial's length and SMS a day (step 4a), sign-up's
+ * mode and daily cap (step 6c), and Jantrik's bKash number the owners pay to (step 5b).
  */
 export default function PlatformSettingsPage() {
   const t = useTranslations('platformSettings');
@@ -67,6 +71,7 @@ export default function PlatformSettingsPage() {
           <BillingModels settings={q.data} />
           <SmsCost settings={q.data} />
           <TrialSettings settings={q.data} />
+          <SignupSettings settings={q.data} />
           <BkashNumber settings={q.data} />
         </>
       )}
@@ -90,13 +95,15 @@ function useChangedLine() {
 
 /**
  * Saves a settings change and puts the answer in the page's query; `saved` resets the form's
- * inputs from the answer (another admin's change made meanwhile shows then).
+ * inputs from the answer (another admin's change made meanwhile shows then); `refused` shows a
+ * card's own refusals (true: shown), the rest as a toast.
  */
 function useSettingsSave<T>(
   path: string,
   body: (value: T) => unknown,
   message: string,
   saved?: (next: PlatformSettings) => void,
+  refused?: (e: unknown) => boolean,
 ) {
   const explain = usePlatformError();
   const queryClient = useQueryClient();
@@ -108,7 +115,9 @@ function useSettingsSave<T>(
       saved?.(next);
       toast.success(message);
     },
-    onError: (e) => toast.error(explain(e)),
+    onError: (e) => {
+      if (!refused?.(e)) toast.error(explain(e));
+    },
   });
 }
 
@@ -421,6 +430,94 @@ function TrialSettings({ settings }: { settings: PlatformSettings }) {
           data-testid="trial-sms"
         />
         <Button type="submit" className="w-fit" disabled={save.isPending} data-testid="save-trial">
+          {t('save')}
+        </Button>
+      </form>
+    </SectionCard>
+  );
+}
+
+/**
+ * Sign-up from the website (self-serve step 6c, SS-6c.1, SS-6c.2): open, needs approval, or
+ * closed, and how many sign-ups a day go ahead without an admin (more wait for one). Saved
+ * together; only "Closed" until the approved Terms are published.
+ */
+function SignupSettings({ settings }: { settings: PlatformSettings }) {
+  const t = useTranslations('platformSettings');
+  const [mode, setMode] = useState<SignupMode>(settings.signupMode);
+  const [cap, setCap] = useState(String(settings.signupDailyCap));
+  const [problem, setProblem] = useState<'cap' | 'termsNotPublished' | null>(null);
+  const save = useSettingsSave(
+    '/platform/settings/signup',
+    (value: { signupMode: SignupMode; signupDailyCap: number }) => value,
+    t('signupSaved'),
+    (next) => {
+      setMode(next.signupMode);
+      setCap(String(next.signupDailyCap));
+    },
+    (e) => {
+      const known = signupSettingsError(e);
+      if (known === 'termsNotPublished') setProblem('termsNotPublished');
+      else if (known === 'settings') toast.error(t('errorSignupSettings'));
+      return known !== null;
+    },
+  );
+  return (
+    <SectionCard id="settings-signup" title={t('signupTitle')} hint={t('signupHint')}>
+      <form
+        className="flex flex-col gap-3 sm:max-w-md"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          const out = signupSettingsInput(mode, cap, settings.signupTermsPublished);
+          setProblem('problem' in out ? out.problem : null);
+          if ('problem' in out) return;
+          if (
+            out.signupMode === settings.signupMode &&
+            out.signupDailyCap === settings.signupDailyCap
+          ) {
+            toast.info(t('noChanges'));
+          } else save.mutate(out);
+        }}
+      >
+        {!settings.signupTermsPublished && (
+          <Alert data-testid="signup-terms-unpublished">
+            <AlertDescription>{t('signupTermsUnpublished')}</AlertDescription>
+          </Alert>
+        )}
+        <fieldset className="flex min-w-0 flex-col gap-2">
+          <legend className="mb-1 text-sm font-medium">{t('signupMode')}</legend>
+          <div className="flex flex-wrap gap-2" data-testid="signup-mode">
+            {SIGNUP_MODES.map((m) => (
+              <ChoiceChip
+                key={m}
+                type="radio"
+                name="signup-mode"
+                checked={mode === m}
+                onChange={() => setMode(m)}
+              >
+                {t(`signupMode_${m}`)}
+              </ChoiceChip>
+            ))}
+          </div>
+          <p className="text-muted-foreground text-sm">{t(`signupModeHint_${mode}`)}</p>
+          {problem === 'termsNotPublished' && (
+            <p className="text-destructive text-sm" role="alert">
+              {t('errorSignupTerms')}
+            </p>
+          )}
+        </fieldset>
+        <TextField
+          id="signup-cap"
+          label={t('signupCap')}
+          hint={t('signupCapHint', { max: SIGNUP_DAILY_CAP_MAX })}
+          value={cap}
+          onChange={setCap}
+          inputMode="numeric"
+          error={problem === 'cap' ? t('errorSignupCap') : null}
+          data-testid="signup-cap"
+        />
+        <Button type="submit" className="w-fit" disabled={save.isPending} data-testid="save-signup">
           {t('save')}
         </Button>
       </form>
