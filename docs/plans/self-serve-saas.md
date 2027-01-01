@@ -1008,6 +1008,35 @@ TERMS_NOT_PUBLISHED`, "Publish the approved Terms first"); `CLOSED` and the cap 
   shows. SS-6b.13 stays as built (the phone step on the first paint, the closed line when the
   options say so).
 
+**Size.** First-load JavaScript (gzip, `perf/check-budget.mjs`, 1 Jan 2027): "Sign-up requests"
+276.9 KB and `/platform/settings` 276.5 KB, under the default 326 KB; the decision dialog loads
+only when opened (`first-load.test.ts`). The institute page is at 325.9 of its 326 KB (324.3 at
+5b): its sign-up card is small, and loading it on demand made the page 0.1 KB bigger (tried and
+reverted), so it loads with the page. No budget raised; **the next change to that page must make
+room first.** `/start` is unchanged (233.4–234.0 KB; 6b's 233.8).
+
+**Tests:** `packages/db/test/signup-decisions.test.ts` (each function's owner, pinning and grant;
+every admin function, the two made again in place and a page no row matches refused without a
+session; READ COMMITTED; approve and the steps after it, the list filters `TODAY` and `NO_PLAN`;
+its refusals; the name checked again and the admin's pick, audited; a type gone; two approvals at
+once, one institute; reject; another trial, then the same phone again; the list, masked, a
+forgotten person never shown; held names; the settings; the CHECKs; a decision's SMS row masked),
+`schema-safety.test.ts`, `signup-requests.test.ts` (the sweep's fixture);
+`packages/shared/src/signup-admin.test.ts` (the schemas, and the two SMS in both languages, no
+price); `apps/api/test/platform-signup.e2e-spec.ts` (the card both ways under the Terms gate, the
+list for a platform admin only, approve with the steps, the SMS once and a code login, a name taken
+meanwhile, the logs carrying no phone, a phone that owns an institute, reject, another trial and a
+second sign-up, the two list filters, the admin's create and a held name), `config/dev-lan.spec.ts`
+(`JANTRIK_TEST_TERMS_PUBLISHED` only under `NODE_ENV=test`), `platform-isolation.spec.ts` (the
+platform functions called from `src/platform` only: `PlatformSignups`);
+`apps/web/src/lib/platform/signup-requests.test.ts` (a row's name, phone and actions, the inputs,
+the refusals in words), `components/platform/audit-list.test.ts` (the new actions and the cause),
+`first-load.test.ts`, `i18n/route-messages.test.ts` (the platform area sends `platformSignups`);
+`apps/web/e2e/platform-signup.spec.ts` (an admin of its own sets Needs approval; two people sign up
+at `/start` and wait; one approved, its SMS read from the outbox, its owner signed in with a login
+code; the other rejected, its SMS without the reason; another trial from the institute's page;
+"Signed up today"; the audit's labels; sign-up open again at the end).
+
 ## Part 3. The free trial
 
 - **Length:** a platform setting, `trial_days` (default 15, the owner's brief of 28 Dec 2026; any
