@@ -565,8 +565,11 @@ never reads or writes `signup_requests` itself: only through the platform's syst
   (never which of `OPEN` or `APPROVAL`, nor any cap); the active institute types with each one's
   starting modules; the list's module prices, minimum, billing models and the packages on sale
   (the offer `/billing` reads, without its version); the Terms' version the submit must name.
-  Nothing private. 60 a minute per address (`429` with `Retry-After`), and
-  `Cache-Control: public, max-age=60`; the three `POST`s answer `no-store`.
+  Nothing private. 60 a minute per address (`429` with `Retry-After`), its own count (the code's
+  10 an hour are apart). An answer carries `Cache-Control: public, max-age=60`; a refusal (`429`,
+  an error) `no-store`, as the three `POST`s. The API reads the database for it at most every
+  5 seconds (`SIGNUP_OPTIONS_MEMO_MS`, the same answer for everyone); with no settings row it
+  answers `open: false`, nothing priced.
 
 - **`POST /public/signup/otp`** `{phone, turnstileToken, locale?}` → `202 {"expiresIn":300}`: 10
   an hour per address first (counted every time), then the mode (`403 SIGNUP_CLOSED`), Turnstile
@@ -888,7 +891,9 @@ Code: [`apps/web/src/lib/auth/auth-client.ts`](../apps/web/src/lib/auth/auth-cli
   the page's memory only: never in storage, the address or a log; a reload starts again at the
   phone. A `CREATED` answer is the normal sign-in answer (the API set the refresh cookie): the page
   adopts it as a login's (`AuthClient.acceptLogin`: the session, its broadcast, the hint cookie),
-  then opens `/setup/welcome`. Any other answer signs nobody in.
+  then opens `/setup/welcome`. Any other answer signs nobody in. Its phone and code inputs, like
+  `/login`'s phone, have no `name`: a form sent before the page's script runs never puts a number
+  or a code in the address.
 - **Page protection is UX only.** The real boundary is the API (token, guards, RLS).
   - `proxy.ts` redirects to `/login` when the readable, non-secret `jantrik_signed_in` hint
     cookie is missing.

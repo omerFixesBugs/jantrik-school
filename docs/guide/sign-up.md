@@ -30,7 +30,8 @@ up: the institute adds them ([staff guide](staff-guide.md), section 3).
    - **The institute's name** in Bangla and in English.
    - **Type of institute** [প্রতিষ্ঠানের ধরন]: picking one ticks the modules most institutes of
      that type start with (attendance, fees, exams, notices and documents; a Qawmi madrasa also
-     Hifz, donations and boarding).
+     Hifz, donations and boarding). A module you tick or untick yourself stays so if you pick
+     another type.
    - **Link name** [লিংকের নাম]: filled in from the English name; small English letters, digits
      and hyphens, 3 to 40. The institute's links use it, such as its online admission form. If
      another institute has it, the page says so after you send the form; choose another.
@@ -45,14 +46,18 @@ up: the institute adds them ([staff guide](staff-guide.md), section 3).
 
 - **Usually:** you are signed in and the setup wizard opens ([staff guide](staff-guide.md),
   section 5.1). The free trial has started with the modules you picked.
-- **"Your institute is ready. Sign in with a login code."**: your number already had a Jantrik
-  account (for example as a teacher or a guardian). Tap **Sign in** and sign in as you always do;
-  the new institute is yours there.
-- **"Request received"** [আবেদন পেয়েছি]: Jantrik looks at the request first. An SMS tells you
-  when it is done.
+- **"Your institute is ready. Sign in with a login code."** [আপনার প্রতিষ্ঠান তৈরি হয়েছে।]: tap
+  **Sign in** [লগইন করুন] and sign in with a login code sent to your number; the new institute is
+  there.
+- **"Request received"** [আপনার আবেদন পেয়েছি]: Jantrik looks at the request first. An SMS tells
+  you when it is done.
 - **"This number has already had a free trial"**: this number already owns an institute on
   Jantrik. Sign in instead.
 - **"Sign-up is closed right now"**: try again later.
+- **"The Terms of Service have changed"**: Jantrik changed them while you were filling in the
+  form. Open them, read them, tick the box again and send; everything else you typed is kept.
+- **"The check could not load"**: the robot check did not reach your phone. Check the internet
+  connection and tap **Try again** [আবার চেষ্টা করুন].
 
 ## To check
 

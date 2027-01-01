@@ -205,10 +205,15 @@ becomes read-only (9.6). Jantrik reminds the owners before that.
 
 9.6 **Read-only.** An Institute whose trial ended without a plan, or with an invoice unpaid as
 9.4 says, becomes read-only: its owners can still sign in, read and export its data; its other
-staff and guardians cannot sign in; SMS, linked devices and online payments stop. Its data is
-kept. Choosing a plan and paying lifts read-only at once; devices and online payments stay off
-until the owner switches them on again. If the Institute stays read-only, it can export its data
-for [30] days, after which Jantrik may delete it, as the Custody Agreement says.
+staff and guardians cannot sign in; SMS, linked devices and online payments stop. Choosing a plan
+and paying lifts read-only at once; devices and online payments stay off until the owner switches
+them on again. What happens to its data then depends on how it became read-only:
+
+(a) **A trial that ended without a plan.** Its owners can export its data for [30] days; after
+that, Jantrik may delete it.
+
+(b) **A paying Institute with an unpaid invoice.** Its owners can export its data for [60] days
+while it is read-only. Its data is never deleted automatically.
 
 ## 10. Data
 
