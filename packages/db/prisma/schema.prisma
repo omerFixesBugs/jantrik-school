@@ -406,12 +406,14 @@ enum SmsStatus {
 }
 
 /// Jantrik's own SMS (platform cost): login codes, sent before any tenant is known, since
-/// self-serve step 4b the trial reminders to a self-serve institute's owners (SS-4b.2), and since
-/// step 5c the invoice reminders (SS-5c.9).
+/// self-serve step 4b the trial reminders to a self-serve institute's owners (SS-4b.2), since
+/// step 5c the invoice reminders (SS-5c.9), and since step 6c a sign-up request's decision (its
+/// approval or its rejection, SS-6c.5, SS-6c.6).
 enum PlatformSmsPurpose {
   OTP
   TRIAL_REMINDER
   INVOICE_REMINDER
+  SIGNUP_DECISION
 
   @@map("platform_sms_purpose")
 }
@@ -3087,52 +3089,61 @@ enum SignupState {
 /// request is not finished (the steps need it); a CHECK clears it from every other state. No
 /// foreign key, as platform_trial_reminders. Classified JANTRIK: never exported.
 model SignupRequest {
-  id               String      @id @default(uuid(7)) @db.Uuid
+  id                 String      @id @default(uuid(7)) @db.Uuid
   /// HMAC-SHA256 of the E.164 phone (SS-6a.6), 64 hex digits: one live request per phone.
-  phoneHash        String      @map("phone_hash")
+  phoneHash          String      @map("phone_hash")
   /// The E.164 phone, while the request is RECEIVED, USER_READY, INSTITUTE_READY or
   /// PENDING_APPROVAL; NULL once it is finished (CHECK signup_requests_phone).
-  phone            String?
+  phone              String?
   /// The address the submit came from (the per-address cap). The address and the three names are
   /// cleared 90 days after the request is COMPLETED (forgottenAt; CHECK signup_requests_forgotten).
-  ip               String?
+  ip                 String?
   /// The page's language (the SMS of an approval, step 6c).
-  locale           Locale      @default(bn)
-  ownerName        String?     @map("owner_name")
-  instituteNameBn  String?     @map("institute_name_bn")
-  instituteNameEn  String?     @map("institute_name_en")
-  instituteTypeKey String      @map("institute_type_key")
+  locale             Locale      @default(bn)
+  ownerName          String?     @map("owner_name")
+  instituteNameBn    String?     @map("institute_name_bn")
+  instituteNameEn    String?     @map("institute_name_en")
+  instituteTypeKey   String      @map("institute_type_key")
   /// The link name asked for: held while the request is unfinished, and for 7 days while it
   /// waits for approval (SS-6a.14).
-  slug             String
+  slug               String
   /// The modules picked, CORE included (CORE is always added).
-  modules          ModuleKey[]
+  modules            ModuleKey[]
   /// Roughly how many students (optional; sales and the estimate).
-  studentCount     Int?        @map("student_count")
-  termsVersion     String      @map("terms_version")
-  state            SignupState
+  studentCount       Int?        @map("student_count")
+  termsVersion       String      @map("terms_version")
+  state              SignupState
   /// Why it waits for approval: APPROVAL_MODE, ADDRESS_CAP or DAILY_CAP; NULL when it went
   /// through by itself.
-  queuedReason     String?     @map("queued_reason")
+  queuedReason       String?     @map("queued_reason")
   /// The person (step 2); NULL before, and once forgotten.
-  userId           String?     @map("user_id") @db.Uuid
+  userId             String?     @map("user_id") @db.Uuid
   /// Whether step 2 made the person (true) or found an account (false): only a person the
   /// sign-up made is signed in by it (review round 1, A3). NULL before step 2.
-  userCreated      Boolean?    @map("user_created")
+  userCreated        Boolean?    @map("user_created")
   /// The institute's id, chosen by the database when the request is written (OPEN), so every
   /// step and the nightly job make the same institute; NULL while it waits for approval.
-  instituteId      String?     @map("institute_id") @db.Uuid
+  instituteId        String?     @map("institute_id") @db.Uuid
   /// Failed tries to finish it (the submit's and the nightly job's), and the last one's code.
-  attempts         Int         @default(0)
-  lastError        String?     @map("last_error")
-  /// Set by a platform admin who grants this phone another trial (step 6c): the request no longer
-  /// holds the phone.
-  trialReleasedAt  DateTime?   @map("trial_released_at") @db.Timestamptz(3)
-  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt        DateTime    @default(now()) @map("updated_at") @db.Timestamptz(3)
-  completedAt      DateTime?   @map("completed_at") @db.Timestamptz(3)
+  attempts           Int         @default(0)
+  lastError          String?     @map("last_error")
+  /// Set by a platform admin who grants this phone another trial (step 6c, SS-6c.7): the request
+  /// no longer holds the phone. Only on a COMPLETED request, with who and why.
+  trialReleasedAt    DateTime?   @map("trial_released_at") @db.Timestamptz(3)
+  /// The platform admin who granted it, and their reason (3 to 500 characters).
+  trialReleasedBy    String?     @map("trial_released_by") @db.Uuid
+  trialReleaseReason String?     @map("trial_release_reason")
+  /// A platform admin's decision on a request that waited (step 6c, SS-6c.4, SS-6c.6): when and
+  /// who approved or rejected it. An approved request goes on (RECEIVED…), a rejected one is
+  /// REJECTED with its reason (3 to 500 characters, never sent to the person).
+  decidedAt          DateTime?   @map("decided_at") @db.Timestamptz(3)
+  decidedBy          String?     @map("decided_by") @db.Uuid
+  rejectReason       String?     @map("reject_reason")
+  createdAt          DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime    @default(now()) @map("updated_at") @db.Timestamptz(3)
+  completedAt        DateTime?   @map("completed_at") @db.Timestamptz(3)
   /// When the nightly sweep forgot the person, 90 days after completedAt (review round 1, B-S4).
-  forgottenAt      DateTime?   @map("forgotten_at") @db.Timestamptz(3)
+  forgottenAt        DateTime?   @map("forgotten_at") @db.Timestamptz(3)
 
   @@unique([phoneHash], map: "signup_requests_one_live_per_phone", where: raw("((state <> ALL (ARRAY['REJECTED'::signup_state, 'ABANDONED'::signup_state])) AND (trial_released_at IS NULL))"))
   @@index([slug])
