@@ -195,11 +195,6 @@ export class PlatformInstitutesService {
   }
 
   /**
-   * Provision a TRIAL institute with its owner invitation, then record the plan, limits and the
-   * platform audit entry. The response is built from what was typed: the same whether or not
-   * the owner's phone already belonged to someone.
-   */
-  /**
    * A link name a live sign-up request holds (self-serve step 6c, SS-6c.9: unfinished, or waiting
    * for approval under 7 days, SS-6a.14) is refused, so the request's approval does not fail on it.
    * Read without the sign-up's lock: a sign-up that takes the name in the moment between ends as
@@ -218,6 +213,11 @@ export class PlatformInstitutesService {
     }
   }
 
+  /**
+   * Provision a TRIAL institute with its owner invitation, then record the plan, limits and the
+   * platform audit entry. The response is built from what was typed: the same whether or not
+   * the owner's phone already belonged to someone.
+   */
   async create(input: z.output<typeof platformCreateInstituteSchema>, ip: string) {
     const year = input.academicYear ?? calendarYear(todayIn(DEFAULT_TZ));
     // The institute is made (and committed) before its plan: a package the plan's function would
