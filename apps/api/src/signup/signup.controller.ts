@@ -27,13 +27,19 @@ export class SignupController {
   ) {}
 
   /**
-   * The form's choices (self-serve step 6b, SS-6b.1): nothing private, so a browser may keep it a
-   * minute (a mode or a price changed meanwhile is the submit's to answer).
+   * The form's choices (self-serve step 6b, SS-6b.1): nothing private, so a browser may keep an
+   * answer a minute (a mode or a price changed meanwhile is the submit's to answer). A refusal (the
+   * address's limit, an error) is never kept (review round 1, A1).
    */
   @Get('options')
-  @Header('Cache-Control', 'public, max-age=60')
-  options(@Req() req: Request): Promise<SignupOptions> {
-    return this.signup.options(req.ip ?? 'unknown');
+  async options(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<SignupOptions> {
+    res.setHeader('Cache-Control', 'no-store');
+    const options = await this.signup.options(req.ip ?? 'unknown');
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    return options;
   }
 
   @Post('otp')
