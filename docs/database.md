@@ -4067,6 +4067,56 @@ left part-way.
   column; the helper and the policy; the priced-table exception), `trial-lapse.test.ts` (no role
   updates the origin; the policy's exact check), `exit-classification.test.ts`.
 
+### Sign-up decisions (self-serve step 6c)
+
+[plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 2 as built: the platform side (6c)";
+the routes: [auth.md](auth.md) → The platform's side (6c). Tier C.
+
+- `20270101130000_signup_decision_sms_purpose`: the platform SMS purpose `SIGNUP_DECISION`, alone
+  (an enum value is usable only after its commit).
+- `20270101130100_signup_decisions`: on `signup_requests`, `decided_at`, `decided_by`,
+  `reject_reason`, `trial_released_by` and `trial_release_reason`, pinned by four CHECKs
+  (`signup_requests_decided`: both or neither; `_waiting_undecided`: a waiting request has no
+  decision; `_rejected`: `REJECTED` exactly when decided with a reason of 3–500, otherwise no
+  reason; `_released`: a release is on a `COMPLETED` request, with who and why of 3–500);
+  `platform_sms_logs_phone_bd_format` made again so a `SIGNUP_DECISION` row keeps the phone
+  masked, as an `OTP` row; `signup_request_view` made again in place (+ `decidedAt`: the steps
+  know an approved request and send its SMS). Definers owned by `jantrik_platform`, `search_path`
+  pinned (`pg_catalog, public, pg_temp`), EXECUTE for `jantrik_platform_app` only (granted before
+  `OWNER TO`); the admin's take the admin from the signed context
+  (`app_current_platform_admin_id()`), audit in `platform_audit_logs`, and, where they lock,
+  refuse a transaction that is not READ COMMITTED and lock before they read:
+  - `platform_list_signup_requests(state, institute, offset, limit)`: one page, newest first, the
+    total; the phone masked here (`+88017XXXXX678`), a forgotten request's person never shown
+    (the institute's own names instead), and for a waiting one whether its link name is free now;
+  - `platform_approve_signup(request, slug, ip)`: under 6a's open lock
+    (`hashtextextended('signup_requests:open', 0)`), then the request `FOR UPDATE`: it must wait
+    (`PLATFORM_SIGNUP_NOT_WAITING`), its type be active (`PLATFORM_SIGNUP_TYPE_GONE`), its link
+    name or the admin's pick be valid (`PLATFORM_BAD_SLUG`) and neither an institute's nor another
+    live request's (`PLATFORM_SLUG_TAKEN`); it becomes `RECEIVED` with its planned institute's id,
+    `decided_at` and `decided_by`, audited `SIGNUP_APPROVED`. It keeps its `queued_reason`, so it
+    counts toward no cap. 6a's step functions then make the institute from the row;
+  - `platform_reject_signup(request, reason, ip)`: `REJECTED` with the reason
+    (`PLATFORM_REASON_REQUIRED` otherwise), the phone cleared and returned once with the locale
+    (for the SMS), audited `SIGNUP_REJECTED`;
+  - `platform_release_signup_trial(request, reason, ip)`: a `COMPLETED` request not released yet
+    (`PLATFORM_SIGNUP_NOT_RELEASABLE`), `trial_released_at`, by and why, audited
+    `SIGNUP_TRIAL_RELEASED` with the institute as its target;
+  - `platform_signup_slug_held(slug)`: whether a live request holds the name (unfinished, or
+    waiting under 7 days), for the admin's create;
+  - `platform_system_signup_released(phone_hash)` (no session; `SYSTEM_PLATFORM` in
+    `schema-safety`): the institutes of the phone's released requests, which the API's owner
+    check passes over;
+  - `platform_get_settings` (+ `signupMode`, `signupDailyCap`) and `platform_list_institutes`
+    (+ the self-serve filters `TODAY`, Dhaka's day, and `NO_PLAN`: no plan row, or one with no
+    plan, no trial end and no owner's choice) made again in place, signatures kept.
+- `EXIT_TABLES`: unchanged (`signup_requests` is `JANTRIK`, its new columns too; exit.md).
+- Tests: `signup-decisions.test.ts` (grants and pinning, the session, READ COMMITTED, approve and
+  the steps after it, its refusals, the name re-check and the admin's pick, a type gone, two
+  approvals at once, reject, release then the same phone again, the list, held names, the
+  settings, the CHECKs, the masked SMS row), `schema-safety.test.ts` (the system function; the
+  table's writers), `signup-requests.test.ts` (the sweep's fixture sets a rejection's decision).
+
 ### RFID cards (phase 2 item 9b-1, docs/devices.md → Cards)
 
 One migration, `20261221102723_person_cards`: the enums `kiosk_card_format` (DECIMAL, HEX) and

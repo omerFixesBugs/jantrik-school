@@ -1070,7 +1070,7 @@ list, are 6c. The routes and the token: [auth.md](auth.md) → Self-serve sign-u
 - **The switch** (`platform_settings.signup_mode`: `OPEN`, `APPROVAL` or `CLOSED`, **`CLOSED`
   by default**; `signup_daily_cap`, 30 by default, 0 to 1 000): saved together by
   `platform_set_signup_settings` (an admin's session) and audited as `SETTINGS_SIGNUP` with
-  `from` and `to`. No route sets them yet (6c); until then sign-up stays closed.
+  `from` and `to`. The sign-up card on `/platform/settings` sets them (6c, below).
 - **The request** (`signup_requests`, a platform table: `jantrik_platform` only, no RLS) is
   written first by `platform_system_signup_open`, which decides, under one lock: closed; one
   self-serve trial per phone (a phone with a completed request is told to sign in; the API also
@@ -1093,9 +1093,36 @@ list, are 6c. The routes and the token: [auth.md](auth.md) → Self-serve sign-u
   unfinished ones untouched for 15 minutes (200 a night, oldest first); each is finished as the
   submit would. A link name lost or a type gone meanwhile abandons the request. Counts only in
   the log. The queue is kept by the exits (`KEPT_QUEUES`).
-- **Not yet:** approving or rejecting a waiting request, and granting a phone another trial
-  (`trial_released_at`), are 6c's platform page; the audit page shows the new cause and action as
-  their keys until then.
+- **Approving or rejecting** a waiting request, and granting a phone another trial
+  (`trial_released_at`), are 6c's (below).
+
+## Self-serve sign-up: the platform's pages (self-serve step 6c)
+
+Plan and decisions: [plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 2 as built: the
+platform side (6c)" (SS-6c.1 to SS-6c.11). Tier C. The routes: [auth.md](auth.md) → The
+platform's side (6c). How an admin uses them: [the platform admin guide](guide/platform-admin.md).
+
+- **The sign-up card** on `/platform/settings`: the mode and the daily cap, saved together. Any
+  mode but Closed is refused while the approved Terms are not published (`SIGNUP_TERMS_PUBLISHED`
+  in `@jantrik/shared`, `false` until the owner's PR that publishes them).
+- **"Sign-up requests"** (`/platform/signup-requests`, in the navigation): the website's
+  sign-ups by state (waiting, the default; rejected; abandoned; unfinished; completed), newest
+  first, 25 a page, the phone masked by the database (`platform_list_signup_requests`). A waiting
+  one is approved (`platform_approve_signup`; its link name checked again, another one if the
+  admin picks it) or rejected with a reason (`platform_reject_signup`); a completed one's phone may
+  be granted another trial (`platform_release_signup_trial`), also from a self-serve institute's
+  page (its "Sign-up" card). The decision dialog loads only when opened.
+- **The columns** on `signup_requests`: `decided_at` and `decided_by` (an approval or a
+  rejection), `reject_reason`, `trial_released_by` and `trial_release_reason` (with 6a's
+  `trial_released_at`), pinned by CHECKs (a decision has both; a waiting request has none; a
+  rejection has its reason; a release is on a completed request, with who and why).
+- **The institute list** gains "Signed up today" (Dhaka's day) and "Self-serve, no plan" (what the
+  nightly job must still finish).
+- **Held link names:** the admin's create refuses a name a live sign-up request holds
+  (`409 SLUG_HELD`; `platform_signup_slug_held`).
+- **SMS:** the approval and the rejection send one platform SMS each (purpose `SIGNUP_DECISION`,
+  one attempt, the request's language), the log row's phone masked; the rejection's never carries
+  the reason.
 
 ## Support tickets (phase 2 item 7b)
 
@@ -1243,7 +1270,11 @@ details carry the exit's kind, reason and dates; a run that lapses nothing write
 trial settings' change is `SETTINGS_TRIAL` (an admin's, `from` and `to`), the sign-up settings'
 `SETTINGS_SIGNUP` (self-serve step 6a, the same). A sign-up's `INSTITUTE_CREATE` (SYSTEM, cause
 `SELF_SERVE_SIGNUP`) names the institute and its request, and carries its modules (read from the
-institute), trial days, trial end and SMS ceiling.
+institute), trial days, trial end and SMS ceiling. An admin's decision on a sign-up (6c) is
+`SIGNUP_APPROVED` (the link name, and the one before it when the admin picked another; the type,
+modules, students, Terms version and why it waited), `SIGNUP_REJECTED` (the reason, the link name,
+why it waited) or `SIGNUP_TRIAL_RELEASED` (the institute as its target, the reason and the link
+name); the audit page names each in bn and en.
 
 Platform actions on institutes (part 2 onwards): a change made by a platform function (status,
 modules, limits, an exit: `INSTITUTE_EXIT_RECORDED`, `INSTITUTE_EXIT_CANCELLED`; support:

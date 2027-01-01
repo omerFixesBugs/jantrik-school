@@ -17,8 +17,9 @@ self-serve sign-up: the public page `/start` (self-serve step 6b) over the route
 [below](#self-serve-sign-up-no-login) (step 6a). A proven phone makes a new institute with that
 person as its ACTIVE owner, and signs them in once, only when the sign-up made the person; a
 person who had an account before signs in as they always do. It is `CLOSED` until a platform
-admin opens it (`platform_settings.signup_mode`), it may wait for an admin's approval, and it
-never joins anyone to an existing institute.
+admin opens it (`platform_settings.signup_mode`), it may wait for an admin's approval
+([The platform's side](#the-platforms-side-6c)), and it never joins anyone to an existing
+institute.
 
 **Passwords are for staff** (sprint 1 P1):
 
@@ -558,7 +559,7 @@ sign-up, the server side (6a)"), and the page on them, `/start` (step 6b: "Part 
 /start pages (6b)"). Four `@Public()` routes under `/public/signup`, JSON only and refused from
 other sites (the two rules of [Requests from other sites](#requests-from-other-sites)). The API
 never reads or writes `signup_requests` itself: only through the platform's system functions
-(`PlatformSystemService`).
+(`PlatformSystemService`) and, for a platform admin, the platform's own definers (6c, below).
 
 - **`GET /public/signup/options`** (6b, SS-6b.1) → `200 {open, types, prices, termsVersion}`:
   what the form offers before anyone is known. `open` is false only when sign-up is `CLOSED`
@@ -618,6 +619,52 @@ formTicket}`: 30 per 15 minutes per address; the mode (`403 SIGNUP_CLOSED`, the 
   before the steps (freed if they fail, kept for the token's life once they finish), so one token
   runs the steps once at a time and signs a person in **once**; after that the phone owns an
   institute and is told to sign in.
+
+### The platform's side (6c)
+
+Self-serve step 6c ([plans/self-serve-saas.md](plans/self-serve-saas.md) → "Part 2 as built: the
+platform side (6c)", SS-6c.1 to SS-6c.10): a platform admin's routes, under the platform session
+([Platform admins](#platform-admins-jantrik-staff)) and its transaction, each a `platform_*` definer
+that takes the admin from the signed context and writes the platform's audit. No route takes the
+modules, the students, the type or the trial from the admin: an approval makes the institute from
+the request row only.
+
+- **`PUT /platform/settings/signup`** `{signupMode, signupDailyCap}` (0–1 000), through 6a's
+  `platform_set_signup_settings` (audited `SETTINGS_SIGNUP`, both values before and after). **The
+  Terms gate** (SS-6c.2): while `SIGNUP_TERMS_PUBLISHED` (`@jantrik/shared`) is `false`, any mode
+  but `CLOSED` is refused (`409 TERMS_NOT_PUBLISHED`); `CLOSED` and the cap always save.
+  `GET /platform/settings` carries `signupMode`, `signupDailyCap` and `signupTermsPublished`. Only
+  for tests, `JANTRIK_TEST_TERMS_PUBLISHED=true` opens the gate, and the API refuses it unless
+  `NODE_ENV=test` (no `.env` line).
+- **`GET /platform/signup-requests`** `?state=WAITING|UNFINISHED|COMPLETED|REJECTED|ABANDONED`
+  (waiting by default), `institute`, `page`, `pageSize` (25): newest first, with the total. The
+  phone comes masked from the database (`+88017XXXXX678`), so the API never reads a whole phone for
+  the list; a forgotten request shows its institute's own names, never the person.
+- **`POST /platform/signup-requests/:id/approve`** `{slug?}`: `platform_approve_signup`, under 6a's
+  open lock; the request must wait (`409 SIGNUP_NOT_WAITING`), its link name (or the admin's pick,
+  audited from → to) is checked as a sign-up's (`409 SLUG_TAKEN`, `422 BAD_SLUG`), its type must
+  still be active (`409 SIGNUP_TYPE_GONE`). Then, before the commit, one trial per phone again: a
+  phone that owns an institute now (its released requests' institutes aside) is refused
+  (`409 SIGNUP_PHONE_OWNS_INSTITUTE`) and nothing changes. After the commit, 6a's steps run in the
+  same request (`RequestContext.afterCommit`): the person, the institute, the owner ACTIVE, the
+  trial. A step that fails leaves the request where it stopped, and the nightly job finishes it.
+  The run that registers the approved request sends the approval SMS (purpose `SIGNUP_DECISION`,
+  one attempt, the request's language, the link to `/login`, no price, never "you already had an
+  account"). The person signs in with a login code, as any person does: an approval makes no
+  session.
+- **`POST /platform/signup-requests/:id/reject`** `{reason}` (3–500): `platform_reject_signup`;
+  the request `REJECTED` with the reason, the phone cleared (returned once, for the SMS), the
+  link name and the phone free. The SMS never carries the reason.
+- **`POST /platform/signup-requests/:id/release`** `{reason}` (3–500):
+  `platform_release_signup_trial`, a completed request only, once (else
+  `409 SIGNUP_NOT_RELEASABLE`). The owner check ("sign in instead", and the approval's) then passes
+  over that request's institute (`platform_system_signup_released`), so the phone may start one more
+  trial; any other institute it owns still sends it to sign in.
+- **The admin's create** (`POST /platform/institutes`) refuses a link name a live sign-up request
+  holds (`platform_signup_slug_held`: unfinished, or waiting under 7 days): `409 SLUG_HELD`.
+- **Logs:** a decision's SMS row in the platform SMS log keeps the phone masked, as a sign-up
+  code's; a failed SMS or an approval that stopped part-way is logged by its code only, never the
+  error's message.
 
 ## The gateway's return and IPN (no login)
 
