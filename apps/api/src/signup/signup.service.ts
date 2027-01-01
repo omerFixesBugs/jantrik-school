@@ -1,12 +1,16 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { signupStartingModules } from '@jantrik/db';
 import {
   authClientSchema,
+  LOCKABLE_MODULES,
+  SIGNUP_TERMS_VERSION,
   SIGNUP_TOKEN_TTL_SEC,
   signupFormSchema,
   signupOtpSchema,
   signupVerifySchema,
   type AuthClient,
   type AuthResponse,
+  type SignupOptions,
   type SignupSubmitResponse,
   type SignupVerifyResponse,
 } from '@jantrik/shared';
@@ -30,6 +34,7 @@ import {
 import { SignupTokens } from './signup-tokens.js';
 
 /** Per address, before anything that costs (the database, Cloudflare, an SMS): SS-6a.3. */
+const OPTIONS_PER_IP_PER_MIN = 60;
 const OTP_PER_IP_PER_HOUR = 10;
 const VERIFY_PER_IP_PER_15MIN = 30;
 const SUBMIT_PER_IP_PER_HOUR = 10;
@@ -77,6 +82,53 @@ export class SignupService {
     private readonly prisma: PrismaService,
     @Inject(REDIS) private readonly redis: Redis,
   ) {}
+
+  /**
+   * GET /public/signup/options (self-serve step 6b, SS-6b.1): whether sign-up takes requests (OPEN
+   * or APPROVAL alike: the page never says which), the active institute types with their starting
+   * sets (SS-17: the types' reference data, SS-6b.2), the list's prices and the packages on sale
+   * (/billing's offer, without its version), and the Terms' version. Names no institute, phone or
+   * cap. 60 a minute per address, before the database.
+   */
+  async options(ip: string): Promise<SignupOptions> {
+    await this.limiter.consume({
+      key: `signup-options-ip:${ip}`,
+      limit: OPTIONS_PER_IP_PER_MIN,
+      windowSec: 60,
+    });
+    const [mode, offer, types] = await Promise.all([
+      this.system.signupMode(),
+      this.system.billingOffer(),
+      // Global reference data (no RLS): the app login reads it with no institute's context.
+      this.prisma.client.instituteType.findMany({
+        where: { isActive: true },
+        orderBy: [{ sortOrder: 'asc' }, { key: 'asc' }],
+        select: { key: true, nameBn: true, nameEn: true },
+      }),
+    ]);
+    return {
+      open: mode !== 'CLOSED',
+      types: types.map((t) => {
+        const starting = new Set<string>(signupStartingModules(t.key));
+        return { ...t, startingModules: LOCKABLE_MODULES.filter((m) => starting.has(m)) };
+      }),
+      prices: {
+        models: offer.models,
+        minimumPaisa: offer.minimumPaisa,
+        modulePrices: offer.modulePrices,
+        // Each package as the form shows it: not the time of its last change.
+        packages: offer.packages.map(({ id, nameBn, nameEn, modules, bands }) => ({
+          id,
+          nameBn,
+          nameEn,
+          modules,
+          bands,
+        })),
+        onSale: offer.onSale,
+      },
+      termsVersion: SIGNUP_TERMS_VERSION,
+    };
+  }
 
   /** POST /public/signup/otp: 202 whether the phone is known or not. */
   async requestOtp(body: unknown, ip: string): Promise<{ expiresIn: number }> {

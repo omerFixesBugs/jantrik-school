@@ -1,4 +1,4 @@
-import { DIARY_KIND_LABELS, LESSON_MARK_LABELS } from '@jantrik/shared';
+import { DIARY_KIND_LABELS, LESSON_MARK_LABELS, type LockableModule } from '@jantrik/shared';
 import {
   Prisma,
   type AcademicYearCalendar,
@@ -74,6 +74,12 @@ interface InstituteTypeDef {
   /** Departments grouping the class levels (build program item 1), in order. */
   departments?: NamePair[];
   classLevels: ClassLevelDef[];
+  /**
+   * The modules a self-serve sign-up ticks when this type is picked (SS-17, the owner's decision
+   * of 28 Dec 2026; self-serve step 6b, SS-6b.2): its starting set, which the person may change.
+   * CORE is never listed (it is always on). Read by GET /public/signup/options.
+   */
+  signupModules: LockableModule[];
 }
 
 interface GradingSchemeDef {
@@ -699,6 +705,12 @@ const ALIYA_STUDY_GROUPS: NamePair[] = [
   { code: 'HUMANITIES', bn: 'মানবিক', en: 'Humanities' },
 ];
 
+/**
+ * SS-17 (the owner, 28 Dec 2026): every type starts with Attendance, Fees, Exams, Notices and
+ * Documents ticked; Admission and Online payments start unticked.
+ */
+const SIGNUP_MODULES: LockableModule[] = ['ATTENDANCE', 'FEES', 'EXAMS', 'NOTICES', 'DOCUMENTS'];
+
 export const INSTITUTE_TYPES: InstituteTypeDef[] = [
   {
     key: 'COACHING',
@@ -708,6 +720,7 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
     attendanceMode: 'PER_SESSION',
     defaultTheme: 'COACHING',
     gradingScheme: 'BD_GPA_5',
+    signupModules: SIGNUP_MODULES,
     labels: {
       class_level: ['কোর্স', 'Course'],
       subject: ['বিষয়', 'Subject'],
@@ -755,6 +768,7 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
     attendanceMode: 'DAILY',
     defaultTheme: 'SCHOOL',
     gradingScheme: 'BD_GPA_5',
+    signupModules: SIGNUP_MODULES,
     labels: SCHOOL_LABELS,
     studyGroups: NCTB_STUDY_GROUPS,
     classLevels: NCTB_CLASS_LEVELS,
@@ -767,6 +781,7 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
     attendanceMode: 'DAILY',
     defaultTheme: 'ENGLISH_MEDIUM',
     gradingScheme: 'BD_GPA_5',
+    signupModules: SIGNUP_MODULES,
     labels: SCHOOL_LABELS,
     studyGroups: NCTB_STUDY_GROUPS,
     classLevels: NCTB_CLASS_LEVELS,
@@ -786,6 +801,8 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
     // Build program item 1 (QS-6): new years proposed from 1 Shawwal to the end of Shaban.
     academicYearCalendar: 'HIJRI',
     gradingScheme: 'QAWMI_DIVISION',
+    // SS-17: a Qawmi madrasa also starts with Hifz, Donations and Boarding.
+    signupModules: [...SIGNUP_MODULES, 'HIFZ', 'DONATIONS', 'BOARDING'],
     labels: {
       class_level: ['জামাত', 'Jamaat'],
       subject: ['কিতাব', 'Kitab'],
@@ -816,11 +833,20 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
     defaultTheme: 'MADRASA',
     showHijri: true,
     gradingScheme: 'BD_GPA_5',
+    signupModules: SIGNUP_MODULES,
     labels: SCHOOL_LABELS,
     studyGroups: ALIYA_STUDY_GROUPS,
     classLevels: ALIYA_CLASS_LEVELS,
   },
 ];
+
+/**
+ * A type's starting set for a self-serve sign-up (SS-17, SS-6b.2), a copy; none for a type the
+ * reference data does not have.
+ */
+export function signupStartingModules(typeKey: string): LockableModule[] {
+  return [...(INSTITUTE_TYPES.find((t) => t.key === typeKey)?.signupModules ?? [])];
+}
 
 /**
  * Upsert all global reference data. Idempotent. Must run as the schema owner

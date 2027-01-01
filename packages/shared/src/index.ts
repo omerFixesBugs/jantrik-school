@@ -143,6 +143,7 @@ export * from './roster-exports-schema.js';
 export * from './self-serve.js';
 export * from './self-serve-schema.js';
 export * from './signup.js';
+export * from './slug.js';
 export * from './names.js';
 export * from './signup-schema.js';
 export * from './library.js';

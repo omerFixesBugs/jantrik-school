@@ -52,7 +52,9 @@ describe('self-serve sign-up: the form’s choices (6b)', () => {
       await setMode(mode);
       const res = await options().expect(200);
       expect((res.body as SignupOptions).open, mode).toBe(true);
-      expect(res.text).not.toMatch(/APPROVAL|CLOSED|"OPEN"|signup_?mode|daily_?cap|"mode"/i);
+      // The mode's names in capitals, and no mode or cap under any name.
+      expect(res.text).not.toMatch(/APPROVAL|CLOSED|"OPEN"/);
+      expect(res.text).not.toMatch(/signup_?mode|"mode"|daily_?cap/i);
     }
   });
 
