@@ -142,6 +142,7 @@ export function SignupDecisionDialog({
                 maxLength={500}
                 onChange={(e) => setReason(e.target.value)}
                 aria-invalid={problem ? true : undefined}
+                aria-describedby={problem ? 'signup-reason-error' : 'signup-reason-hint'}
                 data-testid="signup-reason"
               />
             </Field>
