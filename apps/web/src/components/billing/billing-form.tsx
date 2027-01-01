@@ -1,19 +1,20 @@
 'use client';
 
 import {
-  formatCount,
   formatTaka,
   LOCKABLE_MODULES,
   type BillingView,
   type LockableModule,
 } from '@jantrik/shared';
-import { CheckCircle2Icon, PackageIcon } from 'lucide-react';
+import { PackageIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { BillingNotices } from '@/components/billing/billing-notices';
 import { BillingTotal } from '@/components/billing/billing-total';
 import { dayText } from '@/components/billing/billing-invoices';
+import { ModulePicker, PICKER_INPUT } from '@/components/billing/module-picker';
+import { PackageBands } from '@/components/billing/package-bands';
 import { SectionCard } from '@/components/form-kit';
 import { Pill } from '@/components/kit/pill';
 import { Button } from '@/components/ui/button';
@@ -29,7 +30,6 @@ import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useSubscribe } from '@/lib/billing';
 import {
-  bandRanges,
   billingStartFor,
   choiceEstimate,
   choicePrices,
@@ -59,7 +59,7 @@ import { cn } from '@/lib/utils';
 
 const CARD =
   'flex cursor-pointer flex-col gap-1.5 rounded-lg border p-3 text-sm transition-colors has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring';
-const INPUT = 'accent-primary size-5 shrink-0 disabled:cursor-not-allowed disabled:opacity-60';
+const INPUT = PICKER_INPUT;
 
 export function BillingForm({ view }: { view: BillingView }) {
   const t = useTranslations('billing');
@@ -158,26 +158,7 @@ export function BillingForm({ view }: { view: BillingView }) {
                   modules: [t('core'), ...p.modules.map((m) => moduleName(m))].join(', '),
                 })}
               </span>
-              <ul className="flex flex-col gap-0.5">
-                {bandRanges(p.bands).map((b) => {
-                  const values = {
-                    from: b.from === null ? '' : formatCount(b.from, locale),
-                    to: b.to === null ? '' : formatCount(b.to, locale),
-                    price: formatTaka(b.pricePaisa, locale),
-                  };
-                  return (
-                    <li key={`${b.from}-${b.to}`}>
-                      {b.from === null && b.to === null
-                        ? t('bandAny', values)
-                        : b.from === null
-                          ? t('bandUpTo', values)
-                          : b.to === null
-                            ? t('bandFrom', values)
-                            : t('bandRange', values)}
-                    </li>
-                  );
-                })}
-              </ul>
+              <PackageBands bands={p.bands} locale={locale} text={(k, v) => t(k, v)} />
             </label>
           ))}
           {offerModules && (
@@ -210,46 +191,24 @@ export function BillingForm({ view }: { view: BillingView }) {
         <div className="flex flex-col gap-2">
           <h4 className="text-sm font-semibold">{t('modulesTitle')}</h4>
           {pkg && <p className="text-muted-foreground text-sm">{t('modulesBeside')}</p>}
-          <ul className="flex flex-col divide-y rounded-lg border" data-testid="billing-modules">
-            <li className="flex items-center gap-3 px-3 py-2.5 text-sm">
-              <input type="checkbox" checked disabled aria-label={t('core')} className={INPUT} />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="font-medium">{t('core')}</span>
-                <span className="text-muted-foreground">
-                  {pkg ? t('inPackage') : priceText('CORE')}
-                </span>
-              </span>
-              <Pill tone="success">
-                <CheckCircle2Icon aria-hidden className="size-3.5" />
-                {t('alwaysOn')}
-              </Pill>
-            </li>
-            {LOCKABLE_MODULES.map((m) => {
-              const included = pkg?.modules.includes(m) ?? false;
-              return (
-                <li key={m}>
-                  <label
-                    className="flex cursor-pointer items-center gap-3 px-3 py-2.5 text-sm"
-                    data-testid={`billing-module-${m}`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={included || choice.modules.includes(m)}
-                      disabled={included}
-                      onChange={(e) => tick(m, e.target.checked)}
-                      className={INPUT}
-                    />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="font-medium">{moduleName(m)}</span>
-                      <span className="text-muted-foreground">
-                        {included ? t('inPackage') : priceText(m)}
-                      </span>
-                    </span>
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
+          <ModulePicker
+            testIdPrefix="billing"
+            coreName={t('core')}
+            alwaysOn={t('alwaysOn')}
+            name={moduleName}
+            lines={(m) => [
+              m === 'CORE'
+                ? pkg
+                  ? t('inPackage')
+                  : priceText('CORE')
+                : pkg?.modules.includes(m)
+                  ? t('inPackage')
+                  : priceText(m),
+            ]}
+            isOn={(m) => choice.modules.includes(m)}
+            isFixed={(m) => pkg?.modules.includes(m) ?? false}
+            onTick={tick}
+          />
         </div>
       )}
 
