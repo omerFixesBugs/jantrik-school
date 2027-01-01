@@ -911,6 +911,88 @@ for a teacher's phone, its words and Sign in; contrast and layout on each).
 **For 6c** (from 6b's review): the sign-up open switch warns (or refuses) while `/terms` is still
 the placeholder; the approval page; the owner's answers to SS-6b.20 and SS-6b.21.
 
+### Part 2 as built: the platform side (6c)
+
+**Tier C draft (the owner merges), stacked on 6b (#225). Planned 1 Jan 2027.** The third PR of
+step 6: the platform's pages for sign-up. An admin opens or closes sign-up, sees the requests, approves or
+rejects one that waits, and grants another trial. No price in code, no new role, no `.env` line,
+no Docker or deploy change; no real SMS (the memory provider in tests, the outbox in Playwright).
+
+- **Database:** two migrations. `20270101130000_signup_decision_sms_purpose` (the platform SMS
+  purpose `SIGNUP_DECISION`, alone: an enum value is used only after its commit).
+  `20270101130100_signup_decisions`: on `signup_requests`, who decided and when (`decided_at`,
+  `decided_by`), the reject reason, and who granted another trial and why; the admin's definers
+  `platform_list_signup_requests`, `platform_approve_signup`, `platform_reject_signup`,
+  `platform_release_signup_trial`, `platform_signup_slug_held`; the system function
+  `platform_system_signup_released` (the owner check's pass-over); `platform_get_settings`,
+  `platform_list_institutes` and `signup_request_view` made again in place (the sign-up settings,
+  two list filters, the decision).
+- **API:** `PUT /platform/settings/signup`; `GET /platform/signup-requests`, `POST
+/platform/signup-requests/:id/{approve,reject,release}`; the admin's create checks held names.
+- **Web:** the sign-up card on `/platform/settings`, the new page "Sign-up requests", two filters on
+  the institute list, "Grant another trial" on a self-serve institute's page, the audit's labels.
+
+**Decisions** (Part 2 is the owner's approved design; each below is a default, owner to confirm,
+1 Jan 2027, unless it says otherwise):
+
+- **SS-6c.1 The sign-up card** on `/platform/settings`: the mode (Open, Needs approval, Closed) and
+  the daily cap (0–1 000), saved together through 6a's `platform_set_signup_settings` (audited
+  `SETTINGS_SIGNUP`). The settings' answer carries both and whether the Terms are published.
+- **SS-6c.2 The Terms gate.** `SIGNUP_TERMS_PUBLISHED` (`@jantrik/shared`, beside
+  `SIGNUP_TERMS_VERSION`) starts `false`; the owner sets it `true` in the PR that puts the approved
+  Terms on `/terms`. While it is `false`, any mode but `CLOSED` is refused (`409
+TERMS_NOT_PUBLISHED`, "Publish the approved Terms first"); `CLOSED` and the cap are always
+  allowed. The gate is the API's (the database does not know the Terms). Tests: the API's e2e turn
+  the gate's provider both ways; Playwright's API server sets `JANTRIK_TEST_TERMS_PUBLISHED=true`,
+  honoured only with `NODE_ENV=test` (like `JANTRIK_TEST_TODAY`; refused otherwise, no `.env`
+  line). The global setup still opens sign-up on `jantrik_e2e` directly, as before.
+- **SS-6c.3 The requests page** lists by state (waiting, the default; rejected; abandoned;
+  unfinished; completed), newest first, 25 a page: the dates, the institute's names (a completed
+  request's from the institute itself, so a forgotten one shows no person), the type, the link
+  name, the modules, the students, the Terms version (an older one marked), why it waits, and the
+  phone masked (`01d•••••ddd`: the database masks it, so the API never reads a whole phone for
+  the list). Not the person's name: the brief's list does not ask for it, and an approval needs no
+  call (the SMS reaches them).
+- **SS-6c.4 Approve** runs what a submit runs, from the request row only: under the open's lock,
+  the request must wait; its link name (or the new one the admin picked, audited as from → to) is
+  checked as the open checks it (SS-6a.14, SS-6a.30: a hold lasts 7 days, so a name taken since
+  answers `409 SLUG_TAKEN` and nothing changes; the page also marks a waiting request whose name
+  is taken now); its type must still be active. The request becomes `RECEIVED` with its
+  institute's id, `decided_at` and `decided_by`, audited `SIGNUP_APPROVED`. Before the commit, one
+  trial per phone again: a phone that owns an institute now (made for it meanwhile) is refused
+  (`409 SIGNUP_PHONE_OWNS_INSTITUTE`, nothing changes; reject it instead). After the commit, 6a's
+  steps (`SignupSteps`: the person, the institute with its modules and CORE, the owner ACTIVE, the
+  trial) run at once; a step that fails leaves the request where it stopped and the nightly job
+  finishes it. Two admins at once: the row's lock and its state, so one institute (the other
+  `409 SIGNUP_NOT_WAITING`). An older Terms version is still valid for an approval (shown).
+- **SS-6c.5 The approval's SMS** is sent by whichever run registers an approved request (the
+  approval's, the nightly job's, or the person's own retry): one SMS, in the request's language,
+  Bangla by default, no price, never "you already had an account": "Your institute is ready. Sign
+  in at …/login with a login code." A platform SMS, purpose `SIGNUP_DECISION`, one attempt (as the
+  reminders).
+- **SS-6c.6 Reject** a waiting request: a reason of 3 to 500 characters (free text, as the bKash
+  claims' reject), kept on the request until its 90-day deletion (SS-6a.15, unchanged) and in the
+  audit (`SIGNUP_REJECTED`); the phone is cleared and the link name free. An SMS without the reason:
+  "Your sign-up request was not approved. For help, contact Jantrik." (no contact in code yet: the
+  owner to give one).
+- **SS-6c.7 Grant another trial** to a completed request's phone: a reason (3–500), audited
+  `SIGNUP_TRIAL_RELEASED`, shown on the request; from the request, and from a self-serve
+  institute's page when a sign-up made it. Only a completed one (a waiting one is approved or
+  rejected; an unfinished one is being finished). The owner check ("sign in instead") passes over
+  the institutes of the phone's released requests, so a phone that still owns its first institute
+  may start a second; any other institute it owns still sends it to sign in.
+- **SS-6c.8 The institute list:** "self-serve" was there (4a); "signed up today" (a self-serve
+  institute made today, Dhaka's day) and "self-serve, no plan" (no plan row, or one with no plan,
+  no trial end and no owner's choice: what the nightly job must finish) are new.
+- **SS-6c.9 Held names in the admin's create** (SS-6a.14): a link name held by a live sign-up
+  request (unfinished, or waiting under 7 days) is refused (`409 SLUG_HELD`, "held by a sign-up
+  request; reject it or pick another name"). Checked without the open's lock: a sign-up that takes
+  the name in the moment between ends as 6a's `SLUG_TAKEN` does.
+- **SS-6c.10 The audit page** names `SELF_SERVE_SIGNUP` (the cause), `SETTINGS_SIGNUP`,
+  `SIGNUP_APPROVED`, `SIGNUP_REJECTED` and `SIGNUP_TRIAL_RELEASED` in bn and en.
+- **SS-6c.11 The closed-mode flash** (SS-6b.13): a neutral placeholder until the options arrive,
+  with a preload hint, tried and measured; kept only if `/start` is no slower when open.
+
 ## Part 3. The free trial
 
 - **Length:** a platform setting, `trial_days` (default 15, the owner's brief of 28 Dec 2026; any
