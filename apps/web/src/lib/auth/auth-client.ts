@@ -201,6 +201,15 @@ export class AuthClient {
     return this.adopt(fromResponse((await res.json()) as AuthResponse), { broadcast: true });
   }
 
+  /**
+   * A login another route answered (the sign-up's CREATED, self-serve step 6b, SS-6b.7): the
+   * API set the refresh cookie and the body is the normal sign-in answer, adopted as login's.
+   */
+  acceptLogin(body: AuthResponse): Session {
+    this.tenantChanged = false;
+    return this.adopt(fromResponse(body), { broadcast: true });
+  }
+
   /** Switch institute; the caller then navigates (full reload) to /dashboard. */
   async switchTenant(tenantId: string): Promise<Session> {
     const result = await this.api<{
