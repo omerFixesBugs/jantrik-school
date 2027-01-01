@@ -10,6 +10,9 @@ import { findLayoutProblems } from './layout-check';
 // address a Dhaka day before it queues the next, so this file makes two for real (a fresh phone
 // each, per attempt); closed, the failures and the waiting answer are mocked.
 
+const SUBTITLE_BN =
+  'কয়েক মিনিটেই আপনার স্কুল, মাদ্রাসা বা কোচিং সেন্টার চালু করুন, ফ্রি ট্রায়ালসহ।';
+
 const PHONE_VIEW = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
 /** Text under AA and layout problems: none (the light theme, the default). */
@@ -75,7 +78,7 @@ test.describe('in Bangla, on a phone', () => {
     // SS-20: /start?type= picks the type (the madrasa's starting set, SS-17).
     await page.goto('/start?type=QAWMI');
     await expect(
-      page.getByRole('heading', { level: 1, name: 'জান্ত্রিকে আপনার প্রতিষ্ঠান চালু করুন' }),
+      page.getByRole('heading', { level: 1, name: 'যন্ত্রিক স্কুলে আপনার প্রতিষ্ঠান চালু করুন' }),
     ).toBeVisible();
     await expect(page.getByTestId('start-step')).toHaveText('ধাপ ১ / ৩');
     // The robot check loads when the number field is reached, not before.
@@ -101,9 +104,12 @@ test.describe('in Bangla, on a phone', () => {
     for (const m of ['ADMISSION', 'ONLINE_PAYMENTS', 'LIBRARY']) {
       await expect(page.getByTestId(`start-module-${m}`).getByRole('checkbox')).not.toBeChecked();
     }
-    // Each module says what it does; the e2e list prices are ৳0: no price, no estimate (SS-6b.4).
+    // Each module says what it does; the e2e list prices are ৳0: no price line at all (not even
+    // "free"), no estimate (SS-6b.4).
     await expect(page.getByTestId('start-module-HIFZ')).toContainText('হিফয');
+    await expect(page.getByTestId('start-price')).toHaveCount(0);
     await expect(modules).not.toContainText('৳');
+    await expect(modules).not.toContainText('ফ্রি');
 
     await page.getByLabel('আপনার নাম').fill('রহিমা খাতুন');
     await page.getByLabel('প্রতিষ্ঠানের নাম (বাংলায়)').fill('আলোর পথ মাদ্রাসা');
@@ -163,27 +169,71 @@ test.describe('in Bangla, on a phone', () => {
     await expect(page.getByTestId('start-end-closed')).toContainText('এখন সাইন আপ বন্ধ আছে');
     await expect(page.getByLabel('মোবাইল নম্বর')).toHaveCount(0);
     await expect(page.getByTestId('start-step')).toHaveCount(0);
+    // No "a few minutes, a free trial" under an end.
+    await expect(page.getByText(SUBTITLE_BN)).toHaveCount(0);
     await expectClean(page, 'closed 390');
   });
 
-  test('mocked failures: the form’s own checks, saved, expired, then waiting for approval', async ({
+  test('mocked failures: the form’s own checks, saved, expired, the Terms changed, then waiting for approval', async ({
     page,
   }) => {
+    test.setTimeout(90_000);
     // The routes' answers are mocked: no SMS, no sign-up (the address's day stays for the others).
+    // The list is priced in the options' answer only (the e2e list is all ৳0); the second answer,
+    // asked again when the Terms changed, has another version.
+    let optionCalls = 0;
+    await page.route('**/api/public/signup/options', async (route) => {
+      optionCalls += 1;
+      const response = await route.fetch();
+      const real = (await response.json()) as {
+        prices: { modulePrices: Record<string, number> };
+        termsVersion: string;
+      };
+      await route.fulfill({
+        response,
+        json: {
+          ...real,
+          prices: {
+            ...real.prices,
+            onSale: true,
+            modulePrices: { ...real.prices.modulePrices, CORE: 1000, FEES: 500 },
+          },
+          termsVersion: optionCalls > 1 ? '2027-02-01' : real.termsVersion,
+        },
+      });
+    });
     await page.route('**/api/public/signup/otp', (route) =>
       route.fulfill({ status: 202, json: { expiresIn: 300 } }),
     );
+    let verifies = 0;
     let tokens = 0;
     await page.route('**/api/public/signup/otp/verify', (route) => {
+      verifies += 1;
+      if (verifies === 1) {
+        return route.fulfill({ status: 422, json: { code: 'SIGNUP_CODE_INVALID', message: 'x' } });
+      }
       tokens += 1;
+      // The first token runs out by the page's clock within a second.
       return route.fulfill({
-        json: { signupToken: `token-${tokens}`, expiresIn: 1800, formTicket: 'ticket' },
+        json: {
+          signupToken: `token-${tokens}`,
+          expiresIn: tokens === 1 ? 1 : 1800,
+          formTicket: 'ticket',
+        },
       });
     });
     const sent: { token: string | null; body: Record<string, unknown> }[] = [];
     const answers = [
       { status: 503, json: { code: 'SIGNUP_UNFINISHED', message: 'x' } },
       { status: 401, json: { code: 'SIGNUP_TOKEN_INVALID', message: 'x' } },
+      {
+        status: 422,
+        json: {
+          code: 'SIGNUP_INVALID',
+          message: 'x',
+          errors: [{ path: 'termsVersion', message: 'Accept the current Terms' }],
+        },
+      },
       { status: 202, json: { outcome: 'PENDING_APPROVAL' } },
     ];
     await page.route('**/api/public/signup/submit', (route) => {
@@ -193,43 +243,87 @@ test.describe('in Bangla, on a phone', () => {
       });
       return route.fulfill(answers[sent.length - 1]!);
     });
+    /** Whether leaving the page now is asked about first. */
+    const leavingAsks = () =>
+      page.evaluate(() => {
+        const e = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(e);
+        return e.defaultPrevented;
+      });
 
+    const codeInput = page.getByLabel('সাইন আপ কোড');
     const code = async () => {
-      await page.getByLabel('সাইন আপ কোড').pressSequentially('১২৩৪৫৬');
+      await codeInput.pressSequentially('১২৩৪৫৬');
       await page.getByRole('button', { name: 'এগিয়ে যান' }).click();
       await expect(page.getByTestId('start-form')).toBeVisible();
     };
     await page.goto('/start');
-    await page.getByLabel('মোবাইল নম্বর', { exact: true }).fill('01799000699');
+    const phone = page.getByLabel('মোবাইল নম্বর', { exact: true });
+    // A number that is not one: said, tied to the field, and the field takes the focus back.
+    await phone.fill('০১২৩');
+    await page.getByRole('button', { name: 'কোড পাঠান' }).click();
+    await expect(phone).toBeFocused();
+    await expect(phone).toHaveAccessibleDescription(/সঠিক মোবাইল নম্বর লিখুন/);
+    await phone.fill('01799000699');
     // The robot check first.
     await page.getByRole('button', { name: 'কোড পাঠান' }).click();
     await expect(page.getByText('আগে “আমি রোবট নই” ঘরে টিক দিন।')).toBeVisible();
     await page.getByTestId('turnstile-standin').check();
     await page.getByRole('button', { name: 'কোড পাঠান' }).click();
+    // A wrong code: said, tied to the code, the code field focused again; the countdown in Bangla.
+    await expect(page.getByText(/সেকেন্ড পরে নতুন কোড চাইতে পারবেন/)).toHaveText(/^[০-৯]+ /);
+    await codeInput.pressSequentially('111111');
+    await page.getByRole('button', { name: 'এগিয়ে যান' }).click();
+    await expect(codeInput).toBeFocused();
+    await expect(codeInput).toHaveAccessibleDescription(/কোডটি সঠিক নয়/);
     await code();
+    await expect(page.getByTestId('start-price')).toHaveCount(19);
+    await expect(page.getByTestId('start-module-FEES')).toContainText('শিক্ষার্থীপ্রতি মাসে ৳৫');
+    await expect(page.getByTestId('start-module-LIBRARY')).toContainText('ফ্রি');
+    expect(await leavingAsks()).toBe(false);
 
-    // Nothing filled: each field says why, and the first takes the focus.
+    // Nothing filled: one live summary (above the button, saying so), each field tied to its
+    // words, and the first takes the focus.
     const form = page.getByTestId('start-form');
     await form.getByTestId('turnstile-standin').check();
     await page.getByTestId('start-submit').click();
     await expect(page.getByTestId('start-form-problem')).toHaveText(
-      'কয়েকটি ঘর ঠিক করতে হবে; নিচে দেখানো আছে।',
+      'কয়েকটি ঘর ঠিক করতে হবে; উপরে দেখানো আছে।',
     );
+    await expect(form.getByRole('alert')).toHaveCount(1);
     await expect(page.getByLabel('আপনার নাম')).toBeFocused();
+    await expect(page.getByLabel('আপনার নাম')).toHaveAccessibleDescription('এটি পূরণ করুন।');
     await expect(page.getByText('প্রতিষ্ঠানের ধরন বেছে নিন।')).toBeVisible();
     await expect(page.getByText('এগোতে সেবার শর্তাবলি মেনে নিন।')).toBeVisible();
     expect(sent).toHaveLength(0);
 
     await page.getByLabel('আপনার নাম').fill('করিম উদ্দিন');
+    expect(await leavingAsks()).toBe(true);
     await page.getByLabel('প্রতিষ্ঠানের নাম (বাংলায়)').fill('নতুন আলো স্কুল');
     await page.getByLabel('প্রতিষ্ঠানের নাম (ইংরেজিতে)').fill('Notun Alo School');
     await form.getByRole('radio', { name: 'কোচিং সেন্টার' }).check();
-    // The Terms open in a new tab: this page keeps what was typed.
+    // The estimate: the shared function at the list's prices (CORE ৳10 + Fees ৳5, 100 students).
+    await page.getByLabel('আনুমানিক কতজন শিক্ষার্থী?').fill('১০০');
+    await expect(page.getByTestId('start-estimate')).toContainText('৳১,৫০০');
+    // The Terms open in a new tab: this page keeps what was typed. Their box has a 44 px line.
     await expect(form.getByRole('link', { name: /সেবার শর্তাবলি/ })).toHaveAttribute(
       'target',
       '_blank',
     );
+    const termsLine = await form
+      .locator('label[for]:has([data-testid="start-terms"])')
+      .boundingBox();
+    expect(termsLine!.height).toBeGreaterThanOrEqual(44);
     await page.getByTestId('start-terms').check();
+    await form.getByTestId('turnstile-standin').check();
+    // The first token is past its time by the page's clock: the phone again, nothing sent.
+    await page.waitForTimeout(1_100);
+    await page.getByTestId('start-submit').click();
+    await expect(page.getByTestId('start-expired')).toBeVisible();
+    expect(sent).toHaveLength(0);
+    await page.getByTestId('turnstile-standin').check();
+    await page.getByRole('button', { name: 'কোড পাঠান' }).click();
+    await code();
     await form.getByTestId('turnstile-standin').check();
     await page.getByTestId('start-submit').click();
     // 503: saved, not finished; the same token sends it again (6a, SS-6a.30).
@@ -239,7 +333,7 @@ test.describe('in Bangla, on a phone', () => {
     // 401: the token ran out; the phone again, the number kept, then the same form.
     await expect(page.getByTestId('start-expired')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'আপনার মোবাইল নম্বর' })).toBeFocused();
-    await expect(page.getByLabel('মোবাইল নম্বর', { exact: true })).toHaveValue('01799000699');
+    await expect(phone).toHaveValue('01799000699');
     await page.getByTestId('turnstile-standin').check();
     await page.getByRole('button', { name: 'কোড পাঠান' }).click();
     await code();
@@ -247,24 +341,62 @@ test.describe('in Bangla, on a phone', () => {
     await expect(page.getByLabel('লিংকের নাম')).toHaveValue('notun-alo-school');
     await form.getByTestId('turnstile-standin').check();
     await page.getByTestId('start-submit').click();
-    await expect(page.getByTestId('start-end-pending')).toContainText('আবেদন পেয়েছি');
+    // Another version of the Terms: the box unticked and asked again, the new version fetched;
+    // no reload, the same token and every value kept.
+    await expect(
+      page.getByText('সেবার শর্তাবলি বদলেছে। পড়ে নিয়ে আবার ঘরে টিক দিন।'),
+    ).toBeVisible();
+    await expect(page.getByTestId('start-terms')).not.toBeChecked();
+    await expect(page.getByTestId('start-terms')).toBeFocused();
+    await expect.poll(() => optionCalls).toBe(2);
+    await expect(page.getByLabel('আপনার নাম')).toHaveValue('করিম উদ্দিন');
+    await page.getByTestId('start-terms').check();
+    await form.getByTestId('turnstile-standin').check();
+    await page.getByTestId('start-submit').click();
+    await expect(page.getByTestId('start-end-pending')).toContainText('আপনার আবেদন পেয়েছি');
     await expect(page.getByTestId('start-end-pending')).toContainText(
       'আমরা দেখে আপনাকে SMS-এ জানাব।',
     );
-    await expect(page.getByRole('heading', { name: 'আবেদন পেয়েছি' })).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'আপনার আবেদন পেয়েছি' })).toBeFocused();
+    await expect(page.getByText(SUBTITLE_BN)).toHaveCount(0);
+    expect(await leavingAsks()).toBe(false);
 
-    expect(sent.map((s) => s.token)).toEqual(['token-1', 'token-1', 'token-2']);
-    expect(sent[2]!.body).toMatchObject({
+    expect(sent.map((s) => s.token)).toEqual(['token-2', 'token-2', 'token-3', 'token-3']);
+    expect(sent[2]!.body).toMatchObject({ termsVersion: '2027-01-01' });
+    expect(sent[3]!.body).toMatchObject({
       ownerName: 'করিম উদ্দিন',
       instituteNameBn: 'নতুন আলো স্কুল',
       instituteNameEn: 'Notun Alo School',
       slug: 'notun-alo-school',
-      studentCount: null,
+      studentCount: 100,
+      termsVersion: '2027-02-01',
       formTicket: 'ticket',
       website: '',
       client: 'web',
       locale: 'bn',
     });
+  });
+
+  test('sent before the page’s script runs, the phone forms never put the number in the address', async ({
+    page,
+  }) => {
+    // /start and /login alike (review round 1, B12): their inputs have no name.
+    for (const path of ['/start', '/login']) {
+      let block = true;
+      await page.route('**/_next/static/chunks/**', (route) =>
+        block ? route.abort() : route.fallback(),
+      );
+      await page.goto(path, { waitUntil: 'domcontentloaded' });
+      const input = page.locator('input[type="tel"]');
+      await expect(input).toBeVisible();
+      await expect(page.locator('form input[name]:not([name="website"])')).toHaveCount(0);
+      await input.fill('01799000777');
+      await input.press('Enter');
+      await page.waitForLoadState('domcontentloaded');
+      expect(page.url(), path).not.toContain('01799000777');
+      block = false;
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    }
   });
 });
 
@@ -292,7 +424,7 @@ test('in English: a teacher’s phone makes an institute, then signs in as alway
   try {
     await page.goto('/start');
     await expect(
-      page.getByRole('heading', { level: 1, name: 'Start your institute on Jantrik' }),
+      page.getByRole('heading', { level: 1, name: 'Start your institute on Jantrik School' }),
     ).toBeVisible();
     await proveThePhone(page, phone, EN);
 
