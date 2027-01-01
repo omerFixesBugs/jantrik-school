@@ -566,8 +566,12 @@ never reads or writes `signup_requests` itself: only through the platform's syst
   starting modules; the list's module prices, minimum, billing models and the packages on sale
   (the offer `/billing` reads, without its version); the Terms' version the submit must name.
   Nothing private. 60 a minute per address (`429` with `Retry-After`), its own count (the code's
-  10 an hour are apart). An answer carries `Cache-Control: public, max-age=60`; a refusal (`429`,
-  an error) `no-store`, as the three `POST`s. The API reads the database for it at most every
+  10 an hour are apart). An answer carries `Cache-Control: public, max-age=60`; the handler's own
+  refusals (its `429`, an error) `no-store`, as the three `POST`s. Refusals made before the
+  handler carry no `Cache-Control`: the cross-site `403` (`refuseCrossSite`, `app.setup.ts`), the
+  app-wide rate-limit guard's `429` and its `503` when Redis is down. No cache stores a `403`,
+  `429` or `503` without an explicit header (none of them is heuristically cacheable, RFC 9111),
+  so the app-wide middleware is left as it is. The API reads the database for it at most every
   5 seconds (`SIGNUP_OPTIONS_MEMO_MS`, the same answer for everyone); with no settings row it
   answers `open: false`, nothing priced.
 

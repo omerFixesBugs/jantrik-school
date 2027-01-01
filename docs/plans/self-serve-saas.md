@@ -770,7 +770,8 @@ anyone when this merges. No price in code, no new role, no migration, no `.env` 
   minimum, billing models and the packages on sale (the offer `/billing` reads,
   `platform_system_billing_offer`, without its version), and the Terms' version. 60 a minute per
   address, a count apart from the code's; `Cache-Control: public, max-age=60` on an answer only
-  (a refusal is `no-store`, review round 1); no institute, phone or cap in it. Default.
+  (the handler's own refusals are `no-store`, review round 1; those made before it, none, which no
+  cache stores: docs/auth.md); no institute, phone or cap in it. Default.
 - **SS-6b.2 Where the starting sets live** (SS-17's sets, the owner's). Nowhere in the code had
   them, so they are kept once, with the institute types' reference data
   (`INSTITUTE_TYPES[].signupModules`, `packages/db`), and the options route reads them there. SS-17
@@ -834,21 +835,27 @@ SIGNUP_UNFINISHED` keeps the token: "saved, try again", and the retry resumes (6
   answer within 5 s, and in a browser that kept the last one within its minute. No settings row:
   closed, nothing priced, still `200` (A4: fails closed). Default.
 - **SS-6b.16 The Terms changed under the form** (A6): a submit refused on `termsVersion` unticks
-  the box and asks the API for the options again (past the browser's minute), so the next submit
-  names the new version; the person reads the Terms and ticks again. The token and every other
-  value stay; nothing reloads. `/terms` shows the web build's `SIGNUP_TERMS_VERSION` and the form
-  sends the API's (from the options). Both are the one constant in `@jantrik/shared`, and the web
-  and API images are built from one checkout under one `IMAGE_TAG` and started together
-  (docs/deploy.md), so the two differ only for the moments of a deploy, when this refusal catches
-  it. Default.
+  the box and asks the API for the options again (past the browser's minute). Submit waits for
+  them; if that fails, the form says so with Try again (review round 2), so the next submit names
+  the new version, never the old. The person reads the Terms and ticks again. The token and every
+  other value stay; nothing reloads. What the refusal catches: a form whose options differ from
+  the API's (options from before a change). What it does not catch: `/terms` differing from the
+  API. `/terms` shows the web build's `SIGNUP_TERMS_VERSION` and the form sends the API's (from the
+  options), so during a deploy (the API new, the web still old) a person can read the old text
+  and send the new version. Both are the one constant in `@jantrik/shared`, and a deploy ships
+  the two together (one checkout, one `IMAGE_TAG`, started together: docs/deploy.md), so that
+  window is the deploy's. Default.
 - **SS-6b.17 Leaving asks first** (B16): once anything is typed or picked in the form, leaving the
   page (a reload, closing it, another address) asks first, with the browser's own question, until
   the sign-up ends (made, sent for approval, or any end). The values outlive an expiry, so it
   stays on at the phone step after one. Default.
 - **SS-6b.18 The robot check's states** (B10): while Cloudflare's script loads, "Loading the
   check…"; when it fails, or is not there after 20 seconds, "The check could not load" with Try
-  again (another try loads the script again). "Tick 'I am not a robot'" shows only when there is a
-  box to tick. No token, nothing sent. The admission form shows the same. Default.
+  again. A script that loads without Cloudflare's API, or a box that cannot be drawn, fails at
+  once. A slow script is kept: its box still shows if it arrives, and Try again waits for it; only
+  a script that failed is loaded afresh, so never two scripts or two boxes (review round 2,
+  `lib/turnstile-check.ts`). "Tick 'I am not a robot'" shows only when there is a box to tick. No
+  token, nothing sent. The admission form and its status page show the same. Default.
 - **SS-6b.19 No `name` on the phone and code inputs** (B12), nor on `/login`'s phone: a form sent
   before the page's script runs reloads the page with nothing in its address. Autofill keeps
   `autocomplete="tel"` and `one-time-code`. Default.
@@ -879,8 +886,13 @@ function's reserved names equal `RESERVED_SLUGS`, both ways);
 `apps/api/src/common/short-memo.spec.ts` (one read a moment, again after its time, a failure not
 kept); `apps/api/test/signup-options.e2e-spec.ts` (open and closed without the mode's name, the
 exact keys, the active types in order with their starting sets, the prices and packages on sale,
-60 a minute with the 61st `no-store`, its limit and the code's apart both ways, the 5 seconds, no
-settings row, cross-site refused); `apps/web/src/lib/signup.test.ts` (the steps, a resume and an
+60 a minute with the 61st `no-store`, its limit and the code's apart both ways, the 5 seconds,
+cross-site refused); `apps/api/src/signup/signup-options.spec.ts` (no settings row, and `OPEN`
+without one: closed, nothing priced, with the reader faked, so no test deletes the shared row);
+`apps/web/src/lib/turnstile-check.test.ts` (the script put in once; one without the API, or that
+failed, forgotten and loaded afresh; a box that cannot be drawn; a slow script: failed at
+20 seconds, then its box when it lands, Try again waiting on the same load, one box);
+`apps/web/src/lib/signup.test.ts` (the steps, a resume and an
 expired token, each answer and failure); `apps/web/src/lib/signup-form.test.ts` (the starting set
 per type and the hand ticks across types, the link name, the local checks, the body, the estimate
 through `billingMonthly` with cases a plain sum gets wrong); `components/billing/module-picker.test.ts`
@@ -890,8 +902,9 @@ price line at ৳0, the token in memory only, `SLUG_TAKEN` keeping every value, 
 the setup wizard and `/billing`'s shared picker; closed, without the subtitle; mocked: a wrong
 number and a wrong code tied to their fields and focused, the robot check first, the price lines
 and the estimate at a priced list, the form's one summary and its checks, the page's clock
-expiring the token, a saved sign-up, an expired token, the Terms changed, waiting for approval,
-and leaving asked about only while the form is typed in; a form sent before the script runs on
+expiring the token, a saved sign-up, an expired token, the Terms changed (Submit held while they
+load, a failed load with Try again), waiting for approval, and leaving asked about only while the
+form is typed in, never over the closed line; a form sent before the script runs on
 `/start` and `/login` leaves no number in the address; in English at 1366 px: `CREATED_SIGN_IN`
 for a teacher's phone, its words and Sign in; contrast and layout on each).
 
