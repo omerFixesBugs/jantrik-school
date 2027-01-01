@@ -7,11 +7,7 @@ import {
   platformSignupSettingsSchema,
 } from './signup-admin.js';
 import { PLATFORM_SYSTEM_CAUSES, SELF_SERVE_FILTERS } from './platform.js';
-import {
-  SIGNUP_TERMS_PUBLISHED,
-  signupApprovedSmsText,
-  signupRejectedSmsText,
-} from './signup.js';
+import { SIGNUP_TERMS_PUBLISHED, signupApprovedSmsText, signupRejectedSmsText } from './signup.js';
 import { smsLength } from './sms.js';
 
 // Self-serve step 6c (SS-6c.1 to SS-6c.8): the platform's sign-up pages.
@@ -22,9 +18,9 @@ describe('the sign-up settings (SS-6c.1, SS-6c.2)', () => {
   });
 
   it('the mode and a cap of 0 to 1 000, together, nothing else', () => {
-    expect(platformSignupSettingsSchema.parse({ signupMode: 'APPROVAL', signupDailyCap: 0 })).toEqual(
-      { signupMode: 'APPROVAL', signupDailyCap: 0 },
-    );
+    expect(
+      platformSignupSettingsSchema.parse({ signupMode: 'APPROVAL', signupDailyCap: 0 }),
+    ).toEqual({ signupMode: 'APPROVAL', signupDailyCap: 0 });
     for (const bad of [
       { signupMode: 'SOMETIMES', signupDailyCap: 10 },
       { signupMode: 'OPEN', signupDailyCap: 1001 },
@@ -97,6 +93,12 @@ describe("the decisions' SMS (SS-6c.5, SS-6c.6)", () => {
     );
     expect(bn).toBe(
       'জান্ত্রিক: আপনার প্রতিষ্ঠান তৈরি হয়েছে। লগইন কোড দিয়ে লগইন করুন: https://app.jantrik.com/login',
+    );
+    expect(signupApprovedSmsText({ locale: 'en', link: null })).toBe(
+      'Jantrik: Your institute is ready. Sign in with a login code.',
+    );
+    expect(signupApprovedSmsText({ locale: 'bn', link: null })).toBe(
+      'জান্ত্রিক: আপনার প্রতিষ্ঠান তৈরি হয়েছে। লগইন কোড দিয়ে লগইন করুন।',
     );
     for (const text of [bn, en]) {
       expect(text).not.toMatch(/already|আগে|৳|tk|taka|টাকা|price|দাম/i);

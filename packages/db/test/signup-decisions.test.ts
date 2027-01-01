@@ -644,18 +644,34 @@ describe('self-serve step 6c: the platform decides sign-up requests', () => {
       const short = await attempt(tx, () => rejectIn(tx, id, '  no '));
       const empty = await attempt(tx, () => rejectIn(tx, id, ''));
       const long = await attempt(tx, () => rejectIn(tx, id, 'x'.repeat(501)));
-      const held = (await tx.$queryRaw<{ v: boolean }[]>`
-        SELECT platform_signup_slug_held(${f.slug}) AS v`)[0]!.v;
+      const held = (
+        await tx.$queryRaw<{ v: boolean }[]>`
+        SELECT platform_signup_slug_held(${f.slug}) AS v`
+      )[0]!.v;
       const answer = await rejectIn(tx, id, '  Not an institute we serve  ');
-      const heldAfter = (await tx.$queryRaw<{ v: boolean }[]>`
-        SELECT platform_signup_slug_held(${f.slug}) AS v`)[0]!.v;
+      const heldAfter = (
+        await tx.$queryRaw<{ v: boolean }[]>`
+        SELECT platform_signup_slug_held(${f.slug}) AS v`
+      )[0]!.v;
       const row = await rowOf(tx, id);
       const audit = await auditOf(tx, id);
       const listed = (await listIn(tx, 'REJECTED')).find((r) => r.id === id);
       // The same phone may sign up again, and another person may take the name.
       const samePhone = await receivedIn(tx, form({ phone: f.phone, hash: f.hash }));
       const sameName = await receivedIn(tx, form({ slug: f.slug }));
-      return { short, empty, long, held, answer, heldAfter, row, audit, listed, samePhone, sameName };
+      return {
+        short,
+        empty,
+        long,
+        held,
+        answer,
+        heldAfter,
+        row,
+        audit,
+        listed,
+        samePhone,
+        sameName,
+      };
     });
     expect(seen.short).toMatch(/PLATFORM_REASON_REQUIRED/);
     expect(seen.empty).toMatch(/PLATFORM_REASON_REQUIRED/);
@@ -701,9 +717,7 @@ describe('self-serve step 6c: the platform decides sign-up requests', () => {
     const done = await completedCommitted(f);
     const seen = await rolledBack(owner, async (tx) => {
       const waiting = await waitingIn(tx, form());
-      const before = await receivedIn(tx, form({ phone: f.phone, hash: f.hash })).catch(
-        () => null,
-      );
+      const before = await receivedIn(tx, form({ phone: f.phone, hash: f.hash })).catch(() => null);
       await asAdmin(tx);
       const short = await attempt(tx, () => releaseIn(tx, done.id, 'no'));
       const notDone = await attempt(tx, () => releaseIn(tx, waiting, 'Wants another go'));
@@ -841,8 +855,13 @@ describe('self-serve step 6c: the platform decides sign-up requests', () => {
         UPDATE signup_requests SET created_at = now() - interval '8 days' WHERE id = ${oldId}::uuid`;
       await asAdmin(tx);
       const held = async (slug: string) =>
-        (await tx.$queryRaw<{ v: boolean }[]>`SELECT platform_signup_slug_held(${slug}) AS v`)[0]!.v;
-      return { live: await held(live.slug), old: await held(old.slug), none: await held(randomSlug()) };
+        (await tx.$queryRaw<{ v: boolean }[]>`SELECT platform_signup_slug_held(${slug}) AS v`)[0]!
+          .v;
+      return {
+        live: await held(live.slug),
+        old: await held(old.slug),
+        none: await held(randomSlug()),
+      };
     });
     expect(seen).toEqual({ live: true, old: false, none: false });
   });
@@ -865,28 +884,49 @@ describe('self-serve step 6c: the platform decides sign-up requests', () => {
       await asOwner(tx);
       const by = session.adminId;
       return [
-        await attempt(tx, () => tx.$executeRaw`
-          UPDATE signup_requests SET decided_at = now() WHERE id = ${done.id}::uuid`),
-        await attempt(tx, () => tx.$executeRaw`
+        await attempt(
+          tx,
+          () => tx.$executeRaw`
+          UPDATE signup_requests SET decided_at = now() WHERE id = ${done.id}::uuid`,
+        ),
+        await attempt(
+          tx,
+          () => tx.$executeRaw`
           UPDATE signup_requests SET decided_at = now(), decided_by = ${by}::uuid
-          WHERE id = ${waiting}::uuid`),
-        await attempt(tx, () => tx.$executeRaw`
+          WHERE id = ${waiting}::uuid`,
+        ),
+        await attempt(
+          tx,
+          () => tx.$executeRaw`
           UPDATE signup_requests SET state = 'REJECTED', phone = NULL, decided_at = now(),
                  decided_by = ${by}::uuid
-          WHERE id = ${waiting}::uuid`),
-        await attempt(tx, () => tx.$executeRaw`
-          UPDATE signup_requests SET reject_reason = 'Not now' WHERE id = ${done.id}::uuid`),
-        await attempt(tx, () => tx.$executeRaw`
+          WHERE id = ${waiting}::uuid`,
+        ),
+        await attempt(
+          tx,
+          () => tx.$executeRaw`
+          UPDATE signup_requests SET reject_reason = 'Not now' WHERE id = ${done.id}::uuid`,
+        ),
+        await attempt(
+          tx,
+          () => tx.$executeRaw`
           UPDATE signup_requests SET trial_released_at = now(), trial_released_by = ${by}::uuid,
                  trial_release_reason = 'Lost it'
-          WHERE id = ${waiting}::uuid`),
-        await attempt(tx, () => tx.$executeRaw`
+          WHERE id = ${waiting}::uuid`,
+        ),
+        await attempt(
+          tx,
+          () => tx.$executeRaw`
           UPDATE signup_requests SET trial_released_at = now(), trial_released_by = ${by}::uuid
-          WHERE id = ${done.id}::uuid`),
-        await attempt(tx, () => tx.$executeRaw`
+          WHERE id = ${done.id}::uuid`,
+        ),
+        await attempt(
+          tx,
+          () => tx.$executeRaw`
           UPDATE signup_requests SET trial_released_at = now(), trial_released_by = ${by}::uuid,
                  trial_release_reason = 'Lost it'
-          WHERE id = ${done.id}::uuid`),
+          WHERE id = ${done.id}::uuid`,
+        ),
       ];
     });
     expect(seen.slice(0, 6)).toEqual(Array(6).fill(expect.stringMatching(CHECK)));
