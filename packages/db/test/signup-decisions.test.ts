@@ -398,10 +398,16 @@ describe('self-serve step 6c: the platform decides sign-up requests', () => {
     const id = randomUUID();
     for (const call of [
       platform.$queryRaw`SELECT * FROM platform_list_signup_requests(NULL, NULL, 0, 10)`,
+      // A page no row matches is refused too: the gate runs before the scan.
+      platform.$queryRaw`SELECT * FROM platform_list_signup_requests('WAITING', ${id}::uuid, 0, 10)`,
       platform.$queryRaw`SELECT platform_approve_signup(${id}::uuid, NULL, ${IP})`,
       platform.$queryRaw`SELECT platform_reject_signup(${id}::uuid, 'Not a school', ${IP})`,
       platform.$queryRaw`SELECT platform_release_signup_trial(${id}::uuid, 'Lost it', ${IP})`,
       platform.$queryRaw`SELECT platform_signup_slug_held('any-name')`,
+      // Made again in place by 6c: still an admin's only.
+      platform.$queryRaw`SELECT platform_get_settings()`,
+      platform.$queryRaw`SELECT * FROM platform_list_institutes(NULL, NULL, NULL, NULL, NULL, NULL, 0, 10, 'TODAY')`,
+      platform.$queryRaw`SELECT * FROM platform_list_institutes(NULL, NULL, NULL, NULL, NULL, NULL, 0, 10, 'NO_PLAN')`,
     ]) {
       await expect(call).rejects.toThrow(SESSION);
     }

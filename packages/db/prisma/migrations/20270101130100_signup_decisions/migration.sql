@@ -115,6 +115,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_te
   WITH page AS (
     SELECT r.*, count(*) OVER () AS total
     FROM public.signup_requests r
+    -- The gate: it raises 'platform session required' without a live admin's session (a
+    -- one-time filter, evaluated before the scan, so also when there is no row).
     WHERE public.app_current_platform_admin_id() IS NOT NULL
       AND (p_institute IS NULL OR r.institute_id = p_institute)
       AND (p_state IS NULL
@@ -319,10 +321,10 @@ ALTER FUNCTION platform_release_signup_trial(uuid, text, text) OWNER TO jantrik_
 -- approval does not fail on it. Nothing else of the request.
 CREATE FUNCTION platform_signup_slug_held(p_slug text) RETURNS boolean
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-DECLARE
-  v_admin uuid := public.app_current_platform_admin_id();
 BEGIN
-  PERFORM v_admin;
+  -- The gate: app_current_platform_admin_id() raises 'platform session required'
+  -- (insufficient_privilege) without a live admin's session; its value is not needed here.
+  PERFORM public.app_current_platform_admin_id();
   RETURN EXISTS (SELECT 1 FROM public.signup_requests r
                  WHERE r.slug = p_slug
                    AND (r.state IN ('RECEIVED', 'USER_READY', 'INSTITUTE_READY')
