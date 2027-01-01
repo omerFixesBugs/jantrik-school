@@ -176,7 +176,9 @@ test('needs approval: a request waits, the admin approves one and rejects one, t
       const dialog = admin.getByTestId('signup-dialog');
       await expect(dialog).toContainText(approved.slug);
       await dialog.getByTestId('signup-decide').click();
-      await expect(admin.getByText('Approved. The institute is made.')).toBeVisible();
+      await expect(
+        admin.getByText('Approved. The institute is being set up; this list shows its state.'),
+      ).toBeVisible();
       await expect(row).toHaveCount(0);
       const sms = await lastSms(approved.phone);
       expect(sms).toContain('জান্ত্রিক: আপনার প্রতিষ্ঠান তৈরি হয়েছে।');

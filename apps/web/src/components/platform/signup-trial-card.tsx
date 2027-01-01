@@ -45,11 +45,9 @@ export function SignupTrialCard({ tenantId }: { tenantId: string }) {
       </p>
       {r.trialReleasedAt ? (
         <p className="text-muted-foreground text-sm" data-testid="institute-signup-released">
-          {t('cardReleased', {
-            date: date(r.trialReleasedAt),
-            name: r.trialReleasedBy ?? '—',
-            reason: r.trialReleaseReason ?? '',
-          })}
+          {t('cardReleased', { date: date(r.trialReleasedAt), name: r.trialReleasedBy ?? '—' })}
+          {/* The reason is cleared with the person, 90 days after the sign-up completed. */}
+          {r.trialReleaseReason && ` ${t('reasonLine', { reason: r.trialReleaseReason })}`}
         </p>
       ) : (
         <Button
