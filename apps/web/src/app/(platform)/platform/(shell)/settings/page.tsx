@@ -475,7 +475,7 @@ function SignupSettings({ settings }: { settings: PlatformSettings }) {
             <AlertDescription>{t('signupTermsUnpublished')}</AlertDescription>
           </Alert>
         )}
-        <fieldset className="flex flex-col gap-2">
+        <fieldset className="flex min-w-0 flex-col gap-2">
           <legend className="mb-1 text-sm font-medium">{t('signupMode')}</legend>
           <div className="flex flex-wrap gap-2" data-testid="signup-mode">
             {SIGNUP_MODES.map((m) => (
