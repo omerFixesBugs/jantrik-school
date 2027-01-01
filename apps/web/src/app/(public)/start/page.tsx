@@ -102,28 +102,12 @@ function Start() {
   const closed = options !== null && !options.open;
   const index = step.step === 'phone' ? 1 : step.step === 'code' ? 2 : step.step === 'form' ? 3 : 0;
 
+  // The phone and code steps need no options: they show on the first paint (the server's HTML),
+  // and the options arrive meanwhile. Closed (rare) replaces whatever step is on screen.
   let body;
   if (closed) body = <StartEndView end="closed" focus={false} />;
   else if (step.step === 'end') body = <StartEndView end={step.end} focus={moved} />;
-  else if (loadFailed && !options) {
-    body = (
-      <div className="flex flex-col items-start gap-3">
-        <StartAlert message={t('loadFailed')} />
-        <Button variant="outline" onClick={() => setAttempt((n) => n + 1)}>
-          {tCommon('retry')}
-        </Button>
-      </div>
-    );
-  } else if (!options) {
-    body = (
-      <div className="flex flex-col gap-3" aria-busy="true">
-        <Skeleton className="h-7 w-2/3" />
-        <Skeleton className="h-4 w-full" />
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-10 w-full" />
-      </div>
-    );
-  } else if (step.step === 'phone') {
+  else if (step.step === 'phone') {
     body = (
       <PhoneStep
         phone={phone}
@@ -157,18 +141,29 @@ function Start() {
         {state.notice === 'unfinished' && (
           <StartAlert message={t('unfinished')} tone="default" testId="start-unfinished" />
         )}
-        <FormStep
-          options={options}
-          values={values}
-          onValues={setValues}
-          token={step.token}
-          ticket={step.ticket}
-          expiresAt={step.expiresAt}
-          onAnswer={onAnswer}
-          onExpired={() => go({ type: 'expired' })}
-          onUnfinished={() => dispatch({ type: 'unfinished' })}
-          onEnd={(end) => go({ type: 'end', end })}
-        />
+        {options ? (
+          <FormStep
+            options={options}
+            values={values}
+            onValues={setValues}
+            token={step.token}
+            ticket={step.ticket}
+            expiresAt={step.expiresAt}
+            onAnswer={onAnswer}
+            onExpired={() => go({ type: 'expired' })}
+            onUnfinished={() => dispatch({ type: 'unfinished' })}
+            onEnd={(end) => go({ type: 'end', end })}
+          />
+        ) : loadFailed ? (
+          <div className="flex flex-col items-start gap-3">
+            <StartAlert message={t('loadFailed')} />
+            <Button variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+              {tCommon('retry')}
+            </Button>
+          </div>
+        ) : (
+          <FormSkeleton />
+        )}
       </div>
     );
   }
@@ -204,7 +199,7 @@ function Start() {
             <div className="mb-6 flex flex-col gap-1">
               <h1 className="text-2xl font-semibold">{t('title')}</h1>
               <p className="text-muted-foreground">{t('subtitle')}</p>
-              {index > 0 && !closed && options && (
+              {index > 0 && !closed && (
                 <p className="text-primary-ink mt-2 text-sm font-medium" data-testid="start-step">
                   {t('stepOf', { n: formatCount(index, locale), total: formatCount(3, locale) })}
                 </p>
@@ -241,6 +236,10 @@ function FormStep(props: ComponentProps<typeof StartForm>) {
       </div>
     );
   }
+  return <FormSkeleton />;
+}
+
+function FormSkeleton() {
   return (
     <div className="flex flex-col gap-3" aria-busy="true">
       <Skeleton className="h-10 w-full" />
