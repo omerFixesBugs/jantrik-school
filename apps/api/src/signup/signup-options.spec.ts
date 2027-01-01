@@ -9,7 +9,7 @@ import { SignupService } from './signup.service.js';
 
 type Args = ConstructorParameters<typeof SignupService>;
 
-function service(mode: string | null, offer: unknown): SignupService {
+function service(mode: string | null, offer: unknown, published = true): SignupService {
   const limiter = { consume: () => Promise.resolve() };
   const system = {
     signupMode: () => Promise.resolve(mode ?? 'CLOSED'),
@@ -34,6 +34,7 @@ function service(mode: string | null, offer: unknown): SignupService {
     prisma as unknown as Args[7],
     none as Args[8],
     new Clock(),
+    { published: () => published } as unknown as Args[10],
   );
 }
 
@@ -49,5 +50,27 @@ describe('the options with no settings row', () => {
 
   it('closed even when a mode says open but the offer is gone (fails closed)', async () => {
     expect((await service('OPEN', null).options('203.0.113.9')).open).toBe(false);
+  });
+});
+
+describe('the options and the Terms (self-serve step 6c, SS-6c.12)', () => {
+  const offer = {
+    models: 'MODULES',
+    minimumPaisa: 0,
+    modulePrices: {},
+    packages: [],
+    onSale: false,
+  };
+
+  it('closed while the Terms are not published, whatever the mode', async () => {
+    for (const mode of ['OPEN', 'APPROVAL', 'CLOSED']) {
+      expect((await service(mode, offer, false).options('203.0.113.9')).open, mode).toBe(false);
+    }
+  });
+
+  it('the mode decides once they are published', async () => {
+    expect((await service('OPEN', offer).options('203.0.113.9')).open).toBe(true);
+    expect((await service('APPROVAL', offer).options('203.0.113.9')).open).toBe(true);
+    expect((await service('CLOSED', offer).options('203.0.113.9')).open).toBe(false);
   });
 });

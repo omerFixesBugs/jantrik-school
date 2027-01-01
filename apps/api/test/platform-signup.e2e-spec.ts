@@ -4,6 +4,7 @@ import { provisionTenant, withTenant, type PrismaClient } from '@jantrik/db';
 import {
   addDays,
   SIGNUP_TERMS_VERSION,
+  SIGNUP_TOKEN_HEADER,
   signupApprovedSmsText,
   signupRejectedSmsText,
   zeroModulePrices,
@@ -11,10 +12,12 @@ import {
   type PlatformSettings,
   type PlatformSignupRequest,
   type PlatformSignupRequestPage,
+  type SignupOptions,
 } from '@jantrik/shared';
 import { TURNSTILE_DUMMY_TOKEN } from '../src/admission/public/turnstile.js';
 import { PlatformSystemService, type SignupRequestView } from '../src/platform/platform-system.js';
 import { SignupTermsGate } from '../src/platform/signup-terms-gate.js';
+import { SIGNUP_OPTIONS_MEMO_MS } from '../src/signup/signup.service.js';
 import { SignupSteps } from '../src/signup/signup-steps.js';
 import { SignupTokens } from '../src/signup/signup-tokens.js';
 import { SmsService } from '../src/sms/sms.service.js';
@@ -163,6 +166,8 @@ describe('self-serve sign-up: the platform side (6c)', () => {
   // ─────────────────────────── The settings (SS-6c.1, SS-6c.2) ───────────────────────────
 
   it('the sign-up card: only CLOSED while the Terms are not published; both values, audited', async () => {
+    // The API's tests run with the Terms taken as published (vitest.config.ts): not here.
+    vi.spyOn(h.app.get(SignupTermsGate), 'published').mockReturnValue(false);
     await setSignup('CLOSED', 30);
     const read = (await p().get('/platform/settings').expect(200)).body as PlatformSettings;
     expect(read).toMatchObject({
@@ -187,7 +192,7 @@ describe('self-serve sign-up: the platform side (6c)', () => {
       .expect(200);
     expect(closed.body).toMatchObject({ signupMode: 'CLOSED', signupDailyCap: 40 });
     // The Terms published (the owner's PR): any mode.
-    vi.spyOn(h.app.get(SignupTermsGate), 'published').mockReturnValue(true);
+    vi.mocked(h.app.get(SignupTermsGate).published).mockReturnValue(true);
     const open = await p()
       .put('/platform/settings/signup')
       .send({ signupMode: 'APPROVAL', signupDailyCap: 25 })
@@ -215,6 +220,63 @@ describe('self-serve sign-up: the platform side (6c)', () => {
       .put('/platform/settings/signup')
       .send({ signupMode: 'CLOSED', signupDailyCap: 10 })
       .expect(401);
+  });
+
+  it('the public sign-up follows the Terms: closed at every step while they are not published, whatever the mode (SS-6c.12)', async () => {
+    const gate = h.app.get(SignupTermsGate);
+    const open = async () => {
+      clock.advance(SIGNUP_OPTIONS_MEMO_MS);
+      const res = await http(h).get('/public/signup/options').set('X-Forwarded-For', randomIp());
+      expect(res.status).toBe(200);
+      return (res.body as SignupOptions).open;
+    };
+    const steps3 = (phone: string) =>
+      Promise.all([
+        http(h)
+          .post('/public/signup/otp')
+          .set('X-Forwarded-For', randomIp())
+          .send({ phone, turnstileToken: TURNSTILE_DUMMY_TOKEN }),
+        http(h)
+          .post('/public/signup/otp/verify')
+          .set('X-Forwarded-For', randomIp())
+          .send({ phone, code: '000000' }),
+        http(h)
+          .post('/public/signup/submit')
+          .set('X-Forwarded-For', randomIp())
+          .set(SIGNUP_TOKEN_HEADER, tokens.sign(phone))
+          .send({}),
+      ]);
+    const spy = vi.spyOn(gate, 'published');
+    for (const mode of ['OPEN', 'APPROVAL'] as const) {
+      await setSignup(mode);
+      // Not published: the options closed, and the code, its check and the submit refused as
+      // closed; nothing sent.
+      spy.mockReturnValue(false);
+      const phone = randomPhone();
+      expect(await open(), mode).toBe(false);
+      const refused = await steps3(phone);
+      expect(
+        refused.map((r) => [r.status, (r.body as { code?: string }).code]),
+        mode,
+      ).toEqual([
+        [403, 'SIGNUP_CLOSED'],
+        [403, 'SIGNUP_CLOSED'],
+        [403, 'SIGNUP_CLOSED'],
+      ]);
+      expect(h.sms.sentTo(phone)).toEqual([]);
+      // Published: open, and each step past the closed check (a code sent; a wrong code; no
+      // ticket).
+      spy.mockReturnValue(true);
+      expect(await open(), mode).toBe(true);
+      const [code, verify, submit] = await steps3(phone);
+      expect([code!.status, verify!.status, submit!.status], mode).toEqual([202, 422, 422]);
+      expect(verify!.body).toMatchObject({ code: 'SIGNUP_CODE_INVALID' });
+      expect(submit!.body).toMatchObject({ code: 'SIGNUP_REJECTED' });
+      await lastSms(phone, 1);
+    }
+    // CLOSED stays closed with the Terms published.
+    await setSignup('CLOSED');
+    expect(await open()).toBe(false);
   });
 
   // ─────────────────────────── The requests page (SS-6c.3) ───────────────────────────
@@ -444,7 +506,9 @@ describe('self-serve sign-up: the platform side (6c)', () => {
       .post(`/platform/signup-requests/${randomUUID()}/release`)
       .send({ reason: 'Wants another go' })
       .expect(404);
-    // Before: the phone's sign-up is sent to sign in.
+    // Before: the phone's sign-up is sent to sign in. The public sign-up with the Terms taken as
+    // published (vitest.config.ts; SS-6c.12).
+    expect(h.app.get(SignupTermsGate).published()).toBe(true);
     await setSignup('OPEN');
     const first = h.sms.sentTo(done.phone).length;
     const before = await http(h)
