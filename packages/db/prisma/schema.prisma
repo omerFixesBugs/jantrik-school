@@ -3547,8 +3547,9 @@ model TenantBillingYearMonth {
 /// Dec 2026: bill per student on the average daily active count). Inserted only, never updated or
 /// deleted (the review of #217, round 1, S1: no student write waits on another's row), by
 /// billing_add_student_day: a CHANGE row from the trigger on students at each change that raises
-/// the day (the larger count, before or after it), a SAMPLE row from the daily job at 23:00 Dhaka
-/// (one per institute and day). A day's count is the largest of its rows; a missing day takes the
+/// the day (the larger count, before or after it; since 5a-5 at the change's commit, under the
+/// institute's lock, so a level it had once committed), a SAMPLE row from the daily job at 23:00
+/// Dhaka (one per institute and day). A day's count is the largest of its rows; a missing day takes the
 /// latest earlier day's (billing_student_days). The institute reads its past days' counts only:
 /// never `kind`, `createdAt` or today's rows. Its id is random (version 4, a CHECK): never a time.
 model TenantStudentDay {
@@ -3565,6 +3566,32 @@ model TenantStudentDay {
   @@unique([tenantId, day], map: "tenant_student_days_one_sample", where: raw("(kind = 'SAMPLE'::student_day_kind)"))
   @@index([tenantId, day, activeStudents])
   @@map("tenant_student_days")
+}
+
+/// A transaction's net change of a self-serve institute's active students, until it commits
+/// (self-serve step 5a-5; the owner's decision of 31 Dec 2026: "Two student changes at the same
+/// instant: yes, fix it in its own small PR."). The statement triggers on students add each
+/// statement's change here (billing_students_changed); at the commit a deferred constraint trigger
+/// on this table (billing_student_days_commit) takes the transaction's rows, removes them, and
+/// records each institute's count under its lock: the larger of the count and the count less the
+/// change; the count alone for an institute whose origin the transaction changed (a trigger on
+/// tenants marks it, billing_tenants_origin_changed). So no row is ever committed. Jantrik's own
+/// working rows (`institute_id`, not `tenant_id`, like platform_invoice_reminders; no RLS; grants
+/// only: jantrik_platform SELECT, INSERT, UPDATE, DELETE): no login reads or writes it, so no SQL
+/// in a transaction can forge its change. Keyed by the transaction (`pg_current_xact_id()`) and the institute, so two
+/// transactions' rows never meet in a unique check. No foreign key: its check would lock the
+/// institute's row at each student statement.
+model BillingStudentTally {
+  xactId        BigInt  @map("xact_id")
+  instituteId   String  @map("institute_id") @db.Uuid
+  /// Rows that entered "ACTIVE and not deleted" less those that left it, in this transaction.
+  net           Int
+  /// The transaction changed the institute's origin (billing_tenants_origin_changed, the review
+  /// of #222, round 1, S1): its commit records only the level it makes.
+  originChanged Boolean @default(false) @map("origin_changed")
+
+  @@id([xactId, instituteId])
+  @@map("billing_student_tallies")
 }
 
 /// What recorded a row of tenant_student_days (self-serve step 5a-2).

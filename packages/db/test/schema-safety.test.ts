@@ -419,8 +419,18 @@ describe('schema safety net', () => {
   // And the student-days trigger's function (self-serve 5a-2, SS-5a2.10; the fourth security scan
   // of 30 Dec 2026): run by students' statement triggers alone (no login may run it), it takes
   // each institute from the statement's rows, which RLS (or a trusted definer) checked as they
-  // were written, never from the context, which a writer need not have set. Pinned below.
-  const TRIGGER_DEFINERS = ['billing_students_changed'];
+  // were written, never from the context, which a writer need not have set. Pinned below. Since
+  // 5a-5 (the owner, 31 Dec 2026) the statement triggers add each change to the transaction's
+  // tally, and a second, its commit's (billing_student_days_commit, a deferred constraint trigger
+  // on the tally), records the count: it takes the institutes from the tally's rows, which only
+  // the first wrote. Since the review of #222, round 1 (S1), a third marks in the tally an
+  // institute whose origin the transaction changes (billing_tenants_origin_changed, on tenants):
+  // its commit records only the level it makes.
+  const TRIGGER_DEFINERS = [
+    'billing_student_days_commit',
+    'billing_students_changed',
+    'billing_tenants_origin_changed',
+  ];
   const isTriggerDefiner = (fn: string) => TRIGGER_DEFINERS.includes(fn);
   // admission_submit takes a cycle class id: it is checked against the slug's institute inside
   // (another institute's class is CLOSED, admission-functions.test.ts).
@@ -1147,10 +1157,10 @@ describe('schema safety net', () => {
       WHERE p.pronamespace = 'public'::regnamespace
         AND p.proowner = 'jantrik_platform'::regrole`;
     expect(rows.length).toBeGreaterThanOrEqual(9);
-    // The trigger definers (TRIGGER_DEFINERS, SS-5a2.10) are run by students' triggers alone: no
+    // The trigger definers (TRIGGER_DEFINERS, SS-5a2.10) are run by their triggers alone: no
     // login, no grantee.
     const triggers = rows.filter((r) => TRIGGER_DEFINERS.includes(r.fn.replace(/\(.*$/, '')));
-    expect(triggers).toEqual(
+    expect([...triggers].sort((a, b) => (a.fn < b.fn ? -1 : 1))).toEqual(
       TRIGGER_DEFINERS.map((fn) => ({
         fn: `${fn}()`,
         app_exec: false,
@@ -1523,9 +1533,10 @@ describe('schema safety net', () => {
     expect(writers.map((r) => r.fn)).toEqual([
       'function billing_add_student_day(uuid,date,student_day_kind,integer)',
     ]);
+    // Since 5a-5 the commit's trigger function records a change, not the statement's.
     const bothWriters = [
       'function billing_record_student_days(timestamp with time zone)',
-      'function billing_students_changed()',
+      'function billing_student_days_commit()',
     ];
     expect(
       await callersOf(
@@ -1582,7 +1593,8 @@ describe('schema safety net', () => {
       'function billing_advance_students(uuid,date)',
       'function billing_average_students(uuid,date,date)',
       'function billing_record_student_days(timestamp with time zone)',
-      'function billing_students_changed()',
+      // Since 5a-5 the commit counts, the statement no longer does.
+      'function billing_student_days_commit()',
       billingHelper,
     ]);
     const fns = await app.$queryRaw<
@@ -1823,8 +1835,12 @@ describe('schema safety net', () => {
   // by no login and not PUBLIC (a trigger function cannot be called anyway), with no parameters,
   // never reading the context, and on exactly students' three statement triggers (INSERT, UPDATE,
   // and since the review of #217, round 1, N6, DELETE), each enabled ('O': fires in every session
-  // but a replica's, which no login may become; N4).
-  it('the trigger definers are exactly TRIGGER_DEFINERS: jantrik_platform’s, pinned, run by no login, never reading the context, on students’ statement triggers only, each enabled', async () => {
+  // but a replica's, which no login may become; N4). Since 5a-5 (the owner, 31 Dec 2026) the
+  // commit's function too, on the one deferred constraint trigger of the transactions' tally
+  // (billing_student_tallies), enabled the same: a commit fires it whatever SET CONSTRAINTS said.
+  // Since the review of #222, round 1 (S1), the origin's mark too: on one row trigger of tenants,
+  // after an update of `origin` that changes it.
+  it('the trigger definers are exactly TRIGGER_DEFINERS: jantrik_platform’s, pinned, run by no login, never reading the context, on students’ statement triggers, the tally’s commit trigger and the origin’s trigger only, each enabled', async () => {
     const rows = await app.$queryRaw<
       {
         fn: string;
@@ -1853,6 +1869,18 @@ describe('schema safety net', () => {
       ORDER BY 1`;
     expect(rows).toEqual([
       {
+        fn: 'billing_student_days_commit',
+        owner: 'jantrik_platform',
+        temp_last: true,
+        args: '',
+        runners: [],
+        public_exec: false,
+        context: false,
+        triggers: [
+          'O CREATE CONSTRAINT TRIGGER billing_student_tallies_commit AFTER INSERT ON public.billing_student_tallies DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION billing_student_days_commit()',
+        ],
+      },
+      {
         fn: 'billing_students_changed',
         owner: 'jantrik_platform',
         temp_last: true,
@@ -1864,6 +1892,18 @@ describe('schema safety net', () => {
           'O CREATE TRIGGER students_student_days_delete AFTER DELETE ON public.students REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION billing_students_changed()',
           'O CREATE TRIGGER students_student_days_insert AFTER INSERT ON public.students REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION billing_students_changed()',
           'O CREATE TRIGGER students_student_days_update AFTER UPDATE ON public.students REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION billing_students_changed()',
+        ],
+      },
+      {
+        fn: 'billing_tenants_origin_changed',
+        owner: 'jantrik_platform',
+        temp_last: true,
+        args: '',
+        runners: [],
+        public_exec: false,
+        context: false,
+        triggers: [
+          'O CREATE TRIGGER tenants_student_days_origin AFTER UPDATE OF origin ON public.tenants FOR EACH ROW WHEN ((old.origin IS DISTINCT FROM new.origin)) EXECUTE FUNCTION billing_tenants_origin_changed()',
         ],
       },
     ]);
@@ -1896,6 +1936,56 @@ describe('schema safety net', () => {
         AND p.prosrc ~* ('"?cancelled_(by|at)"?\\s*='
                          || '|set\\s*\\([^)]*"?cancelled_(by|at)"?[^)]*\\)\\s*=')
       ORDER BY 1`;
+
+  // Self-serve step 5a-5 (the owner, 31 Dec 2026: "Two student changes at the same instant: yes,
+  // fix it in its own small PR."): a transaction's change of each institute's active students,
+  // kept until its commit records the count from it (the level before = the count − the change).
+  // Jantrik's working rows, never committed (the commit removes its own): written only by the
+  // trigger definers (since the review of #222, round 1, S1, three: the origin's mark too), read and written by no login, so no SQL in a transaction can forge its
+  // change (a setting could be set by any). No row-level security (no login has a grant; an
+  // institute's rows are not the institute's to read); its key, (transaction, institute), so two
+  // transactions' rows never meet in a unique check.
+  it('the student tally (5a-5): written by the trigger definers alone, no login’s grant, one key per transaction and institute', async () => {
+    expect(await tableWritersIn(app, 'billing_student_tallies')).toEqual([
+      'function billing_student_days_commit()',
+      'function billing_students_changed()',
+      'function billing_tenants_origin_changed()',
+    ]);
+    const [table] = await app.$queryRaw<
+      { rls: boolean; privileges: string[]; indexes: string[]; columns: string[] }[]
+    >`
+      SELECT c.relrowsecurity AS rls,
+             ARRAY(SELECT x.grantee::regrole::text || ':' || x.privilege_type
+                   FROM aclexplode(c.relacl) x
+                   WHERE x.grantee <> c.relowner ORDER BY 1) AS privileges,
+             ARRAY(SELECT pg_get_indexdef(i.indexrelid) FROM pg_index i
+                   WHERE i.indrelid = c.oid ORDER BY 1) AS indexes,
+             ARRAY(SELECT a.attname::text || ' ' || format_type(a.atttypid, a.atttypmod)
+                   FROM pg_attribute a
+                   WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+                   ORDER BY a.attnum) AS columns
+      FROM pg_class c WHERE c.oid = 'billing_student_tallies'::regclass`;
+    expect(table).toEqual({
+      rls: false,
+      privileges: [
+        'jantrik_platform:DELETE',
+        'jantrik_platform:INSERT',
+        'jantrik_platform:SELECT',
+        'jantrik_platform:UPDATE',
+      ],
+      indexes: [
+        'CREATE UNIQUE INDEX billing_student_tallies_pkey ON public.billing_student_tallies USING btree (xact_id, institute_id)',
+      ],
+      columns: ['xact_id bigint', 'institute_id uuid', 'net integer', 'origin_changed boolean'],
+    });
+    for (const login of RUNTIME_LOGINS) {
+      const [row] = await app.$queryRaw<{ any: boolean }[]>`
+        SELECT has_any_column_privilege(${login}, 'billing_student_tallies', 'SELECT')
+            OR has_table_privilege(${login}, 'billing_student_tallies',
+                                   'INSERT, UPDATE, DELETE, TRUNCATE') AS any`;
+      expect(row!.any, login).toBe(false);
+    }
+  });
 
   // Self-serve step 5b (SS-5b.2 to SS-5b.11): an owner's bKash claim is inserted by the app login
   // alone (its own columns only; a restrictive policy: PENDING, by the person in the context),
