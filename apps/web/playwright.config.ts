@@ -154,6 +154,9 @@ export default defineConfig({
         API_PUBLIC_URL: `${APP_URL}/api`,
         // Where the payer's browser comes back to from the gateway (P7a2).
         WEB_PUBLIC_URL: APP_URL,
+        // Self-serve 6c (SS-6c.2): the platform's sign-up card may open sign-up, as once the
+        // approved Terms are published. Honoured only with NODE_ENV=test.
+        JANTRIK_TEST_TERMS_PUBLISHED: 'true',
       },
     },
     {
