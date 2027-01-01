@@ -7,6 +7,8 @@ import {
   type PlatformPackage,
   type SignupOptions,
 } from '@jantrik/shared';
+import { SIGNUP_OPTIONS_MEMO_MS } from '../src/signup/signup.service.js';
+import { FakeClock } from './support/clock.js';
 import { createHarness, http, randomIp, type Harness } from './support/harness.js';
 import { ownerClient, platform, platformAdminCookie } from './support/platform.js';
 
@@ -15,21 +17,29 @@ import { ownerClient, platform, platformAdminCookie } from './support/platform.j
  * (6b)"): GET /public/signup/options, what the sign-up form offers before anyone is known. Whether
  * sign-up is open (never which mode), the active types with their starting sets (SS-17), the list's
  * prices and packages on sale, and the Terms' version. Nothing private; limited per address;
- * cacheable for a minute. The prices are set through the platform's own routes and put back to 0.
+ * cacheable for a minute (a refusal never); kept in the API a few seconds, so each change here
+ * moves the fake clock past that before reading again. The prices are set through the platform's
+ * own routes and put back to 0.
  */
 describe('self-serve sign-up: the form’s choices (6b)', () => {
   let h: Harness;
   let owner: PrismaClient;
   let cookie: string;
   let was: string;
+  const clock = new FakeClock(new Date());
   const p = () => platform(h, cookie);
-  const setMode = (mode: 'OPEN' | 'APPROVAL' | 'CLOSED') =>
-    owner.$executeRaw`UPDATE platform_settings SET signup_mode = ${mode}::signup_mode WHERE id = 1`;
+  /** Past the API's few seconds: the next read sees the database again. */
+  const later = () => clock.advance(SIGNUP_OPTIONS_MEMO_MS);
+  const setMode = async (mode: 'OPEN' | 'APPROVAL' | 'CLOSED') => {
+    await owner.$executeRaw`
+      UPDATE platform_settings SET signup_mode = ${mode}::signup_mode WHERE id = 1`;
+    later();
+  };
   const options = (ip = randomIp()) =>
     http(h).get('/public/signup/options').set('X-Forwarded-For', ip);
 
   beforeAll(async () => {
-    h = await createHarness();
+    h = await createHarness({ clock });
     owner = ownerClient();
     cookie = await platformAdminCookie(h);
     const [row] = await owner.$queryRaw<{ mode: string }[]>`
@@ -96,11 +106,13 @@ describe('self-serve sign-up: the form’s choices (6b)', () => {
 
     // A type taken off the list is not offered.
     await owner.$executeRaw`UPDATE institute_types SET is_active = false WHERE key = 'ALIYA'`;
+    later();
     try {
       const after = (await options().expect(200)).body as SignupOptions;
       expect(after.types.map((t) => t.key)).not.toContain('ALIYA');
     } finally {
       await owner.$executeRaw`UPDATE institute_types SET is_active = true WHERE key = 'ALIYA'`;
+      later();
     }
   });
 
@@ -135,6 +147,7 @@ describe('self-serve sign-up: the form’s choices (6b)', () => {
           .expect(201)
       ).body as PlatformPackage;
 
+      later();
       const priced = (await options().expect(200)).body as SignupOptions;
       expect(priced.prices.onSale).toBe(true);
       expect(priced.prices.minimumPaisa).toBe(150_000);
@@ -177,16 +190,74 @@ describe('self-serve sign-up: the form’s choices (6b)', () => {
           .expect(200);
       }
     }
+    later();
     const after = (await options().expect(200)).body as SignupOptions;
     expect(after.prices.packages).toEqual([]);
     expect(after.prices.onSale).toBe(false);
   });
 
-  it('60 a minute per address, then 429 with Retry-After; another address goes on', async () => {
+  it('60 a minute per address, then 429 with Retry-After, never kept; another address goes on', async () => {
     const ip = randomIp();
     for (let i = 0; i < 60; i += 1) await options(ip).expect(200);
     const refused = await options(ip).expect(429);
     expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
+    // A refusal is never kept by a browser or a cache in between (review round 1, A1).
+    expect(refused.headers['cache-control']).toBe('no-store');
+    await options().expect(200);
+  });
+
+  it('its limit and the code’s are apart, both ways', async () => {
+    await setMode('OPEN');
+    const code = (ip: string, body: object) =>
+      http(h).post('/public/signup/otp').set('X-Forwarded-For', ip).send(body);
+
+    // The options' 60 spent: the code's request still reaches Turnstile (refused there, no SMS).
+    const reader = randomIp();
+    for (let i = 0; i < 60; i += 1) await options(reader).expect(200);
+    await options(reader).expect(429);
+    const otp = await code(reader, { phone: '01799000901', turnstileToken: 'fail' }).expect(403);
+    expect(otp.body.code).toBe('TURNSTILE_FAILED');
+
+    // The code's 10 spent (each refused as a bad number: nothing sent): the options still answer.
+    const asker = randomIp();
+    for (let i = 0; i < 10; i += 1) await code(asker, {}).expect(400);
+    await code(asker, {}).expect(429);
+    await options(asker).expect(200);
+  });
+
+  it('kept a few seconds in the API: a change shows once that time is up', async () => {
+    await setMode('OPEN');
+    expect(((await options().expect(200)).body as SignupOptions).open).toBe(true);
+    await owner.$executeRaw`UPDATE platform_settings SET signup_mode = 'CLOSED' WHERE id = 1`;
+    expect(((await options().expect(200)).body as SignupOptions).open).toBe(true);
+    clock.advance(SIGNUP_OPTIONS_MEMO_MS - 1);
+    expect(((await options().expect(200)).body as SignupOptions).open).toBe(true);
+    clock.advance(1);
+    expect(((await options().expect(200)).body as SignupOptions).open).toBe(false);
+  });
+
+  it('no settings row: closed, nothing priced, still 200 (fails closed, review round 1, A4)', async () => {
+    const [kept] = await owner.$queryRaw<{ row: unknown }[]>`
+      SELECT row_to_json(s) AS row FROM platform_settings s WHERE id = 1`;
+    expect(kept).toBeDefined();
+    await owner.$executeRaw`UPDATE platform_settings SET signup_mode = 'OPEN' WHERE id = 1`;
+    try {
+      await owner.$executeRaw`DELETE FROM platform_settings WHERE id = 1`;
+      later();
+      const res = await options().expect(200);
+      expect(res.headers['cache-control']).toBe('public, max-age=60');
+      const body = res.body as SignupOptions;
+      expect(body.open).toBe(false);
+      expect(body.prices).toMatchObject({ minimumPaisa: 0, packages: [], onSale: false });
+      expect(Object.values(body.prices.modulePrices).every((v) => v === 0)).toBe(true);
+      expect(body.termsVersion).toBe(SIGNUP_TERMS_VERSION);
+    } finally {
+      await owner.$executeRaw`
+        INSERT INTO platform_settings
+        SELECT * FROM json_populate_record(NULL::platform_settings, ${JSON.stringify(kept!.row)}::json)
+        ON CONFLICT (id) DO NOTHING`;
+      later();
+    }
     await options().expect(200);
   });
 
