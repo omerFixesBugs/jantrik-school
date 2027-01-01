@@ -892,4 +892,18 @@ describe('self-serve step 6c: the platform decides sign-up requests', () => {
     expect(seen.slice(0, 6)).toEqual(Array(6).fill(expect.stringMatching(CHECK)));
     expect(seen[6]).toBeNull();
   });
+
+  it("a decision's SMS row in the platform SMS log may hold the phone masked, as a sign-up code's", async () => {
+    const insert = (phone: string, purpose: string) =>
+      rolledBack(
+        owner,
+        (tx) => tx.$executeRaw`
+        INSERT INTO platform_sms_logs (id, phone, purpose, status, segments)
+        VALUES (gen_random_uuid(), ${phone}, ${purpose}::platform_sms_purpose, 'SENT', 1)`,
+      );
+    await insert('+88017XXXXX678', 'SIGNUP_DECISION');
+    await insert('+8801712345678', 'SIGNUP_DECISION');
+    await expect(insert('+88017XXXXX678', 'INVOICE_REMINDER')).rejects.toThrow(CHECK);
+    await expect(insert('+880XXXXXXXXXX', 'SIGNUP_DECISION')).rejects.toThrow(CHECK);
+  });
 });

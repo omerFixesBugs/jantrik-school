@@ -26,6 +26,7 @@
 --     admin's create.
 --   * platform_system_signup_released(phone hash) (SS-6c.7): the institutes of the phone's released
 --     requests, which the API's owner check passes over (no session: the public sign-up asks).
+--   * platform_sms_logs: a decision's SMS row keeps the phone masked, as a sign-up code's (SS-6c.5).
 --   * platform_get_settings made again in place: + signupMode, signupDailyCap (SS-6c.1).
 --   * platform_list_institutes made again in place (SS-6c.8): + the self-serve filters TODAY and
 --     NO_PLAN; otherwise word for word 20261231140000's:
@@ -62,6 +63,17 @@ ALTER TABLE "signup_requests"
          ELSE state = 'COMPLETED' AND trial_released_by IS NOT NULL
               AND trial_release_reason IS NOT NULL
               AND char_length(btrim(trial_release_reason)) BETWEEN 3 AND 500 END);
+
+-- ─────────────────────────── A decision's SMS, masked in the log ───────────────────────────
+-- The SMS that says a request was approved or not (SS-6c.5, SS-6c.6) goes to a person who may
+-- never have an account (a rejected one's phone is cleared from the request), so its
+-- platform_sms_logs row keeps the phone as a sign-up code's does: +8801dXXXXXddd (6a's rule,
+-- now for OTP and SIGNUP_DECISION rows; every other row keeps the whole phone, as before).
+ALTER TABLE "platform_sms_logs"
+  DROP CONSTRAINT platform_sms_logs_phone_bd_format,
+  ADD CONSTRAINT platform_sms_logs_phone_bd_format CHECK (
+    phone ~ '^\+8801[3-9][0-9]{8}$'
+    OR (purpose IN ('OTP', 'SIGNUP_DECISION') AND phone ~ '^\+8801[3-9]X{5}[0-9]{3}$'));
 
 -- ─────────────────────────── A request as the steps read it ───────────────────────────
 -- 20270101120100's, + decidedAt: set when a platform admin approved it (SS-6c.4), so whichever run
