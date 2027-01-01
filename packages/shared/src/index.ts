@@ -146,6 +146,7 @@ export * from './signup.js';
 export * from './slug.js';
 export * from './names.js';
 export * from './signup-schema.js';
+export * from './signup-admin.js';
 export * from './library.js';
 export * from './library-schema.js';
 export * from './code128.js';

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { IsoDate } from './dates.js';
 import type { ExitKind } from './exits.js';
+import type { SignupMode } from './signup.js';
 import { isoDateSchema } from './dates-schema.js';
 import { displayNameSchema, optionalDisplayNameSchema } from './names.js';
 import { bdPhoneSchema } from './phone-schema.js';
@@ -98,6 +99,9 @@ export const PLATFORM_SYSTEM_CAUSES = [
   // Self-serve step 5c (SS-5c.6; the review of #220, round 1, M1): an UNPAID exit lifted by the
   // daily run once a void left no invoice unpaid past its grace.
   'INVOICE_VOIDED',
+  // Self-serve step 6a (SS-6a.8): a sign-up's institute registered with its trial
+  // (`platform_system_register_institute`); its page names it from step 6c (SS-6c.10).
+  'SELF_SERVE_SIGNUP',
 ] as const;
 export type PlatformSystemCause = (typeof PLATFORM_SYSTEM_CAUSES)[number];
 
@@ -316,7 +320,18 @@ export type TenantOrigin = (typeof TENANT_ORIGINS)[number];
  * exit, self-serve step 5c, SS-5c.11); those lapsed either way and past the exit's delete date
  * (the purge may run, by an admin's command only).
  */
-export const SELF_SERVE_FILTERS = ['ALL', 'TRIAL', 'LAPSED', 'UNPAID', 'PAST_DELETE'] as const;
+export const SELF_SERVE_FILTERS = [
+  'ALL',
+  'TRIAL',
+  'LAPSED',
+  'UNPAID',
+  'PAST_DELETE',
+  // Self-serve step 6c (SS-6c.8): made today (in its own time zone), and "self-serve, no plan" (no
+  // plan row, or one with no plan, no trial end and no owner's choice: what the nightly sign-up
+  // job should finish).
+  'TODAY',
+  'NO_PLAN',
+] as const;
 export type SelfServeFilter = (typeof SELF_SERVE_FILTERS)[number];
 
 /** GET /platform/institutes. */
@@ -329,7 +344,10 @@ export const platformInstituteListQuerySchema = z.object({
   trialEnded: z.stringbool().optional(),
   /** Has an invoice past its due date. */
   overdue: z.stringbool().optional(),
-  /** Self-serve institutes (SS-4a.8): all, in trial, lapsed, or lapsed and past the delete date. */
+  /**
+   * Self-serve institutes (SS-4a.8): all, in trial, lapsed, or lapsed and past the delete date;
+   * made today, or with no plan (SS-6c.8).
+   */
   selfServe: z.enum(SELF_SERVE_FILTERS).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
@@ -729,6 +747,13 @@ export interface PlatformSettings {
   trialSmsDailyCap: number;
   /** Jantrik's bKash number (self-serve step 5b, SS-5b.1): null until set; no claim then. */
   bkashNumber: string | null;
+  /** Sign-up (self-serve step 6c, SS-6c.1): the mode and the daily cap (SS-6a.4, SS-6a.12). */
+  signupMode: SignupMode;
+  signupDailyCap: number;
+  /**
+   * SIGNUP_TERMS_PUBLISHED as the API sees it (SS-6c.2): false, and only CLOSED may be saved.
+   */
+  signupTermsPublished: boolean;
 }
 
 /** PUT /platform/settings/bkash-number (SS-5b.1): a mobile number, or null (claims close). */
