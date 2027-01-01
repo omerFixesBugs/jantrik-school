@@ -27,7 +27,6 @@ import { PlatformRoute } from '../common/decorators.js';
 import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
 import { PlatformSignups } from '../platform/platform-signups.js';
-import { PlatformSystemService } from '../platform/platform-system.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SmsService } from '../sms/sms.service.js';
 import { failureCode, SignupSteps } from './signup-steps.js';
@@ -52,7 +51,6 @@ export class SignupDecisionsService {
 
   constructor(
     private readonly signups: PlatformSignups,
-    private readonly system: PlatformSystemService,
     private readonly steps: SignupSteps,
     private readonly tokens: SignupTokens,
     private readonly sms: SmsService,
@@ -74,7 +72,7 @@ export class SignupDecisionsService {
    */
   async approve(id: string, slug: string | undefined, ip: string): Promise<PlatformSignupDecision> {
     const request = await this.signups.approve(id, slug, ip);
-    const released = await this.system.signupReleased(this.tokens.phoneHash(request.phone));
+    const released = await this.signups.released(this.tokens.phoneHash(request.phone));
     if (await ownsAnInstitute(this.prisma.client, request.phone, released)) {
       throw apiError(
         409,

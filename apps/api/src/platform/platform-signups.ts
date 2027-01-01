@@ -134,4 +134,15 @@ export class PlatformSignups {
     await this.db.tx.$executeRaw`
       SELECT platform_release_signup_trial(${id}::uuid, ${reason}, ${ip})`.catch(platformDbError);
   }
+
+  /**
+   * The phone's released requests (SS-6c.7), for the approval's one-trial check: in this request's
+   * transaction, so an approval under the open's lock takes no second connection from the
+   * platform's pool (review round 1).
+   */
+  async released(phoneHash: string): Promise<string[]> {
+    const [row] = await this.db.tx.$queryRaw<{ ids: string[] | null }[]>`
+      SELECT platform_system_signup_released(${phoneHash})::text[] AS ids`.catch(platformDbError);
+    return row?.ids ?? [];
+  }
 }
