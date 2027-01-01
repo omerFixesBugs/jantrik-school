@@ -100,6 +100,7 @@ request first, or pick another name.
 
 ## To check
 
-- The rejection SMS's contact line ("For help, contact Jantrik"): the owner to give a mobile
-  number, set in the release that publishes the Terms; until then the SMS has no number.
+- The rejection SMS's contact line ("For help, contact Jantrik"): it gets a mobile number in the
+  release that publishes the Terms (the owner's decision, 1 Jan 2027); until then the SMS has no
+  number.
 - The Bangla labels above against the live platform.
